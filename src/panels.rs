@@ -53,25 +53,19 @@ impl App {
             // как Spotlight: без затемнения, щелчок мимо закрывает; на четверти высоты сверху
             self.mk_catcher_on(&out, Layer::Overlay);
             let (x, y, saved) = self.launcher_place(&out);
-            let (anchor, margin) = if saved {
-                (Anchor::TOP | Anchor::LEFT, (y, 0, 0, x))
-            } else {
-                (Anchor::TOP, (y, 0, 0, 0))
-            };
+            let g = self.launcher_geometry(&out, x, y);
             let id = self.mk(
                 SKind::Modal,
                 &out,
                 Layer::Overlay,
                 "hikari-launcher",
-                anchor,
-                (w, h + 12),
-                margin,
+                Anchor::TOP | Anchor::LEFT,
+                (w, g.height),
+                (g.top, 0, 0, x),
                 -1,
                 KeyboardInteractivity::Exclusive,
             );
             if let Some(s) = self.surfs.get_mut(&id) {
-                s.margin = (x, y);
-                s.applied = (x, y);
                 s.anchor_side = if saved {
                     "launcher-free".into()
                 } else {

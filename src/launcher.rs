@@ -15,12 +15,12 @@ use crate::app::{App, Modal, SKind, State};
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Ui};
-use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
-use std::time::Duration;
 use hikari_launch::base::exec;
 use hikari_launch::editor::LineEditor;
 use hikari_launch::matcher::{Engine, Row};
 use hikari_launch::{Action, Icon, Item};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
+use std::time::Duration;
 
 /// высота поля запроса
 const HEAD: i32 = 52;
@@ -77,9 +77,122 @@ pub fn size(st: &State) -> (i32, i32) {
     (v.width, HEAD + 8 + v.rows as i32 * ROW + 12 + 6)
 }
 
+// В файле сохранена позиция поверхности старого лаунчера: поле начиналось на 12 px ниже.
+const FIELD_INSET: i32 = 12;
+const PAD: i32 = 6;
+const SHADOW: i32 = 6;
+
+// Обратный переход чуть дальше первого: дрожание у границы не гоняет список туда-сюда.
+const FLIP_SLOP: i32 = 12;
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Placement {
+    header: i32,
+    screen: i32,
+    wanted: i32,
+    pub top: i32,
+    pub height: i32,
+    head: i32,
+    above: bool,
+    budget: i32,
+}
+
+impl Placement {
+    fn new(saved_y: i32, screen: i32, rows: usize) -> Self {
+        let header = saved_y
+            .saturating_add(FIELD_INSET)
+            .clamp(0, (screen - HEAD - SHADOW).max(0));
+        let wanted = rows as i32 * ROW;
+        let g = Self {
+            header,
+            screen,
+            wanted,
+            ..Self::default()
+        };
+        let below = g.room(false);
+        g.on_side(below < wanted && g.room(true) > below)
+    }
+
+    fn room(self, above: bool) -> i32 {
+        if above {
+            self.header - 2 * PAD
+        } else {
+            self.screen - self.header - HEAD - SHADOW - 2 * PAD
+        }
+        .max(0)
+    }
+
+    fn on_side(mut self, above: bool) -> Self {
+        self.above = above;
+        self.budget = self.wanted.min(self.room(above));
+        // Размер буфера при перетаскивании тот же; смещаются только рамка и её ввод.
+        self.height = (HEAD + self.wanted + 2 * PAD + SHADOW)
+            .min(self.screen)
+            .max(1);
+        let y = if above {
+            self.header - self.wanted - 2 * PAD
+        } else {
+            self.header
+        };
+        self.top = y.clamp(0, (self.screen - self.height).max(0));
+        self.head = self.header - self.top;
+        self
+    }
+
+    fn keep_side(self, was_above: bool) -> Self {
+        if was_above
+            && !self.above
+            && self.room(true) >= ROW
+            && self.room(false) < self.wanted + FLIP_SLOP
+            && self.room(false) < self.room(true) + 2 * FLIP_SLOP
+        {
+            self.on_side(true)
+        } else {
+            self
+        }
+    }
+
+    fn extent_limit(self) -> i32 {
+        if self.budget > 0 {
+            self.budget + 2 * PAD
+        } else {
+            0
+        }
+    }
+
+    fn frame(self, width: i32, extra: i32) -> R {
+        R::new(
+            0,
+            self.head - if self.above { extra } else { 0 },
+            width,
+            HEAD + extra,
+        )
+    }
+}
+
+// При быстром наборе или развороте мыши новый переход начинается с видимой высоты.
+#[derive(Clone, Copy)]
+struct Unfold {
+    above: bool,
+    from: f32,
+    to: i32,
+    since: std::time::Instant,
+    duration: f32,
+}
+
+impl Unfold {
+    fn at(self, now: std::time::Instant) -> f32 {
+        let t = (now.saturating_duration_since(self.since).as_secs_f32() / self.duration).min(1.0);
+        self.to as f32 + (self.from - self.to as f32) * (1.0 - t).powi(3)
+    }
+}
+
 #[derive(Default)]
 pub struct Launcher {
     engine: Option<Engine>,
+    position: (i32, i32),
+    placement: Placement,
+    unfold: std::cell::Cell<Option<Unfold>>,
     /// настройки, из которых собран engine: сменились — собрать заново
     built_from: Option<serde_json::Value>,
     terminal: Vec<String>,
@@ -108,6 +221,64 @@ pub struct Launcher {
 }
 
 impl Launcher {
+    // До нулевой высоты список живёт и принимает ввод на старой стороне.
+    fn paint_placement(&self, animate: bool, now: std::time::Instant) -> Placement {
+        let wanted = self.placement;
+        let Some(a) = self
+            .unfold
+            .get()
+            .filter(|a| animate && a.at(now).round() > 0.0)
+        else {
+            return wanted;
+        };
+        wanted.on_side(a.above)
+    }
+
+    fn extent(
+        &self,
+        shown: Placement,
+        target: i32,
+        animate: bool,
+        now: std::time::Instant,
+    ) -> (i32, bool) {
+        let flip = animate && shown.above != self.placement.above;
+        let target = if flip { 0 } else { target };
+        let mut a = self
+            .unfold
+            .get()
+            .filter(|a| a.above == shown.above)
+            .unwrap_or(Unfold {
+                above: shown.above,
+                from: 0.0,
+                to: 0,
+                since: now,
+                duration: 0.14,
+            });
+        if !animate || a.to != target {
+            let from = if animate {
+                a.at(now).min(shown.extent_limit() as f32)
+            } else {
+                target as f32
+            };
+            a = Unfold {
+                from,
+                to: target,
+                since: now,
+                duration: if flip { 0.09 } else { 0.14 },
+                ..a
+            };
+        }
+        let value = (a.at(now).round() as i32).min(shown.extent_limit());
+        self.unfold.set(Some(a));
+        (value, flip || value != target)
+    }
+
+    fn input_budget(&self) -> i32 {
+        self.unfold.get().map_or(self.placement.budget, |a| {
+            self.placement.on_side(a.above).budget
+        })
+    }
+
     pub fn engine(&self) -> Option<&Engine> {
         self.engine.as_ref()
     }
@@ -132,21 +303,67 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(v: &View, rows: &[Row]) -> Self {
+    fn new(v: &View, rows: &[Row], budget: i32) -> Self {
         if v.grid && !rows.is_empty() && rows.iter().all(|r| r.item.id.starts_with("app:")) {
             let height = if v.descriptions { 106 } else { 86 };
             Self {
                 cols: ((v.width - 14) / 112).max(1) as usize,
-                lines: (v.rows * ROW as usize / height as usize).max(1),
+                lines: (budget / height).max(1) as usize,
                 height,
             }
         } else {
             Self {
                 cols: 1,
-                lines: v.rows,
+                lines: (budget / ROW).max(1) as usize,
                 height: ROW,
             }
         }
+    }
+
+    // Высокая строка перевода может занять несколько обычных строк экрана.
+    fn page_start(
+        self,
+        last: usize,
+        l: &Launcher,
+        fonts: &mut font::Fonts,
+        fw: i32,
+        budget: i32,
+    ) -> usize {
+        if self.cols != 1 || l.rows.is_empty() {
+            return self.reveal(last, 0);
+        }
+        let mut start = last;
+        let mut used = row_h(fonts, &l.rows[last], fw);
+        while start > 0 {
+            let h = row_h(fonts, &l.rows[start - 1], fw);
+            if used + h > budget {
+                break;
+            }
+            used += h;
+            start -= 1;
+        }
+        start
+    }
+
+    fn last_page(self, l: &Launcher, fonts: &mut font::Fonts, fw: i32, budget: i32) -> usize {
+        if self.cols == 1 && !l.rows.is_empty() {
+            self.page_start(l.rows.len() - 1, l, fonts, fw, budget)
+        } else {
+            self.max_scroll(l.rows.len())
+        }
+    }
+
+    fn selected_scroll(
+        self,
+        scroll: usize,
+        l: &Launcher,
+        fonts: &mut font::Fonts,
+        fw: i32,
+        budget: i32,
+    ) -> usize {
+        self.reveal(l.sel, scroll)
+            .max(self.page_start(l.sel, l, fonts, fw, budget))
+            .min(self.last_page(l, fonts, fw, budget))
     }
 
     fn max_scroll(self, count: usize) -> usize {
@@ -160,21 +377,21 @@ impl Layout {
     }
 }
 
-/// рисует окно; возвращает прямоугольник рамки — ввод только над ним
-pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
+/// Рамка для ввода и отступ поверхности; станут видимы вместе с этим кадром.
+pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     let t = ui.t;
     let l = &st.launch;
     let fw = w - 6;
     let v = view(st);
-    let layout = Layout::new(&v, &l.rows);
+    let now = std::time::Instant::now();
+    let animate = v.anim && st.set.anim();
+    let g = l.paint_placement(animate, now);
+    let margin = (l.position.0, g.top);
+    let layout = Layout::new(&v, &l.rows, g.budget);
     let cols = layout.cols as i32;
     let mut cells = Vec::new();
     let mut list_h = 0;
-    let start = if cols == 1 {
-        l.scroll
-    } else {
-        (l.scroll / layout.cols * layout.cols).min(layout.max_scroll(l.rows.len()))
-    };
+    let start = (l.scroll / layout.cols * layout.cols).min(layout.last_page(l, ui.f, fw, g.budget));
     for (k, row) in l
         .rows
         .iter()
@@ -183,31 +400,33 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
         .enumerate()
     {
         let h = if cols == 1 {
-            row_h(ui, row, fw)
+            row_h(ui.f, row, fw)
         } else {
             layout.height
         };
         let col = k as i32 % cols;
         if col == 0 {
-            if list_h + h > v.rows as i32 * ROW {
+            if list_h + h > g.budget && (list_h > 0 || g.budget == 0) {
                 break;
             }
-            list_h += h;
+            list_h += h.min(g.budget);
         }
         let x = col * (fw - 8) / cols;
         let right = (col + 1) * (fw - 8) / cols;
-        cells.push(R::new(4 + x, HEAD + 6 + list_h - h, right - x, h));
+        cells.push(R::new(4 + x, list_h - h.min(g.budget), right - x, h));
     }
     let shown = cells.len().div_ceil(layout.cols);
-    let fh = HEAD + if shown > 0 { list_h + 12 } else { 0 };
-    let fr = R::new(0, 0, fw, fh);
+    let target = if shown > 0 { list_h + 2 * PAD } else { 0 };
+    let (extent, moving) = l.extent(g, target, animate, now);
+    ui.anim |= moving;
+    let fr = g.frame(fw, extent);
     ui.frame(fr, false);
 
     // поле запроса: лупа, текст, мигающий курсор
     ui.cv.icon(
         "search",
         16,
-        (HEAD - 21) / 2,
+        g.head + (HEAD - 21) / 2,
         3,
         if l.field.text().is_empty() {
             t.text_faint
@@ -217,9 +436,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     );
     let face = font::PX24;
     let tx = 50;
-    let inner = R::new(tx, 0, fw - tx - 16, HEAD);
+    let inner = R::new(tx, g.head, fw - tx - 16, HEAD);
     let lh = ui.f.line(face);
-    let ty = (HEAD - lh) / 2;
+    let ty = g.head + (HEAD - lh) / 2;
     ui.cv.push_clip(inner);
     let text = l.field.text();
     if text.is_empty() {
@@ -230,7 +449,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
         ui.cv.text_in(
             ui.f,
             face,
-            R::new(tx + 6, 0, inner.w - 6, HEAD),
+            R::new(tx + 6, g.head, inner.w - 6, HEAD),
             &crate::tf!("Поиск", "Search"),
             t.text_faint,
         );
@@ -253,17 +472,24 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     }
     ui.cv.pop_clip();
     // шапка — ручка окна: тащить, двойной щелчок — обратно в центр
-    ui.zone(R::new(0, 0, fw, HEAD), Act::LaunchDrag, Cur::Default);
-    if shown == 0 {
-        return fr;
+    ui.zone(R::new(0, g.head, fw, HEAD), Act::LaunchDrag, Cur::Default);
+    if shown == 0 || extent <= 2 * PAD {
+        return (fr, margin);
     }
 
     // список
-    ui.cv.fill(R::new(8, HEAD - 1, fw - 16, 1), t.border);
-    let lr = R::new(4, HEAD + 6, fw - 8, list_h);
+    let edge = if g.above { g.head } else { g.head + HEAD };
+    ui.cv.fill(R::new(8, edge - 1, fw - 16, 1), t.border);
+    let lr = R::new(
+        4,
+        if g.above { fr.y + PAD } else { edge + PAD },
+        fw - 8,
+        extent - 2 * PAD,
+    );
     ui.cv.push_clip(lr);
     ui.zone(lr, Act::LaunchList, Cur::Default);
-    for (k, r) in cells.into_iter().enumerate() {
+    for (k, mut r) in cells.into_iter().enumerate() {
+        r.y += lr.y;
         let i = start + k;
         let row = &l.rows[i];
         if cols > 1 {
@@ -273,25 +499,25 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
         }
         ui.zone(r, Act::LaunchRow(i), Cur::Pointer);
     }
-    ui.cv.pop_clip();
     let total = l.rows.len().div_ceil(layout.cols);
     if total > shown {
-        let th = (list_h * shown as i32 / total as i32).max(10);
-        let ty = lr.y + (list_h - th) * (start / layout.cols) as i32 / (total - shown) as i32;
+        let th = (lr.h * shown as i32 / total as i32).max(10).min(lr.h);
+        let ty = lr.y + (lr.h - th) * (start / layout.cols) as i32 / (total - shown) as i32;
         ui.cv.fill(R::new(fw - 6, ty, 2, th), t.text_faint);
     }
-    fr
+    ui.cv.pop_clip();
+    (fr, margin)
 }
 
-fn row_h(ui: &mut Ui, r: &Row, fw: i32) -> i32 {
+fn row_h(fonts: &mut font::Fonts, r: &Row, fw: i32) -> i32 {
     if !r.item.wrap {
         return ROW;
     }
-    let lines =
-        ui.f.wrap(PX, &r.item.title, fw - 8 - text_x() - 120, WRAP_LINES)
-            .len()
-            .max(1) as i32;
-    ROW + (lines - 1) * ui.f.line(PX)
+    let lines = fonts
+        .wrap(PX, &r.item.title, fw - 8 - text_x() - 120, WRAP_LINES)
+        .len()
+        .max(1) as i32;
+    ROW + (lines - 1) * fonts.line(PX)
 }
 
 const fn text_x() -> i32 {
@@ -548,15 +774,80 @@ impl App {
         }
     }
 
-    pub fn launcher_drag(&mut self, sid: u32, dx: f64, dy: f64) {
-        let Some((m, out, side)) = self
+    pub fn launcher_geometry(&mut self, out: &str, x: i32, y: i32) -> Placement {
+        let g = Placement::new(y, self.output_size(out).1, view(&self.st).rows);
+        self.st.launch.position = (x, y);
+        self.st.launch.placement = g;
+        g
+    }
+
+    // Переставляем рамку и пиксели одним коммитом: при смене стороны поле не мигает на другом краю.
+    fn launcher_position(&mut self, sid: u32, out: &str, x: i32, y: i32) {
+        let was_above = self.st.launch.placement.above;
+        let g = self.launcher_geometry(out, x, y).keep_side(was_above);
+        self.st.launch.placement = g;
+        let Some(s) = self.surfs.get_mut(&sid) else {
+            return;
+        };
+        if s.h != g.height {
+            s.layer.set_size(s.w as u32, g.height as u32);
+            s.layer.commit();
+        }
+        self.mark(sid);
+    }
+
+    pub fn launcher_output_changed(&mut self) {
+        if self.st.modal != Some(Modal::Launcher) {
+            return;
+        }
+        let Some((id, out, free)) = self
             .surfs
-            .get(&sid)
-            .map(|s| (s.margin, s.output.clone(), s.anchor_side.clone()))
+            .iter()
+            .find(|(_, s)| s.kind == SKind::Modal && !s.closing)
+            .map(|(id, s)| (*id, s.output.clone(), s.anchor_side == "launcher-free"))
         else {
             return;
         };
-        let start = *self.st.launch.drag_from.get_or_insert(m);
+        let (ow, oh) = self.output_size(&out);
+        let (x, y) = if free {
+            self.st.launch.position
+        } else {
+            self.launcher_home(&out)
+        };
+        let (x, y) = (
+            x.clamp(0, (ow - size(&self.st).0).max(0)),
+            y.clamp(0, (oh - HEAD - FIELD_INSET - SHADOW).max(0)),
+        );
+        let v = view(&self.st);
+        if self.st.launch.position != (x, y)
+            || self.st.launch.placement != Placement::new(y, oh, v.rows)
+        {
+            self.launcher_position(id, &out, x, y);
+            let l = &mut self.st.launch;
+            let layout = Layout::new(&v, &l.rows, l.placement.budget);
+            l.scroll = layout.selected_scroll(
+                l.scroll,
+                l,
+                &mut self.res.fonts,
+                v.width - SHADOW,
+                l.placement.budget,
+            );
+        }
+    }
+
+    pub fn launcher_drag(&mut self, sid: u32, dx: f64, dy: f64) {
+        let Some((out, side)) = self
+            .surfs
+            .get(&sid)
+            .map(|s| (s.output.clone(), s.anchor_side.clone()))
+        else {
+            return;
+        };
+        let start = *self
+            .st
+            .launch
+            .drag_from
+            .get_or_insert(self.st.launch.position);
         if side != "launcher-free" {
             if let Some(s) = self.surfs.get_mut(&sid) {
                 s.layer.set_anchor(
@@ -576,22 +867,23 @@ impl App {
         if (y - home.1).abs() <= SNAP {
             y = home.1;
         }
-        self.move_surface(sid, x, y);
+        self.launcher_position(sid, &out, x, y);
     }
 
     pub fn launcher_drag_end(&mut self) {
         if self.st.launch.drag_from.take().is_none() {
             return;
         }
-        let Some((m, out)) = self
+        let Some(out) = self
             .find(&SKind::Modal)
             .first()
             .and_then(|id| self.surfs.get(id))
-            .map(|s| (s.margin, s.output.clone()))
+            .map(|s| s.output.clone())
         else {
             return;
         };
         let home = self.launcher_home(&out);
+        let m = self.st.launch.position;
         // «по центру» и «на пятой сверху»: сдвиг — только до закрытия
         if view(&self.st).place != "free" {
             return;
@@ -635,7 +927,8 @@ impl App {
             let _ = crate::config::write_atomic(&places_path(), "{}");
             return;
         };
-        let Some((from, out)) = self.surfs.get(&sid).map(|s| (s.margin, s.output.clone())) else {
+        let from = self.st.launch.position;
+        let Some(out) = self.surfs.get(&sid).map(|s| s.output.clone()) else {
             return;
         };
         let to = self.launcher_home(&out);
@@ -651,7 +944,7 @@ impl App {
             }
         }
         let t0 = std::time::Instant::now();
-        let anim = self.st.set.anim();
+        let anim = self.st.set.anim() && view(&self.st).anim;
         let _ = self.handle.insert_source(
             calloop::timer::Timer::immediate(),
             move |_, _, app: &mut App| {
@@ -666,7 +959,7 @@ impl App {
                 let e = 1.0 - (1.0 - k).powi(3);
                 let x = from.0 + ((to.0 - from.0) as f32 * e).round() as i32;
                 let y = from.1 + ((to.1 - from.1) as f32 * e).round() as i32;
-                app.move_surface(sid, x, y);
+                app.launcher_position(sid, &out, x, y);
                 let _ = app.conn.flush();
                 if k >= 1.0 {
                     calloop::timer::TimeoutAction::Drop
@@ -731,6 +1024,7 @@ impl App {
     fn launcher_prepare(&mut self) {
         self.launcher_engine();
         let l = &mut self.st.launch;
+        l.unfold.set(None);
         l.field = LineEditor::default();
         l.asked.clear();
         l.armed = None;
@@ -878,12 +1172,15 @@ impl App {
         let (sel, scroll) = (self.st.launch.sel, self.st.launch.scroll);
         let id = self.st.launch.rows.get(sel).map(|r| r.item.id.clone());
         self.launcher_update();
-        let layout = Layout::new(&view(&self.st), &self.st.launch.rows);
+        let v = view(&self.st);
+        let fw = v.width - SHADOW;
+        let budget = self.st.launch.input_budget();
+        let layout = Layout::new(&v, &self.st.launch.rows, budget);
         let l = &mut self.st.launch;
         l.sel = id
             .and_then(|id| l.rows.iter().position(|r| r.item.id == id))
             .unwrap_or_else(|| sel.min(l.rows.len().saturating_sub(1)));
-        l.scroll = layout.reveal(l.sel, scroll).min(layout.max_scroll(l.rows.len()));
+        l.scroll = layout.selected_scroll(scroll, l, &mut self.res.fonts, fw, budget);
     }
 
     /// Раз в секунду, только у открытого лаунчера. Без изменений строки не пересчитываем.
@@ -911,7 +1208,10 @@ impl App {
     }
 
     fn launcher_move(&mut self, delta: isize) {
-        let layout = Layout::new(&view(&self.st), &self.st.launch.rows);
+        let v = view(&self.st);
+        let fw = v.width - SHADOW;
+        let budget = self.st.launch.input_budget();
+        let layout = Layout::new(&v, &self.st.launch.rows, budget);
         let l = &mut self.st.launch;
         if l.rows.is_empty() {
             return;
@@ -924,7 +1224,7 @@ impl App {
         } else {
             next.clamp(0, last)
         } as usize;
-        l.scroll = layout.reveal(l.sel, l.scroll);
+        l.scroll = layout.selected_scroll(l.scroll, l, &mut self.res.fonts, fw, budget);
         self.launcher_disarm();
     }
 
@@ -937,9 +1237,12 @@ impl App {
 
     /// колесо над списком
     pub fn launcher_scroll(&mut self, up: bool) {
-        let layout = Layout::new(&view(&self.st), &self.st.launch.rows);
+        let v = view(&self.st);
+        let fw = v.width - SHADOW;
+        let budget = self.st.launch.input_budget();
+        let layout = Layout::new(&v, &self.st.launch.rows, budget);
         let l = &mut self.st.launch;
-        let max = layout.max_scroll(l.rows.len());
+        let max = layout.last_page(l, &mut self.res.fonts, fw, budget);
         l.scroll = if up {
             l.scroll.saturating_sub(layout.cols)
         } else {
@@ -1078,7 +1381,8 @@ impl App {
         let id = row.item.id.clone();
         // пункт плагина с "id": выбор — ему, лаунчер закрывается
         if let Action::Spawn(s) = &row.item.action {
-            if s.argv.first().map(String::as_str) == Some(crate::plugins::PICK) && s.argv.len() == 3 {
+            if s.argv.first().map(String::as_str) == Some(crate::plugins::PICK) && s.argv.len() == 3
+            {
                 let (pid, pick) = (s.argv[1].clone(), s.argv[2].clone());
                 self.plug_pick(&pid, &pick);
                 self.launcher_leave(0);
@@ -1168,7 +1472,11 @@ impl App {
         } else {
             None
         };
-        let layout = Layout::new(&view(&self.st), &self.st.launch.rows);
+        let layout = Layout::new(
+            &view(&self.st),
+            &self.st.launch.rows,
+            self.st.launch.input_budget(),
+        );
         let cols = layout.cols as isize;
         let grid_nav = cols > 1 && !m.ctrl && !m.shift;
         let step: Option<isize> = match e.keysym {
@@ -1282,7 +1590,12 @@ impl App {
     pub fn launcher_test_key(&mut self, k: &str) {
         match k {
             "down" | "up" => {
-                let cols = Layout::new(&view(&self.st), &self.st.launch.rows).cols as isize;
+                let cols = Layout::new(
+                    &view(&self.st),
+                    &self.st.launch.rows,
+                    self.st.launch.input_budget(),
+                )
+                .cols as isize;
                 self.launcher_move(if k == "down" { cols } else { -cols });
             }
             "enter" => {
@@ -1324,7 +1637,110 @@ pub fn busy(st: &State) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Layout;
+    use super::{HEAD, Launcher, Layout, PAD, Placement, ROW, SHADOW};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn header_is_fixed_while_the_frame_unfolds_at_either_edge() {
+        for y in [0, 100, 550, 690, 935, 1010] {
+            let g = Placement::new(y, 1080, 7);
+            assert_eq!(g.top + g.head, y + super::FIELD_INSET);
+            for extra in [0, 1, 23, g.budget + 2 * PAD] {
+                let frame = g.frame(640, extra);
+                assert!(frame.y >= 0);
+                assert!(frame.y + frame.h + SHADOW <= g.height);
+                assert_eq!(frame.y + if g.above { extra } else { 0 }, g.head);
+            }
+        }
+        assert!(!Placement::new(0, 1080, 7).above);
+        assert!(Placement::new(930, 1080, 7).above);
+    }
+
+    #[test]
+    fn exact_fit_prefers_down_and_small_outputs_use_the_larger_side() {
+        let fit = 1080 - (super::FIELD_INSET + HEAD + 7 * ROW + 2 * PAD + SHADOW);
+        assert!(!Placement::new(fit, 1080, 7).above);
+        assert!(Placement::new(fit + 1, 1080, 7).above);
+        let g = Placement::new(200, 400, 12);
+        assert!(g.above);
+        assert_eq!(g.budget, 200);
+        let g = Placement::new(50, 400, 12);
+        assert!(!g.above);
+        assert_eq!(g.budget, 268);
+    }
+
+    #[test]
+    fn rapid_reversal_starts_at_visible_height_and_disabled_motion_is_immediate() {
+        let g = Placement::new(200, 1080, 7);
+        let l = Launcher {
+            placement: g,
+            ..Launcher::default()
+        };
+        let now = Instant::now();
+        assert_eq!(l.extent(g, 230, true, now), (0, true));
+        let mid = now + Duration::from_millis(42);
+        let (height, _) = l.extent(g, 230, true, mid);
+        assert!((1..230).contains(&height));
+        assert_eq!(l.extent(g, 0, true, mid), (height, true));
+        assert_eq!(
+            l.extent(g, 0, true, mid + Duration::from_millis(150)),
+            (0, false)
+        );
+        assert_eq!(l.extent(g, 120, false, mid), (120, false));
+    }
+
+    #[test]
+    fn crossing_collapses_then_unfolds_and_can_reverse_before_switching() {
+        let start = Instant::now();
+        let low = Placement::new(710, 1080, 7);
+        let high = Placement::new(640, 1080, 7);
+        let mut l = Launcher {
+            placement: high,
+            ..Launcher::default()
+        };
+        assert_eq!(l.extent(high, 300, false, start), (300, false));
+        l.placement = low;
+        let g = l.paint_placement(true, start);
+        assert!(!g.above);
+        assert_eq!(g.top + g.head, low.top + low.head);
+        assert_eq!(l.extent(g, 300, true, start), (g.extent_limit(), true));
+        let mid = start + Duration::from_millis(32);
+        let (part, _) = l.extent(g, 300, true, mid);
+        assert!((1..g.extent_limit()).contains(&part));
+        l.placement = high;
+        let back = l.paint_placement(true, mid);
+        assert!(!back.above);
+        assert_eq!(l.extent(back, 300, true, mid), (part, true));
+        let later = mid + Duration::from_millis(90);
+        l.placement = low;
+        l.extent(l.paint_placement(true, later), 300, true, later);
+        let folded = later + Duration::from_millis(100);
+        assert_eq!(l.paint_placement(true, folded), low);
+        assert_eq!(l.extent(low, 300, true, folded), (0, true));
+        assert_eq!(
+            l.extent(low, 300, true, folded + Duration::from_millis(160)),
+            (300, false)
+        );
+        l.placement = high;
+        assert_eq!(l.paint_placement(false, folded), high);
+        assert_eq!(l.extent(high, 300, false, folded), (300, false));
+    }
+
+    #[test]
+    fn flip_dead_band_keeps_old_side_without_changing_header_position() {
+        let fit = 1080 - (super::FIELD_INSET + HEAD + 7 * ROW + 2 * PAD + SHADOW);
+        let prev = Placement::new(fit + 1, 1080, 7);
+        let back = Placement::new(fit - 1, 1080, 7);
+        assert!(prev.above && !back.above);
+        let kept = back.keep_side(prev.above);
+        assert!(kept.above);
+        assert_eq!(kept.top + kept.head, back.top + back.head);
+        assert!(
+            !Placement::new(fit - super::FLIP_SLOP, 1080, 7)
+                .keep_side(prev.above)
+                .above
+        );
+    }
 
     #[test]
     fn scroll_to_partial_grid_row() {

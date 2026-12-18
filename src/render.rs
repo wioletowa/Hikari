@@ -292,7 +292,7 @@ impl App {
             // раскрытый островок собирается сам (island::draw_panel): без всплытия и проявления
             let island = s.kind == SKind::Popup && s.anchor_side == "island";
             let rise = match s.kind {
-                _ if island => 0,
+                _ if island || s.anchor_side.starts_with("launcher") => 0,
                 SKind::Modal | SKind::Popup => 12,
                 SKind::Widget(_) => crate::widgets::RISE,
                 SKind::Osd | SKind::EditBar | SKind::Dock | SKind::OvMedia => 8,
@@ -343,10 +343,14 @@ impl App {
                     Some(Modal::Power) => crate::power::draw(&mut ui, st, w, h),
                     Some(Modal::Reply) => crate::reply::draw(&mut ui, st, w, h),
                     Some(Modal::Walls) => crate::walls::draw(&mut ui, st, w, h),
-                    // ввод — только над рамкой: прозрачный низ пропускает щелчок к ловцу
+                    // Рамка, отступ и область ввода меняются вместе, в одном коммите.
                     Some(Modal::Launcher) => {
-                        let r = crate::launcher::draw(&mut ui, st, w, h);
-                        s.input = Some(vec![R::new(r.x, r.y + ui.cv.oy, r.w + 6, r.h + 6)]);
+                        let (r, margin) = crate::launcher::draw(&mut ui, st, w);
+                        s.input = Some(vec![R::new(r.x, r.y, r.w + 6, r.h + 6)]);
+                        if s.margin != margin {
+                            s.pending_margin = Some((margin.0, margin.1, w, h, false, false));
+                            s.pending_at = Some(Instant::now());
+                        }
                     }
                     Some(Modal::Emoji) => {
                         let r = crate::emoji::draw(&mut ui, st, w, h);
@@ -502,7 +506,12 @@ impl App {
         } else {
             frame_hash(buf, [s.w, s.h, pw, ph])
         };
-        if hash != 0 && hash == s.drawn && s.input == s.input_set && blur == s.blur_set {
+        if hash != 0
+            && hash == s.drawn
+            && s.input == s.input_set
+            && blur == s.blur_set
+            && s.pending_margin.is_none()
+        {
             drop(buffer);
             self.scratch = if scratch.capacity() > 1 << 20 && !keep_big {
                 Vec::new()
@@ -740,4 +749,3 @@ impl App {
         s.dirty = true;
     }
 }
-
