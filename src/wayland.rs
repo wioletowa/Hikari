@@ -112,12 +112,15 @@ impl OutputHandler for App {
         &mut self.outputs
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.config_end_test();
         self.ensure_output_surfaces();
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.config_end_test();
         self.ensure_output_surfaces();
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.config_end_test();
         self.ensure_output_surfaces();
     }
 }
@@ -130,6 +133,9 @@ impl LayerShellHandler for App {
             .find(|(_, s)| s.layer.is_layer(layer))
             .map(|(i, _)| *i);
         if let Some(id) = id {
+            if self.surf_kind(id) == Some(SKind::ConfigTest) {
+                self.config_end_test();
+            }
             self.destroy(id);
         }
     }
@@ -569,6 +575,7 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, u8> for App {
                 if *kind == 0 {
                     app.lock_now();
                 } else {
+                    app.config_end_test();
                     app.st.wm.act(crate::wm::Do::MonitorsOff);
                 }
             }

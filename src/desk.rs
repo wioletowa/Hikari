@@ -1047,13 +1047,18 @@ impl App {
             })
             .map(crate::widgets::visible_rect)
             .collect();
+        let preview = self.st.config_test.is_some();
         let d = &mut self.st.desk;
         let (items, g, blocked) = (d.items.clone(), d.grid, d.blocked.clone());
         let before = d.cells().clone();
-        let placement = layout(&items, d.cells(), &g, &blocked);
-        d.placement = placement;
-        if *d.cells() != before {
-            save_places(&d.places);
+        if preview {
+            let mut cells = before;
+            d.placement = layout(&items, &mut cells, &g, &blocked);
+        } else {
+            d.placement = layout(&items, d.cells(), &g, &blocked);
+            if *d.cells() != before {
+                save_places(&d.places);
+            }
         }
         self.dirty(&SKind::Desk);
     }

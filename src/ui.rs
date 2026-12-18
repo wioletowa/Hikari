@@ -95,6 +95,7 @@ pub enum Act {
     IslSlotDel(usize, usize),
     // настройки
     STab(&'static str),
+    Config(&'static str),
     /// «новое»: ссылка журнала (адрес), прошлые релизы, ответ на «добавить модуль в бар?»
     NewsLink(&'static str),
     NewsOld,

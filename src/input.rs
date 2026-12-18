@@ -233,6 +233,9 @@ impl App {
                         start,
                         origin: (sx, sy),
                     });
+                    if self.st.config_test.is_some() {
+                        return;
+                    }
                     if let Act::WDrag(id) | Act::WMenu(id) | Act::WResize(id, _) = z.act {
                         self.select_widget(id);
                     }
@@ -279,7 +282,11 @@ impl App {
                         // док заперт)
                         let dock_dragged = self.st.dock_drag.borrow().is_some();
                         self.on_drag_end(&p);
-                        if p.moved && (!matches!(p.act, Act::DockItem(_)) || dock_dragged) {
+                        if p.moved
+                            && (self.st.config_test.is_some()
+                                || !matches!(p.act, Act::DockItem(_))
+                                || dock_dragged)
+                        {
                             return;
                         }
                     }
@@ -325,6 +332,14 @@ impl App {
     }
 
     pub(crate) fn on_drag(&mut self, x: f64, y: f64) {
+        if self.st.config_test.is_some() {
+            if let Some(p) = &mut self.press {
+                if (x - p.x).abs() + (y - p.y).abs() > 3.0 {
+                    p.moved = true;
+                }
+            }
+            return;
+        }
         let Some(p) = self.press.as_mut() else { return };
         if (x - p.x).abs() + (y - p.y).abs() > 3.0 {
             p.moved = true;
@@ -660,6 +675,9 @@ impl App {
     }
 
     pub(crate) fn on_drag_end(&mut self, p: &Press) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         if matches!(p.act, Act::DeskItem(_) | Act::DeskBg) {
             self.desk_drag_end();
         }
@@ -746,6 +764,16 @@ impl App {
 
     // ── клавиатура ──────────────────────────────────────────────────────────
     pub(crate) fn on_key(&mut self, e: &KeyEvent) {
+        if self.st.config_test.is_some() {
+            if e.keysym == Keysym::Escape
+                && self
+                    .kb_surf
+                    .is_some_and(|id| self.surf_kind(id) == Some(SKind::Settings))
+            {
+                self.close_settings();
+            }
+            return;
+        }
         if self.st.locked {
             self.lock_key(e);
             return;

@@ -22,6 +22,47 @@ impl App {
     }
 
     pub fn on_click(&mut self, a: Act, button: u32, sid: u32, zone: R) {
+        if matches!(a, Act::Config(_)) {
+            if button == LMB
+                && matches!(
+                    self.surf_kind(sid),
+                    Some(SKind::Settings | SKind::ConfigTest)
+                )
+            {
+                self.config_ui_click(&a);
+            }
+            return;
+        }
+        if self.st.config_test.is_some() && matches!(a, Act::PowerDo(_) | Act::ISys(_)) {
+            self.config_end_test();
+        }
+        if self.st.config_test.is_some() {
+            if let Act::STab(
+                id @ ("config" | "color" | "look" | "anim" | "bar" | "dock" | "desktop"),
+            ) = a
+            {
+                self.st.stab = id;
+                self.st.field_focus = None;
+                self.dirty_panels();
+                return;
+            }
+            if !matches!(
+                &a,
+                Act::Settings
+                    | Act::Block
+                    | Act::CloseModal
+                    | Act::Power
+                    | Act::Ws(_)
+                    | Act::Task(_)
+                    | Act::DockItem(_)
+                    | Act::Popup("sys" | "sound" | "net" | "bt" | "media" | "cal")
+                    | Act::CalMonth(_)
+                    | Act::CalDay(_)
+            ) || button != LMB
+            {
+                return;
+            }
+        }
         let kind = self.surf_kind(sid);
         // клик мимо всплывашки/меню
         if kind == Some(SKind::Catcher) {
@@ -520,6 +561,14 @@ impl App {
     }
 
     pub fn on_wheel(&mut self, a: Act, d: i32) {
+        if self.st.config_test.is_some()
+            && !matches!(
+                a,
+                Act::SScroll | Act::SSideScroll | Act::Ws(_) | Act::CalMonth(_) | Act::Popup("cal")
+            )
+        {
+            return;
+        }
         let up = d < 0;
         // режим расстановки: колесо над виджетом ничего не делает (размер — за углы)
         if let Act::WDrag(_) | Act::WMenu(_) = a {

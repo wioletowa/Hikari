@@ -105,6 +105,34 @@ fn same_user(s: &UnixStream) -> bool {
 impl crate::app::App {
     // ── команды (IPC) ───────────────────────────────────────────────────────
     pub fn ipc(&mut self, cmd: &str) {
+        if cmd.trim() == "config-test-end" {
+            self.config_end_test();
+            return;
+        }
+        if self.config_save_blocked {
+            if cmd.trim() == "reload" {
+                self.config_reload_external();
+                return;
+            }
+            if !matches!(
+                cmd.trim(),
+                "settings" | "settings config" | "ping" | "lock" | "quit" | "restart"
+            ) {
+                return;
+            }
+        }
+        if self.st.config_test.is_some()
+            && !matches!(
+                cmd.trim(),
+                "settings" | "settings config" | "ping" | "lock" | "quit" | "restart" | "reload"
+            )
+            && !cmd.starts_with("click ")
+        {
+            return;
+        }
+        if matches!(cmd.trim(), "quit" | "restart" | "reload") {
+            self.config_end_test();
+        }
         match cmd.trim() {
             "night" => self.night_toggle(),
             "caffeine" => self.toggle_caffeine(),
@@ -240,6 +268,7 @@ impl crate::app::App {
         // окно настроек (xdg) — последним: где оно на экране, шелл не знает, координаты — внутри окна
         // виджеты рабочего стола — под баром (SKind::Widget(0) — «любой виджет»)
         let order = [
+            SKind::ConfigTest,
             SKind::Menu,
             SKind::Popup,
             SKind::Bar,

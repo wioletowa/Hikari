@@ -9,7 +9,32 @@ use crate::theme::Theme;
 impl App {
     // ── настройки ───────────────────────────────────────────────────────────
     pub fn settings_changed(&mut self) {
+        if self.st.config_test.is_some() {
+            self.config_visual_apply();
+            return;
+        }
         self.fxprev_changed();
+        self.config_visual_theme();
+        self.icons_sync();
+        self.write_palette();
+        self.side_sync();
+        self.sync_wall();
+        self.apply_cut(false);
+        self.setup_idle();
+        self.sync_bar_outputs();
+        self.sync_widgets();
+        self.sync_atmo();
+        self.sync_snow();
+        self.smart_pause_sync();
+        self.sync_desk();
+        self.sync_dock();
+        self.sync_bar();
+        self.cursor_sync();
+        self.peek_sync();
+        self.dirty_all();
+    }
+
+    pub(crate) fn config_visual_theme(&mut self) {
         let s = &self.st.set;
         crate::i18n::set(&s.lang);
         hikari_px::time::set_12h(s.clock_12h);
@@ -51,24 +76,6 @@ impl App {
         self.res
             .icons
             .set_look(&s.icon_style, s.accent_rgb(), s.light);
-        // и на всю систему: тема hikari-icons из тех же стилей (icontheme.rs)
-        self.icons_sync();
-        self.write_palette();
-        self.side_sync();
-        self.sync_wall();
-        self.apply_cut(false);
-        self.setup_idle();
-        self.sync_bar_outputs();
-        self.sync_widgets();
-        self.sync_atmo();
-        self.sync_snow();
-        self.smart_pause_sync();
-        self.sync_desk();
-        self.sync_dock();
-        self.sync_bar();
-        self.cursor_sync();
-        self.peek_sync();
-        self.dirty_all();
     }
 
     /// тема курсора сменилась — разослать по системе (в нити: gsettings, flatpak). Размер тронули,
@@ -110,6 +117,23 @@ impl App {
 
     /// записать настройки сейчас (перед перезапуском), даже посреди перетаскивания
     pub fn save_now(&mut self) -> std::io::Result<()> {
+        if self.st.config_test.is_some() {
+            return Ok(());
+        }
+        if self.config_save_blocked {
+            return Err(std::io::Error::other("external configuration conflict"));
+        }
+        if let Some(revision) = self.config_resume_revision.take() {
+            if crate::config_plan::revision(&config::settings_path()).ok() != Some(revision) {
+                self.config_save_blocked = true;
+                self.st.config_plan = None;
+                self.config_reload_external();
+                if self.config_save_blocked {
+                    return Err(std::io::Error::other("external configuration conflict"));
+                }
+                return Ok(());
+            }
+        }
         if self.st.set == self.set_saved && self.set_mtime.is_some() {
             self.save_failed = None;
             return Ok(());
@@ -126,6 +150,12 @@ impl App {
     }
 
     fn commit_settings(&mut self) -> std::io::Result<()> {
+        if self.st.config_test.is_some() {
+            return Ok(());
+        }
+        if self.config_save_blocked {
+            return Err(std::io::Error::other("external configuration conflict"));
+        }
         let guard = config::settings_lock()?;
         let path = config::settings_path();
         let file = config::current_object()?;
@@ -143,7 +173,8 @@ impl App {
     }
 
     pub(crate) fn save_settings_if_changed(&mut self) {
-        if !self.st.bak_busy
+        if !self.config_save_blocked
+            && !self.st.bak_busy
             && self.press.is_none()
             && !self.save_failed.is_some_and(|t| t.elapsed().as_secs() < 2)
         {
@@ -152,6 +183,13 @@ impl App {
     }
 
     pub(crate) fn check_settings_file(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
+        if self.config_save_blocked {
+            self.config_reload_external();
+            return;
+        }
         if self.st.bak_busy || self.st.set != self.set_saved || self.press.is_some() {
             return;
         }
@@ -172,6 +210,9 @@ impl App {
 
     /// палитра или список программ сменились — перекрасить их в нити (запись файлов, gsettings)
     pub fn write_palette(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         let key = format!("{}|{:?}", self.st.t.palette_json(), self.st.set.theme_apps);
         if key == self.palette_written {
             return;

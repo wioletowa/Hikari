@@ -68,6 +68,7 @@ pub enum Modal {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SKind {
+    ConfigTest,
     Wall,
     Bar,
     Dim,
@@ -194,6 +195,10 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
+    ConfigPicked {
+        save: bool,
+        path: Result<Option<std::path::PathBuf>, String>,
+    },
     Backups(Vec<crate::backups::Entry>, Result<String, String>, bool),
     Wm(wm::Raw),
     Ipc(String),
@@ -325,6 +330,12 @@ pub struct Popup {
 }
 
 pub struct State {
+    pub config_plan: Option<Box<crate::config_plan::ConfigPlan>>,
+    pub config_test: Option<Box<crate::config_test::TestSession>>,
+    pub config_message: String,
+    pub config_picker_busy: bool,
+    pub config_path: Field,
+    pub config_path_mode: Option<bool>,
     pub set: Settings,
     pub t: Theme,
     pub wm: Wm,
@@ -660,6 +671,8 @@ pub struct App {
     pub wdrag_vel: Option<(std::collections::VecDeque<(Instant, f64, f64)>, bool)>,
     pub res: Res,
     pub st: State,
+    pub(crate) config_save_blocked: bool,
+    pub(crate) config_resume_revision: Option<Option<Vec<u8>>>,
     pub(crate) set_saved: Settings,
     pub(crate) save_failed: Option<Instant>,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
@@ -718,9 +731,21 @@ impl State {
 }
 
 impl State {
+    pub(crate) fn runtime_settings(&self) -> &Settings {
+        self.config_test
+            .as_ref()
+            .map_or(&self.set, |t| &t.plan.base)
+    }
+
     pub fn new(set: Settings, wm: Wm) -> State {
         hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&set.reveal), set.reveal_grain);
         State {
+            config_plan: None,
+            config_test: None,
+            config_message: String::new(),
+            config_picker_busy: false,
+            config_path: Default::default(),
+            config_path_mode: None,
             t: Theme::new(
                 set.accent_rgb(),
                 set.tint,
@@ -1034,6 +1059,8 @@ pub fn run() {
             iset,
         },
         st,
+        config_save_blocked: false,
+        config_resume_revision: None,
         set_saved,
         save_failed: None,
         set_mtime: std::fs::metadata(config::settings_path())
@@ -1129,7 +1156,11 @@ pub fn run() {
             let _ = app.save_now();
             std::process::exit(1);
         }
-        if (app.quit || app.restart) && app.save_now().is_err() {
+        if (app.quit || app.restart)
+            && !app.config_save_blocked
+            && app.save_now().is_err()
+            && !app.config_save_blocked
+        {
             app.quit = false;
             app.restart = false;
         }

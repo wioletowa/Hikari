@@ -8,7 +8,28 @@ use std::time::Duration;
 impl App {
     // ── сообщения нитей ─────────────────────────────────────────────────────
     pub(crate) fn on_msg(&mut self, m: Msg) {
+        if self.st.config_test.is_some()
+            && matches!(
+                &m,
+                Msg::Backups(..)
+                    | Msg::Themes(..)
+                    | Msg::Wall(..)
+                    | Msg::WhApplied(..)
+                    | Msg::Cut(..)
+                    | Msg::CutDl(..)
+                    | Msg::Desk(..)
+                    | Msg::DeskRenamed(..)
+                    | Msg::DeskDropped(..)
+                    | Msg::DeskPlaced(..)
+                    | Msg::DeskPasted(..)
+                    | Msg::HidePicked(..)
+                    | Msg::PrepareSleep
+            )
+        {
+            self.config_end_test();
+        }
         match m {
+            Msg::ConfigPicked { save, path } => self.config_picked(save, path),
             Msg::Backups(entries, result, reload) => {
                 self.st.backups = entries;
                 self.st.bak_busy = false;

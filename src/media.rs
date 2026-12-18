@@ -431,7 +431,12 @@ impl App {
 
     /// захват звука для эквалайзера — пока тот где-то виден и музыка играет
     pub fn viz_sync(&self) {
-        viz_wanted(self.media_visible() && self.st.media.playing());
+        let visible = if self.st.config_test.is_some() {
+            self.st.runtime_settings().viz_placed()
+        } else {
+            self.media_visible()
+        };
+        viz_wanted(visible && self.st.media.playing());
     }
 
     /// поправить показанный плеер и его запись в списке плееров

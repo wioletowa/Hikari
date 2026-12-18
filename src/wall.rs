@@ -876,6 +876,9 @@ impl App {
     /// пересчитать обои, если изменилось то, от чего они зависят (настройки, палитра, файл,
     /// размер экрана). Пока тянут ползунок обоев — ждём, когда отпустят.
     pub fn sync_wall(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         self.sync_cut();
         if matches!(&self.press, Some(p) if matches!(p.act, Act::SSlider(k, ..) if k.starts_with("wall")))
         {
@@ -1039,6 +1042,9 @@ impl App {
 
     /// полная картинка снова нужна (обои перерисовать, блокировка): пересчитать её в нити
     pub fn wall_need(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         if !self.st.wall_parked || self.wall_reload {
             return;
         }

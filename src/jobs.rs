@@ -1358,11 +1358,8 @@ pub fn spawn(tx: calloop::channel::Sender<Msg>, want: Arc<AtomicBool>) {
 impl App {
     /// из тика: нити — искать ли; законченные — со временем из списка; крутится — кадр бару
     pub fn jobs_tick(&mut self) {
-        let want = placed(&self.st.set)
-            && (self.st.set.jobs_pkg
-                || self.st.set.jobs_build
-                || self.st.set.jobs_dl
-                || self.st.set.jobs_fetch);
+        let s = self.st.runtime_settings();
+        let want = placed(s) && (s.jobs_pkg || s.jobs_build || s.jobs_dl || s.jobs_fetch);
         self.st.jobs.want.store(want, Ordering::Relaxed);
         let n = self.st.jobs.done.len();
         self.st.jobs.done.retain(|d| d.at.elapsed() < DONE_KEEP);

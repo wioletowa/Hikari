@@ -100,6 +100,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("media", "звук и плееры", "speaker", tab_media, "обложки из сети, умная пауза, плееры, микшер, музыка"),
             tab("games", "игры", "play", crate::games::tab, "игры, не беспокоить в играх, steam, gamescope, app-id"),
             tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, файл настроек, перечитать"),
+            tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации"),
             tab("backups", "копии", "save", crate::backups::tab, "копии, резервные, бэкап, сохранить, вернуть, восстановить"),
             tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
         ],
@@ -447,6 +448,9 @@ impl App {
             self.destroy(id);
         }
         self.st.settings_shown = false;
+        if self.st.config_path_mode.is_some() {
+            self.config_path_cancel();
+        }
         self.st.field_focus = None;
         self.st.drop = None;
         // код настроек велик, а нужен изредка: через полминуты — из памяти
@@ -573,6 +577,25 @@ pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
 impl App {
     /// при открытии вкладки: свои темы читаются с диска
     pub fn tab_probe(&mut self) {
+        if self.st.stab == "config" && self.st.set_search.text.is_empty() {
+            // Ensure Configuration is visible when opened through the preview
+            // overlay or selected by keyboard; do not reset scrolling on draws.
+            let mut y = 2;
+            for (_, group) in GROUPS {
+                let shown: Vec<_> = group.iter().filter(|t| tab_on(t.id)).collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                y += HEAD_H;
+                if let Some(i) = shown.iter().position(|t| t.id == "config") {
+                    let at = y + i as i32 * ROW_H;
+                    let h = list_rect(self.settings_size().1).h;
+                    self.st.stab_scroll = self.st.stab_scroll.max(at + ROW_H - h).min(at).max(0);
+                    break;
+                }
+                y += shown.len() as i32 * ROW_H + 8;
+            }
+        }
         if self.st.stab == "backups" {
             self.bak_refresh();
         }
@@ -592,7 +615,9 @@ impl App {
             match e.keysym {
                 Keysym::Escape => {
                     // поиск: Esc сначала стирает, потом уходит из поля
-                    if f == "set_search" && !self.st.set_search.text.is_empty() {
+                    if f == "config_path" {
+                        self.config_path_cancel();
+                    } else if f == "set_search" && !self.st.set_search.text.is_empty() {
                         self.st.set_search.set("");
                         self.st.stab_scroll = 0;
                     } else {
@@ -614,7 +639,9 @@ impl App {
                     return self.settings_key(e);
                 }
                 Keysym::Return | Keysym::KP_Enter => {
-                    if f == "hex" {
+                    if f == "config_path" {
+                        self.config_path_submit();
+                    } else if f == "hex" {
                         self.apply_hex();
                     } else if f == "fx_hex" {
                         self.settings_click(&Act::SCycle("fx_hex_apply"));
@@ -661,6 +688,7 @@ impl App {
                         "wh_key" => &mut self.st.wh_key_field,
                         "wh_dir" => &mut self.st.wh_dir_field,
                         "shot_path" => &mut self.st.shot_path_field,
+                        "config_path" => &mut self.st.config_path,
                         _ => &mut self.st.wall_field,
                     };
                     App::edit_field(field, e, &mods);
@@ -680,6 +708,17 @@ impl App {
             return;
         }
         match e.keysym {
+            Keysym::Escape if self.st.stab == "config" && self.st.config_path_mode.is_some() => {
+                self.config_path_cancel();
+            }
+            Keysym::Escape
+                if self.st.stab == "config"
+                    && self.st.config_plan.is_some()
+                    && self.st.config_test.is_none()
+                    && !self.st.config_picker_busy =>
+            {
+                self.config_cancel_review();
+            }
             Keysym::Escape => self.close_settings(),
             // поиск: «/» или Ctrl+F
             Keysym::slash | Keysym::f | Keysym::F

@@ -1018,13 +1018,18 @@ impl Settings {
     }
 
     pub fn from_disk(map: serde_json::Map<String, serde_json::Value>) -> Self {
+        let s = Self::parse_disk(map);
+        hikari_px::time::set_12h(s.clock_12h);
+        s
+    }
+
+    pub(crate) fn parse_disk(map: serde_json::Map<String, serde_json::Value>) -> Self {
         let t = serde_json::Value::Object(map).to_string();
         let mut s = Settings::lenient(&t);
         s.migrate(&t);
         s.migrate_seps();
         s.widgets.retain(|w| w.kind != "agent");
         s.sanitize();
-        hikari_px::time::set_12h(s.clock_12h);
         s
     }
 

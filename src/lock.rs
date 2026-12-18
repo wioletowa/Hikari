@@ -266,6 +266,7 @@ impl App {
 impl App {
     // ── блокировка ──────────────────────────────────────────────────────────
     pub fn lock_now(&mut self) {
+        self.config_end_test();
         if self.lock.is_some() || self.st.locked {
             return;
         }

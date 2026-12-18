@@ -359,6 +359,7 @@ impl App {
                     None => {}
                 },
                 SKind::Settings => crate::settings::draw(&mut ui, st, w, h),
+                SKind::ConfigTest => crate::config_ui::overlay(&mut ui, st, w, h),
                 SKind::Tip => crate::privacy::draw_tip(&mut ui, st, w, h),
                 SKind::Desk => crate::desk::draw(&mut ui, st, w, h),
                 SKind::Info => crate::desk::draw_info(&mut ui, st, w, h),
@@ -447,6 +448,7 @@ impl App {
                         | SKind::DockDrag
                         | SKind::PeekEdge
                         | SKind::Snap
+                        | SKind::ConfigTest
                 )
             {
                 ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });

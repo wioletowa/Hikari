@@ -95,14 +95,17 @@ impl App {
     }
 
     pub(crate) fn tick(&mut self) {
+        self.config_tick();
         reap_inherited();
         // скриншот: вспышка догорела, курсор ушёл из горячего угла — закрыть оверлей
         self.snap_tick();
         self.save_settings_if_changed();
-        self.bak_tick();
-        self.icons_poll();
+        if self.st.config_test.is_none() && !self.config_save_blocked {
+            self.bak_tick();
+            self.icons_poll();
+            self.upd_tick();
+        }
         self.news_tick();
-        self.upd_tick();
         // превью эффектов обоев: таймер мог не запуститься (вкладку открыли путём мимо
         // settings_changed) — подхватить; на паузе — кадр под новый размер
         self.fxprev_sync();
@@ -152,7 +155,9 @@ impl App {
             self.dirty(&SKind::Modal);
         }
         self.jobs_tick();
-        self.plug_tick();
+        if self.st.config_test.is_none() {
+            self.plug_tick();
+        }
         if let Some((_, ids)) = crate::vinyl::frames(&self.st) {
             self.dirty_where(|k| matches!(k, SKind::Widget(id) if ids.contains(id)));
         }
@@ -196,7 +201,7 @@ impl App {
             }
             // вентилятор: история копится, пока модуль в баре, — открытая всплывашка видит прошлое
             if crate::features::FAN
-                && (self.st.set.on_bar("fan")
+                && (self.st.runtime_settings().on_bar("fan")
                     || self.st.popup_is("fan")
                     || crate::island::shows_fan(&self.st))
             {
@@ -338,7 +343,7 @@ impl App {
     }
 
     pub(crate) fn uses(&self, src: &str) -> bool {
-        let s = &self.st.set;
+        let s = self.st.runtime_settings();
         s.widgets
             .iter()
             .any(|w| w.on && w.kind == "graph" && w.source == src)
