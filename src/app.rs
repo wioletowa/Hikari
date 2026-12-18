@@ -110,6 +110,8 @@ pub enum SKind {
     Snow,
     /// оверлей скриншота: замороженный экран, одна поверхность на монитор (snap.rs)
     Snap,
+    /// автономная кнопка остановки записи за пределами захвата
+    RecordStop,
 }
 
 pub struct Surf {
@@ -210,6 +212,10 @@ pub enum Msg {
     TrayMenu(String, Vec<menu::MItem>),
     Net(net::NetState),
     WifiQr(std::sync::Weak<()>, crate::wifiqr::Update),
+    Record(std::sync::Weak<std::sync::atomic::AtomicU8>, crate::record::Update),
+    RecordDirectory(Result<Option<String>, crate::record_opts::PickError>),
+    RecordDrafts(Vec<crate::record_draft::Notice>),
+    RecordDraftDone(u32, String, crate::record_draft::Action),
     Bt(net::BtState),
     Pam(bool),
     /// яркость и лампочки клавиатуры (leds.rs)
@@ -509,6 +515,12 @@ pub struct State {
     /// скриншот: открытый оверлей (snap.rs), ждём снимка, `snap screen` — без оверлея; файлы
     /// снимков по уведомлениям (кнопки «открыть», «в папке»)
     pub snap: Option<crate::snap::Snap>,
+    pub record: Option<crate::record::Session>,
+    pub record_dir_picking: bool,
+    pub record_drafts: HashMap<u32, String>,
+    pub record_draft_next: u32,
+    pub record_draft_busy: std::collections::HashSet<String>,
+    pub record_saved_on_restart: Option<std::path::PathBuf>,
     pub snap_wait: bool,
     pub snap_instant: bool,
     pub shot_files: HashMap<u32, std::path::PathBuf>,
@@ -854,6 +866,12 @@ impl State {
             clip: Default::default(),
             emoji: Default::default(),
             snap: None,
+            record: None,
+            record_dir_picking: false,
+            record_drafts: HashMap::new(),
+            record_draft_next: 10_600_000,
+            record_draft_busy: std::collections::HashSet::new(),
+            record_saved_on_restart: None,
             snap_wait: false,
             snap_instant: false,
             shot_files: HashMap::new(),
@@ -1118,9 +1136,27 @@ pub fn run() {
         .insert(handle.clone())
         .expect("wayland source");
     app.icons_sync();
+    app.record_find_drafts();
+    if std::env::var_os("HIKARI_RESTARTED").is_some() {
+        if let Some(path) = std::env::var_os("HIKARI_RECORDED_ON_RESTART").map(std::path::PathBuf::from) {
+            if path.is_absolute() && path.is_file() {
+                app.record_note(path);
+            }
+        }
+        if std::env::var_os("HIKARI_RECORD_FINISH_TIMEOUT").is_some() {
+            app.toast_note("запись не сохранилась", "не дождались окончания записи, черновик оставлен");
+        }
+    }
     app.flush();
+    let mut record_wait = None;
+    let mut record_timeout = false;
     loop {
-        if ev.dispatch(Some(Duration::from_secs(5)), &mut app).is_err() {
+        let wait = if record_wait.is_some() {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(5)
+        };
+        if ev.dispatch(Some(wait), &mut app).is_err() {
             break;
         }
         app.flush();
@@ -1132,9 +1168,40 @@ pub fn run() {
             let _ = app.save_now();
             std::process::exit(1);
         }
+        // Выход через IPC и перезапуск после обновления используют один путь.
+        // Не блокируем ни Wayland, ни цикл UI: рабочая нить сама дошлёт EOS и результат.
+        if (app.quit || app.restart) && app.st.record.is_some() {
+            let since = match record_wait {
+                Some(t) => t,
+                None => {
+                    let t = std::time::Instant::now();
+                    record_wait = Some(t);
+                    app.record_stop(false);
+                    t
+                }
+            };
+            let elapsed = since.elapsed();
+            if app.st.record.is_some() && elapsed < Duration::from_secs(18) {
+                continue;
+            }
+            if app.st.record.is_some() {
+                if !record_timeout {
+                    record_timeout = true;
+                    app.record_stop(true);
+                    app.toast_note("запись не сохранилась", "не дождались окончания записи, черновик оставлен");
+                }
+                // Дать отменённой нити короткое окно закрыть дочерние процессы.
+                if elapsed < Duration::from_secs(19) {
+                    continue;
+                }
+            }
+        }
         if (app.quit || app.restart) && app.save_now().is_err() {
             app.quit = false;
             app.restart = false;
+            record_wait = None;
+            record_timeout = false;
+            app.st.record_saved_on_restart = None;
         }
         if app.quit || app.restart {
             break;
@@ -1150,11 +1217,19 @@ pub fn run() {
             .restart_exe
             .take()
             .unwrap_or_else(hikari_px::paths::self_exe);
+        let recorded = app.st.record_saved_on_restart.take();
         drop(app);
-        let e = std::process::Command::new(exe)
-            .args(args)
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(args)
             .env("HIKARI_RESTARTED", "1")
-            .exec();
+            .env_remove("HIKARI_RECORDED_ON_RESTART")
+            .env_remove("HIKARI_RECORD_FINISH_TIMEOUT");
+        if let Some(path) = recorded {
+            cmd.env("HIKARI_RECORDED_ON_RESTART", path);
+        } else if record_timeout {
+            cmd.env("HIKARI_RECORD_FINISH_TIMEOUT", "1");
+        }
+        let e = cmd.exec();
         eprintln!("restart: {e}");
         std::process::exit(1);
     }

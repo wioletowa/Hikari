@@ -417,11 +417,14 @@ impl App {
                 // снег рисует себя сам (snow.rs)
                 SKind::Snow | SKind::Atmo => {}
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
+                SKind::RecordStop => crate::record::stop_button(&mut ui, R::new(0, 0, w, h), true, st.record_pending()),
             }
             // QR содержит секрет: не сохраняем его в снимке анимации закрытия.
             let sensitive = s.kind == SKind::Popup && st.wifi_qr_sensitive();
             // готовый кадр панели — для анимации закрытия (без проявления: оно наложится заново)
+            let stable_record_bar = st.record.is_some() && s.kind == SKind::Bar;
             let keep = !s.closing
+                && !stable_record_bar
                 && !sensitive
                 && st.set.anim()
                 && st.set.anim_close
@@ -473,7 +476,7 @@ impl App {
                     }
                 }
             }
-            if !s.closing && (sensitive || !st.set.anim_close || !st.set.anim()) {
+            if !s.closing && (stable_record_bar || sensitive || !st.set.anim_close || !st.set.anim()) {
                 s.last = None;
             }
             let replay = snap.is_some();

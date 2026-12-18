@@ -61,6 +61,7 @@ impl State {
     fn can_share_wifi(&self) -> bool {
         self.popup_is("net")
             && !self.locked
+            && self.record.is_none()
             && !self.wm.casting
             && !self.snap_wait
             && self.snap.is_none()

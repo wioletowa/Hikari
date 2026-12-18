@@ -269,6 +269,7 @@ impl App {
         if self.lock.is_some() || self.st.locked {
             return;
         }
+        self.record_stop(true);
         self.close_all();
         // оверлей скриншота держит экран со всем, что на нём, — под замок его не оставлять
         if self.st.snap.is_some() {

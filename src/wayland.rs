@@ -117,8 +117,10 @@ impl OutputHandler for App {
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
         self.launcher_output_changed();
+        if self.st.record.is_some() { self.record_sync(); }
     }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, out: wl_output::WlOutput) {
+        if let Some(i) = self.outputs.info(&out) { self.record_output_removed(i.id); }
         self.ensure_output_surfaces();
     }
 }

@@ -110,6 +110,8 @@ pub struct Snap {
     /// окна на видимых рабочих столах: монитор, рамка, заголовок
     pub wins: Vec<(String, R, String)>,
     pub busy: bool,
+    pub record_fps: u8,
+    pub record_error: Option<&'static str>,
     pub hint: Option<(String, Instant)>,
     /// есть tesseract / zbarimg: кнопки «текст» и «QR» в панели
     pub ocr: bool,
@@ -577,6 +579,8 @@ impl App {
             flash: None,
             wins,
             busy: false,
+            record_fps: 30,
+            record_error: None,
             hint: None,
             ocr: crate::proc::which("tesseract"),
             qr: crate::proc::which("zbarimg"),
@@ -1091,6 +1095,14 @@ impl App {
         } else {
             match a {
                 "more" => sn.menu = !sn.menu,
+                "rec-fps" if !sn.busy && sn.mode == Mode::Area && crate::features::NIRI => {
+                    sn.record_fps = if sn.record_fps == 60 { 30 } else { 60 };
+                    sn.record_error = None;
+                }
+                "rec-start" => {
+                    let fps = sn.record_fps;
+                    self.record_start(fps);
+                }
                 "undo" => {
                     if let Some(m) = sn.marks.pop() {
                         // отменённая метка — без готового размытия: при возврате пересчитается
@@ -1657,4 +1669,5 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
             t.text_faint,
         );
     }
+    crate::record_opts::tab(ui, st, R::new(b.x, y + if miss.is_empty() { 55 } else { 82 }, b.w, 0));
 }

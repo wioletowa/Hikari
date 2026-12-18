@@ -12,6 +12,7 @@ pub enum Act {
     Block,
     /// кнопка оверлея скриншота (snap.rs): инструмент, цвет, толщина, действие
     SnapBtn(&'static str),
+    RecordStop,
     CloseModal,
     // бар
     Launcher,

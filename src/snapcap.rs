@@ -82,6 +82,11 @@ fn to_img(
 impl App {
     /// начать: таймер (если есть) → снимок мониторов и вопросы к niri → оверлей (on_snap_ready)
     pub fn snap_start(&mut self, mode: Mode, delay: u32, instant: bool) {
+        if self.st.record.is_some() {
+            // Сторонний снимок видит окна, скрытые именно от screencast.
+            self.toast_note("сначала останови запись", "");
+            return;
+        }
         if self.st.wifi_qr_sensitive() {
             self.wifi_qr_clear();
             self.toast_note("QR скрыт", "теперь можно сделать снимок");

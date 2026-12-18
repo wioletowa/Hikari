@@ -619,6 +619,7 @@ pub struct Settings {
     pub shot_pointer: bool,
     pub shot_recent: Vec<String>,
     pub shot_imported: bool,
+    pub record_settings: crate::record_opts::Prefs,
 }
 
 /// группа модуля — только для переноса старых настроек (migrate_seps)
@@ -1000,6 +1001,7 @@ impl Default for Settings {
             shot_pointer: true,
             shot_recent: vec![],
             shot_imported: false,
+            record_settings: Default::default(),
         }
     }
 }

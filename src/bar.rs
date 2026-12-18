@@ -205,6 +205,8 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     } else {
         3
     };
+    let rec = if st.record_bar(out) { if st.record_pending() { 106 } else { 76 } } else { 0 };
+    let rec_gap = |have| if rec > 0 && have { set.num("bar_gap") } else { 0 };
     let nat = tasks_width(st, out, i32::MAX);
     let tw = |g: usize, full: i32| if g == at { full } else { 0 };
     let mut grow = |full: i32| {
@@ -238,6 +240,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
             false,
             tw(2, full),
         );
+        let rw = rw + rec + rec_gap(rw > 0);
         let mids = mid * ((lw > 0 && (cw > 0 || rw > 0)) as i32 + (cw > 0 && rw > 0) as i32);
         lw + cw + rw + mids
     };
@@ -261,7 +264,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         false,
         tw(0, tw_now),
     );
-    let right_start = row(
+    let right_modules = row(
         ui,
         st,
         out,
@@ -272,6 +275,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         tw(2, tw_now),
     );
 
+    let right_start = right_modules - rec - rec_gap(right_modules < w - pad_r);
     // середина: между левыми и правыми модулями
     let x0 = if left_end > pad_l {
         left_end + mid
@@ -346,6 +350,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         true,
         tw(2, tw_now),
     );
+    if rec > 0 {
+        crate::record::stop_button(ui, R::new(right_start, 0, rec, H - 1), false, st.record_pending());
+    }
     ui.cv.push_clip(R::new(x0, 0, (x1 - x0).max(0), H));
     row(ui, st, out, &mut set.bar_center.iter(), cx, 1, true, ctw);
     ui.cv.pop_clip();

@@ -221,6 +221,10 @@ impl App {
             Msg::Clip(e) => self.clip_event(e),
             Msg::SnapGrabbed(imgs) => self.on_grabbed(imgs),
             Msg::SnapNiri(info) => self.on_niri(info),
+            Msg::Record(token, event) => self.record_event(token, event),
+            Msg::RecordDrafts(list) => self.record_draft_notes(list),
+            Msg::RecordDraftDone(note, id, result) => self.record_draft_done(note, &id, result),
+            Msg::RecordDirectory(r) => self.record_directory_picked(r),
             Msg::SnapDone {
                 path,
                 copied,

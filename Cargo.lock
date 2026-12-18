@@ -527,9 +527,11 @@ name = "hikari"
 version = "1.5.6"
 dependencies = [
  "async-channel",
+ "async-io",
  "blocking",
  "calloop",
  "calloop-wayland-source",
+ "futures-lite",
  "hikari-launch",
  "hikari-px",
  "image",

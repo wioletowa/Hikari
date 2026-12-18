@@ -453,44 +453,94 @@ pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
     );
 }
 
-pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i32) {
-    let t = ui.t;
-    let bs = 30;
-    let colors = Snap::colors(&t);
-    let n_tools = TOOLS.len() as i32;
-    let extra = sn.ocr as i32 + sn.qr as i32;
-    let grip = 16;
-    let tw = 8
-        + grip
-        + n_tools * (bs + 2)
-        + 10
-        + (colors.len() as i32 + 1) * 22
-        + 10
-        + 3 * (bs + 2)
-        + 10
-        + (5 + extra) * (bs + 2)
-        + 4;
-    let th = 44;
-    // перетащили за шеститочие — там (в пределах экрана), иначе под выделением
-    let (x, y) = match sn.bar {
-        Some(p) => p,
-        None => {
-            let mut y = sel.bottom() + 10;
-            if y + th > h - 6 {
-                y = sel.y - th - 34;
-                if y < 6 {
-                    y = sel.bottom() - th - 10;
+const TOOLBAR_H: i32 = 44;
+const TOOLBAR_PAD: i32 = 6;
+const RECORD_DIV: i32 = 9;
+const FPS_GAP: i32 = 5;
+
+#[derive(Clone, Copy)]
+struct Toolbar {
+    button: i32,
+    gap: i32,
+    swatch: i32,
+    divider: i32,
+    grip: i32,
+    fps: Option<i32>,
+    width: i32,
+}
+
+impl Toolbar {
+    fn new(w: i32, actions: i32, fps: Option<i32>) -> Self {
+        let fit = |fps: Option<i32>, button: i32| {
+            let gap = match button {
+                22.. => 2,
+                17..=21 => 1,
+                _ => 0,
+            };
+            let swatch = (button * 22 / 30).max(10);
+            let divider = (button / 3).max(4);
+            let grip = (button * 16 / 30).max(10);
+            let photo = 8 + grip + actions * (button + gap) + 3 * divider + 8 * swatch;
+            let record = fps.map_or(0, |f| RECORD_DIV + button + FPS_GAP + f);
+            Self {
+                button,
+                gap,
+                swatch,
+                divider,
+                grip,
+                fps,
+                width: photo + record + 4,
+            }
+        };
+        let available = (w - TOOLBAR_PAD * 2).max(1);
+        // В обычном размере остаются прежние размеры фото-кнопок. Если экран узкий,
+        // ужимаем всю строку, прежде чем отказываться от необязательного блока записи.
+        for pair in [fps, None] {
+            for b in (14..=30).rev() {
+                let t = fit(pair, b);
+                if t.width <= available {
+                    return t;
                 }
             }
-            (sel.x + (sel.w - tw) / 2, y)
         }
-    };
-    let r = R::new(
-        x.clamp(6, (w - tw - 6).max(6)),
-        y.clamp(6, (h - th - 6).max(6)),
-        tw,
-        th,
-    );
+        let mut t = fit(None, 14);
+        t.width = available;
+        t
+    }
+
+    fn place(self, sel: R, moved: Option<(i32, i32)>, w: i32, h: i32) -> R {
+        let (x, y) = moved.unwrap_or_else(|| {
+            let mut y = sel.bottom() + 10;
+            if y + TOOLBAR_H > h - TOOLBAR_PAD {
+                y = sel.y - TOOLBAR_H - 34;
+                if y < TOOLBAR_PAD {
+                    y = sel.bottom() - TOOLBAR_H - 10;
+                }
+            }
+            (sel.x + (sel.w - self.width) / 2, y)
+        });
+        R::new(
+            x.clamp(TOOLBAR_PAD, (w - self.width - TOOLBAR_PAD).max(TOOLBAR_PAD)),
+            y.clamp(TOOLBAR_PAD, (h - TOOLBAR_H - TOOLBAR_PAD).max(TOOLBAR_PAD)),
+            self.width,
+            TOOLBAR_H,
+        )
+    }
+}
+
+fn record_row(niri_snap: bool, mode: Mode) -> bool {
+    niri_snap && mode == Mode::Area
+}
+
+pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i32) {
+    let t = ui.t;
+    let colors = Snap::colors(&t);
+    let actions = TOOLS.len() as i32 + 3 + 5 + sn.ocr as i32 + sn.qr as i32;
+    let fps = record_row(crate::features::NIRI && crate::features::SNAP, sn.mode)
+        .then(|| (ui.w(PX, "30 FPS").max(ui.w(PX, "60 FPS")) + 16).max(70));
+    let layout = Toolbar::new(w, actions, fps);
+    let bs = layout.button;
+    let r = layout.place(sel, sn.bar, w, h);
     sn.bar_rect.set(Some(r));
     ui.cv.pxbox(
         r,
@@ -498,22 +548,39 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
     );
     ui.zone(r, Act::SnapBtn("none"), Cur::Default);
     let by = r.y + 7;
+    // Даже у крайне узкого выхода hit-зоны не выходят за видимую плашку.
+    ui.cv.push_clip(r);
+    let divider = |ui: &mut Ui, x| {
+        ui.cv.fill(
+            R::new(x + (layout.divider - 2) / 2, by + 4, 1, 22),
+            t.border,
+        )
+    };
+    let chip = layout.swatch - 4;
+    let ring = if layout.swatch == 22 { 3 } else { 2 };
     // шеститочие: две колонки по три точки, за него панель тащат
-    let gr = R::new(r.x + 4, by, grip, bs);
+    let gr = R::new(r.x + 4, by, layout.grip, 30);
     let dot = if ui.hover(gr) || matches!(sn.drag, Some(Drag::Bar(..))) {
         t.text
     } else {
         t.text_faint
     };
     for (cx, cy) in [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)] {
-        ui.cv
-            .fill(R::new(gr.x + 4 + cx * 5, gr.y + 8 + cy * 5, 3, 3), dot);
+        ui.cv.fill(
+            R::new(
+                gr.x + (layout.grip - 8) / 2 + cx * 5,
+                gr.y + 8 + cy * 5,
+                3,
+                3,
+            ),
+            dot,
+        );
     }
     ui.zone(gr, Act::SnapBtn("grip"), Cur::Grab);
-    let mut bx = r.x + 8 + grip;
+    let mut bx = r.x + 8 + layout.grip;
     for (tool, icon, act, _) in TOOLS {
         ui.button(
-            R::new(bx, by, bs, bs),
+            R::new(bx, by, bs, 30),
             "",
             icon,
             Tone::Ghost,
@@ -521,17 +588,19 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
             true,
             Act::SnapBtn(act),
         );
-        bx += bs + 2;
+        bx += bs + layout.gap;
     }
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
+    divider(ui, bx);
+    bx += layout.divider;
     for (i, c) in colors.iter().enumerate() {
-        let cr = R::new(bx + 2, by + 6, 18, 18);
+        let cr = R::new(bx + 2, by + (30 - chip) / 2, chip, chip);
         let hov = ui.hover(cr);
         if sn.color == i {
-            ui.cv
-                .outline(R::new(cr.x - 3, cr.y - 3, cr.w + 6, cr.h + 6), t.ember, 2);
+            ui.cv.outline(
+                R::new(cr.x - ring, cr.y - ring, cr.w + ring * 2, cr.h + ring * 2),
+                t.ember,
+                2,
+            );
         } else if hov {
             ui.cv
                 .outline(R::new(cr.x - 2, cr.y - 2, cr.w + 4, cr.h + 4), t.border, 1);
@@ -539,18 +608,21 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
         ui.cv.fill(cr, *c);
         ui.cv.outline(cr, C::hex(0x0b0909), 1);
         ui.zone(
-            R::new(cr.x - 2, cr.y - 4, 22, 26),
+            R::new(cr.x - 2, by + 2, layout.swatch, 26),
             Act::SnapBtn(COLOR_ACTS[i]),
             Cur::Pointer,
         );
-        bx += 22;
+        bx += layout.swatch;
     }
     // другие цвета: «+», а когда выбран цвет из меню — он сам
-    let mr = R::new(bx + 2, by + 6, 18, 18);
+    let mr = R::new(bx + 2, by + (30 - chip) / 2, chip, chip);
     let custom = sn.color == usize::MAX;
     if custom || sn.menu {
-        ui.cv
-            .outline(R::new(mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6), t.ember, 2);
+        ui.cv.outline(
+            R::new(mr.x - ring, mr.y - ring, mr.w + ring * 2, mr.h + ring * 2),
+            t.ember,
+            2,
+        );
     } else if ui.hover(mr) {
         ui.cv
             .outline(R::new(mr.x - 2, mr.y - 2, mr.w + 4, mr.h + 4), t.border, 1);
@@ -559,21 +631,23 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
         ui.cv.fill(mr, sn.cur);
         ui.cv.outline(mr, C::hex(0x0b0909), 1);
     } else {
-        ui.cv.icon("plus", mr.x + 2, mr.y + 2, 2, t.text_dim);
+        let scale = if chip >= 14 { 2 } else { 1 };
+        let off = (chip - 7 * scale) / 2;
+        ui.cv
+            .icon("plus", mr.x + off, mr.y + off, scale, t.text_dim);
     }
     ui.zone(
-        R::new(mr.x - 2, mr.y - 4, 22, 26),
+        R::new(mr.x - 2, by + 2, layout.swatch, 26),
         Act::SnapBtn("more"),
         Cur::Pointer,
     );
     let more_x = mr.x;
-    bx += 22;
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
+    bx += layout.swatch;
+    divider(ui, bx);
+    bx += layout.divider;
     // толщина: три точки разного размера
     for (k, sz) in [(0, 2), (1, 4), (2, 8)] {
-        let br = R::new(bx, by, bs, bs);
+        let br = R::new(bx, by, bs, 30);
         let on = sn.size == [2, 4, 8][k];
         ui.button(
             br,
@@ -586,14 +660,13 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
         );
         let d = sz.max(2);
         ui.cv.fill(
-            R::new(br.x + (bs - d) / 2, br.y + (bs - d) / 2, d, d),
+            R::new(br.x + (bs - d) / 2, br.y + (br.h - d) / 2, d, d),
             if on { C(0xffffffff) } else { t.text_dim },
         );
-        bx += bs + 2;
+        bx += bs + layout.gap;
     }
-    bx += 4;
-    ui.cv.fill(R::new(bx, by + 4, 1, bs - 8), t.border);
-    bx += 6;
+    divider(ui, bx);
+    bx += layout.divider;
     let mut acts: Vec<(&str, &str, bool)> = vec![("left", "undo", !sn.marks.is_empty())];
     // распознать: текст (tesseract) и QR (zbarimg) — только если они есть
     if sn.ocr {
@@ -615,7 +688,7 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
             Tone::Ghost
         };
         ui.button(
-            R::new(bx, by, bs, bs),
+            R::new(bx, by, bs, 30),
             "",
             icon,
             tone,
@@ -623,33 +696,51 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
             on && !sn.busy,
             Act::SnapBtn(act),
         );
-        bx += bs + 2;
+        bx += bs + layout.gap;
     }
+    if let Some(fps_w) = layout.fps {
+        ui.cv.fill(R::new(bx + 1, by + 3, 1, 24), t.border);
+        let x = bx + RECORD_DIV;
+        let rec = R::new(x, by + (30 - bs) / 2, bs, bs);
+        let fps_r = R::new(rec.right() + FPS_GAP, by, fps_w, 30);
+        crate::record::menu(ui, sn, rec, fps_r);
+    }
+    ui.cv.pop_clip();
     if sn.menu {
         more_menu(ui, sn, recent, r, more_x, w);
     }
-    // подсказка к кнопке под курсором
-    if let Some((_, px, py)) = &sn.ptr {
-        let tip = ui
-            .zones
+    // Отказ в запуске показываем рядом с полосой, не меняя её положение и высоту.
+    let hovered = sn.ptr.as_ref().and_then(|(_, px, py)| {
+        ui.zones
             .iter()
             .rev()
             .find(|z| z.r.contains(*px as f64, *py as f64))
             .and_then(|z| match &z.act {
-                Act::SnapBtn(a) => tip_of(a),
+                Act::SnapBtn(a) => tip_of(a).map(|tip| (tip, *px)),
                 _ => None,
-            });
-        if let Some(tip) = tip {
-            let tw2 = ui.w(PX, tip) + 18;
-            let tr = R::new(
-                (*px - tw2 / 2).clamp(4, w - tw2 - 4),
-                if r.y > 40 { r.y - 28 } else { r.bottom() + 6 },
-                tw2,
-                22,
-            );
-            ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
-            ui.text_center(PX, tr, tip, t.text);
-        }
+            })
+    });
+    let err = layout.fps.and(sn.record_error);
+    if let Some((tip, center)) = err.map(|s| (s, r.right())).or(hovered) {
+        let tip_w = (ui.w(PX, tip) + 18).min((w - 8).max(1));
+        let x = if err.is_some() {
+            center - tip_w
+        } else {
+            center - tip_w / 2
+        };
+        let tr = R::new(
+            x.clamp(4, (w - tip_w - 4).max(4)),
+            (if r.y > 34 { r.y - 28 } else { r.bottom() + 6 }).clamp(0, (h - 22).max(0)),
+            tip_w,
+            22,
+        );
+        ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
+        ui.text_center(
+            PX,
+            tr.inset(3),
+            tip,
+            if err.is_some() { t.red } else { t.text },
+        );
     }
 }
 
@@ -738,6 +829,8 @@ pub(crate) fn tip_of(a: &str) -> Option<&'static str> {
         "save" => "сохранить · enter",
         "saveas" => "сохранить как… · ctrl+s",
         "close" => "отмена · esc",
+        "rec-start" => "начать запись",
+        "rec-fps" => "переключить 30 / 60 FPS",
         "s:2" | "s:4" | "s:8" => "толщина · колесо",
         "more" => "другие цвета",
         "grip" => "тащи — переставить панель",
@@ -748,6 +841,36 @@ pub(crate) fn tip_of(a: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_toolbar_stays_on_screen_with_its_controls_at_the_end() {
+        let selection = R::new(1580, 920, 329, 150);
+        let full = Toolbar::new(1920, 18, Some(70));
+        assert_eq!((full.width, full.button, full.fps), (924, 30, Some(70)));
+        let row = full.place(selection, None, 1920, 1080);
+        assert!(row.right() <= 1914 && row.bottom() < selection.y);
+        assert_eq!(row.h, 44);
+        let dragged = full.place(selection, Some((1900, 1060)), 1920, 1080);
+        assert_eq!((dragged.right(), dragged.bottom()), (1914, 1074));
+
+        for w in [960, 800, 640, 480] {
+            let compact = Toolbar::new(w, 18, Some(70));
+            assert!(compact.width <= w - 12 && compact.button >= 14);
+            assert_eq!(compact.fps, Some(70));
+            let row = compact.place(selection, Some((w, 0)), w, 600);
+            assert_eq!(row.h, 44);
+            assert!(row.right() <= w - 6);
+        }
+    }
+
+    #[test]
+    fn photo_only_modes_dont_reserve_recording_buttons() {
+        assert!(record_row(true, Mode::Area));
+        assert!(!record_row(false, Mode::Area));
+        assert!(!record_row(true, Mode::Window));
+        assert!(!record_row(true, Mode::Screen));
+        assert_eq!(Toolbar::new(1920, 18, None).width, 810);
+    }
 
     #[test]
     fn shift_pen_snaps_to_45_degrees() {

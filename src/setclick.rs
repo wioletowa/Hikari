@@ -221,6 +221,7 @@ impl App {
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,
                     "shot_notify" => s.shot_notify = !s.shot_notify,
+                    "record_cursor" => s.record_settings.show_cursor = !s.record_settings.show_cursor,
                     "clip_blur_private" => s.clip_blur_private = !s.clip_blur_private,
                     k => {
                         crate::fxset::toggle(s, k);
@@ -300,6 +301,11 @@ impl App {
                     hikari_px::ui::wipe(&mut self.st.wh_key_field.text);
                     self.st.wh_key_field.cur = 0;
                     self.st.field_focus = None;
+                    self.settings_changed();
+                }
+                "record_dir_choose" => self.record_choose_dir(),
+                "record_dir_reset" if !self.st.record_dir_picking => {
+                    self.st.set.record_settings.directory.clear();
                     self.settings_changed();
                 }
                 "shot_path_apply" => {

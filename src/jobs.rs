@@ -1522,7 +1522,7 @@ impl App {
 
     /// кнопки своих уведомлений: шелла (скриншот) и задач. true — обработано
     pub fn own_note_action(&mut self, id: u32, key: &str) -> bool {
-        if self.shot_note_action(id, key) {
+        if self.record_draft_action(id, key) || self.shot_note_action(id, key) {
             return true;
         }
         let Some((file, win)) = self.st.jobs.notes.get(&id).cloned() else {
