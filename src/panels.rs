@@ -320,6 +320,7 @@ impl App {
             return;
         }
         p.kind = kind;
+        self.wifi_qr_clear();
         // на калькуляторе клавиатура — его сразу, на остальных — по щелчку
         let kb = if kind == "calc" {
             KeyboardInteractivity::Exclusive
@@ -375,6 +376,7 @@ impl App {
 
     /// закрыть всплывашку сразу, без своего сворачивания островка
     pub fn close_popup_now(&mut self) {
+        self.wifi_qr_clear();
         self.st.island.closing = None;
         if self.st.popup.take().is_some() {
             self.st.drop = None;

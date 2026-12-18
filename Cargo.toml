@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 tempfile = "3"
+qrcode = { version = "0.14.1", default-features = false }
+zeroize = "1"
 rustix = { version = "1", features = ["fs"] }
 hikari-px = { path = "px" }
 hikari-launch = { path = "launch" }

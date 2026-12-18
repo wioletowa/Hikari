@@ -23,17 +23,40 @@ pub struct WifiNet {
     pub mgmt: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveNet {
+    pub name: String,
+    pub kind: String,
+    pub device: String,
+    pub uuid: String,
+    pub path: String,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct NetState {
     pub loaded: bool,
     pub wifi_present: bool,
     pub wifi_on: bool,
     pub nets: Vec<WifiNet>,
-    pub active: Vec<(String, String, String)>,
+    pub active: Vec<ActiveNet>,
     pub busy: bool,
     pub msg: String,
     /// сети не хватило пароля: всплывашка открывает под ней поле
     pub ask: String,
+}
+
+impl NetState {
+    pub fn current_wifi(&self, iface: &str) -> Option<&ActiveNet> {
+        if !self.wifi_on || self.busy { return None; }
+        let wifi = || {
+            self.active.iter().filter(|n| {
+                n.kind == "wi-fi"
+                    && !n.uuid.is_empty()
+                    && n.path.starts_with("/org/freedesktop/NetworkManager/ActiveConnection/")
+            })
+        };
+        wifi().find(|n| n.device == iface).or_else(|| wifi().next())
+    }
 }
 
 /// nmcli всегда по-английски: разбираем его слова («enabled», «Secrets were required»),
@@ -129,16 +152,19 @@ pub fn query_wifi(rescan: bool) -> NetState {
     s.wifi_present = nmcli(&["-t", "-f", "TYPE", "device"])
         .lines()
         .any(|l| l == "wifi");
-    for l in nmcli(&[
+    let mut active = nmcli(&[
         "-t",
         "-f",
-        "NAME,TYPE,DEVICE",
+        "NAME,TYPE,DEVICE,UUID,ACTIVE-PATH",
         "connection",
         "show",
         "--active",
-    ])
-    .lines()
-    {
+    ]);
+    if active.is_empty() {
+        // На старом nmcli список работает и без доступного идентификатора для QR.
+        active = nmcli(&["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"]);
+    }
+    for l in active.lines() {
         let f = fields(l);
         if f.len() >= 3 && f[1] != "loopback" {
             let kind = match f[1].as_str() {
@@ -148,8 +174,13 @@ pub fn query_wifi(rescan: bool) -> NetState {
                 "bridge" => "мост",
                 x => x,
             };
-            s.active
-                .push((f[0].clone(), kind.to_string(), f[2].clone()));
+            s.active.push(ActiveNet {
+                name: f[0].clone(),
+                kind: kind.into(),
+                device: f[2].clone(),
+                uuid: f.get(3).cloned().unwrap_or_default(),
+                path: f.get(4).cloned().unwrap_or_default(),
+            });
         }
     }
     if s.wifi_present && s.wifi_on {

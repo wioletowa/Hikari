@@ -293,6 +293,7 @@ pub enum Act {
     Wifi(bool),
     WifiNet(String),
     WifiRescan,
+    WifiQr,
     NetEditor,
     BtPower(bool),
     BtDev(String),

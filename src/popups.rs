@@ -1077,25 +1077,39 @@ fn net(ui: &mut Ui, st: &State, b: R) {
         y += 22;
     }
     let hide = st.auto_quiet();
-    for (name, kind, dev) in st.net.active.iter().take(3) {
+    let share = st.wifi_qr_target();
+    let extra = share.filter(|&target| !st.net.active.iter().take(3).any(|n| n == target));
+    for n in st.net.active.iter().take(if extra.is_some() { 2 } else { 3 }).chain(extra) {
+        let shares = share == Some(n);
+        let name_w = r.w - if shares { 56 } else { 14 };
+        let name = &n.name;
         ui.cv.fill(R::new(r.x, y + 7, 6, 6), t.ok);
-        ui.text_in(PX, R::new(r.x + 14, y, r.w - 14, 20), name, t.text);
+        ui.text_in(PX, R::new(r.x + 14, y, name_w, 20), name, t.text);
+        if shares {
+            ui.button(
+                R::new(r.right() - 38, y - 2, 38, 22),
+                "QR",
+                "",
+                if st.wifi_qr_open() { Tone::Primary } else { Tone::Plain },
+                st.wifi_qr_open(),
+                true,
+                Act::WifiQr,
+            );
+        }
         // тихо само (демонстрация, игра): имя сети под спойлером; адрес и устройство — нет
         if hide {
-            let nr = R::new(r.x + 12, y, (ui.w(PX, name) + 6).min(r.w - 12), 20);
+            let nr = R::new(r.x + 12, y, (ui.w(PX, name) + 6).min(name_w + 2), 20);
             spoiler(ui, st, nr, spoiler_key(name), ui.hover(nr));
         }
         ui.text_in(
             PX,
             R::new(r.x + 14, y + 18, r.w - 14, 18),
-            &format!("{kind} · {dev}"),
+            &format!("{} · {}", n.kind, n.device),
             t.text_faint,
         );
         y += 40;
     }
     let full = s.h_rx.max().max(s.h_tx.max()).max(64.0 * 1024.0);
-    let rx: Vec<f32> = s.h_rx.tail(120).iter().map(|v| v / full).collect();
-    let tx: Vec<f32> = s.h_tx.tail(120).iter().map(|v| v / full).collect();
     let half = r.w / 2;
     ui.text_in(
         PX,
@@ -1119,16 +1133,20 @@ fn net(ui: &mut Ui, st: &State, b: R) {
     y += 24;
     let gr = R::new(r.x, y, r.w, (r.bottom() - 38 - y).max(40));
     ui.cv.pxbox(gr, &BoxStyle::new(t.code_bg, t.border));
-    widgets::graph(
-        ui,
-        gr.inset(6),
-        &rx,
-        "line",
-        "scroll",
-        st.sys_phase(),
-        t.red,
-        Some((&tx, t.accent2)),
-    );
+    if !crate::wifiqr::draw(ui, st, gr) {
+        let rx: Vec<f32> = s.h_rx.tail(120).iter().map(|v| v / full).collect();
+        let tx: Vec<f32> = s.h_tx.tail(120).iter().map(|v| v / full).collect();
+        widgets::graph(
+            ui,
+            gr.inset(6),
+            &rx,
+            "line",
+            "scroll",
+            st.sys_phase(),
+            t.red,
+            Some((&tx, t.accent2)),
+        );
+    }
     ui.button(
         R::new(r.x, r.bottom() - 28, r.w, 28),
         "все подключения",

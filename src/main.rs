@@ -66,6 +66,7 @@ mod msgs;
 mod news;
 mod update;
 mod net;
+mod wifiqr;
 mod night;
 mod notes;
 mod notif;

@@ -192,6 +192,7 @@ impl App {
                     .all(|n| *n == fo || !self.bar_on(n));
             self.st.sys.want_gpu = self.st.sys.has_gpu && self.uses("gpu") && !hidden;
             self.st.sys.sample();
+            self.wifi_qr_sync();
             if self.st.popup_is("sys") || crate::island::shows_sys(&self.st) {
                 self.st.procs.sample();
             }

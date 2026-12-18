@@ -82,6 +82,12 @@ fn to_img(
 impl App {
     /// начать: таймер (если есть) → снимок мониторов и вопросы к niri → оверлей (on_snap_ready)
     pub fn snap_start(&mut self, mode: Mode, delay: u32, instant: bool) {
+        if self.st.wifi_qr_sensitive() {
+            self.wifi_qr_clear();
+            self.toast_note("QR скрыт", "теперь можно сделать снимок");
+            return;
+        }
+        self.wifi_qr_clear();
         if self.st.locked || self.st.snap.is_some() || self.st.snap_wait {
             return;
         }

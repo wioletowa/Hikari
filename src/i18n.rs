@@ -44,6 +44,14 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 const PAIRS: &[(&str, &str)] = &[
+    ("готовлю QR…", "Preparing QR…"),
+    ("пароль недоступен", "Password unavailable"),
+    ("QR для этой сети не поддерживается", "QR not supported for this network"),
+    ("QR недоступен", "QR unavailable"),
+    ("мало места для QR", "Not enough space for QR"),
+    ("QR скрыт", "QR hidden"),
+    ("теперь можно сделать снимок", "You can take the screenshot now"),
+
     ("панели", "panels"),
     ("язык", "language"),
     ("время вместо процентов", "time instead of percent"),

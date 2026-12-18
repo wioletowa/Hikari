@@ -209,6 +209,7 @@ pub enum Msg {
     Tray(dbus::TrayEv),
     TrayMenu(String, Vec<menu::MItem>),
     Net(net::NetState),
+    WifiQr(std::sync::Weak<()>, crate::wifiqr::Update),
     Bt(net::BtState),
     Pam(bool),
     /// яркость и лампочки клавиатуры (leds.rs)
@@ -422,6 +423,7 @@ pub struct State {
     /// куда тянут полосу позиции (доля трека); перемотка — когда отпустят
     pub seek: Option<f32>,
     pub net: net::NetState,
+    pub wifi_qr: Option<crate::wifiqr::Share>,
     pub bt: net::BtState,
     /// итог последнего действия во вкладке «копии»
     pub bak_msg: String,
@@ -795,6 +797,7 @@ impl State {
             viz_at: Instant::now(),
             seek: None,
             net: net::NetState::default(),
+            wifi_qr: None,
             bt: net::BtState::default(),
             bak_msg: String::new(),
             bak_busy: false,

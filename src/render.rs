@@ -418,8 +418,11 @@ impl App {
                 SKind::Snow | SKind::Atmo => {}
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
             }
+            // QR содержит секрет: не сохраняем его в снимке анимации закрытия.
+            let sensitive = s.kind == SKind::Popup && st.wifi_qr_sensitive();
             // готовый кадр панели — для анимации закрытия (без проявления: оно наложится заново)
             let keep = !s.closing
+                && !sensitive
                 && st.set.anim()
                 && st.set.anim_close
                 && finished
@@ -437,6 +440,7 @@ impl App {
                 );
             // развёртка — только панели, не обои; у снимка она уже есть
             if st.set.scanlines
+                && !sensitive
                 && snap.is_none()
                 && !matches!(
                     s.kind,
@@ -469,7 +473,7 @@ impl App {
                     }
                 }
             }
-            if !s.closing && (!st.set.anim_close || !st.set.anim()) {
+            if !s.closing && (sensitive || !st.set.anim_close || !st.set.anim()) {
                 s.last = None;
             }
             let replay = snap.is_some();
