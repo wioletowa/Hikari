@@ -158,6 +158,7 @@ impl App {
         }
         if now.duration_since(self.last_sample) >= Duration::from_millis(990) {
             self.last_sample = now;
+            self.launcher_refresh_open();
             // После перетаскивания на HiDPI в пуле остаются десятки МБ.
             // Композитор сохраняет последний буфер до следующего commit.
             if self

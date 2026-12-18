@@ -88,6 +88,8 @@ pub struct Launcher {
     pub field: LineEditor,
     /// запрос, по которому посчитаны rows
     asked: String,
+    /// полный список по стрелке вниз в пустом поле (без сетки)
+    show_all: bool,
     pub rows: Vec<Row>,
     pub sel: usize,
     pub scroll: usize,
@@ -792,6 +794,7 @@ impl App {
         l.rows = Vec::new();
         l.field = LineEditor::default();
         l.asked.clear();
+        l.show_all = false;
         l.armed = None;
         l.copied = None;
         l.leaving = false;
@@ -802,6 +805,7 @@ impl App {
         let grid = view(&self.st).grid;
         let l = &mut self.st.launch;
         let q = l.field.text().to_owned();
+        l.show_all &= q.is_empty();
         l.armed = None;
         l.asked = q.clone();
         l.rows = l
@@ -813,6 +817,8 @@ impl App {
                         .into_iter()
                         .filter(|r| r.item.id.starts_with("app:"))
                         .collect()
+                } else if l.show_all {
+                    e.all()
                 } else {
                     e.query(&q)
                 }
@@ -870,10 +876,26 @@ impl App {
     /// то же, но выбор остаётся на месте (пришли курсы или перевод)
     fn launcher_update_keep(&mut self) {
         let (sel, scroll) = (self.st.launch.sel, self.st.launch.scroll);
+        let id = self.st.launch.rows.get(sel).map(|r| r.item.id.clone());
         self.launcher_update();
+        let layout = Layout::new(&view(&self.st), &self.st.launch.rows);
         let l = &mut self.st.launch;
-        l.sel = sel.min(l.rows.len().saturating_sub(1));
-        l.scroll = scroll.min(l.sel);
+        l.sel = id
+            .and_then(|id| l.rows.iter().position(|r| r.item.id == id))
+            .unwrap_or_else(|| sel.min(l.rows.len().saturating_sub(1)));
+        l.scroll = layout.reveal(l.sel, scroll).min(layout.max_scroll(l.rows.len()));
+    }
+
+    /// Раз в секунду, только у открытого лаунчера. Без изменений строки не пересчитываем.
+    pub fn launcher_refresh_open(&mut self) {
+        if self.st.modal == Some(Modal::Launcher)
+            && !self.st.launch.leaving
+            && self.st.launch.engine.as_mut().is_some_and(|e| e.refresh())
+        {
+            self.res.icons.forget_missing();
+            self.launcher_update_keep();
+            self.dirty(&SKind::Modal);
+        }
     }
 
     /// провайдер получил данные из сети: спросить заново
@@ -1169,10 +1191,8 @@ impl App {
             && self.st.launch.field.text().is_empty()
             && self.st.launch.rows.is_empty()
         {
-            let l = &mut self.st.launch;
-            l.rows = l.engine.as_ref().map(|e| e.all()).unwrap_or_default();
-            l.sel = 0;
-            l.scroll = 0;
+            self.st.launch.show_all = true;
+            self.launcher_update();
             self.dirty(&SKind::Modal);
             return;
         }

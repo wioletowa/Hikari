@@ -5,8 +5,9 @@ mod desktop;
 
 use std::{
     collections::HashSet,
+    fs::Metadata,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use crate::base::{Action, Config, Icon, Item, Provider, Spawn};
@@ -46,8 +47,14 @@ pub struct Apps {
     dirs: Vec<PathBuf>,
     locales: Vec<String>,
     desktops: Vec<String>,
-    /// Modification times of every scanned directory, to notice installs and removals.
-    stamps: Vec<(PathBuf, Option<SystemTime>)>,
+    /// Метки каталогов, ярлыков и целей ссылок (в том числе пока отсутствующих).
+    stamps: Vec<(PathBuf, Option<Stamp>)>,
+}
+
+type Stamp = (u64, u64, i64, i64, u64);
+
+fn stamp(m: &Metadata) -> Stamp {
+    (m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len())
 }
 
 impl Apps {
@@ -128,14 +135,6 @@ impl Apps {
             title: name,
         })
     }
-
-    fn stamps(&self) -> Vec<(PathBuf, Option<SystemTime>)> {
-        let mut out = Vec::new();
-        for d in &self.dirs {
-            walk_dirs(d, &mut out);
-        }
-        out
-    }
 }
 
 impl Default for Apps {
@@ -151,14 +150,12 @@ impl Provider for Apps {
 
     fn items(&mut self) -> Vec<Item> {
         let t = std::time::Instant::now();
-        self.stamps = self.stamps();
+        self.stamps.clear();
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         for dir in &self.dirs {
-            let mut files = Vec::new();
-            walk_files(dir, dir, &mut files);
-            files.sort();
-            for (id, path) in files {
+            let stamps = &mut self.stamps;
+            for (id, path) in desktop_files(dir, |p, m| stamps.push((p.to_owned(), m.map(stamp)))) {
                 // The same desktop file id in a later dir is shadowed, even if hidden here.
                 if seen.insert(id.clone())
                     && let Some(item) = self.item(&id, &path)
@@ -177,7 +174,9 @@ impl Provider for Apps {
     }
 
     fn changed(&mut self) -> bool {
-        self.stamps() != self.stamps
+        self.stamps
+            .iter()
+            .any(|(p, old)| std::fs::metadata(p).ok().as_ref().map(stamp) != *old)
     }
 }
 
@@ -185,9 +184,10 @@ impl Provider for Apps {
 pub fn desktop_file(id: &str) -> Option<PathBuf> {
     let id = id.strip_prefix("app:").unwrap_or(id);
     for dir in application_dirs() {
-        let mut files = Vec::new();
-        walk_files(&dir, &dir, &mut files);
-        if let Some((_, p)) = files.into_iter().find(|(f, _)| f == id) {
+        if let Some((_, p)) = desktop_files(&dir, |_, _| {})
+            .into_iter()
+            .find(|(f, _)| f == id)
+        {
             return Some(p);
         }
     }
@@ -216,36 +216,49 @@ fn application_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Desktop files under `dir` with their ids: the relative path with `/` turned into `-`.
-fn walk_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let path = e.path();
-        if path.is_dir() {
-            walk_files(root, &path, out);
-        } else if path.extension().is_some_and(|x| x == "desktop")
+/// Один обход и для индекса, и для его меток: экспорт часто ведёт в другой каталог.
+fn desktop_files(
+    root: &Path,
+    mut mark: impl FnMut(&Path, Option<&Metadata>),
+) -> Vec<(String, PathBuf)> {
+    fn walk(
+        root: &Path,
+        path: &Path,
+        parents: &mut Vec<(u64, u64)>,
+        out: &mut Vec<(String, PathBuf)>,
+        mark: &mut impl FnMut(&Path, Option<&Metadata>),
+    ) {
+        let meta = std::fs::metadata(path).ok();
+        mark(path, meta.as_ref());
+        let Some(m) = meta else { return };
+        if m.is_dir() {
+            let key = (m.dev(), m.ino());
+            if parents.contains(&key) {
+                return;
+            }
+            if let Ok(rd) = std::fs::read_dir(path) {
+                parents.push(key);
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.extension().is_some_and(|x| x == "desktop")
+                        || e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink())
+                    {
+                        walk(root, &p, parents, out, mark);
+                    }
+                }
+                parents.pop();
+            }
+        } else if m.is_file()
+            && path.extension().is_some_and(|x| x == "desktop")
             && let Ok(rel) = path.strip_prefix(root)
         {
-            out.push((rel.to_string_lossy().replace('/', "-"), path));
+            out.push((rel.to_string_lossy().replace('/', "-"), path.to_owned()));
         }
     }
-}
-
-fn walk_dirs(dir: &Path, out: &mut Vec<(PathBuf, Option<SystemTime>)>) {
-    out.push((
-        dir.to_owned(),
-        std::fs::metadata(dir).and_then(|m| m.modified()).ok(),
-    ));
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            walk_dirs(&e.path(), out);
-        }
-    }
+    let mut files = Vec::new();
+    walk(root, root, &mut Vec::new(), &mut files, &mut mark);
+    files.sort();
+    files
 }
 
 fn executable_exists(prog: &str) -> bool {
@@ -257,4 +270,75 @@ fn executable_exists(prog: &str) -> bool {
         return ok(Path::new(prog));
     }
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| ok(&d.join(prog))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matcher::Engine;
+    use std::{fs, os::unix::fs::symlink};
+
+    fn write_app(path: &Path, name: &str, extra: &str) {
+        fs::write(
+            path,
+            format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\n{extra}"),
+        )
+        .unwrap();
+    }
+
+    fn engine(dirs: Vec<PathBuf>) -> Engine {
+        Engine::new(
+            vec![Box::new(Apps {
+                dirs,
+                ..Default::default()
+            })],
+            10,
+        )
+    }
+
+    #[test]
+    fn hidden_or_deleted_entry_disappears_from_search_and_grid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("photo.desktop");
+        write_app(&file, "Photo", "");
+        let mut e = engine(vec![tmp.path().into()]);
+        assert_eq!(e.query("Photo").len(), 1);
+        write_app(&file, "Photo", "Hidden=true\n");
+        assert!(e.refresh());
+        assert!(e.query("Photo").is_empty());
+        assert!(e.all().is_empty());
+        write_app(&file, "Photo", "");
+        assert!(e.refresh());
+        assert_eq!(e.all().len(), 1);
+        let dir = fs::File::open(tmp.path()).unwrap();
+        let stamp = dir.metadata().unwrap().modified().unwrap();
+        fs::remove_file(file).unwrap();
+        dir.set_modified(stamp).unwrap();
+        assert!(e.refresh());
+        assert!(e.query("Photo").is_empty());
+        assert!(e.all().is_empty());
+        assert!(!e.refresh());
+    }
+
+    #[test]
+    fn broken_export_restores_lower_priority_desktop_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user");
+        let system = tmp.path().join("system");
+        fs::create_dir(&user).unwrap();
+        fs::create_dir(&system).unwrap();
+        let target = tmp.path().join("export.desktop");
+        write_app(&target, "Local", "");
+        write_app(&system.join("app.desktop"), "System", "");
+        symlink(&target, user.join("app.desktop")).unwrap();
+        let mut e = engine(vec![user, system]);
+        assert_eq!(e.item("app.desktop").unwrap().title, "Local");
+        fs::remove_file(&target).unwrap();
+        assert!(e.refresh());
+        assert!(e.query("Local").is_empty());
+        assert_eq!(e.item("app.desktop").unwrap().title, "System");
+        write_app(&target, "Local", "");
+        assert!(e.refresh());
+        assert_eq!(e.item("app.desktop").unwrap().title, "Local");
+    }
 }
