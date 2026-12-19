@@ -60,6 +60,7 @@ impl App {
             Some((step, _)) => ms.min(step),
             None => ms,
         };
+        let ms = crate::island::lyric_step_ms(&self.st).map_or(ms, |s| ms.min(s));
         Duration::from_millis(ms)
     }
 

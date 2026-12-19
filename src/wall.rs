@@ -742,7 +742,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         true,
         Act::SCycle("wall_apply"),
     );
-    y += 44;
+    y += 43;
+    y = title(ui, b.x, y, b.w, &crate::tf!("Вид выбора обоев", "Wallpaper picker layout"));
+    crate::walls::layout_buttons(ui, R::new(b.x, y, b.w, 26), &s.walls_layout);
+    y += 38;
     y = title(ui, b.x, y, b.w, "как показывать");
     opt_btn(
         ui,

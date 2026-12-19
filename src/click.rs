@@ -131,6 +131,8 @@ impl App {
             Act::WallsBack => self.walls_back(),
             Act::WallsUp => self.walls_up(),
             Act::WallsHere => self.walls_here(),
+            Act::WallsLayout(id) => self.walls_layout(id),
+            Act::WallsSearch => self.walls_search_focus(),
             Act::WallsSort => {
                 self.st.set.walls_sort = if self.st.set.walls_sort == "name" {
                     "new"

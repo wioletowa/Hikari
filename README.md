@@ -206,3 +206,77 @@ layer-rule {
 Все команды: `hikari help`.
 
 MIT, шрифты — OFL (`fonts/`).
+
+### Local lyrics in the dynamic island (opt-in)
+
+With the island enabled, set `"islandLyricsDir": "/absolute/path/to/lyrics"` in
+`~/.config/hikari/settings.json`. Add a UTF-8 LRC named exactly
+`Artist - Title.lrc` (or `Title.lrc` when the player has no artist). For example:
+
+```text
+[00:03.10] First timed line
+[00:07.500] Second timed line
+[00:11.00]
+```
+
+For optional online lookup, set `"islandLyricsOnline": true` (off by default).
+If there is no local LRC for a playing track, Hikari sends its title and artist
+to [LRCLIB](https://lrclib.net/docs), without login or playback history. It uses
+local MPRIS metadata to identify supported music players and services, including
+Spotify, SoundCloud and YouTube Music. Regular YouTube videos and unsupported
+browser sources do not trigger lookup. Browser playback can be classified only
+when it publishes an identifiable source. URLs and player IDs are not sent to
+LRCLIB. A synchronized result must exist in the catalog; remixes and rarities
+may not match. Up to 12 results and 192 KiB of lyrics are cached in RAM only.
+Offline mode and unmatched tracks fall back to the standard island.
+
+Hikari uses its existing MPRIS player and playback clock;
+players without usable track IDs or position are unsupported. Pausing, locking,
+opening the island, and normal temporary island events take precedence. No LRC
+or no active cue falls back to the usual island. Clear the setting to disable it.
+If you edit the LRC during playback, switch tracks to reload it.
+
+### Collapsed island pages (optional)
+
+Set `"barIsland": true` and `"islandPageSwipe": true` in the Hikari settings
+JSON to use horizontal two-finger scrolling or a horizontal wheel/tilt on
+the ordinary clickable area of the **collapsed** island. The default page is
+your existing modules/clock strip, followed by lyrics when a timed line is
+resolved, and a compact player when a track is playing or paused. Click still
+opens the island; module clicks, workspace and vertical scrolling, expanded
+tile interactions, and temporary events keep their usual behavior. The
+selection is in-memory only. Disable `islandPageSwipe` to restore the previous
+behavior (including automatic lyrics when configured).
+
+
+### Lyrics display
+
+Under Bar → Lyrics, choose a layout (Line, Scroll, Word by word), then toggle
+letter highlighting independently. Adjust the timing slider if the words are
+consistently late or early (+ shows them earlier). Scroll only moves overflowing text and
+respects disabled animations. The width slider limits the rendered text, and
+online lookup is a separate, opt-in toggle. Ordinary line-synced lyrics
+estimate word timing; Enhanced LRC inline `<mm:ss.xx>` tags use exact times.
+
+### Wallpaper picker layouts
+
+The same `hikari msg walls` command (including an existing shortcut) opens the
+saved layout. Choose **Grid**, **Mosaic**, or **Search cards** under
+Settings → Wallpapers. Grid is the default; Mosaic shows two tight rows
+of unlabeled thumbnails, while Search cards show four named previews at a time
+and filter filenames in the current folder. Tab or Up/Down selects results; Enter opens a folder or applies the selected wallpaper, and Esc clears a nonempty query before closing. The query is temporary. File
+activation and the wallpaper store are unchanged.
+
+Mosaic opens as a view of the Dynamic Island when its bar is visible; otherwise
+it uses the regular picker. Search cards keep the backdrop separate from the
+picker. If Hyprland applies a global layer-slide animation, use a scoped Lua
+layer rule to keep Hikari's own transitions without changing other layers:
+
+```lua
+hl.layer_rule({
+  match = { namespace = "^hikari-(dim|walls|island)$" },
+  no_anim = true,
+})
+```
+
+Hikari doesn't change compositor rules itself.

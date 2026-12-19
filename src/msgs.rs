@@ -114,6 +114,7 @@ impl App {
                 });
             }
             Msg::Media(m) => self.media_got(m),
+            Msg::LyricsReady => self.island_lyrics_tick(),
             Msg::Players(l) => self.media_players(l),
             Msg::SmartPause(r) => {
                 self.st.spause = r;

@@ -275,6 +275,9 @@ impl Live {
 #[derive(Default)]
 pub struct Isl {
     pub live: Option<(Live, Instant)>,
+    lyrics: crate::lyrics::Lyrics,
+    lyric_scroll: std::cell::Cell<bool>,
+    lyric_word_seen: Option<usize>,
     /// ширина плашки: откуда, куда и когда началась смена
     pub wid: Cell<(i32, i32, Option<Instant>)>,
     /// раскрыт: когда (сборка вниз считается от этого)
@@ -639,6 +642,12 @@ impl Holes {
 }
 
 /// анимация ширины: показанная ширина и сборка краёв к ширине target
+fn interpolated_width(from: i32, to: i32, progress: f32) -> i32 {
+    let k = progress.clamp(0.0, 1.0);
+    let eased = k * k * (3.0 - 2.0 * k);
+    from + ((to - from) as f32 * eased).round() as i32
+}
+
 fn width_build(st: &State, target: i32, ui: &mut Ui) -> (i32, Option<Build>) {
     let (from, to, at) = st.island.wid.get();
     let dur = if st.set.anim() {
@@ -655,6 +664,23 @@ fn width_build(st: &State, target: i32, ui: &mut Ui) -> (i32, Option<Build>) {
             }
         })
     };
+    if st.set.island_lyrics_online || std::path::Path::new(&st.set.island_lyrics_dir).is_absolute() {
+        // Moving text can retarget before an in-flight resize finishes. Begin at
+        // the last transition's current geometric width, never its endpoint.
+        let current = if to == 0 {
+            target
+        } else {
+            interpolated_width(from, to, k_of(at))
+        };
+        if to != target {
+            let now = (dur > 0.0 && current != target).then(Instant::now);
+            st.island.wid.set((current, target, now));
+            ui.anim |= now.is_some();
+            return (if now.is_some() { current } else { target }, None);
+        }
+        ui.anim |= dur > 0.0 && k_of(at) < 1.0 && current != target;
+        return (current, None);
+    }
     let (from, to, at) = if to != target {
         // смена посреди прошлой: от того, что видно сейчас
         let k = k_of(at);
@@ -705,26 +731,140 @@ fn width_build(st: &State, target: i32, ui: &mut Ui) -> (i32, Option<Build>) {
 
 const SIDE_PAD: i32 = 14;
 
-/// ширина содержимого свёрнутого: живое событие или модули
-fn content_w(ui: &mut Ui, st: &State, out: &str) -> i32 {
-    match &st.island.live {
-        Some((l, _)) => live_w(ui, st, l),
-        None => crate::bar::row(ui, st, out, &mut st.set.island_mods.iter(), 0, 1, false, 0),
+const PLAYER_PAGE_MAX_W: i32 = 360;
+
+use crate::lyrics::{Frame as LyricFrame, Mode as LyricMode};
+
+fn lyric_frame(st: &State) -> Option<LyricFrame<'_>> {
+    if st.locked || (st.popup_is("island") && !st.walls_on_island()) || st.island.live.is_some() {
+        return None;
+    }
+    st.island.lyrics.frame(
+        &st.set.island_lyrics_dir,
+        st.set.island_lyrics_online,
+        st.set.lyric_offset_ms(),
+        &st.media,
+    )
+}
+
+fn lyric(st: &State) -> Option<&str> {
+    lyric_frame(st).map(|f| f.text)
+}
+
+fn lyric_mode(st: &State) -> LyricMode {
+    LyricMode::from_id(&st.set.island_lyrics_mode)
+}
+
+fn shown_lyric_frame(st: &State) -> Option<LyricFrame<'_>> {
+    if !st.set.island_page_swipe || st.island_page == crate::island_pages::Page::Lyrics {
+        lyric_frame(st)
+    } else { None }
+}
+
+pub(crate) fn lyric_step_ms(st: &State) -> Option<u64> {
+    let frame = shown_lyric_frame(st)?;
+    match lyric_mode(st) {
+        LyricMode::Marquee if st.set.anim() && st.island.lyric_scroll.get() => Some(33),
+        LyricMode::Word => Some(65),
+        _ if st.set.lyric_highlight() => Some(65),
+        _ if frame.elapsed < frame.span => Some((frame.span - frame.elapsed).clamp(25, 250) as u64),
+        _ => None,
+    }
+}
+
+fn marquee_offset(elapsed: i64, span: i64, overflow: i32) -> (i32, bool) {
+    if overflow <= 0 { return (0,false); }
+    let lead = (span / 7).clamp(80, 360);
+    let travel = (span - 2*lead).max(150);
+    let k = ((elapsed - lead) as f64 / travel as f64).clamp(0.0,1.0);
+    ((k * overflow as f64).round() as i32, k < 1.0)
+}
+
+
+fn player_on_page(st: &State) -> Option<&crate::media::MediaState> {
+    let media = &st.media;
+    (!st.locked
+        && !st.popup_is("island")
+        && !media.inst.is_empty()
+        && !media.title.trim().is_empty()
+        && matches!(media.status.as_str(), "Playing" | "Paused"))
+    .then_some(media)
+}
+
+pub(crate) fn page_availability(st: &State) -> crate::island_pages::Available {
+    crate::island_pages::Available {
+        lyrics: lyric(st).is_some(),
+        player: player_on_page(st).is_some(),
+    }
+}
+
+fn lyric_caption<'a>(st: &State, f: &LyricFrame<'a>) -> &'a str {
+    if lyric_mode(st) == LyricMode::Word { f.word().map_or(f.text, |w| w.0) } else { f.text }
+}
+
+fn keep_word_in_view(base: i32, width: i32, overflow: i32, start: i32, word: i32) -> i32 {
+    if width <= 0 || overflow <= 0 { return 0; }
+    if word >= width { return start.clamp(0, overflow); }
+    let pad = ((width - word) / 2).clamp(0, 5);
+    let lo = (start + word + pad - width).clamp(0, overflow);
+    let hi = (start - pad).clamp(0, overflow);
+    base.clamp(lo.min(hi), hi)
+}
+
+fn shown_player(st: &State) -> Option<&crate::media::MediaState> {
+    if st.set.island_page_swipe && st.island_page == crate::island_pages::Page::Player {
+        player_on_page(st)
+    } else {
+        None
+    }
+}
+
+fn player_page_w(ui: &mut Ui, media: &crate::media::MediaState) -> i32 {
+    let artist_w = if media.artist.trim().is_empty() {
+        0
+    } else {
+        ui.f.width(PX, &media.artist).min(110) + 14
+    };
+    (24 + ui.f.width(PX, &media.title).min(218) + artist_w).min(PLAYER_PAGE_MAX_W)
+}
+
+/// ширина содержимого свёрнутого: живое событие, выбранная страница или модули
+fn content_w(ui: &mut Ui, st: &State, out: &str, lyric: Option<&LyricFrame<'_>>) -> i32 {
+    if let Some((live, _)) = &st.island.live {
+        live_w(ui, st, live)
+    } else if let Some(frame) = lyric {
+        ui.f.width(PX, lyric_caption(st, frame)).min(st.set.lyric_width())
+    } else if let Some(player) = shown_player(st) {
+        player_page_w(ui, player)
+    } else {
+        crate::bar::row(ui, st, out, &mut st.set.island_mods.iter(), 0, 1, false, 0)
     }
 }
 
 /// ширина плашки свёрнутого (без ушек)
 pub fn collapsed_w(ui: &mut Ui, st: &State, out: &str) -> i32 {
-    ((content_w(ui, st, out) + 2 * SIDE_PAD).max(96) + 1) / 2 * 2
+    collapsed_w_for(ui, st, out, shown_lyric_frame(st).as_ref())
+}
+
+fn collapsed_w_for(ui: &mut Ui, st: &State, out: &str, lyric: Option<&LyricFrame<'_>>) -> i32 {
+    ((content_w(ui, st, out, lyric) + 2 * SIDE_PAD).max(96) + 1) / 2 * 2
 }
 
 /// бар-островок шириной поверхности w; возвращает, где ловить мышь
 pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
+    let mosaic_here = st.walls_on_island() && st.popup.as_ref().is_some_and(|p| p.out == out);
+    if mosaic_here && st.island_mosaic_committed {
+        // The expanded view owns the entire island, including the collapsed
+        // content during the animation. Do not paint a second copy behind it.
+        return R::new(-1, -1, 1, 1);
+    }
     let e = edge(&st.set);
-    let mut target = collapsed_w(ui, st, out).min(w - 2 * EAR - crate::bar::SHADE);
+    let lyric = shown_lyric_frame(st);
+    let mut target = collapsed_w_for(ui, st, out, lyric.as_ref()).min(w - 2 * EAR - crate::bar::SHADE);
     // раскрыт — свёрнутый не шире раскрытого: иначе его края торчат по бокам «следом»
     // (сворачивается — уже раздвигается обратно, вместе с ним, а не после)
-    if st.popup_is("island") && st.island.closing.is_none() {
+    let open = st.popup_is("island") && !st.walls_on_island() && st.island.closing.is_none();
+    if open {
         target = target.min(panel_wh(st).0);
     }
     let (pw, build) = width_build(st, target, ui);
@@ -749,7 +889,6 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
         },
     };
     // сворачивается — полоса уже своя: раскрытый шире свёрнутого не бывает, края — только здесь
-    let open = st.popup_is("island") && st.island.closing.is_none();
     let (area, holes) = plate(ui, st, o, pw, H, build);
     let shown = build.map_or(pw, |b| {
         if b.grow {
@@ -769,9 +908,9 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
         // у островка снизу лежит в нижних пикселях)
         let sr = strip_r(shown);
         ui.cv.push_clip(R::new(sr.x + 2, sr.y, sr.w - 4, sr.h));
-        let sr = strip_r(target);
+        let sr = strip_r(if lyric.is_some() { shown } else { target });
         ui.cv.oy += sr.y;
-        content(ui, st, out, R::new(sr.x, 0, sr.w, H));
+        content(ui, st, out, R::new(sr.x, 0, sr.w, H), lyric);
         ui.cv.oy -= sr.y;
         ui.cv.pop_clip();
     }
@@ -779,15 +918,115 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     area
 }
 
+fn draw_karaoke_glyphs(
+    ui: &mut Ui, x: i32, y: i32, line: &str, at: usize, active: &str, widths: (i32, i32),
+) {
+    let (lead, active_width) = widths;
+    let dim = ui.t.text_dim;
+    let bright = lyric_accent(ui);
+    // Draw each span once. Pixels between the glyphs retain the bar background.
+    ui.cv.text(ui.f, PX, x, y, &line[..at], dim);
+    ui.cv.text(ui.f, PX, x + lead, y, active, bright);
+    ui.cv.text(ui.f, PX, x + lead + active_width, y, &line[at + active.len()..], dim);
+}
+
+fn lyric_accent(ui: &Ui) -> crate::gfx::C {
+    ui.t.red.lerp(ui.t.text_hi, if ui.t.light { 0.58 } else { 0.35 })
+}
+
+fn draw_lyric(ui: &mut Ui, st: &State, r: R, f: LyricFrame<'_>) {
+    let mode = lyric_mode(st);
+    let highlight = st.set.lyric_highlight();
+    let word = if mode == LyricMode::Word || highlight { f.word() } else { None };
+    let line = if mode == LyricMode::Word { word.map_or(f.text, |w| w.0) } else { f.text };
+    let full = ui.f.width(PX, line);
+    let w = full.min(st.set.lyric_width()).min((r.w - 2 * SIDE_PAD).max(0));
+    if w <= 0 {
+        st.island.lyric_scroll.set(false);
+        return;
+    }
+    let viewport = R::new(r.x + (r.w - w) / 2, 0, w, H - 1);
+    let y = (viewport.h - ui.f.line(PX)) / 2;
+    let overflow = full - w;
+    let sliding = mode == LyricMode::Marquee && st.set.anim() && overflow > 0;
+    let (dx, active) = if sliding {
+        marquee_offset(f.elapsed, f.span, overflow)
+    } else {
+        (0, false)
+    };
+    st.island.lyric_scroll.set(active);
+    if mode == LyricMode::Word {
+        let color = if highlight && word.is_some() { lyric_accent(ui) } else { ui.t.text_hi };
+        ui.cv.text_in(ui.f, PX, viewport, line, color);
+    } else if let Some((word, start)) = word {
+        let lead = ui.f.width(PX, &line[..start]);
+        let word_width = ui.f.width(PX, word);
+        // The cue clock chooses the word; scrolling must not move it offscreen.
+        let dx = if sliding { keep_word_in_view(dx, w, overflow, lead, word_width) } else { dx };
+        // Keep the normal ellipsis in static mode, without drawing over it.
+        let ellipsis = (!sliding && overflow > 0).then(|| ui.f.width(PX, "…")).unwrap_or(0);
+        let clip = R::new(viewport.x, viewport.y, (viewport.w - ellipsis).max(0), viewport.h);
+        if clip.w > 0 {
+            ui.cv.push_clip(clip);
+            draw_karaoke_glyphs(ui, viewport.x - dx, y, line, start, word, (lead, word_width));
+            ui.cv.pop_clip();
+        }
+        if ellipsis > 0 && ellipsis <= viewport.w {
+            ui.cv.text(ui.f, PX, viewport.right() - ellipsis, y, "…", ui.t.text_dim);
+        }
+    } else if sliding {
+        ui.cv.push_clip(viewport);
+        ui.cv.text(ui.f, PX, viewport.x - dx, y, line, ui.t.text_hi);
+        ui.cv.pop_clip();
+    } else {
+        ui.cv.text_in(ui.f, PX, viewport, line, ui.t.text_hi);
+    }
+}
+
 /// полоса свёрнутого: живое событие или модули; щелчок по ним раскрывает островок (столы —
 /// переключаются как в баре)
-fn content(ui: &mut Ui, st: &State, out: &str, r: R) {
+fn content(ui: &mut Ui, st: &State, out: &str, r: R, lyric: Option<LyricFrame<'_>>) {
     if let Some((l, _)) = &st.island.live {
         let n0 = ui.zones.len();
         let lw = live_w(ui, st, l);
         live_draw(ui, st, l, R::new(r.x + (r.w - lw) / 2, 0, lw, H));
         for z in ui.zones[n0..].iter_mut() {
             z.act = Act::Popup("island");
+        }
+        return;
+    }
+    if let Some(f) = lyric {
+        draw_lyric(ui, st, r, f);
+        return;
+    }
+    st.island.lyric_scroll.set(false);
+    if let Some(player) = shown_player(st) {
+        let width = player_page_w(ui, player).min((r.w - 2 * SIDE_PAD).max(0));
+        if width > 24 {
+            let left = r.x + (r.w - width) / 2;
+            let right = left + width;
+            let y = (H - 14) / 2;
+            ui.cv.icon("music", left, y, 2, ui.t.red);
+            let title_x = left + 24;
+            let title_w = ui.f.width(PX, &player.title).min(218).min(right - title_x);
+            ui.cv.text_in(
+                ui.f,
+                PX,
+                R::new(title_x, 0, title_w, H - 1),
+                &player.title,
+                ui.t.text_hi,
+            );
+            let dot = title_x + title_w + 5;
+            if !player.artist.trim().is_empty() && right > dot + 12 {
+                ui.cv.fill(R::new(dot, (H - 2) / 2, 4, 2), ui.t.text_faint);
+                ui.cv.text_in(
+                    ui.f,
+                    PX,
+                    R::new(dot + 10, 0, right - dot - 10, H - 1),
+                    &player.artist,
+                    ui.t.text_dim,
+                );
+            }
         }
         return;
     }
@@ -1075,6 +1314,9 @@ fn eq(ui: &mut Ui, st: &State, r: R, n: i32) {
 
 /// ширина и высота плашки раскрытого (без ушек и тени)
 pub fn panel_wh(st: &State) -> (i32, i32) {
+    if let Some(w) = st.island_mosaic_width.filter(|_| st.walls_on_island()) {
+        return (w, 206);
+    }
     // (вдоль края, вглубь от него): полоса модулей у края, за ней сетка плиток
     let n = rows(&st.set.island_tiles);
     let (gw, gh) = (COLS * CELL + (COLS - 1) * GAP, n * CELL + (n - 1) * GAP);
@@ -1087,7 +1329,60 @@ pub fn panel_size(st: &State) -> (i32, i32) {
     (a + 2 * EAR + crate::bar::SHADE, d + crate::bar::SHADE)
 }
 
+fn draw_wallpaper_view(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
+    let e = edge(&st.set);
+    let (pw, ph) = panel_wh(st);
+    let cx = (w - crate::bar::SHADE) / 2;
+    let target_x = cx - pw / 2;
+    let ear = if st.set.island_hang { EAR } else { 0 };
+    let shade = if st.set.island_hang { 0 } else { crate::bar::SHADE };
+    let target_y = match e { Edge::Top => 0, Edge::Bottom => h - ph - shade };
+    let dur = if st.set.anim() { 340.0 * st.set.anim_speed.max(0.1) } else { 0.0 };
+    let progress = |time: Option<Instant>, d: f32| {
+        if d == 0.0 { 1.0 } else { time.map_or(1.0, |t| (t.elapsed().as_secs_f32() * 1000.0 / d).min(1.0)) }
+    };
+    let closing = st.island.closing.is_some();
+    let k = if closing { progress(st.island.closing, dur * 0.8) } else { progress(st.island.open_at, dur) };
+    let t = if closing { 1.0 - k } else { k };
+    let opened = t * t * (3.0 - 2.0 * t);
+    let lyric = shown_lyric_frame(st);
+    let cw = collapsed_w_for(ui, st, out, lyric.as_ref()).min(pw);
+    let aw = (cw + ((pw - cw) as f32 * opened).round() as i32) & !1;
+    let ah = (H + ((ph - H) as f32 * opened).round() as i32) & !1;
+    let x = cx - aw / 2;
+    let y = match e { Edge::Top => 0, Edge::Bottom => h - ah - shade };
+    let strip_y = if e == Edge::Top { y } else { y + ah - H };
+    ui.anim |= k < 1.0;
+    let (_, holes) = plate(ui, st, Orient { edge: e, x: x - ear, y }, aw, ah, None);
+    let opacity = ui.cv.opacity;
+    let start = ui.zones.len();
+    if opened < 0.6 {
+        ui.cv.opacity = opacity * (1.0 - opened / 0.6);
+        ui.cv.oy += strip_y;
+        content(ui, st, out, R::new(cx - cw / 2, 0, cw, H), lyric);
+        ui.cv.oy -= strip_y;
+        ui.zones.truncate(start);
+    }
+    if opened > 0.48 {
+        ui.cv.opacity = opacity * ((opened - 0.48) / 0.52).min(1.0);
+        ui.cv.push_clip(R::new(x + 2, y + 2, aw - 4, ah - 4));
+        ui.cv.ox += target_x;
+        ui.cv.oy += target_y;
+        crate::walls::island_mosaic(ui, st, pw, ph);
+        ui.cv.oy -= target_y;
+        ui.cv.ox -= target_x;
+        ui.cv.pop_clip();
+        if closing || k < 1.0 { ui.zones.truncate(start); }
+    }
+    ui.cv.opacity = opacity;
+    holes.punch(ui);
+}
+
 pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
+    if st.walls_on_island() {
+        draw_wallpaper_view(ui, st, out, w, h);
+        return;
+    }
     let e = edge(&st.set);
     let (pw, ph) = panel_wh(st);
     let cx = (w - crate::bar::SHADE) / 2;
@@ -1181,8 +1476,9 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         .push_clip(R::new(strip_r.x + 2, strip_r.y, strip_r.w - 4, strip_r.h));
     ui.cv.oy += strip_r.y;
     if kc.is_some() {
-        let cw = collapsed_w(ui, st, out);
-        content(ui, st, out, R::new(cx - cw / 2, 0, cw, H));
+        let lyric = shown_lyric_frame(st);
+        let cw = collapsed_w_for(ui, st, out, lyric.as_ref());
+        content(ui, st, out, R::new(cx - cw / 2, 0, cw, H), lyric);
     } else {
         strip(ui, st, out, a0, pw, cx);
     }
@@ -2499,6 +2795,34 @@ impl App {
         true
     }
 
+    pub(crate) fn island_lyrics_tick(&mut self) {
+        let directory = if on(&self.st.set) && !self.st.locked {
+            &self.st.set.island_lyrics_dir
+        } else {
+            ""
+        };
+        let online = on(&self.st.set) && !self.st.locked && self.st.set.island_lyrics_online;
+        let tx = self.tx.clone();
+        if self.st.island.lyrics.refresh_with_wake(
+            directory, online, self.st.set.lyric_offset_ms(), &self.st.media,
+            move || { let _ = tx.send(crate::app::Msg::LyricsReady); },
+        ) {
+            self.dirty(&crate::app::SKind::Bar);
+        }
+        let word = if lyric_mode(&self.st) == LyricMode::Word || self.st.set.lyric_highlight() {
+            shown_lyric_frame(&self.st).and_then(|f| f.word().map(|w| w.1))
+        } else {
+            None
+        };
+        if word != self.st.island.lyric_word_seen {
+            self.st.island.lyric_word_seen = word;
+            self.dirty(&crate::app::SKind::Bar);
+        }
+        if lyric_step_ms(&self.st) == Some(33) {
+            self.dirty(&crate::app::SKind::Bar);
+        }
+    }
+
     /// тик: событие отжило своё; курсор давно ушёл с раскрытого; зарядка
     pub fn island_tick(&mut self) {
         // режим выключили (в том числе правкой файла) — раскрытый не оставлять
@@ -2512,6 +2836,7 @@ impl App {
                 self.dirty(&crate::app::SKind::Bar);
             }
         }
+        self.island_lyrics_tick();
         if closed(&self.st) {
             self.close_popup_now();
         }
@@ -2663,6 +2988,49 @@ pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     y + 40
 }
 
+fn lyrics_settings(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
+    let s = &st.set;
+    let mut y = crate::settings::title(ui, b.x, y, b.w, &crate::tf!("Текст песен", "Lyrics"));
+    let w = b.w.min(660);
+    ui.text_in(PX, R::new(b.x, y, w, 20),
+        &crate::tf!("Формат текста в островке", "Island text layout"), ui.t.text_dim);
+    y += 22;
+    let layouts = [
+        ("line", crate::tf!("Строка", "Line")),
+        ("marquee", crate::tf!("Прокрутка", "Scroll")),
+        ("word", crate::tf!("По слову", "Word by word")),
+    ];
+    let cell = ((w - 12) / 3).max(1);
+    for (i, (mode, label)) in layouts.into_iter().enumerate() {
+        ui.button(R::new(b.x + i as i32 * (cell + 6), y, cell, 28), &label, "",
+            Tone::Plain, LyricMode::from_id(mode) == lyric_mode(st), true, Act::IslLyricMode(mode));
+    }
+    y += 40;
+    ui.toggle(R::new(b.x, y, w, 40),
+        &crate::tf!("Подсветка текущего слова", "Highlight the current word"),
+        &crate::tf!("Только буквы. Работает во всех форматах.", "Letters only. Works in every layout."),
+        s.lyric_highlight(), Act::SBool("island_lyrics_highlight"));
+    y += 46;
+    let width = s.lyric_width();
+    ui.slider(R::new(b.x, y, w, 40),
+        &crate::tf!("Максимальная ширина текста", "Maximum text width"),
+        (width - 160) as f32 / 400.0, &format!("{width} px"),
+        40, Act::SSlider("island_lyrics_width", 160.0, 560.0, 40));
+    y += 49;
+    let offset = s.lyric_offset_ms();
+    ui.slider(R::new(b.x, y, w, 40),
+        &crate::tf!("Синхронизация: плюс показывает текст раньше", "Timing: positive shows lyrics earlier"),
+        (offset + 2000) as f32 / 4000.0,
+        &format!("{offset:+} {}", crate::tf!("мс", "ms")),
+        80, Act::SSlider("island_lyrics_offset_ms", -2000.0, 2000.0, 80));
+    y += 49;
+    ui.toggle(R::new(b.x, y, w, 40),
+        &crate::tf!("Искать тексты в LRCLIB", "Look up lyrics on LRCLIB"),
+        &crate::tf!("Если нет файла LRC, отправляет название и исполнителя.", "Sends track title and artist if no local LRC is found."),
+        s.island_lyrics_online, Act::SBool("island_lyrics_online"));
+    y + 50
+}
+
 /// редактор островка вместо колонок бара; возвращает, где он кончился
 pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     let t = ui.t;
@@ -2670,6 +3038,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     let ed = &st.isl_ed;
     let drag = ed.drag.as_ref();
     // ── свёрнутый: фишки модулей в ряд
+    let y = lyrics_settings(ui, st, b, y);
     let mut y = crate::settings::title(ui, b.x, y, b.w, "свёрнутый");
     let from = match drag.map(|d| &d.what) {
         Some(DragWhat::Mod(f, _)) => *f,
@@ -3621,6 +3990,10 @@ impl App {
                     s.island_mods.remove(*i);
                 }
             }
+            Act::IslLyricMode(mode) => {
+                s.island_lyrics_highlight = Some(s.lyric_highlight());
+                s.island_lyrics_mode = mode.to_string();
+            }
             Act::IslEvent(k) => match s.island_events.iter().position(|e| e == k) {
                 Some(p) => {
                     s.island_events.remove(p);
@@ -3831,5 +4204,293 @@ mod tests {
         let mut gap = vec![t("music", 0, 0, 2, 1), t("clock", 0, 2, 1, 1)];
         compact(&mut gap);
         assert_eq!(gap[1].y, 1);
+    }
+}
+
+#[cfg(test)]
+mod lyric_width_tests {
+    use super::*;
+
+    #[test]
+    fn interruption_rebases_growing_and_shrinking_and_endpoints_snap() {
+        for (from, to) in [(98, 404), (404, 98)] {
+            let current = interpolated_width(from, to, 0.35);
+            assert!(current > 98 && current < 404);
+            assert_eq!(interpolated_width(current, 310, 0.0), current);
+            assert_eq!(interpolated_width(current, 310, 1.0), 310);
+        }
+    }
+    #[test]
+    fn long_marquee_reaches_end_and_short_text_stays_static() {
+        assert_eq!(marquee_offset(200, 3200, 0), (0, false));
+        assert_eq!(marquee_offset(0, 3200, 128), (0, true));
+        assert!(matches!(marquee_offset(1600, 3200, 128), (1..=127, true)));
+        assert_eq!(marquee_offset(3200, 3200, 128), (128, false));
+    }
+    #[test]
+    fn karaoke_changes_glyph_colors_without_painting_a_background() {
+        let t = State::new(Settings::default(), crate::wm::Wm::default()).t;
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("hicolor");
+        let line = "quiet sky";
+        let mut frame = |at, word| {
+            let mut pixels = vec![0; 180 * 28];
+            let lead = fonts.width(PX, &line[..at]);
+            let active = fonts.width(PX, word);
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut pixels, 180, 28),
+                f: &mut fonts, ic: &mut icons, t, zones: Vec::new(),
+                ptr: None, down: false, anim: false, blink: false, tr: |s| s,
+            };
+            draw_karaoke_glyphs(&mut ui, 8, 4, line, at, word, (lead, active));
+            pixels
+        };
+        let a = frame(0, "quiet");
+        let b = frame(6, "sky");
+        assert_ne!(a, b);
+        assert!(a.iter().zip(&b).all(|(&x, &y)| (x == 0) == (y == 0)));
+        assert!(a.iter().any(|&x| x != 0));
+    }
+    #[test]
+    fn lyrics_settings_expose_independent_layout_highlighting_and_width() {
+        let mut set = Settings {
+            island_lyrics_mode: "karaoke".into(),
+            ..Settings::default()
+        };
+        assert!(LyricMode::from_id(&set.island_lyrics_mode) == LyricMode::Line);
+        assert!(set.lyric_highlight(), "preserve the old karaoke preset");
+        set.island_lyrics_mode = "marquee".into();
+        set.island_lyrics_highlight = Some(true);
+        assert!(set.lyric_highlight());
+        crate::prefs::settings_set_f32(&mut set, "island_lyrics_width", 311.);
+        assert_eq!(set.lyric_width(), 310);
+        assert_eq!(set.lyric_offset_ms(), 0);
+        crate::prefs::settings_set_f32(&mut set, "island_lyrics_offset_ms", 326.);
+        assert_eq!(set.lyric_offset_ms(), 350);
+        crate::prefs::settings_set_f32(&mut set, "island_lyrics_offset_ms", -2300.);
+        assert_eq!(set.lyric_offset_ms(), -2000);
+        let st = State::new(set, crate::wm::Wm::default());
+        let mut pixels = vec![0; 720 * 320];
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("hicolor");
+        let mut ui = Ui {
+            cv: crate::gfx::Canvas::new(&mut pixels, 720, 320), f: &mut f,
+            ic: &mut ic, t: st.t, zones: Vec::new(), ptr: None, down: false,
+            anim: false, blink: false, tr: |s| s,
+        };
+        let end = lyrics_settings(&mut ui, &st, R::new(12, 0, 696, 320), 0);
+        assert!(end < 320);
+        assert!(ui.zones.iter().any(|z| matches!(z.act, Act::IslLyricMode("marquee"))));
+        assert!(ui.zones.iter().any(|z| matches!(z.act, Act::SBool("island_lyrics_highlight"))));
+        assert!(ui.zones.iter().any(|z| matches!(z.act, Act::SSlider("island_lyrics_width", ..))));
+        assert!(ui.zones.iter().any(|z| matches!(z.act, Act::SSlider("island_lyrics_offset_ms", ..))));
+        assert!(ui.zones.iter().any(|z| matches!(z.act, Act::SBool("island_lyrics_online"))));
+    }
+
+    #[test]
+    fn layout_and_highlight_combine_in_native_bar() {
+        let mut st = State::new(Settings {
+            animations: true, bar_island:true, island_lyrics_width: 160,
+            island_lyrics_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/examples/island-lyrics").into(),
+            ..Settings::default()
+        }, crate::wm::Wm::default());
+        st.media = crate::media::MediaState {
+            inst: "fixture".into(), artist: "Hikari Lab".into(), title: "Paper Constellations".into(),
+            track_id: "/fixture/highlight".into(), status: "Playing".into(),
+            position_known: true, pos: 5.7, ..Default::default()
+        };
+        let limit = Instant::now() + Duration::from_secs(5);
+        while lyric_frame(&st).is_none() {
+            st.island.lyrics.refresh(&st.set.island_lyrics_dir, false, st.set.lyric_offset_ms(), &st.media);
+            assert!(Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("hicolor");
+        let mut render = |s: &State| {
+            let mut pixels = vec![0; 480 * H as usize];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut pixels, 480, H), f: &mut f, ic: &mut ic, t: s.t,
+                zones: Vec::new(), ptr: None, down: false, anim: false, blink: false, tr: |s| s,
+            };
+            let frame = lyric_frame(s).unwrap();
+            draw_lyric(&mut ui, s, R::new(0, 0, 480, H), frame);
+            pixels
+        };
+        for mode in ["line", "marquee", "word"] {
+            st.set.island_lyrics_mode = mode.into();
+            st.set.island_lyrics_highlight = Some(false);
+            let plain = render(&st);
+            st.set.island_lyrics_highlight = Some(true);
+            let colored = render(&st);
+            assert_ne!(plain, colored, "{mode}");
+            assert!(colored.iter().enumerate().all(|(i,&px)| px==0 || (160..320).contains(&(i%480))));
+        }
+    }
+
+    #[test]
+    fn scroll_keeps_the_timed_word_visible_at_both_edges() {
+        for (offset, word_x, word_w) in [(0, 260, 50), (290, 40, 42), (100, 180, 30)] {
+            let dx = keep_word_in_view(offset, 160, 300, word_x, word_w);
+            assert!((0..=300).contains(&dx));
+            assert!(dx <= word_x && dx + 160 >= word_x + word_w);
+        }
+        assert_eq!(keep_word_in_view(100, 160, 300, 180, 30), 100);
+        assert_eq!(keep_word_in_view(100, 160, 300, 80, 210), 80);
+    }
+
+    #[test]
+    fn native_lyrics_bar_measures_resizes_caps_and_falls_back() {
+        let set = Settings {
+            bar_island: true,
+            animations: false,
+            island_lyrics_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/examples/island-lyrics")
+                .into(),
+            ..Settings::default()
+        };
+        let mut st = State::new(set, crate::wm::Wm::default());
+        st.media = crate::media::MediaState {
+            inst: "fixture".into(),
+            artist: "Hikari Lab".into(),
+            title: "Paper Constellations".into(),
+            track_id: "/fixture/lyrics".into(),
+            status: "Playing".into(),
+            pos: 1.2,
+            position_known: true,
+            ..Default::default()
+        };
+        let limit = Instant::now() + Duration::from_secs(5);
+        while lyric(&st).is_none() {
+            st.island
+                .lyrics
+                .refresh(&st.set.island_lyrics_dir, false, st.set.lyric_offset_ms(), &st.media);
+            assert!(Instant::now() < limit, "LRC worker did not return a line");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("hicolor");
+        let mut frame = |st: &State| {
+            let mut pixels = vec![0; (720 * (H + 16)) as usize];
+            let width = {
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut pixels, 720, H + 16),
+                    f: &mut f,
+                    ic: &mut ic,
+                    t: st.t,
+                    zones: Vec::new(),
+                    ptr: None,
+                    down: false,
+                    anim: false,
+                    blink: false,
+                    tr: |s| s,
+                };
+                let width = collapsed_w(&mut ui, st, "fixture");
+                draw_bar(&mut ui, st, "fixture", 720, H + 16);
+                assert!(
+                    !ui.anim,
+                    "reduced motion renders current size without animating"
+                );
+                assert_eq!(st.island.wid.get().1, width);
+                width
+            };
+            assert!(pixels.iter().any(|&pixel| pixel != 0));
+            (width, pixels)
+        };
+        let (short, short_pixels) = frame(&st);
+        st.media.pos = 4.3;
+        st.media.at = Instant::now();
+        assert!(st
+            .island
+            .lyrics
+            .refresh(&st.set.island_lyrics_dir, false, st.set.lyric_offset_ms(), &st.media));
+        let (long, long_pixels) = frame(&st);
+        assert!(long > short);
+        assert!(long <= st.set.lyric_width() + 2 * SIDE_PAD);
+        assert_ne!(short_pixels, long_pixels);
+        st.media.pos = 1.2;
+        st.media.at = Instant::now();
+        assert!(st
+            .island
+            .lyrics
+            .refresh(&st.set.island_lyrics_dir, false, st.set.lyric_offset_ms(), &st.media));
+        assert_eq!(frame(&st), (short, short_pixels));
+        st.media.status = "Paused".into();
+        assert!(lyric(&st).is_none());
+        st.media.status = "Playing".into();
+        st.media.track_id = "/fixture/new_track".into();
+        assert!(lyric(&st).is_none());
+    }
+}
+
+
+#[cfg(test)]
+mod island_paging_render_tests {
+    use super::*;
+    use crate::island_pages::{Page, Step};
+
+    #[test]
+    fn native_event_preempts_selected_player_and_return_restores_it() {
+        let mut st = State::new(
+            Settings {
+                bar_island: true,
+                island_page_swipe: true,
+                animations: false,
+                clock_seconds: false,
+                island_mods: vec!["clock".into()],
+                ..Settings::default()
+            },
+            crate::wm::Wm::default(),
+        );
+        st.media = crate::media::MediaState {
+            inst: "local.fixture".into(),
+            title: "A long native title for the compact island".into(),
+            artist: "INSTRUMENTAL".into(),
+            status: "Paused".into(),
+            ..Default::default()
+        };
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("hicolor");
+        let mut render = |state: &State| {
+            let mut pixels = vec![0; (720 * (H + 16)) as usize];
+            let width = {
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut pixels, 720, H + 16),
+                    f: &mut fonts,
+                    ic: &mut icons,
+                    t: state.t,
+                    zones: Vec::new(),
+                    ptr: None,
+                    down: false,
+                    anim: false,
+                    blink: false,
+                    tr: |s| s,
+                };
+                let w = collapsed_w(&mut ui, state, "fixture");
+                draw_bar(&mut ui, state, "fixture", 720, H + 16);
+                assert!(!ui.anim);
+                assert!(ui.zones.iter().any(|z| z.act == Act::Popup("island")));
+                w
+            };
+            (width, pixels)
+        };
+        let clock = render(&st);
+        st.island_page = st.island_page.step(Step::Next, page_availability(&st));
+        assert_eq!(st.island_page, Page::Player, "skip missing lyric line");
+        let music = render(&st);
+        assert_ne!(clock, music);
+        assert!(music.0 <= PLAYER_PAGE_MAX_W + 2 * SIDE_PAD + 1);
+        for live in [Live::Osd("volume"), Live::Osd("bright")] {
+            st.island.live = Some((live, Instant::now()));
+            assert_ne!(music, render(&st));
+            assert_eq!(st.island_page, Page::Player);
+        }
+        st.island.live = None;
+        assert_eq!(music, render(&st));
+        st.media.status = "Stopped".into();
+        assert_eq!(clock, render(&st));
+        assert!(!page_availability(&st).any_extra());
+        st.media.status = "Playing".into();
+        st.set.island_page_swipe = false;
+        assert_eq!(clock, render(&st));
     }
 }

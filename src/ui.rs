@@ -89,6 +89,7 @@ pub enum Act {
     IslModDel(usize),
     IslModAdd,
     IslEvent(&'static str),
+    IslLyricMode(&'static str),
     /// слоты полосы раскрытого: сторона (0 — слева, 1 — справа), что поставить, какой убрать
     IslSlotAdd(usize),
     IslSlotNew(usize, &'static str),
@@ -143,6 +144,8 @@ pub enum Act {
     WallsUp,
     WallsHere,
     WallsSort,
+    WallsLayout(&'static str),
+    WallsSearch,
     /// модуль бара во вкладке «бар»: тащить (сторона, индекс), новый, убрать
     SModDrag(usize, usize),
     SModNew(String),

@@ -92,7 +92,13 @@ impl App {
             .map(|(i, _)| *i)
             .collect();
         // ручки расстановки рисуют рамку по положению и размеру виджета — после него
-        ids.sort_by_key(|i| self.surfs[i].kind == SKind::EditHandles);
+        let mosaic_handoff = self.st.walls_on_island() && !self.st.island_mosaic_committed;
+        ids.sort_by_key(|i| match self.surfs[i].kind {
+            SKind::Dim => 0,
+            SKind::Popup if mosaic_handoff => 1,
+            SKind::EditHandles => 3,
+            _ => 2,
+        });
         // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
         if self.st.wall_parked && ids.iter().any(|i| self.surfs[i].kind == SKind::Wall) {
             self.wall_need();
@@ -201,6 +207,14 @@ impl App {
             s.dirty = true;
             self.surfs.insert(id, s);
             return;
+        }
+        // Do not remove the collapsed island or advance the morph while the
+        // replacement surface is still waiting for a configure or a buffer.
+        let first_mosaic = s.kind == SKind::Popup && s.anchor_side == "island"
+            && !s.closing && self.st.walls_on_island() && !self.st.island_mosaic_committed
+            && self.st.popup.as_ref().is_some_and(|p| p.out == s.output);
+        if first_mosaic && self.st.island.closing.is_none() {
+            self.st.island.open_at = Some(Instant::now());
         }
         let mut scratch = std::mem::take(&mut self.scratch);
         let buf: &mut [u32] = if up {
@@ -581,8 +595,14 @@ impl App {
                 s.pending_at = None;
             }
         }
-        let _ = buffer.attach_to(&surf);
+        let attached = buffer.attach_to(&surf).is_ok();
         s.layer.commit();
+        if first_mosaic && attached {
+            self.st.island_mosaic_committed = true;
+            for bar in self.surfs.values_mut().filter(|bar| bar.kind == SKind::Bar && bar.output == s.output) {
+                bar.dirty = true;
+            }
+        }
         let grid_ready = s.kind == SKind::EditGrid && !self.st.stale_grids.contains(&id);
         if split {
             // Пока композитор держит один буфер, его memfd остаётся целиком.

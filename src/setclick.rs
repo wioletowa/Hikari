@@ -160,6 +160,8 @@ impl App {
                     "icon_tint" => s.icon_tint = !s.icon_tint,
                     "bar_float" => s.bar_float = !s.bar_float,
                     "bar_peek" => s.bar_peek = !s.bar_peek,
+                    "island_lyrics_highlight" => s.island_lyrics_highlight = Some(!s.lyric_highlight()),
+                    "island_lyrics_online" => s.island_lyrics_online = !s.island_lyrics_online,
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
                     "widgets_shown" => s.widgets_shown = !s.widgets_shown,
                     "opaque" => s.opaque = !s.opaque,

@@ -22,7 +22,7 @@ impl App {
         let (w, h) = match m {
             Modal::Power => crate::power::SIZE,
             Modal::Reply => crate::reply::SIZE,
-            Modal::Walls => crate::walls::SIZE,
+            Modal::Walls => crate::walls::size(&self.st.set, self.output_size(&out).0),
             Modal::Launcher => crate::launcher::size(&self.st),
             Modal::Clipboard => (0, 0),
             Modal::Emoji => crate::emoji::size(),
@@ -83,7 +83,7 @@ impl App {
         self.mk(
             SKind::Dim,
             &out,
-            Layer::Overlay,
+            if m == Modal::Walls && !self.st.game.fullscreen { Layer::Top } else { Layer::Overlay },
             "hikari-dim",
             Anchor::all(),
             (0, 0),
@@ -100,9 +100,9 @@ impl App {
                 Modal::Reply => "hikari-reply",
                 Modal::Walls | Modal::Launcher | Modal::Clipboard | Modal::Emoji => "hikari-walls",
             },
-            Anchor::empty(),
+            if m == Modal::Walls && self.st.set.walls_layout == "mosaic" { Anchor::TOP } else { Anchor::empty() },
             (w, h + 12),
-            (0, 0, 0, 0),
+            if m == Modal::Walls && self.st.set.walls_layout == "mosaic" { (self.bar_bottom(&out) + 6, 0, 0, 0) } else { (0, 0, 0, 0) },
             -1,
             KeyboardInteractivity::Exclusive,
         );
@@ -236,7 +236,7 @@ impl App {
                 (w, h),
                 (y, 0, 0, x),
                 -1,
-                KeyboardInteractivity::OnDemand,
+                if self.st.walls_on_island() { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::OnDemand },
             );
             if let Some(s) = self.surfs.get_mut(&id) {
                 s.anchor_side = "island".into();
@@ -360,6 +360,10 @@ impl App {
     }
 
     pub fn close_popup(&mut self) {
+        if self.st.walls_on_island() && !self.st.island_mosaic_committed {
+            self.close_popup_now();
+            return;
+        }
         // раскрытый островок сворачивается сам: края рассыпаются до свёрнутой полосы
         // (island::draw_panel), поверхность уходит потом (island_tick)
         if self.st.popup_is("island") && self.st.set.anim() {
@@ -382,6 +386,11 @@ impl App {
     /// закрыть всплывашку сразу, без своего сворачивания островка
     pub fn close_popup_now(&mut self) {
         self.st.island.closing = None;
+        if self.st.walls_on_island() {
+            self.st.island_mosaic_width = None;
+            self.st.island_mosaic_committed = false;
+            self.walls_free();
+        }
         if self.st.popup.take().is_some() {
             self.st.drop = None;
             self.dirty(&SKind::Bar);

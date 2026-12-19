@@ -7,10 +7,10 @@ use crate::ui::{Act, Cur, Field, Zone};
 
 use smithay_client_toolkit::seat::{
     keyboard::{KeyEvent, Keysym, Modifiers},
-    pointer::{PointerEvent, PointerEventKind},
+    pointer::{AxisScroll, PointerEvent, PointerEventKind},
 };
 use std::time::Instant;
-use wayland_client::protocol::wl_surface;
+use wayland_client::protocol::{wl_pointer::AxisSource, wl_surface};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 impl App {
@@ -74,6 +74,7 @@ impl App {
             return;
         }
         self.ptr = None;
+        self.island_page_axis.clear();
         match kind {
             SKind::Dock | SKind::DockEdge => {
                 self.dock_hover(false);
@@ -109,6 +110,7 @@ impl App {
         let (x, y) = e.position;
         match e.kind {
             PointerEventKind::Enter { serial } => {
+                self.island_page_axis.clear();
                 // sync_dock должен видеть, на каком ловце сейчас курсор.
                 self.ptr = Some((sid, x, y));
                 if matches!(self.surf_kind(sid), Some(SKind::Dock | SKind::DockEdge)) {
@@ -183,6 +185,9 @@ impl App {
                     return;
                 }
                 let after = self.zone_at(sid, x, y);
+                if !after.as_ref().is_some_and(|z| z.act == Act::Popup("island")) {
+                    self.island_page_axis.clear();
+                }
                 match after.as_ref().map(|z| (&z.act, z.r)) {
                     Some((Act::Privacy(k), r)) => self.privacy_tip(k, sid, r),
                     _ if self.st.tip.is_some() => self.privacy_tip_close(),
@@ -202,6 +207,7 @@ impl App {
                 }
             }
             PointerEventKind::Press { button, serial, .. } => {
+                self.island_page_axis.clear();
                 self.ptr = Some((sid, x, y));
                 self.press_serial = serial;
                 let z = self.zone_at(sid, x, y);
@@ -289,7 +295,8 @@ impl App {
                     }
                 }
             }
-            PointerEventKind::Axis { vertical, .. } => {
+            PointerEventKind::Axis { horizontal, vertical, source, .. } => {
+                self.island_page_scroll(sid, x, y, horizontal, vertical, source);
                 let d = if vertical.discrete != 0 {
                     vertical.discrete as f64
                 } else if vertical.value120 != 0 {
@@ -320,6 +327,73 @@ impl App {
                         self.on_wheel(z.act, d);
                     }
                 }
+            }
+        }
+    }
+
+    fn island_page_scroll(
+        &mut self,
+        sid: u32,
+        x: f64,
+        y: f64,
+        horizontal: AxisScroll,
+        vertical: AxisScroll,
+        source: Option<AxisSource>,
+    ) {
+        use crate::island_pages::AxisDevice;
+        let presented = self.st.set.island_page_swipe
+            && crate::island::on(&self.st.set)
+            && self.surf_kind(sid) == Some(SKind::Bar)
+            && self.press.is_none()
+            && !self.st.locked
+            && !self.st.editing
+            && self.st.popup.is_none()
+            && self.st.modal.is_none()
+            && self.st.menu.is_none()
+            && self.st.island.closing.is_none()
+            && self.st.island.live.is_none()
+            && self.zone_at(sid, x, y).is_some_and(|z| z.act == Act::Popup("island"));
+        if !presented || source == Some(AxisSource::Continuous) {
+            self.island_page_axis.clear();
+            return;
+        }
+        let available = crate::island::page_availability(&self.st);
+        if !available.any_extra() {
+            self.island_page_axis.clear();
+            return;
+        }
+        let detent = |axis: AxisScroll| {
+            if axis.value120 != 0 {
+                f64::from(axis.value120) / 120.0
+            } else if axis.discrete != 0 {
+                f64::from(axis.discrete)
+            } else {
+                axis.absolute / 15.0
+            }
+        };
+        let discrete = horizontal.value120 != 0
+            || horizontal.discrete != 0
+            || vertical.value120 != 0
+            || vertical.discrete != 0;
+        let (device, dx, dy) = match source {
+            Some(AxisSource::Finger) => (AxisDevice::Finger, horizontal.absolute, vertical.absolute),
+            Some(AxisSource::Wheel | AxisSource::WheelTilt) => {
+                (AxisDevice::Wheel, detent(horizontal), detent(vertical))
+            }
+            _ if discrete => (AxisDevice::Wheel, detent(horizontal), detent(vertical)),
+            _ => (AxisDevice::Smooth, horizontal.absolute, vertical.absolute),
+        };
+        if let Some(direction) = self.island_page_axis.handle(
+            Instant::now(),
+            device,
+            dx,
+            dy,
+            horizontal.stop || (vertical.stop && dx == 0.0),
+        ) {
+            let next = self.st.island_page.step(direction, available);
+            if self.st.island_page != next {
+                self.st.island_page = next;
+                self.dirty(&SKind::Bar);
             }
         }
     }

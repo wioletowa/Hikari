@@ -1780,6 +1780,10 @@ fn sys(ui: &mut Ui, st: &State, b: R) {
 
 impl App {
     pub fn popup_key(&mut self, e: &KeyEvent) {
+        if self.st.walls_on_island() {
+            if self.st.island.closing.is_none() { self.walls_key(e); }
+            return;
+        }
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
         }

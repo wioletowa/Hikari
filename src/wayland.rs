@@ -130,6 +130,14 @@ impl LayerShellHandler for App {
             .find(|(_, s)| s.layer.is_layer(layer))
             .map(|(i, _)| *i);
         if let Some(id) = id {
+            if self.st.walls_on_island()
+                && self.surfs.get(&id).is_some_and(|s| {
+                    s.kind == SKind::Popup && s.anchor_side == "island" && !s.closing
+                        && self.st.popup.as_ref().is_some_and(|p| p.out == s.output)
+                })
+            {
+                self.close_popup_now();
+            }
             self.destroy(id);
         }
     }

@@ -200,6 +200,7 @@ pub enum Msg {
     Audio(audio::AudioState),
     Viz(Vec<f32>),
     Media(media::MediaState),
+    LyricsReady,
     /// живые плееры MPRIS (имена без «org.mpris.MediaPlayer2.»)
     Players(Vec<String>),
     /// умная пауза (smartpause.rs): работает, занята другим, нет шины
@@ -375,6 +376,8 @@ pub struct State {
     pub settings_shown: bool,
     /// выбор обоев открыт из модуля бара: под баром у курсора, без затемнения (закрывается ловцом)
     pub walls_anchored: bool,
+    pub island_mosaic_width: Option<i32>,
+    pub island_mosaic_committed: bool,
     pub notifs: notif::Notifs,
     pub pending_leds: std::collections::VecDeque<&'static str>,
     pub osd: Option<(&'static str, Instant)>,
@@ -566,6 +569,7 @@ pub struct State {
     /// островок (island.rs): живое событие, ширина, раскрытие; его редактор во вкладке «бар»
     pub island: crate::island::Isl,
     pub isl_ed: crate::island::IslEd,
+    pub(crate) island_page: crate::island_pages::Page,
     /// бар поверх полноэкранного окна (peek.rs)
     pub peek: crate::peek::Peek,
     /// снегопад на столе (snow.rs)
@@ -654,6 +658,7 @@ pub struct App {
     /// курсор: (поверхность, x, y); для экрана блокировки sid = u32::MAX - n
     pub ptr: Option<(u32, f64, f64)>,
     pub press: Option<Press>,
+    pub(crate) island_page_axis: crate::island_pages::AxisGate,
     pub kb_surf: Option<u32>,
     pub mods: Modifiers,
     /// драг виджета: путь курсора за последние ~120 мс (время, dx, dy) и виден ли призрак
@@ -764,6 +769,8 @@ impl State {
             edit_reopen: false,
             settings_shown: false,
             walls_anchored: false,
+            island_mosaic_width: None,
+            island_mosaic_committed: false,
             notifs: notif::Notifs::default(),
             pending_leds: Default::default(),
             osd: None,
@@ -887,6 +894,7 @@ impl State {
             walls: Default::default(),
             island: Default::default(),
             isl_ed: Default::default(),
+            island_page: Default::default(),
             peek: Default::default(),
             snow: Default::default(),
             cut: Default::default(),
@@ -1022,6 +1030,7 @@ pub fn run() {
         next_id: 1,
         ptr: None,
         press: None,
+        island_page_axis: Default::default(),
         kb_surf: None,
         mods: Modifiers::default(),
         wdrag_vel: None,
@@ -1378,7 +1387,8 @@ impl App {
     }
     /// содержимое панелей сменилось: модальное окно и окно настроек
     pub fn dirty_panels(&mut self) {
-        self.dirty_where(|k| matches!(k, SKind::Modal | SKind::Settings));
+        let island = self.st.walls_on_island();
+        self.dirty_where(|k| matches!(k, SKind::Modal | SKind::Settings) || (island && *k == SKind::Popup));
     }
     pub fn dirty_where(&mut self, f: impl Fn(&SKind) -> bool) {
         for s in self.surfs.values_mut() {
@@ -1463,6 +1473,11 @@ impl App {
 
     pub fn ensure_output_surfaces(&mut self) {
         let names = self.output_names();
+        if self.st.walls_on_island()
+            && self.st.popup.as_ref().is_some_and(|p| !names.contains(&p.out))
+        {
+            self.close_popup_now();
+        }
         self.st
             .ws_anim
             .get_mut()
