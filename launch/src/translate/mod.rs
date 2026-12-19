@@ -16,7 +16,8 @@ use std::{
 };
 
 use crate::base::{Action, Config, Icon, Item, Provider, Waker};
-use backends::{Translation, Translator};
+pub use backends::Translation;
+use backends::Translator;
 use languages::Lang;
 use serde::Deserialize;
 
@@ -68,7 +69,8 @@ impl Default for Settings {
 struct Key {
     plain: Option<String>,
     cmd: Option<String>,
-    resolved: OnceLock<Result<String, String>>,
+    resolved: OnceLock<String>,
+    pending: Mutex<()>,
 }
 
 impl Key {
@@ -82,32 +84,63 @@ impl Key {
             plain: c.api_key.clone(),
             cmd: c.api_key_cmd.clone(),
             resolved: OnceLock::new(),
+            pending: Mutex::new(()),
         })
     }
 
     fn get(&self) -> Result<String, String> {
-        self.resolved
-            .get_or_init(|| {
-                if let Some(k) = &self.plain {
-                    return Ok(k.clone());
+        self.get_while(&|| true)
+    }
+
+    fn get_while(&self, active: &dyn Fn() -> bool) -> Result<String, String> {
+        use std::{io::Read, os::{fd::AsRawFd, unix::process::CommandExt}, process::{Command, Stdio}};
+        let until = Instant::now() + Duration::from_secs(8);
+        let live = || active() && Instant::now() < until;
+        let _guard = loop {
+            if !live() { return Err("cancelled".into()); }
+            if let Some(k) = self.plain.as_ref().or_else(|| self.resolved.get()) { return Ok(k.clone()); }
+            if let Ok(guard) = self.pending.try_lock() { break guard; }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        if let Some(k) = self.resolved.get() { return Ok(k.clone()); }
+        let mut child = Command::new("sh").args(["-c", self.cmd.as_deref().unwrap_or("")])
+            .process_group(0).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped())
+            .spawn().map_err(|_| "api_key_cmd failed")?;
+        let mut pipe = child.stdout.take().unwrap();
+        let fd = pipe.as_raw_fd();
+        let result = (|| {
+            if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 { return Err("api_key_cmd failed"); }
+            let mut out = Vec::new();
+            let mut buf = [0; 1024];
+            let mut status = None;
+            while live() {
+                let read = pipe.read(&mut buf);
+                match read {
+                    Ok(n) if n > 0 => {
+                        if out.len() + n > 8192 { return Err("api_key_cmd output too long"); }
+                        out.extend_from_slice(&buf[..n]); continue;
+                    }
+                    Ok(_) if status.is_some() => {
+                        let key = std::str::from_utf8(&out).ok().and_then(|s| s.lines().next())
+                            .map(str::trim).filter(|s| !s.is_empty()).ok_or("api_key_cmd printed no key")?;
+                        return Ok(key.to_owned());
+                    }
+                    Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => return Err("api_key_cmd failed"),
+                    _ => (),
                 }
-                let cmd = self.cmd.as_deref().unwrap_or_default();
-                let out = std::process::Command::new("sh")
-                    .args(["-c", cmd])
-                    .output()
-                    .map_err(|e| format!("api_key_cmd: {e}"))?;
-                let key = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned();
-                if !out.status.success() || key.is_empty() {
-                    return Err("api_key_cmd printed no key".into());
+                if status.is_none() {
+                    status = child.try_wait().map_err(|_| "api_key_cmd failed")?;
+                    if status.is_some_and(|s| !s.success()) { return Err("api_key_cmd failed"); }
                 }
-                Ok(key)
-            })
-            .clone()
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err("cancelled")
+        })();
+        if result.is_err() { unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }; let _ = child.wait(); }
+        let key = result?;
+        if !live() { return Err("cancelled".into()); }
+        let _ = self.resolved.set(key.clone());
+        Ok(key)
     }
 }
 
@@ -126,9 +159,15 @@ impl<F: Fn(String) -> Box<dyn Translator> + Send + Sync> Translator for Keyed<F>
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
-        (self.make)(self.key.get()?).translate(agent, text, to)
+        (self.make)(self.key.get()?).translate(agent, text, source, to)
+    }
+    fn checked(&self, agent: &crate::http::Agent, text: &str, source: Option<&str>, to: &str,
+        active: &dyn Fn() -> bool) -> Result<Translation, String> {
+        let backend = (self.make)(self.key.get_while(active)?);
+        backend.checked(agent, text, source, to, active)
     }
     fn web_url(&self, text: &str, to: &str) -> Option<String> {
         self.key
@@ -141,6 +180,11 @@ impl<F: Fn(String) -> Box<dyn Translator> + Send + Sync> Translator for Keyed<F>
 /// `[translate]`: `enabled`, `backends`, `default_target`, `fallback_target`,
 /// `debounce_ms`, `timeout_ms`, and `[translate.deepl|libretranslate|lingva|yandex]`.
 pub fn from_config(config: &Config) -> Result<Option<Box<dyn Provider>>, String> {
+    Ok(configured(config)?.map(|t| Box::new(t) as Box<dyn Provider>))
+}
+
+/// Same backend chain for both the launcher and explicit selection translation.
+pub fn configured(config: &Config) -> Result<Option<Translate>, String> {
     let s: Settings = config.provider("translate")?;
     if !s.enabled {
         return Ok(None);
@@ -171,7 +215,7 @@ pub fn from_config(config: &Config) -> Result<Option<Box<dyn Provider>>, String>
     if chain.is_empty() {
         return Err("[translate]: backends is empty".into());
     }
-    Ok(Some(Box::new(Translate {
+    Ok(Some(Translate {
         shared: Arc::new(Shared {
             chain,
             cache: Mutex::new(HashMap::new()),
@@ -182,7 +226,7 @@ pub fn from_config(config: &Config) -> Result<Option<Box<dyn Provider>>, String>
         debounce: Duration::from_millis(s.debounce_ms.min(5000)),
         timeout: Duration::from_millis(s.timeout_ms.clamp(200, 30_000)),
         waker: None,
-    })))
+    }))
 }
 
 enum Entry {
@@ -231,6 +275,70 @@ impl Translate {
         }
     }
 
+    /// Configured default when detection cannot complete for the representative sample.
+    pub fn selection_target(&self, text: &str, from: Option<&Lang>) -> &'static Lang {
+        let first = self.auto_target(text);
+        if from.is_some_and(|s| s.code == first.code) {
+            if first.code == self.default_target.code {
+                self.fallback_target
+            } else {
+                self.default_target
+            }
+        } else {
+            first
+        }
+    }
+
+    /// One explicit action. Does not log or cache screen text, queue a launcher query, or use history.
+    /// The caller can cancel before a fallback (an HTTP request already sent cannot be recalled).
+    pub fn selection(
+        &self,
+        text: &str,
+        from: Option<&Lang>,
+        target: Option<&'static Lang>,
+        active: impl Fn() -> bool,
+        deadline: Instant,
+    ) -> Result<(Translation, &'static Lang), ()> {
+        let first = target.unwrap_or_else(|| self.auto_target(text));
+        let request = || {
+            let time = deadline.checked_duration_since(Instant::now())?;
+            (active() && time >= Duration::from_secs(1))
+                .then(|| backends::agent(time.min(self.timeout)))
+        };
+        for b in &self.shared.chain {
+            let agent = request().ok_or(())?;
+            if let Ok(t) = b.checked(&agent, text, from.map(|l| l.code), first.code, &|| active() && Instant::now() < deadline) {
+                if t.text.trim().is_empty() {
+                    continue;
+                }
+                let already = from.map(|l| l.code).or_else(|| {
+                    t.source
+                        .as_deref()
+                        .and_then(languages::by_code)
+                        .map(|l| l.code)
+                }) == Some(first.code);
+                if target.is_none() && already {
+                    let other = if first.code == self.default_target.code {
+                        self.fallback_target
+                    } else {
+                        self.default_target
+                    };
+                    if other.code != first.code {
+                        let agent = request().ok_or(())?;
+                        if let Ok(t) = b.checked(&agent, text, from.map(|l| l.code), other.code, &|| active() && Instant::now() < deadline) {
+                            if !t.text.trim().is_empty() {
+                                return Ok((t, other));
+                            }
+                        }
+                        continue;
+                    }
+                }
+                return Ok((t, first));
+            }
+        }
+        Err(())
+    }
+
     fn schedule(&self, text: String, explicit: Option<&'static Lang>) {
         let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shared = self.shared.clone();
@@ -256,7 +364,7 @@ impl Translate {
             let mut entry = None;
             for b in &shared.chain {
                 let t0 = Instant::now();
-                match b.translate(&agent, &text, first.code) {
+                match b.translate(&agent, &text, None, first.code) {
                     Ok(mut t) => {
                         let mut to = first;
                         // No language asked for and the text already was in it: the other one.
@@ -266,7 +374,7 @@ impl Translate {
                                 .and_then(languages::by_code)
                                 .is_some_and(|s| s.code == first.code)
                         {
-                            if let Ok(t2) = b.translate(&agent, &text, other.code) {
+                            if let Ok(t2) = b.translate(&agent, &text, None, other.code) {
                                 t = t2;
                                 to = other;
                             }
@@ -400,5 +508,99 @@ impl Provider for Translate {
         pending.busy = true;
         pending.wrap = true;
         vec![pending]
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
+    };
+    #[test]
+    fn closing_selection_while_waiting_for_a_key_never_builds_backend() {
+        let start = Instant::now();
+        let k = Keyed { name:"test",
+            key:Key::new(&KeyConf { api_key_cmd:Some("sleep 2; printf local-fixture".into()), ..Default::default() }, "fake").unwrap(),
+            make: |_:String| -> Box<dyn Translator> { panic!("closed request must not reach backend") }
+        };
+        let res = k.checked(&backends::agent(Duration::from_secs(2)), "invented", None, "en", &|| start.elapsed() < Duration::from_millis(100));
+        assert!(res.is_err());
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(k.key.resolved.get().is_none());
+    }
+    /// Only loopback and invented text. Assert the exact server input as well as result.
+    fn request(stream: &mut TcpStream) -> serde_json::Value {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut r = BufReader::new(stream);
+        let mut path = String::new();
+        r.read_line(&mut path).unwrap();
+        assert!(path.starts_with("POST /translate "));
+        let mut size = None;
+        loop {
+            let mut line = String::new();
+            assert_ne!(0, r.read_line(&mut line).unwrap());
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, v)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    size = v.trim().parse::<usize>().ok();
+                }
+            }
+        }
+        let mut body = vec![0; size.unwrap()];
+        r.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+    #[test]
+    fn selection_uses_config_explicit_languages_and_sends_only_text() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let provider = std::thread::spawn(move || {
+            for (source, to) in [("auto", "ru"), ("en", "lv")] {
+                let (mut client, _) = server.accept().unwrap();
+                assert_eq!(
+                    request(&mut client),
+                    serde_json::json!({"source":source,"target":to,"q":"Synthetic reading sample","alternatives":3,"format":"text"})
+                );
+                let reply = r#"{"translatedText":"Fixture translation","detectedLanguage":{"language":"en"}}"#;
+                write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
+            }
+        });
+        let config=Config::from_json(&serde_json::json!({"translate":{"backends":["libretranslate"],"libretranslate":{"url":url}}})).unwrap();
+        let service = configured(&config).unwrap().unwrap();
+        for (src, to, expected) in [
+            (None, None, "ru"),
+            (languages::by_code("en"), languages::by_code("lv"), "lv"),
+        ] {
+            let (t, used) = service
+                .selection(
+                    "Synthetic reading sample",
+                    src,
+                    to,
+                    || true,
+                    Instant::now() + Duration::from_secs(5),
+                )
+                .unwrap();
+            assert_eq!(t.text, "Fixture translation");
+            assert_eq!(t.source.as_deref(), Some("en"));
+            assert_eq!(used.code, expected);
+        }
+        provider.join().unwrap();
+        assert!(
+            service
+                .selection(
+                    "not sent",
+                    None,
+                    None,
+                    || false,
+                    Instant::now() + Duration::from_secs(5)
+                )
+                .is_err()
+        );
     }
 }

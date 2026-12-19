@@ -17,13 +17,19 @@ pub struct Translation {
 
 pub trait Translator: Send + Sync {
     fn name(&self) -> &'static str;
-    /// `to` is an ISO 639-1 code; the source is detected.
+    /// `to` is an ISO 639-1 code; a missing source is detected by the service.
     fn translate(
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String>;
+    fn checked(&self, agent: &crate::http::Agent, text: &str, source: Option<&str>, to: &str,
+        active: &dyn Fn() -> bool) -> Result<Translation, String> {
+        if !active() { return Err("cancelled".into()); }
+        self.translate(agent, text, source, to)
+    }
     /// A page with this translation, for opening in the browser.
     fn web_url(&self, text: &str, to: &str) -> Option<String> {
         let _ = (text, to);
@@ -69,6 +75,7 @@ impl Translator for Google {
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
         #[derive(Deserialize)]
@@ -88,7 +95,7 @@ impl Translator for Google {
         let r: Reply = agent
             .get("https://translate.googleapis.com/translate_a/single")
             .query("client", "gtx")
-            .query("sl", "auto")
+            .query("sl", source.unwrap_or("auto"))
             .query("tl", to)
             .query("dt", "t")
             .query("dt", "bd")
@@ -142,6 +149,7 @@ impl Translator for DeepL {
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
         // Free keys end in ":fx" and have their own host.
@@ -155,10 +163,14 @@ impl Translator for DeepL {
             "pt" => "PT-PT".to_owned(),
             other => other.to_ascii_uppercase(),
         };
+        let mut body = json!({ "text": [text], "target_lang": target });
+        if let Some(code) = source {
+            body["source_lang"] = json!(code.to_ascii_uppercase());
+        }
         let v: Value = agent
             .post(&format!("https://{host}/v2/translate"))
             .header("Authorization", &format!("DeepL-Auth-Key {}", self.key))
-            .send_json(json!({ "text": [text], "target_lang": target }))
+            .send_json(body)
             .map_err(err)?
             .body_mut()
             .read_json()
@@ -198,9 +210,10 @@ impl Translator for LibreTranslate {
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
-        let mut body = json!({ "q": text, "source": "auto", "target": to, "format": "text", "alternatives": 3 });
+        let mut body = json!({ "q": text, "source": source.unwrap_or("auto"), "target": to, "format": "text", "alternatives": 3 });
         if let Some(k) = &self.key {
             body["api_key"] = json!(k);
         }
@@ -245,11 +258,13 @@ impl Translator for Lingva {
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
         let url = format!(
-            "{}/api/v1/auto/{to}/{}",
+            "{}/api/v1/{}/{to}/{}",
             self.url.trim_end_matches('/'),
+            source.unwrap_or("auto"),
             percent_encode(text)
         );
         let v: Value = agent
@@ -302,14 +317,18 @@ impl Translator for Yandex {
         &self,
         agent: &crate::http::Agent,
         text: &str,
+        source: Option<&str>,
         to: &str,
     ) -> Result<Translation, String> {
+        let mut body =
+            json!({ "folderId": self.folder_id, "texts": [text], "targetLanguageCode": to });
+        if let Some(code) = source {
+            body["sourceLanguageCode"] = json!(code);
+        }
         let v: Value = agent
             .post("https://translate.api.cloud.yandex.net/translate/v2/translate")
             .header("Authorization", &format!("Api-Key {}", self.key))
-            .send_json(
-                json!({ "folderId": self.folder_id, "texts": [text], "targetLanguageCode": to }),
-            )
+            .send_json(body)
             .map_err(err)?
             .body_mut()
             .read_json()
@@ -338,12 +357,106 @@ mod tests {
         );
     }
 
+    /// Inspect the exact requests without contacting the public services or modifying process-wide PATH.
+    #[test]
+    fn source_field_for_every_provider() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        const ENV: &str = "HIKARI_TEST_TRANSLATE_CURL_CONFIG";
+        let Ok(path) = std::env::var(ENV) else {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("curl");
+            fs::write(&script, r#"#!/bin/sh
+/bin/cat > "$HIKARI_TEST_TRANSLATE_CURL_CONFIG"
+printf '%s' '{"sentences":[{"trans":"ok"}],"src":"en","translations":[{"text":"ok"}],"translatedText":"ok","translation":"ok"}'
+"#).unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "translate::backends::tests::source_field_for_every_provider",
+                ])
+                .env("PATH", dir.path())
+                .env(ENV, dir.path().join("request"))
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        };
+        let agent = agent(Duration::from_secs(2));
+        let providers: [(Box<dyn Translator>, &str, &str, &str); 5] = [
+            (Box::new(Google), "sl=en", "sl=auto", "tl=lv"),
+            (
+                Box::new(DeepL { key: "fake".into() }),
+                "source_lang",
+                "source_lang",
+                "target_lang",
+            ),
+            (
+                Box::new(Yandex {
+                    key: "fake".into(),
+                    folder_id: "fixture".into(),
+                }),
+                "sourceLanguageCode",
+                "sourceLanguageCode",
+                "targetLanguageCode",
+            ),
+            (
+                Box::new(Lingva {
+                    url: "http://example.invalid".into(),
+                }),
+                "/en/lv/",
+                "/auto/lv/",
+                "/lv/",
+            ),
+            (
+                Box::new(LibreTranslate {
+                    url: "http://example.invalid".into(),
+                    key: None,
+                }),
+                r#""source":"en""#,
+                r#""source":"auto""#,
+                r#""target":"lv""#,
+            ),
+        ];
+        for (b, explicit, auto, target) in providers {
+            for source in [None, Some("en")] {
+                assert_eq!(
+                    b.translate(&agent, "synthetic", source, "lv").unwrap().text,
+                    "ok"
+                );
+                let request = fs::read_to_string(&path).unwrap().replace(r#"\""#, r#"""#);
+                assert!(request.contains(target), "{}", b.name());
+                match b.name() {
+                    "DeepL" | "Яндекс" => {
+                        let expect = if b.name() == "DeepL" { "EN" } else { "en" };
+                        assert_eq!(
+                            request.contains(&format!(r#""{explicit}":"{expect}""#)),
+                            source.is_some()
+                        );
+                        if source.is_none() {
+                            assert!(!request.contains(auto));
+                        }
+                    }
+                    _ => assert!(
+                        request.contains(if source.is_some() { explicit } else { auto }),
+                        "{}",
+                        b.name()
+                    ),
+                }
+            }
+        }
+    }
+
     /// Hits Google: `cargo test -p dart-translate -- --ignored live_google --nocapture`.
     #[test]
     #[ignore]
     fn live_google() {
         let t = Google
-            .translate(&agent(Duration::from_secs(5)), "рычаг", "lv")
+            .translate(&agent(Duration::from_secs(5)), "рычаг", None, "lv")
             .unwrap();
         println!("{t:?}");
         assert_eq!(t.source.as_deref(), Some("ru"));

@@ -9,6 +9,9 @@
 // кода), отступы строк — для моноширинного текста. Все файлы — в личной папке 0700, после — удаляются.
 // i18n: inline pairs
 
+mod document;
+pub use document::WordBox;
+
 use image::{GrayImage, Luma};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -27,6 +30,12 @@ struct Word {
 
 /// больше — tesseract считает долго, а мелкий текст и так крупный
 const MAX_PX: u64 = 12_000_000;
+
+const PAD: u32 = 24;
+fn enlargement(w: u32, h: u32, up: u32) -> u32 {
+    up.min(((MAX_PX as f64 / (u64::from(w) * u64::from(h)).max(1) as f64).sqrt()) as u32)
+        .max(1)
+}
 
 /// подготовка: серое, тёмный текст на светлом, увеличение в up раз (если влезает в MAX_PX),
 /// контрастнее, с белыми полями
@@ -67,9 +76,7 @@ fn prepare(img: &image::DynamicImage, up: u32) -> GrayImage {
     if med < 128 {
         image::imageops::invert(&mut g);
     }
-    let s = (up as u64)
-        .min(((MAX_PX as f64 / n as f64).sqrt()) as u64)
-        .max(1) as u32;
+    let s = enlargement(w, h, up);
     // резкий шрифт: клетками и чуть размыть (ступени путают распознавание); остальное — гладко
     let mut g = match (s > 1, hard) {
         (false, _) => g,
@@ -103,7 +110,7 @@ fn prepare(img: &image::DynamicImage, up: u32) -> GrayImage {
             p[0] = (((p[0] as f32 - a) * 255.0 / (b - a)).clamp(0.0, 255.0)) as u8;
         }
     }
-    let pad = 24;
+    let pad = PAD;
     let mut out = GrayImage::from_pixel(g.width() + 2 * pad, g.height() + 2 * pad, Luma([255]));
     image::imageops::overlay(&mut out, &g, pad as i64, pad as i64);
     out
@@ -112,8 +119,9 @@ fn prepare(img: &image::DynamicImage, up: u32) -> GrayImage {
 /// один прогон tesseract: слова с рамками и уверенностью (TSV). psm: 3 — сам находит колонки и
 /// блоки (интерфейс), 6 — один ровный блок (код, терминал: не теряет строки из одной «}»). Прогонов
 /// несколько сразу — каждому один поток (OMP_THREAD_LIMIT), иначе они толкаются
-fn run(png: &Path, out: &Path, lang: &str, psm: &str) -> Vec<Word> {
-    let ok = Command::new("tesseract")
+fn run(png: &Path, out: &Path, lang: &str, psm: &str, live: &(dyn Fn() -> bool + Sync)) -> Vec<Word> {
+    if !live() { return vec![]; }
+    let Ok(mut child) = Command::new("tesseract")
         .arg(png)
         .arg(out)
         .args([
@@ -131,13 +139,21 @@ fn run(png: &Path, out: &Path, lang: &str, psm: &str) -> Vec<Word> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !ok {
-        return vec![];
+        .spawn() else { return vec![]; };
+    let start = std::time::Instant::now();
+    loop {
+        if !live() || start.elapsed().as_secs() >= 60 {
+            let _ = child.kill(); let _ = child.wait(); return vec![];
+        }
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return vec![]; }
+        }
     }
-    let tsv = std::fs::read_to_string(out.with_extension("tsv")).unwrap_or_default();
+    let path = out.with_extension("tsv");
+    if std::fs::metadata(&path).map_or(true, |s| s.len() > 8 * 1024 * 1024) { return vec![]; }
+    let tsv = std::fs::read_to_string(path).unwrap_or_default();
     parse_tsv(&tsv)
 }
 
@@ -330,24 +346,130 @@ fn layout(lines: &[Vec<(Word, String)>], block: bool) -> String {
 }
 
 /// языки tesseract, что стоят: из eng и rus
-fn langs() -> Vec<&'static str> {
-    let l = Command::new("tesseract")
-        .arg("--list-langs")
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
+fn installed(live: &(dyn Fn() -> bool + Sync)) -> String {
+    if !live() { return String::new(); }
+    let Ok(mut child) = Command::new("tesseract").arg("--list-langs")
+        .stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn()
+        else { return String::new(); };
+    let start = std::time::Instant::now();
+    loop {
+        if !live() || start.elapsed().as_secs() >= 3 {
+            let _ = child.kill(); let _ = child.wait(); return String::new();
+        }
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return child.wait_with_output().ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return String::new(); }
+        }
+    }
+}
+
+fn langs(live: &(dyn Fn() -> bool + Sync)) -> Vec<&'static str> {
+    let list = installed(live);
     ["eng", "rus"]
         .into_iter()
-        .filter(|x| l.lines().any(|y| y.trim() == *x))
+        .filter(|x| list.lines().any(|y| y.trim() == *x))
         .collect()
+}
+
+fn pack(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "en" => "eng",
+        "ru" => "rus",
+        "lv" => "lav",
+        "lt" => "lit",
+        "et" => "est",
+        "de" => "deu",
+        "fr" => "fra",
+        "es" => "spa",
+        "it" => "ita",
+        "pt" => "por",
+        "pl" => "pol",
+        "uk" => "ukr",
+        "be" => "bel",
+        "kk" => "kaz",
+        "tr" => "tur",
+        "ja" => "jpn",
+        "zh" => "chi_sim",
+        "ko" => "kor",
+        "ar" => "ara",
+        "he" => "heb",
+        "hi" => "hin",
+        "cs" => "ces",
+        "sk" => "slk",
+        "sv" => "swe",
+        "no" => "nor",
+        "da" => "dan",
+        "fi" => "fin",
+        "nl" => "nld",
+        "el" => "ell",
+        "hu" => "hun",
+        "ro" => "ron",
+        "bg" => "bul",
+        "sr" => "srp",
+        "hr" => "hrv",
+        "ka" => "kat",
+        "hy" => "hye",
+        "az" => "aze",
+        "uz" => "uzb",
+        "vi" => "vie",
+        "th" => "tha",
+        "id" => "ind",
+        "fa" => "fas",
+        "la" => "lat",
+        _ => return None,
+    })
+}
+
+pub fn recognize_with(
+    img: &image::DynamicImage,
+    source: Option<&str>, live: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<Recognized>, String> {
+    let Some(code) = source else {
+        return Ok(recognize_pack(img, None, true, live));
+    };
+    let mut lang = pack(code).ok_or_else(|| code.to_owned())?;
+    let list = installed(live);
+    if !list.lines().any(|p| p.trim() == lang) {
+        if code == "zh" && list.lines().any(|p| p.trim() == "chi_tra") {
+            lang = "chi_tra";
+        } else {
+            return Err(lang.to_owned());
+        }
+    }
+    Ok(recognize_pack(img, Some(lang), true, live))
 }
 
 /// распознать картинку (PNG, JPEG, WebP — что угодно, что читает image); None — текста нет или
 /// tesseract не справился. Работает долго (доли секунды — секунды): только в нити
 pub fn recognize(img: &image::DynamicImage) -> Option<String> {
+    recognize_pack(img, None, false, &|| true).map(|r| r.text)
+}
+
+pub struct Recognized {
+    pub text: String,
+    pub sections: Vec<document::Section>,
+    pub local: Vec<Vec<WordBox>>,
+    /// All ink boxes, even metadata intentionally not translated. Only for local placement.
+    pub guards: Vec<crate::gfx::R>,
+}
+impl Recognized {
+    pub fn bound_sections(&mut self, blocks: usize, total: usize, piece: usize) -> bool {
+        let (kept, limited) =
+            document::bounded(std::mem::take(&mut self.sections), blocks, total, piece);
+        self.sections = kept;
+        limited
+    }
+}
+
+fn recognize_pack(
+    img: &image::DynamicImage,
+    pack: Option<&str>,
+    structured: bool, live: &(dyn Fn() -> bool + Sync),
+) -> Option<Recognized> {
     let dir = hikari_px::paths::private_tmp("ysnap-ocr").ok()?;
-    let (words, block) = read(img, &dir);
+    let (words, block, up) = read(img, &dir, pack, live);
     let _ = std::fs::remove_dir_all(&dir);
     let mut lines: Vec<Vec<(Word, String)>> = vec![];
     for (w, t) in words {
@@ -357,7 +479,22 @@ pub fn recognize(img: &image::DynamicImage) -> Option<String> {
         }
     }
     let text = layout(&lines, block);
-    (!text.trim().is_empty()).then_some(text)
+    if text.trim().is_empty() {
+        return None;
+    }
+    let scale = enlargement(img.width(), img.height(), up) as i32;
+    let (sections, guards) = if structured {
+        document::split(&lines, scale, img.width() as i32, img.height() as i32)
+    } else {
+        (vec![], vec![])
+    };
+    let local = if structured { document::local_words(&lines, scale, img.width() as i32, img.height() as i32) } else { vec![] };
+    Some(Recognized {
+        local,
+        text,
+        sections,
+        guards,
+    })
 }
 
 /// сколько букв и цифр прочитано уверенно: мера, какой вариант подготовки удачнее (длинное слово
@@ -402,8 +539,12 @@ fn columns(ws: &[Word]) -> bool {
 /// родном размере, мелкий сглаженный текст — увеличенным; колонки интерфейса — разметкой psm 3, код —
 /// psm 6. Четыре варианта — параллельно, берётся тот, где уверенно прочитано больше; на нём —
 /// прогоны отдельно eng и rus и выбор слов по языку строки (merge)
-fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
-    let have = langs();
+fn read(
+    img: &image::DynamicImage,
+    dir: &Path,
+    pack: Option<&str>, live: &(dyn Fn() -> bool + Sync),
+) -> (Vec<(Word, String)>, bool, u32) {
+    let have = pack.map(|p| vec![p]).unwrap_or_else(|| langs(live));
     let both = if have.len() >= 2 {
         "eng+rus".to_string()
     } else {
@@ -423,6 +564,7 @@ fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
         .iter()
         .copied()
         .filter_map(|up| {
+            if !live() { return None; }
             let p = dir.join(format!("in{up}.png"));
             prepare(img, up).save(&p).ok().map(|_| (up, p))
         })
@@ -434,7 +576,7 @@ fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
             .map(|(up, p, psm)| {
                 let both = &both;
                 s.spawn(move || {
-                    let ws = run(p, &dir.join(format!("b{up}-{psm}")), both, psm);
+                    let ws = run(p, &dir.join(format!("b{up}-{psm}")), both, psm, live);
                     // при равенстве — psm 6 (не теряет строк из одной «}»), но не там, где psm 3
                     // нашёл колонки (иначе строки двух колонок склеятся); и увеличенный
                     let prefer = if psm == "6" {
@@ -451,22 +593,23 @@ fn read(img: &image::DynamicImage, dir: &Path) -> (Vec<(Word, String)>, bool) {
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     tries.sort_by_key(|t| (t.0, t.1, t.2));
-    let Some((_, _, _, png, psm, base)) = tries.pop() else {
-        return (vec![], false);
+    let Some((_, _, up, png, psm, base)) = tries.pop() else {
+        return (vec![], false, 1);
     };
     let block = psm == "6";
     if have.len() < 2 {
         return (
             base.into_iter().map(|w| (w.clone(), w.text)).collect(),
             block,
+            up,
         );
     }
     let (eng, rus) = std::thread::scope(|s| {
-        let e = s.spawn(|| run(png, &dir.join("eng"), "eng", psm));
-        let r = run(png, &dir.join("rus"), "rus", psm);
+        let e = s.spawn(|| run(png, &dir.join("eng"), "eng", psm, live));
+        let r = run(png, &dir.join("rus"), "rus", psm, live);
         (e.join().unwrap_or_default(), r)
     });
-    (merge(&base, &eng, &rus), block)
+    (merge(&base, &eng, &rus), block, up)
 }
 
 /// по строкам общего прогона: язык строки — чей прогон увереннее на её словах; слова, похожие на
@@ -575,6 +718,13 @@ mod tests {
             h: 30,
             conf,
             text: t.into(),
+        }
+    }
+
+    #[test]
+    fn explicit_ocr_mapping_covers_every_selectable_language() {
+        for lang in hikari_launch::translate::languages::LANGS {
+            assert!(pack(lang.code).is_some(), "{}", lang.code);
         }
     }
 

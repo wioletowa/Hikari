@@ -23,6 +23,7 @@ pub(super) struct Portal {
     session: OwnedObjectPath,
     pub node: u32,
     pub fd: OwnedFd,
+    pub restore_token: Option<String>,
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -205,6 +206,9 @@ impl Portal {
             return Err(Error::Cursor);
         }
 
+        // По умолчанию портал каждый раз спрашивает, что показывать.
+        let persist = cap.prefs.remember_monitor
+            && p.get_property::<u32>("version").await.is_ok_and(|v| v >= 4);
         let create = token();
         let st = token();
         let args: Options<'_> = HashMap::from([
@@ -234,12 +238,18 @@ impl Portal {
         let session = OwnedObjectPath::try_from(path.to_owned()).map_err(|_| Error::Portal)?;
         let inner = async {
             let choose = token();
-            let opts: Options<'_> = HashMap::from([
+            let mut opts: Options<'_> = HashMap::from([
                 ("handle_token", Value::from(choose.as_str())),
                 ("types", Value::from(1u32)),
                 ("multiple", Value::from(false)),
                 ("cursor_mode", Value::from(cursor)),
             ]);
+            if persist {
+                opts.insert("persist_mode", Value::from(2u32));
+                if let Some(token) = crate::record_permission::take(&cap.output.permission_key()) {
+                    opts.insert("restore_token", Value::from(token));
+                }
+            }
             request(
                 &conn,
                 &p,
@@ -293,15 +303,17 @@ impl Portal {
                 .call("OpenPipeWireRemote", &(&session, opts))
                 .await
                 .map_err(|_| Error::Portal)?;
-            Ok((node, fd))
+            let restore_token = persist.then(|| data.value::<String>("restore_token")).flatten();
+            Ok((node, fd, restore_token))
         }
         .await;
         match inner {
-            Ok((node, fd)) => Ok(Self {
+            Ok((node, fd, restore_token)) => Ok(Self {
                 conn,
                 session,
                 node,
                 fd,
+                restore_token,
             }),
             Err(e) => {
                 if let Ok(s) = proxy(&conn, PORTAL, session.as_str(), SESSION).await {

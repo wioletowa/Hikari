@@ -147,9 +147,13 @@ impl App {
                 self.launcher_toggle()
             }
             Act::Launcher | Act::DockLauncher => App::sh(&self.st.set.launcher_cmd.clone()),
-            Act::LaunchRow(i) if button == RMB && self.mods.shift => self.launcher_to_desk(i),
-            Act::LaunchRow(i) if button == RMB => self.launcher_pin(i),
-            Act::LaunchRow(i) => self.launcher_click(i),
+            // Зона хранит ID реально нарисованной строки, не её прошлый индекс.
+            Act::LaunchRow(id) => {
+                if let Some(i) = self.st.launch.rows.iter().position(|r| r.item.id == id) {
+                    if button == RMB && self.mods.shift { self.launcher_to_desk(i); }
+                    else if button == RMB { self.launcher_pin(i); } else { self.launcher_click(i); }
+                }
+            }
             Act::EmojiCell(i) => self.emoji_pick(i, button == RMB),
             Act::EmojiRecent(k) => self.emoji_recent_pick(k, button == RMB),
             Act::EmojiCat(k) => self.emoji_cat(k),

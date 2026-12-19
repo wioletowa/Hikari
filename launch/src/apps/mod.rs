@@ -180,6 +180,46 @@ impl Provider for Apps {
     }
 }
 
+/// Асинхронный адаптер только для списка .desktop в графическом лаунчере.
+pub fn background(inner: Box<dyn Provider>) -> Box<dyn Provider> {
+    use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+    struct Async {
+        poll: SyncSender<Option<crate::Waker>>,
+        ready: Receiver<Vec<Item>>,
+        pending: Vec<Item>,
+        wake: Option<crate::Waker>,
+    }
+    impl Provider for Async {
+        fn id(&self) -> &'static str { "apps" }
+        fn items(&mut self) -> Vec<Item> { std::mem::take(&mut self.pending) }
+        fn set_waker(&mut self, wake: crate::Waker) {
+            self.wake = Some(wake);
+            let _ = self.poll.try_send(self.wake.clone());
+        }
+        fn changed(&mut self) -> bool {
+            let _ = self.poll.try_send(self.wake.clone());
+            if let Some(items) = self.ready.try_iter().last() {
+                self.pending = items;
+                true
+            } else { false }
+        }
+    }
+    let (poll, jobs) = sync_channel::<Option<crate::Waker>>(1);
+    let (results, ready) = sync_channel(1);
+    std::thread::spawn(move || {
+        let mut inner = inner;
+        let mut first = true;
+        while let Ok(wake) = jobs.recv() {
+            if first || inner.changed() {
+                first = false;
+                if results.send(inner.items()).is_err() { break; }
+                if let Some(wake) = wake { wake(); }
+            }
+        }
+    });
+    Box::new(Async { poll, ready, wake: None, pending: vec![] })
+}
+
 /// The .desktop file behind a launcher id ("app:foo.desktop" or "foo.desktop"), as the menu sees it.
 pub fn desktop_file(id: &str) -> Option<PathBuf> {
     let id = id.strip_prefix("app:").unwrap_or(id);

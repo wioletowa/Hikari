@@ -671,13 +671,12 @@ impl App {
     /// снимок окна в буфер и/или в папку — по настройкам. Видимое окно вырезается из свежего
     /// снимка своего монитора (capture.rs → window_cut), иначе — через niri
     pub fn window_shot(&mut self, id: Option<u64>) {
-        if self.st.locked {
-            return;
-        }
+        if !self.capture_allowed() { return; }
         let Some(v) = visible(id) else {
             return self.window_send(Source::Niri(id));
         };
         let out = v.out.clone();
+        self.st.snap_wait = true;
         self.capture(
             vec![out],
             Some(crate::snapniri::Info {
@@ -713,8 +712,11 @@ impl App {
         // об ошибке шелл скажет всё равно (on_snap_done)
         let notify = self.st.set.shot_notify && !matches!(src, Source::Niri(_));
         let pointer = self.st.set.shot_pointer;
+        self.st.snap_wait = false;
+        let guard = self.st.window_capture.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
+            let _guard = guard;
             let png = match src {
                 Source::Cut(img, win, k) => finish(&img, &win, k),
                 Source::Niri(id) => capture(id, pointer),

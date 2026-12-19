@@ -137,7 +137,8 @@ impl App {
             s.born = Instant::now();
         }
         // обои: пиксели нужны один раз
-        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher);
+        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher)
+            || (s.viewport.is_some() && matches!(s.kind, SKind::RecordFrame(_)));
         let (bw, bh) = if scaled { (1, 1) } else { (s.w, s.h) };
         if bw <= 0 || bh <= 0 {
             self.surfs.insert(id, s);
@@ -426,6 +427,7 @@ impl App {
                     }
                 }
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
+                SKind::RecordFrame(paint) => ui.cv.clear(paint.color(st)),
                 SKind::RecordStop => crate::record::stop_button(&mut ui, R::new(0, 0, w, h), true, st.record_pending()),
             }
             // QR содержит секрет: не сохраняем его в снимке анимации закрытия.
@@ -468,6 +470,7 @@ impl App {
                         | SKind::PeekEdge
                         | SKind::Snap
                         | SKind::Annotate
+                        | SKind::RecordFrame(_)
                 )
             {
                 ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });
@@ -612,7 +615,20 @@ impl App {
                 s.pending_at = None;
             }
         }
-        let _ = buffer.attach_to(&surf);
+        if buffer.attach_to(&surf).is_err() {
+            s.drawn = 0;
+            s.frame_pending = false;
+            s.dirty = true;
+            self.surfs.insert(id, s);
+            return;
+        }
+        if s.kind == SKind::Popup {
+            if self.st.wifi_qr_sensitive() {
+                self.st.qr_frames.private(id);
+            } else if let Some(fence) = self.st.qr_frames.clean(id) {
+                surf.frame(&self.qh, fence);
+            }
+        }
         s.layer.commit();
         let grid_ready = s.kind == SKind::EditGrid && !self.st.stale_grids.contains(&id);
         if split {

@@ -1548,7 +1548,7 @@ impl App {
             // нити нет (композитор без data-control): текст — через wl-copy
             None => {
                 if let Some(t) = s.full_text(e) {
-                    crate::launcher::copy_text(&t);
+                    crate::launcher::copy_later(self.tx.clone(),t,crate::launcher::CopyDone::Plain);
                 }
             }
         }

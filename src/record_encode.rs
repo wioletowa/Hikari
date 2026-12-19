@@ -318,25 +318,34 @@ fn fd_path(file: &File) -> String {
 }
 
 fn output(
-    mut c: Command,
-    fds: [Option<i32>; 2],
-    timeout: Duration,
+    mut c: Command, fds: [Option<i32>; 2], timeout: Duration,
     cancelled: &impl Fn() -> bool,
-) -> Option<Output> {
+) -> Result<Output, Error> {
     c.stdin(Stdio::null()).stderr(Stdio::null());
     inherited(&mut c, fds);
-    let mut child = c.spawn().ok()?;
-    let until = Instant::now() + timeout;
+    let mut child = c.spawn().map_err(|_| Error::DraftTool)?;
+    let io = format!("/proc/{}/io", child.id());
+    let mut last = None;
+    let mut changed = Instant::now();
     loop {
-        if let Ok(Some(_)) = child.try_wait() {
-            return child.wait_with_output().ok().filter(|o| o.status.success());
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() { return Err(Error::DraftInvalid); }
+            return child.wait_with_output().map_err(|_| Error::DraftInvalid);
         }
-        if Instant::now() >= until || cancelled() {
+        // Считаем байты чтения/записи, а не время всего фильма. Это также
+        // видит финальную перестановку MP4 moov после обработки последнего кадра.
+        let progress = std::fs::read_to_string(&io).ok().and_then(|s| {
+            let bytes = |k: &str| s.lines().find_map(|l| l.strip_prefix(k))?.trim().parse::<u64>().ok();
+            Some((bytes("rchar:")?, bytes("wchar:")?))
+        });
+        if progress != last { last = progress; changed = Instant::now(); }
+        let cancel = cancelled();
+        if cancel || changed.elapsed() >= timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return None;
+            return Err(if cancel { Error::Cancelled } else { Error::DraftStalled });
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -394,6 +403,14 @@ fn ebml_header_type(head: &[u8], doc_type: &[u8]) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn running_io_outlasts_timeout_but_a_stalled_child_is_not_reported_as_corrupt() {
+        let mut writes = Command::new("sh");
+        writes.args(["-c", "i=0; while [ $i -lt 12 ]; do printf x > /dev/null; sleep 0.05; i=$((i+1)); done"]);
+        assert!(output(writes,[None,None],Duration::from_millis(300),&||false).is_ok());
+        let mut stuck = Command::new("sleep"); stuck.arg("4");
+        assert!(matches!(output(stuck,[None,None],Duration::from_millis(180),&||false),Err(Error::DraftStalled)));
+    }
+    #[test]
     fn distinguishes_document_types_and_accepts_gstreamer_padding() {
         let a = [
             0x1a, 0x45, 0xdf, 0xa3, 0x01, 0, 0, 0, 0, 0, 0, 8, 0x42, 0x82, 0x85, b'w', b'e', b'b',
@@ -412,9 +429,9 @@ mod tests {
     }
 }
 
-pub(super) fn valid_file(file: &File, spec: Spec, cancelled: &impl Fn() -> bool) -> bool {
+pub(super) fn valid_file(file: &File, spec: Spec, cancelled: &impl Fn() -> bool) -> Result<bool, Error> {
     let Some(head) = header(file) else {
-        return false;
+        return Ok(false);
     };
     let correct_header = match spec.format {
         Format::Webm => ebml_header_type(&head, b"webm"),
@@ -429,40 +446,40 @@ pub(super) fn valid_file(file: &File, spec: Spec, cancelled: &impl Fn() -> bool)
         }
     };
     if !correct_header {
-        return false;
+        return Ok(false);
     }
     let mut c = Command::new("ffprobe");
     c.args(["-v", "error", "-protocol_whitelist", "file", "-read_intervals", "%+#1", "-show_entries",
         "stream=codec_name,codec_type,width,height,r_frame_rate:packet=stream_index:format=format_name",
         "-of", "json"])
         .arg(fd_path(file)).stdout(Stdio::piped());
-    let Some(j) = output(
+    let probe = output(
         c,
         [Some(file.as_raw_fd()), None],
         Duration::from_secs(8),
         cancelled,
-    )
-    .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()) else {
-        return false;
+    )?;
+    let Ok(j) = serde_json::from_slice::<serde_json::Value>(&probe.stdout) else {
+        return Ok(false);
     };
     let Some(stream) = j["streams"]
         .as_array()
         .and_then(|items| if let [s] = &items[..] { Some(s) } else { None })
     else {
-        return false;
+        return Ok(false);
     };
     let names = j["format"]["format_name"].as_str().unwrap_or_default();
     let expected = match spec.format {
         Format::Webm | Format::Mkv => ("vp8", "matroska"),
         Format::Mp4 => ("h264", "mp4"),
     };
-    names.split(',').any(|n| n == expected.1)
+    Ok(names.split(',').any(|n| n == expected.1)
         && stream["codec_name"] == expected.0
         && stream["codec_type"] == "video"
         && stream["width"] == spec.width
         && stream["height"] == spec.height
         && stream["r_frame_rate"] == format!("{}/1", spec.fps)
-        && j["packets"].as_array().is_some_and(|p| !p.is_empty())
+        && j["packets"].as_array().is_some_and(|p| !p.is_empty()))
 }
 
 pub(super) fn remux(
@@ -471,7 +488,7 @@ pub(super) fn remux(
     fmt: Format,
     recover: bool,
     cancelled: &impl Fn() -> bool,
-) -> bool {
+) -> Result<(), Error> {
     let mut c = Command::new("ffmpeg");
     c.args([
         "-v",
@@ -511,11 +528,10 @@ pub(super) fn remux(
         [Some(src.as_raw_fd()), Some(dst.as_raw_fd())],
         Duration::from_secs(120),
         cancelled,
-    )
-    .is_some()
+    ).map(|_| ())
 }
 
-pub(super) fn decodes(file: &File, cancelled: &impl Fn() -> bool) -> bool {
+pub(super) fn decodes(file: &File, cancelled: &impl Fn() -> bool) -> Result<(), Error> {
     let mut c = Command::new("ffmpeg");
     c.args([
         "-v",
@@ -543,6 +559,5 @@ pub(super) fn decodes(file: &File, cancelled: &impl Fn() -> bool) -> bool {
         [Some(file.as_raw_fd()), None],
         Duration::from_secs(120),
         cancelled,
-    )
-    .is_some()
+    ).map(|_| ())
 }

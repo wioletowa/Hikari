@@ -39,6 +39,7 @@ pub struct View {
     pub anim: bool,
     pub grid: bool,
     pub descriptions: bool,
+    pub always_expanded: bool,
 }
 
 pub fn view(st: &State) -> View {
@@ -60,6 +61,7 @@ pub fn view(st: &State) -> View {
             .and_then(|v| v.get("style"))
             .and_then(serde_json::Value::as_str)
             == Some("grid"),
+        always_expanded: crate::launchset::always_expanded(&st.set),
         descriptions: v
             .and_then(|v| v.get("descriptions"))
             .and_then(serde_json::Value::as_bool)
@@ -187,8 +189,16 @@ impl Unfold {
     }
 }
 
+pub(crate) enum CopyDone {
+    Plain,
+    Emoji(String),
+    Item(std::sync::Arc<()>,String),
+    Cut(std::sync::Arc<()>,String,std::ops::Range<usize>),
+}
+
 #[derive(Default)]
 pub struct Launcher {
+    life: std::sync::Arc<()>,
     engine: Option<Engine>,
     position: (i32, i32),
     placement: Placement,
@@ -234,12 +244,18 @@ impl Launcher {
         wanted.on_side(a.above)
     }
 
-    fn extent(
+    #[cfg(test)]
+    fn extent(&self, shown: Placement, target: i32, animate: bool, now: std::time::Instant) -> (i32, bool) {
+        self.extent_scaled(shown, target, animate, now, 1.)
+    }
+
+    fn extent_scaled(
         &self,
         shown: Placement,
         target: i32,
         animate: bool,
         now: std::time::Instant,
+        speed: f32,
     ) -> (i32, bool) {
         let flip = animate && shown.above != self.placement.above;
         let target = if flip { 0 } else { target };
@@ -264,7 +280,7 @@ impl Launcher {
                 from,
                 to: target,
                 since: now,
-                duration: if flip { 0.09 } else { 0.14 },
+                duration: (if flip { 0.09 } else { 0.14 }) * speed.max(0.1),
                 ..a
             };
         }
@@ -417,7 +433,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     }
     let shown = cells.len().div_ceil(layout.cols);
     let target = if shown > 0 { list_h + 2 * PAD } else { 0 };
-    let (extent, moving) = l.extent(g, target, animate, now);
+    let (extent, moving) = l.extent_scaled(g, target, animate, now, st.set.anim_speed);
     ui.anim |= moving;
     let fr = g.frame(fw, extent);
     ui.frame(fr, false);
@@ -497,7 +513,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
         } else {
             draw_row(ui, st, row, i, r, v.descriptions);
         }
-        ui.zone(r, Act::LaunchRow(i), Cur::Pointer);
+        ui.zone(r, Act::LaunchRow(row.item.id.clone()), Cur::Pointer);
     }
     let total = l.rows.len().div_ceil(layout.cols);
     if total > shown {
@@ -1060,7 +1076,9 @@ impl App {
                     (p, es, exec::default_terminal())
                 }
             };
-            let mut providers = providers;
+            let mut providers: Vec<_> = providers.into_iter().map(|p| {
+                if p.id() == "apps" { hikari_launch::apps::background(p) } else { p }
+            }).collect();
             providers.push(Box::new(crate::plugins::Provider {
                 shared: self.st.plug.shared.clone(),
             }));
@@ -1088,6 +1106,7 @@ impl App {
         l.rows = Vec::new();
         l.field = LineEditor::default();
         l.asked.clear();
+        l.life = Default::default();
         l.show_all = false;
         l.armed = None;
         l.copied = None;
@@ -1096,7 +1115,7 @@ impl App {
 
     /// пересчитать строки по запросу
     fn launcher_update(&mut self) {
-        let grid = view(&self.st).grid;
+        let v = view(&self.st);
         let l = &mut self.st.launch;
         let q = l.field.text().to_owned();
         l.show_all &= q.is_empty();
@@ -1106,12 +1125,12 @@ impl App {
             .engine
             .as_mut()
             .map(|e| {
-                if grid && q.trim().is_empty() {
+                if v.grid && q.trim().is_empty() {
                     e.all()
                         .into_iter()
                         .filter(|r| r.item.id.starts_with("app:"))
                         .collect()
-                } else if l.show_all {
+                } else if l.show_all || (v.always_expanded && q.trim().is_empty()) {
                     e.all()
                 } else {
                     e.query(&q)
@@ -1197,6 +1216,7 @@ impl App {
 
     /// провайдер получил данные из сети: спросить заново
     pub fn launcher_woke(&mut self) {
+        self.launcher_refresh_open();
         if self.st.modal != Some(Modal::Launcher)
             || self.st.launch.field.text().trim().is_empty()
             || self.st.launch.leaving
@@ -1414,9 +1434,8 @@ impl App {
                 }
             }
             Action::Copy(text) => {
-                if !copy_text(text) {
-                    return;
-                }
+                copy_later(self.tx.clone(),text.clone(),CopyDone::Item(l.life.clone(),id));
+                return;
             }
             Action::Open(url) => {
                 if exec::spawn(
@@ -1430,16 +1449,27 @@ impl App {
             }
             Action::None => return,
         }
-        let copy = matches!(row.item.action, Action::Copy(_));
-        if let Some(e) = l.engine.as_mut() {
-            e.record(&id);
-        }
-        // копирование миг показывает «✓ скопировано», запуск — закрывает сразу
-        if copy {
-            l.copied = Some(id);
-            self.launcher_leave(600);
-        } else {
-            self.launcher_leave(0);
+        if let Some(e) = l.engine.as_mut() { e.record(&id); }
+        self.launcher_leave(0);
+    }
+
+    pub(crate) fn text_copied(&mut self, action: CopyDone, ok: bool) {
+        if !ok { return; }
+        match action {
+            CopyDone::Plain => (),
+            CopyDone::Emoji(ch) => self.toast_note(&format!("{ch} {}",crate::tf!("скопировано","copied")), &crate::tf!("вставь через Ctrl+V","paste with Ctrl+V")),
+            CopyDone::Item(life,id) if self.st.modal == Some(Modal::Launcher) && std::sync::Arc::ptr_eq(&life,&self.st.launch.life) => {
+                let l = &mut self.st.launch;
+                if let Some(e) = l.engine.as_mut() { e.record(&id); }
+                l.copied = Some(id); self.launcher_leave(600);
+            }
+            CopyDone::Cut(life,before,range) if self.st.modal == Some(Modal::Launcher) && std::sync::Arc::ptr_eq(&life,&self.st.launch.life) => {
+                let q = &mut self.st.launch.field;
+                if q.text() == before && q.selection()==Some(range) {
+                    q.delete_selection(); self.launcher_update(); self.dirty(&SKind::Modal);
+                }
+            }
+            _ => (),
         }
     }
 
@@ -1542,13 +1572,13 @@ impl App {
                         Some('W') => q.delete_word_back(),
                         Some('C') => {
                             if let Some(t) = q.selected_text() {
-                                copy_text(t);
+                                copy_later(self.tx.clone(),t.to_owned(),CopyDone::Plain);
                             }
                         }
                         Some('X') => {
                             if let Some(t) = q.selected_text().map(str::to_owned) {
-                                if copy_text(&t) {
-                                    q.delete_selection();
+                                if let Some(range) = q.selection() {
+                                    copy_later(self.tx.clone(), t, CopyDone::Cut(self.st.launch.life.clone(), q.text().into(), range));
                                 }
                             }
                         }
@@ -1611,23 +1641,44 @@ impl App {
 }
 
 /// текст в буфер обмена через wl-copy (он сам остаётся служить буфером)
+pub(crate) fn copy_later(tx:calloop::channel::Sender<crate::app::Msg>, text:String, after:CopyDone) {
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::app::Msg::TextCopied(after,copy_text(&text)));
+    });
+}
+
 pub fn copy_text(text: &str) -> bool {
-    use std::io::Write;
-    let Ok(mut ch) = std::process::Command::new("wl-copy")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    let ok = ch
-        .stdin
-        .take()
-        .map(|mut si| si.write_all(text.as_bytes()).is_ok())
-        .unwrap_or(false);
-    std::thread::spawn(move || ch.wait());
-    ok
+    copy_with(std::process::Command::new("wl-copy"),text)
+}
+fn copy_with(mut command:std::process::Command, text:&str) -> bool {
+    use std::{io::Write,os::fd::AsRawFd,process::Stdio,time::{Duration,Instant}};
+    let Ok(mut ch) = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false; };
+    let mut pipe = ch.stdin.take().expect("piped stdin");
+    let result = (|| {
+        if unsafe { libc::fcntl(pipe.as_raw_fd(),libc::F_SETFL,libc::O_NONBLOCK) } < 0 { return false; }
+        let until = Instant::now()+Duration::from_secs(8);
+        let mut bytes = text.as_bytes();
+        while !bytes.is_empty() && Instant::now()<until {
+            match pipe.write(bytes) {
+                Ok(0) => return false,
+                Ok(n) => bytes = &bytes[n..],
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) if e.kind()==std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return false,
+            }
+        }
+        drop(pipe);
+        while bytes.is_empty() && Instant::now()<until {
+            match ch.try_wait() {
+                Ok(Some(s)) => return s.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                Err(_) => return false,
+            }
+        }
+        false
+    })();
+    if !result && !matches!(ch.try_wait(),Ok(Some(_))) { let _=ch.kill(); let _=ch.wait(); }
+    result
 }
 
 /// открыт ли лаунчер — для тика (точки ожидания сети)
@@ -1726,6 +1777,14 @@ mod tests {
         assert_eq!(l.extent(high, 300, false, folded), (300, false));
     }
 
+    #[test]
+    fn clipboard_requires_successful_exit_after_writing_the_entire_payload() {
+        let run = |status| {
+            let mut cmd = std::process::Command::new("sh"); cmd.args(["-c", &format!("cat >/dev/null; exit {status}")]);
+            super::copy_with(cmd,&"sample".repeat(90_000))
+        };
+        assert!(run(0)); assert!(!run(7));
+    }
     #[test]
     fn flip_dead_band_keeps_old_side_without_changing_header_position() {
         let fit = 1080 - (super::FIELD_INSET + HEAD + 7 * ROW + 2 * PAD + SHADOW);

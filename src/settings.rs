@@ -14,6 +14,7 @@ use crate::settabs::{
     tab_about, tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif, tab_osd, tab_ovm,
     tab_place, tab_svc, tab_system,
 };
+use crate::setsearch;
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
@@ -53,6 +54,9 @@ const fn tab(
     }
 }
 
+// Вкладка стола общая, но эти слова относятся только к модулю значков файлов.
+const DESKTOP_KEYS: &[&str] = &["значки файлов", "скрытые файлы", "миниатюры", "строк в подписи"];
+
 /// группы по смыслу: как выглядит, что на столе, панели вокруг, отдельные инструменты, система
 pub const GROUPS: &[(&str, &[Tab])] = &[
     (
@@ -68,7 +72,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         &[
             tab("wall", "обои", "image", crate::wall::tab, "обои, картинка, папка обоев, подгонка, окраска, затемнение, пиксельные клетки, смена обоев, wallhaven, ключ"),
             tab("wallfx", "эффекты обоев", "snow", crate::wallfx::tab, "осадки, снег, дождь, гроза, листья, сакура, туман, свет, объекты на обоях, вырезка, глубина, ореол, кадров в секунду"),
-            tab("desk", "рабочий стол", "grid", crate::desk::tab, "рабочий стол, виджеты, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов, в тон обоям, значки файлов, скрытые файлы, миниатюры, строк в подписи"),
+            tab("desk", "рабочий стол", "grid", crate::desk::tab, "рабочий стол, виджеты, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов, в тон обоям"),
         ],
     ),
     (
@@ -121,9 +125,7 @@ pub fn tabs() -> impl Iterator<Item = &'static Tab> {
 
 /// вкладка модуля, что не собран (features.rs), — не показывать
 pub fn tab_on(id: &str) -> bool {
-    // «стол» — значки файлов; без модуля пустой
-    (id != "desk" || crate::features::DESKTOP)
-        && (id != "launcher" || crate::features::LAUNCHER)
+    (id != "launcher" || crate::features::LAUNCHER)
         && (id != "clipboard" || crate::features::CLIPBOARD)
         && (id != "snap" || crate::features::SNAP)
         && (id != "wallfx" || crate::features::WEATHER)
@@ -137,8 +139,12 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
     if t.name.to_lowercase().contains(q) || crate::i18n::tr(t.name).to_lowercase().contains(q) {
         return Some("");
     }
-    t.keys
-        .split(", ")
+    let keys = t.keys.split(", ");
+    let file_keys = DESKTOP_KEYS
+        .iter()
+        .copied()
+        .filter(|_| t.id == "desk" && crate::features::DESKTOP);
+    keys.chain(file_keys)
         .find(|k| k.to_lowercase().contains(q) || crate::i18n::tr(k).to_lowercase().contains(q))
 }
 
@@ -242,6 +248,31 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     ui.cv.push_clip(list);
     let mut y = list.y + 2 - st.stab_scroll;
     let mut any = false;
+    let hits = setsearch::hits(st, &q);
+    let mut index = 0;
+    if !hits.is_empty() {
+        any = true;
+        ui.text_in(PX, R::new(side.x + 14, y, side.w - 24, HEAD_H), crate::i18n::select("настройки", "settings"), t.text_faint);
+        y += HEAD_H;
+        for id in hits {
+            let e = setsearch::ENTRIES[id];
+            let Some(tab) = find(e.tab) else { continue };
+            let r = R::new(side.x + 8, y, side.w - 16, 40);
+            let active = (focused && st.search_pos == index)
+                || st.search_focus.and_then(|f| f.entry(st).map(|_| f.id)) == Some(id);
+            if active || ui.hover(r) {
+                ui.cv.fill(r, t.selection.alpha(if active { 1.0 } else { 0.45 }));
+            }
+            ui.cv.icon(tab.icon, r.x + 5, r.y + 5, 2, t.red);
+            let label = ui.f.elide(PX, e.label(), r.w - 27);
+            ui.cv.text_in(ui.f, PX, R::new(r.x + 24, r.y + 1, r.w - 26, 22), &label, t.text);
+            ui.text_in(PX, R::new(r.x + 24, r.y + 22, r.w - 26, 16), tab.name, t.text_faint);
+            ui.zone(r, Act::SSearchHit(id), Cur::Pointer);
+            y += 42;
+            index += 1;
+        }
+        y += 8;
+    }
     for (gname, tabs) in GROUPS {
         let hits: Vec<(&Tab, &str)> = tabs
             .iter()
@@ -266,7 +297,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
                 ROW_H + 14
             };
             let r = R::new(side.x + 8, y, side.w - 16, rh);
-            let sel = st.stab == tb.id;
+            let sel = if focused && !q.is_empty() { st.search_pos == index } else { st.stab == tb.id };
+            index += 1;
             let hov = ui.hover(r);
             if sel {
                 ui.cv.fill(r, t.selection);
@@ -330,28 +362,29 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let body = body_rect(w, h);
     let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
     let flash = st.flash.filter(|_| crate::news::flashing(st)).map(|f| f.0);
-    // переход по ссылке «нового»: пробный проход без рисования — где строка — и долистать к ней
-    if st.flash_seek.get() && !tb.own_scroll {
-        st.flash_seek.set(false);
-        if let Some(key) = flash {
-            let (n0, bl) = (ui.zones.len(), ui.cv.blur.len());
-            ui.cv.probe = true;
-            ui.cv.reach = i32::MIN;
-            ui.cv.push_clip(R::new(0, 0, 0, 0));
-            (tb.draw)(ui, st, body);
-            ui.cv.pop_clip();
-            ui.cv.probe = false;
-            let full = (ui.cv.reach + 12 - body.y).max(body.h);
-            let at = ui.zones[n0..]
-                .iter()
-                .find(|z| crate::news::act_key(&z.act) == Some(key))
-                .map(|z| z.r.y - ui.cv.oy - body.y);
-            ui.zones.truncate(n0);
-            ui.cv.blur.truncate(bl);
-            if let Some(y) = at {
-                st.flash_off
-                    .set(Some((y - body.h / 3).clamp(0, (full - body.h).max(0))));
-            }
+    let focus = st.search_focus.and_then(|f| f.entry(st).map(|e| (f, e)));
+    let seek = st.search_seek.replace(false);
+    let news_seek = st.flash_seek.replace(false);
+    // Пробный проход без рисования только по выбранной вкладке, один раз на переход.
+    if !tb.own_scroll && ((seek && focus.is_some()) || (news_seek && flash.is_some())) {
+        let (n0, bl) = (ui.zones.len(), ui.cv.blur.len());
+        let anim = ui.anim;
+        ui.cv.probe = true;
+        ui.cv.reach = i32::MIN;
+        ui.cv.push_clip(R::new(0, 0, 0, 0));
+        (tb.draw)(ui, st, body);
+        ui.cv.pop_clip();
+        ui.cv.probe = false;
+        let full = if ui.cv.reach == i32::MIN { body.h } else { (ui.cv.reach + 12 - body.y).max(body.h) };
+        let zones = &ui.zones[n0..];
+        let r = if seek { focus.and_then(|(_, e)| e.rect(zones)) } else {
+            zones.iter().find(|z| crate::news::act_key(&z.act) == flash).map(|z| z.r)
+        };
+        ui.zones.truncate(n0);
+        ui.cv.blur.truncate(bl);
+        ui.anim = anim;
+        if let Some(r) = r {
+            st.flash_off.set(Some((r.y - ui.cv.oy - body.y - body.h / 3).clamp(0, full - body.h)));
         }
     }
     let off = if tb.own_scroll { 0 } else { scroll_of(st) };
@@ -396,6 +429,11 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     };
     st.sscroll_h.set(full);
     ui.cv.pop_clip();
+    if let Some((f, e)) = focus {
+        if let Some(r) = e.rect(&ui.zones[n0..]) {
+            setsearch::glow(ui, st, f, r, body);
+        }
+    }
     scrollbar(
         ui,
         R::new(body.right() + 18, body.y, 4, body.h),
@@ -447,6 +485,8 @@ impl App {
             self.destroy(id);
         }
         self.st.settings_shown = false;
+        self.st.search_focus = None;
+        self.st.search_seek.set(false);
         self.st.field_focus = None;
         self.st.drop = None;
         // код настроек велик, а нужен изредка: через полминуты — из памяти
@@ -464,9 +504,40 @@ impl App {
             return false;
         }
         let at = (scroll_of(&self.st) + d * WHEEL).clamp(0, max);
+        self.st.flash_off.set(None);
         self.st.sscroll = (at, self.st.stab);
         self.dirty_panels();
         true
+    }
+
+    /// При навигации с клавиатуры не оставлять выбранную строку за краем списка.
+    fn show_search_result(&mut self, q: &str, first: usize) {
+        let list = list_rect(self.settings_size().1);
+        let pos = self.st.search_pos;
+        let mut y = 2;
+        let item = if pos < first {
+            Some((y + HEAD_H + pos as i32 * 42, 42))
+        } else {
+            if first > 0 { y += HEAD_H + first as i32 * 42 + 8; }
+            let mut i = first;
+            let mut target = None;
+            'groups: for (_, tabs) in GROUPS {
+                let hits: Vec<&str> = tabs.iter().filter(|t| tab_on(t.id)).filter_map(|t| search_hit(t, q)).collect();
+                if hits.is_empty() { continue; }
+                y += HEAD_H;
+                for hit in hits {
+                    let h = if hit.is_empty() { ROW_H } else { ROW_H + 16 };
+                    if i == pos { target = Some((y, h)); break 'groups; }
+                    i += 1;
+                    y += h;
+                }
+                y += 8;
+            }
+            target
+        };
+        if let Some((y, h)) = item {
+            self.st.stab_scroll = self.st.stab_scroll.clamp((y + h - list.h).max(0), y);
+        }
     }
 
     /// колесо над списком вкладок
@@ -595,17 +666,31 @@ impl App {
                     if f == "set_search" && !self.st.set_search.text.is_empty() {
                         self.st.set_search.set("");
                         self.st.stab_scroll = 0;
+                        self.st.search_pos = 0;
                     } else {
                         self.st.field_focus = None;
                     }
                 }
                 Keysym::Return | Keysym::KP_Enter if f == "set_search" => {
-                    // первая найденная вкладка
-                    if let Some(t) = visible(&self.st).first() {
-                        self.st.stab = t.id;
-                        self.tab_probe();
+                    let q = self.st.set_search.text.trim().to_lowercase();
+                    let hits = setsearch::hits(&self.st, &q);
+                    let pos = self.st.search_pos;
+                    if let Some(&id) = hits.get(pos) {
+                        self.search_go(id);
+                    } else if let Some(t) = visible(&self.st).get(pos.saturating_sub(hits.len())) {
+                        self.settings_click(&Act::STab(t.id));
                     }
                     self.st.field_focus = None;
+                }
+                Keysym::Down | Keysym::Up if f == "set_search" && !self.st.set_search.text.trim().is_empty() => {
+                    let q = self.st.set_search.text.trim().to_lowercase();
+                    let n_hits = setsearch::hits(&self.st, &q).len();
+                    let n = n_hits + visible(&self.st).len();
+                    if n > 0 {
+                        let p = self.st.search_pos.min(n - 1);
+                        self.st.search_pos = (p + if e.keysym == Keysym::Down { 1 } else { n - 1 }) % n;
+                        self.show_search_result(&q, n_hits);
+                    }
                 }
                 Keysym::Down | Keysym::Up | Keysym::Tab | Keysym::ISO_Left_Tab
                     if f == "set_search" =>
@@ -673,6 +758,7 @@ impl App {
                     }
                     if f == "set_search" {
                         self.st.stab_scroll = 0;
+                        self.st.search_pos = 0;
                     }
                 }
             }
@@ -697,8 +783,7 @@ impl App {
                 }
                 let n = ids.len();
                 let i = ids.iter().position(|x| *x == self.st.stab).unwrap_or(0);
-                self.st.stab = ids[if back { (i + n - 1) % n } else { (i + 1) % n }];
-                self.tab_probe();
+                self.settings_click(&Act::STab(ids[if back { (i + n - 1) % n } else { (i + 1) % n }]));
             }
             // листать вкладку: страница, начало, конец
             Keysym::Page_Down | Keysym::Page_Up => {

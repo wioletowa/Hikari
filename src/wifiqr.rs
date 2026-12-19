@@ -57,12 +57,30 @@ pub enum Update {
     Disconnected,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Fence(u32, u64);
+#[derive(Default)]
+pub(crate) struct Frames { pending: HashMap<u32,u64>, serial:u64 }
+impl Frames {
+    pub fn private(&mut self, id:u32) {
+        self.serial = self.serial.wrapping_add(1);
+        self.pending.insert(id,self.serial);
+    }
+    pub fn clean(&self,id:u32) -> Option<Fence> { self.pending.get(&id).map(|s| Fence(id,*s)) }
+    pub fn ack(&mut self,f:Fence) {
+        if self.pending.get(&f.0) == Some(&f.1) { self.pending.remove(&f.0); }
+    }
+    pub fn active(&self) -> bool { !self.pending.is_empty() }
+}
+
 impl State {
     fn can_share_wifi(&self) -> bool {
         self.popup_is("net")
             && !self.locked
             && self.record.is_none()
+            && self.wm.cast_known
             && !self.wm.casting
+            && std::sync::Arc::strong_count(&self.window_capture) == 1
             && !self.snap_wait
             && self.snap.is_none()
     }
@@ -107,6 +125,7 @@ impl App {
             return;
         }
         let Some(network) = self.st.wifi_qr_target().cloned() else {
+            if !self.st.wm.cast_known { self.toast_note("Wi-Fi QR", crate::i18n::select("композитор не подтвердил состояние трансляции", "compositor has not confirmed screen-sharing state")); }
             return;
         };
         let token = Arc::new(());
@@ -464,6 +483,18 @@ mod tests {
     }
 
     #[test]
+    fn stale_frame_callbacks_cannot_clear_a_new_qr_or_another_monitor() {
+        let mut frames = Frames::default();
+        frames.private(7); let old = frames.clean(7).unwrap();
+        frames.private(7); frames.private(8);
+        frames.ack(old);
+        assert!(frames.clean(7).is_some());
+        frames.ack(frames.clean(8).unwrap());
+        assert!(frames.active());
+        frames.ack(frames.clean(7).unwrap());
+        assert!(!frames.active());
+    }
+    #[test]
     fn fails_closed_on_missing_secret_and_invalid_ssid() {
         assert!(matches!(
             wifi_payload("Test", Auth::Wpa, None, false),
@@ -479,6 +510,19 @@ mod tests {
         ));
     }
 
+    #[test]
+    #[cfg(not(any(feature="sway",feature="hyprland",feature="labwc",feature="umbriel")))]
+    fn casting_requires_a_current_complete_snapshot() {
+        use serde_json::json;
+        let mut wm = crate::wm::Wm::default();
+        assert!(!wm.cast_known);
+        wm.handle(json!({"CastsChanged":{"casts":[]}}));
+        assert!(wm.cast_known && !wm.casting);
+        wm.handle(json!({"CastStartedOrChanged":{"cast":{"stream_id":1}}}));
+        assert!(wm.cast_known && wm.casting);
+        wm.handle(json!({"HikariCastDisconnected":{}})); assert!(!wm.cast_known);
+        wm.handle(json!({"CastStopped":{"stream_id":1}})); assert!(!wm.cast_known);
+    }
     #[test]
     fn worst_case_personal_profile_fits_the_graph_with_its_quiet_zone() {
         let code = encode(&";".repeat(32), Auth::Wpa, Some(&":".repeat(63)), true).unwrap();

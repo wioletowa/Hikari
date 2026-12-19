@@ -80,6 +80,18 @@ fn to_img(
 }
 
 impl App {
+    pub(crate) fn capture_allowed(&mut self) -> bool {
+        let private = self.st.wifi_qr_sensitive() || self.st.qr_frames.active();
+        self.wifi_qr_clear();
+        if private {
+            self.toast_note(crate::i18n::select("QR скрыт", "QR hidden"), crate::i18n::select("повтори снимок после обновления экрана", "retry after the screen refreshes"));
+            return false;
+        }
+        !self.st.locked && self.st.record.is_none() && self.st.snap.is_none()
+            && !self.st.snap_wait && self.snap_pending.is_none()
+            && std::sync::Arc::strong_count(&self.st.window_capture) == 1
+    }
+
     /// начать: таймер (если есть) → снимок мониторов и вопросы к niri → оверлей (on_snap_ready)
     pub fn snap_start(&mut self, mode: Mode, delay: u32, instant: bool) {
         if self.st.record.is_some() {
@@ -87,15 +99,7 @@ impl App {
             self.toast_note("сначала останови запись", "");
             return;
         }
-        if self.st.wifi_qr_sensitive() {
-            self.wifi_qr_clear();
-            self.toast_note("QR скрыт", "теперь можно сделать снимок");
-            return;
-        }
-        self.wifi_qr_clear();
-        if self.st.locked || self.st.snap.is_some() || self.st.snap_wait {
-            return;
-        }
+        if !self.capture_allowed() { return; }
         self.st.snap_wait = true;
         self.st.snap_instant = instant;
         // меню шелла не закрываем: они попадают в кадр как есть

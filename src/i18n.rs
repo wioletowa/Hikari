@@ -44,7 +44,8 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 const PAIRS: &[(&str, &str)] = &[
-    ("начать запись", "start recording"),
+    ("начать запись · для остановки вызови скриншотилку ещё раз", "start recording · reopen the screenshot tool to stop"),
+    ("для остановки вызови скриншотилку ещё раз", "reopen the screenshot tool to stop recording"),
     ("найден черновик записи", "Recording draft found"),
     ("черновик удалён", "Draft deleted"),
     ("другие записи не затронуты", "Other recordings were not touched"),
@@ -56,6 +57,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("Удалить", "Delete"),
     ("Восстановить", "Recover"),
     ("Запись экрана", "Screen recording"),
+    ("Запомнить выбор монитора", "Remember display selection"),
+    ("Первый раз нужно подтвердить. Дальше решает портал.", "Confirm the first time. The portal decides after that."),
     ("качество", "quality"),
     ("формат", "format"),
     ("по умолчанию", "use default"),
@@ -89,7 +92,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("нужны свежий niri и портал GNOME с защитой окон", "Requires niri's privacy-aware GNOME portal"),
     ("выбери в портале тот же монитор, что и при выделении", "Select the same monitor in the portal"),
     ("эта область или масштаб монитора не поддерживается", "This area or display scale is not supported"),
-    ("оставь место для кнопки «Стоп» за пределами выделения", "Leave room for Stop outside the selection"),
     ("кодировщик не сохранил видео", "The encoder did not save the video"),
     ("не удалось записать файл в выбранную папку", "Could not write to the selected folder"),
     ("монитор изменился во время записи", "The display changed during recording"),
@@ -247,7 +249,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("где оставил", "where I left it"),
     ("на пятой части сверху", "a fifth from the top"),
     ("по центру экрана", "screen centre"),
-    ("вернуть в центр", "back to the centre"),
+    ("всегда раскрыт", "always expanded"),
     ("терминал для Ctrl+Enter", "terminal for Ctrl+Enter"),
     ("скопировать", "copy"),
     ("мои валюты — «100 долларов» покажет в них", "my currencies: «100 dollars» shows these"),

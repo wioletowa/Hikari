@@ -9,6 +9,7 @@ use crate::theme::Theme;
 impl App {
     // ── настройки ───────────────────────────────────────────────────────────
     pub fn settings_changed(&mut self) {
+        self.record_forget_if_disabled();
         self.fxprev_changed();
         let s = &self.st.set;
         crate::i18n::set(&s.lang);

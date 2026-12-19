@@ -114,6 +114,8 @@ pub enum SKind {
     Annotate,
     /// автономная кнопка остановки записи за пределами захвата
     RecordStop,
+    /// Одноцветные полосы строго снаружи записываемой области, без ввода.
+    RecordFrame(crate::record_frame::Paint),
 }
 
 pub struct Surf {
@@ -258,6 +260,7 @@ pub enum Msg {
     Weather(crate::weather::Weather),
     /// провайдер лаунчера получил данные из сети (курсы, перевод): спросить заново
     LaunchWake,
+    TextCopied(crate::launcher::CopyDone, bool),
     /// строка от плагина: папка, поколение процесса, строка (None — вышел)
     Plug(String, u64, Option<String>),
     /// курсы по кнопке «обновить сейчас»: время загрузки или ошибка
@@ -311,6 +314,8 @@ pub enum Msg {
         thumb: Option<crate::gfx::Img>,
     },
     SnapText(bool, Option<String>),
+    SnapTranslation(crate::snaptranslate::Update),
+    SnapCopied(std::sync::Arc<()>, bool),
     /// задачи (jobs.rs): что сейчас идёт — процессы и загрузки
     Jobs(Vec<crate::jobs::Job>),
 }
@@ -432,6 +437,8 @@ pub struct State {
     pub seek: Option<f32>,
     pub net: net::NetState,
     pub wifi_qr: Option<crate::wifiqr::Share>,
+    pub qr_frames: crate::wifiqr::Frames,
+    pub window_capture: std::sync::Arc<()>,
     pub bt: net::BtState,
     /// итог последнего действия во вкладке «копии»
     pub bak_msg: String,
@@ -548,6 +555,9 @@ pub struct State {
     pub font_search: Field,
     /// поиск по настройкам (сайдбар окна настроек)
     pub set_search: Field,
+    pub search_pos: usize,
+    pub search_focus: Option<crate::setsearch::Focus>,
+    pub search_seek: std::cell::Cell<bool>,
     pub font_scroll: usize,
     pub game_field: Field,
     pub dock_hover: bool,
@@ -713,8 +723,8 @@ pub struct App {
     /// скриншот (snapcap.rs): wlr-screencopy, снимок в процессе, нажатая кнопка панели оверлея
     pub(crate) screencopy: Option<wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
     pub(crate) snap_pending: Option<crate::snapcap::Pending>,
-    pub(crate) snap_press: Option<(u32, &'static str)>,
     pub(crate) annotate_hold: Option<std::time::Instant>,
+    pub(crate) snap_press: Option<(u32, &'static str)>,
 }
 
 pub(crate) const LOCK_BASE: u32 = u32::MAX - 64;
@@ -814,6 +824,8 @@ impl State {
             seek: None,
             net: net::NetState::default(),
             wifi_qr: None,
+            qr_frames: Default::default(),
+            window_capture: Default::default(),
             bt: net::BtState::default(),
             bak_msg: String::new(),
             bak_busy: false,
@@ -893,6 +905,9 @@ impl State {
             font_open: None,
             font_search: Field::default(),
             set_search: Field::default(),
+            search_pos: 0,
+            search_focus: None,
+            search_seek: Default::default(),
             font_scroll: 0,
             game_field: Field::default(),
             dock_hover: false,
@@ -1142,6 +1157,7 @@ pub fn run() {
         .insert(handle.clone())
         .expect("wayland source");
     app.icons_sync();
+    app.record_forget_if_disabled();
     app.record_find_drafts();
     if std::env::var_os("HIKARI_RESTARTED").is_some() {
         if let Some(path) = std::env::var_os("HIKARI_RECORDED_ON_RESTART").map(std::path::PathBuf::from) {
@@ -1497,6 +1513,10 @@ impl App {
                 self.kb_surf = None;
             }
             self.drop_press(id);
+        }
+        // Слой уже уничтожен; ждём, когда композитор обработает это, перед снимком.
+        if let Some(fence) = self.st.qr_frames.clean(id) {
+            self.conn.display().sync(&self.qh, fence);
         }
     }
 

@@ -11,7 +11,11 @@ impl App {
     pub fn settings_click(&mut self, a: &Act) -> bool {
         let s = &mut self.st.set;
         match a {
+            Act::SSearchHit(id) => self.search_go(*id),
             Act::STab(id) => {
+                self.st.search_focus = None;
+                self.st.search_seek.set(false);
+                self.st.flash_off.set(None);
                 self.st.stab = id;
                 self.st.field_focus = None;
                 self.st.bar_ed.gear = None;
@@ -222,6 +226,7 @@ impl App {
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,
                     "shot_notify" => s.shot_notify = !s.shot_notify,
                     "record_cursor" => s.record_settings.show_cursor = !s.record_settings.show_cursor,
+                    "record_remember" => s.record_settings.remember_monitor = !s.record_settings.remember_monitor,
                     "clip_blur_private" => s.clip_blur_private = !s.clip_blur_private,
                     k => {
                         crate::fxset::toggle(s, k);

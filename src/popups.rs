@@ -298,11 +298,8 @@ pub(crate) fn cal(ui: &mut Ui, st: &State, b: R) {
 
 /// высота карточки уведомления: с текстом под заголовком — выше
 fn card_h(n: &crate::notif::Note) -> i32 {
-    if n.body.is_empty() {
-        52
-    } else {
-        70
-    }
+    let base = if n.body.is_empty() { 52 } else { 70 };
+    base + if n.app == "hikari-record" && n.actions.iter().any(|(k, _)| k == "record-recover") { 29 } else { 0 }
 }
 
 /// история уведомлений карточками от y до низа nr, сдвинутая вверх на off px: щелчок — действие,
@@ -369,6 +366,14 @@ pub(crate) fn notif_cards(ui: &mut Ui, st: &State, nr: R, top: i32, skip: usize,
                 &note.body.replace('\n', " "),
                 t.text_dim,
             );
+        }
+        if st.record_drafts.contains_key(&note.id) && r.bottom() - 28 >= top && r.bottom() <= nr.bottom() {
+            let w = (r.w - 24) / 2;
+            for (i, (key, label)) in note.actions.iter().filter(|(k, _)| matches!(k.as_str(), "record-recover"|"record-delete")).enumerate() {
+                ui.button(R::new(r.x + 8 + (w + 8) * i as i32, r.bottom()-28, w, 24),
+                    label, "", Tone::Plain, false, !st.record_drafts.get(&note.id).is_some_and(|id| st.record_draft_busy.contains(id)),
+                    Act::NotifAct(note.id, key.to_owned()));
+            }
         }
         // тихо само: текст под пиксельным шумом, наведение его рассыпает, уход — собирает
         if hide {
@@ -1077,7 +1082,7 @@ fn net(ui: &mut Ui, st: &State, b: R) {
         y += 22;
     }
     let hide = st.auto_quiet();
-    let share = st.wifi_qr_target();
+    let share = st.wifi_qr_target().or_else(|| (!st.wm.cast_known).then(|| st.net.current_wifi(&st.sys.iface)).flatten());
     let extra = share.filter(|&target| !st.net.active.iter().take(3).any(|n| n == target));
     for n in st.net.active.iter().take(if extra.is_some() { 2 } else { 3 }).chain(extra) {
         let shares = share == Some(n);

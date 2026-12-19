@@ -123,6 +123,11 @@ impl OutputHandler for App {
         if self.st.annotate.as_ref().is_some_and(|a| a.output == out) {
             self.annotate_close();
         }
+        // A removed wl_output may already have disappeared from OutputState.
+        if self.st.snap.as_ref().is_some_and(|s| s.sel.as_ref().map_or_else(
+            || s.outputs.values().any(|o| o == &out), |(name,_)| s.outputs.get(name) == Some(&out))) {
+            self.snap_close();
+        }
         if let Some(i) = self.outputs.info(&out) { self.record_output_removed(i.id); }
         self.ensure_output_surfaces();
     }
@@ -425,6 +430,14 @@ impl ProvidesRegistryState for App {
         &mut self.registry
     }
     registry_handlers![OutputState, SeatState];
+}
+
+impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, crate::wifiqr::Fence> for App {
+    fn event(app: &mut Self, _: &wayland_client::protocol::wl_callback::WlCallback,
+        _: wayland_client::protocol::wl_callback::Event, fence: &crate::wifiqr::Fence,
+        _: &Connection, _: &QueueHandle<Self>) {
+        app.st.qr_frames.ack(*fence);
+    }
 }
 
 impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, (u32, i32, i32)> for App {

@@ -193,6 +193,11 @@ binds {
     Mod+T { spawn "foot"; }
 }
 EOF
+        # Старые версии niri принимают отдельные сочетания, но не press/release.
+        if ! niri validate -c "$nest/niri.kdl" >/dev/null 2>&1; then
+            sed -i '/Mod+Shift+F8 repeat=false {/,/^    }/c\    Mod+Shift+F8 { spawn "'"$bin"'" "annotate"; }\n    Mod+Shift+F9 { spawn "'"$bin"'" "annotate" "clear"; }' "$nest/niri.kdl"
+            niri validate -c "$nest/niri.kdl" || exit 1
+        fi
         (
             sandbox_env
             export WAYLAND_DISPLAY="$host_display"

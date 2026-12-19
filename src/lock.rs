@@ -270,7 +270,8 @@ impl App {
             return;
         }
         self.annotate_close();
-        self.record_stop(true);
+        // Остановить источник; уже снятые кадры завершаются штатным EOS.
+        self.record_stop(false);
         self.close_all();
         // оверлей скриншота держит экран со всем, что на нём, — под замок его не оставлять
         if self.st.snap.is_some() {

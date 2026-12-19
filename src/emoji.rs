@@ -601,12 +601,7 @@ impl App {
     }
 
     pub fn emoji_copied(&mut self, ch: &str) {
-        if crate::launcher::copy_text(ch) {
-            self.toast_note(
-                &format!("{ch} {}", crate::tf!("скопировано", "copied")),
-                &crate::tf!("вставь через Ctrl+V", "paste with Ctrl+V"),
-            );
-        }
+        crate::launcher::copy_later(self.tx.clone(),ch.into(),crate::launcher::CopyDone::Emoji(ch.into()));
     }
 
     pub fn emoji_key(&mut self, e: &KeyEvent) {

@@ -82,6 +82,7 @@ pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
                                 }
                             }
                         }
+                        send(serde_json::json!({"HikariCastDisconnected": {}}));
                     }
                 }
             }
@@ -320,7 +321,9 @@ impl Wm {
                 out.push(Ev::KbSwitched);
             }
             // весь список — в начале потока, дальше по одному: начался (или сменился) и кончился
+            "HikariCastDisconnected" => self.cast_known = false,
             "CastsChanged" => {
+                self.cast_known = d["casts"].as_array().is_some_and(|a| a.iter().all(|v| cast_of(v).is_some()));
                 self.casts = d["casts"]
                     .as_array()
                     .map(|a| a.iter().filter_map(cast_of).collect())
@@ -331,7 +334,7 @@ impl Wm {
                 if let Some(c) = cast_of(&d["cast"]) {
                     self.casts.retain(|x| x.id != c.id);
                     self.casts.push(c);
-                }
+                } else { self.cast_known = false; }
                 self.casting = !self.casts.is_empty();
             }
             "CastStopped" => {

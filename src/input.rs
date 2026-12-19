@@ -318,7 +318,7 @@ impl App {
                         self.on_wheel(z.act, d);
                     } else if settings && z.act == Act::UpdLog {
                         self.upd_log_scroll(d);
-                    } else if settings && matches!(z.act, Act::SSideScroll | Act::STab(_)) {
+                    } else if settings && matches!(z.act, Act::SSideScroll | Act::STab(_) | Act::SSearchHit(_)) {
                         self.settings_side_scroll(d);
                     } else if !(settings && self.settings_scroll(d)) {
                         self.on_wheel(z.act, d);
@@ -736,7 +736,7 @@ impl App {
     pub(crate) fn on_hover(&mut self, a: &Act) {
         match a {
             Act::PowerDo(i) => self.st.power_cur = *i,
-            Act::LaunchRow(i) => self.launcher_hover(*i),
+            Act::LaunchRow(id) => { if let Some(i) = self.st.launch.rows.iter().position(|r| r.item.id == *id) { self.launcher_hover(i); } }
             Act::EmojiCell(i) => self.emoji_hover(*i),
             Act::EmojiRecent(k) => self.emoji_recent_hover(*k),
             Act::Menu(i) => {

@@ -496,6 +496,8 @@ impl App {
             }
         }
         self.st.news_ask = None;
+        self.st.search_focus = None;
+        self.st.search_seek.set(false);
         self.st.stab = tg.tab;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;

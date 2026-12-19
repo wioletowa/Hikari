@@ -10,7 +10,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PREFIX: &str = "draft-";
 const DATA: &str = "video";
@@ -97,6 +97,18 @@ fn root(create: bool) -> io::Result<File> {
     private_dir(&path)
 }
 
+fn spool(dest: &File, create: bool) -> io::Result<File> {
+    let path = fd_path(dest).join(".hikari-record-drafts");
+    if create {
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => dest.sync_all()?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
+        }
+    }
+    private_dir(&path)
+}
+
 fn valid_id(id: &str) -> bool {
     id.strip_prefix(PREFIX)
         .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -146,6 +158,7 @@ fn unix_ms() -> u64 {
 
 pub(super) struct Draft {
     store: File,
+    spool: Option<File>,
     dir: File,
     id: String,
     pub file: File,
@@ -155,14 +168,19 @@ pub(super) struct Draft {
 
 impl Draft {
     pub(super) fn create(destination: &Path, spec: Spec) -> Result<Self, Error> {
-        (|| {
+        let store = root(true).map_err(|_| Error::File)?;
+        Self::create_in(store, destination, spec, true).map_err(|_| Error::File)
+    }
+
+    fn create_in(store: File, destination: &Path, spec: Spec, force_spool: bool) -> io::Result<Self> {
             // Отклонить недоступную папку, прежде чем запускать запись.
             // Проверочный файл без имени или удаляется сразу — кадров в нём нет.
             let dest = directory(destination)?;
             let probe = tempfile::tempfile_in(fd_path(&dest))?;
             drop(probe);
 
-            let store = root(true)?;
+            let external = force_spool || store.metadata()?.dev() != dest.metadata()?.dev();
+            let spool = external.then(|| spool(&dest, true)).transpose()?;
             let temp = tempfile::Builder::new()
                 .prefix(PREFIX)
                 .permissions(fs::Permissions::from_mode(0o700))
@@ -176,11 +194,15 @@ impl Draft {
                 .ok_or_else(invalid)?
                 .to_owned();
             let base = fd_path(&dir);
-            let file = new_file(&base.join(DATA))?;
+            let pending = spool.as_ref().map(|sp| tempfile::NamedTempFile::new_in(fd_path(sp))).transpose()?;
+            let file = match &pending {
+                Some(t) => t.as_file().try_clone()?,
+                None => new_file(&base.join(DATA))?,
+            };
             lock(&file)?;
             let at = unix_ms();
             let info = Info {
-                version: 1,
+                version: if external { 2 } else { 1 },
                 spec,
                 at,
                 local_start: Some(local_stamp(at)),
@@ -192,21 +214,23 @@ impl Draft {
             serde_json::to_writer(&mut meta, &info)?;
             meta.flush()?;
             meta.sync_all()?;
+            if let (Some(t), Some(sp)) = (pending, &spool) {
+                t.persist_noclobber(fd_path(sp).join(&id)).map_err(|e| e.error)?;
+                sp.sync_all()?;
+            }
             dir.sync_all()?;
             store.sync_all()?;
             let meta_key = key(&meta.metadata()?);
             // После регистрации незавершённый файл переживёт ошибку кодировщика и выход.
             let _ = temp.keep();
-            Ok::<_, io::Error>(Self {
-                store,
+            Ok(Self {
+                store, spool,
                 dir,
                 id,
                 file,
                 meta_key,
                 info,
             })
-        })()
-        .map_err(|_| Error::File)
     }
 
     fn open(store: File, id: &str) -> io::Result<Self> {
@@ -215,13 +239,24 @@ impl Draft {
         }
         let dir = private_dir(&fd_path(&store).join(id))?;
         let base = fd_path(&dir);
-        let file = open_file(&base.join(DATA))?;
-        lock(&file)?;
         let meta = open_file(&base.join(META))?;
         let meta_key = key(&meta.metadata()?);
         let info: Info = serde_json::from_reader(meta.take(32_768))?;
-        if info.version != 1
-            || info.data_key != key(&file.metadata()?)
+        let spool = match info.version {
+            1 => None,
+            2 => {
+                let path = PathBuf::from(std::ffi::OsString::from_vec(info.destination.clone()));
+                if !path.is_absolute() { return Err(invalid()); }
+                let dest = directory(&path)?;
+                if key(&dest.metadata()?) != info.dest_key { return Err(invalid()); }
+                Some(spool(&dest, false)?)
+            }
+            _ => return Err(invalid()),
+        };
+        let path = spool.as_ref().map_or_else(|| base.join(DATA), |s| fd_path(s).join(id));
+        let file = open_file(&path)?;
+        lock(&file)?;
+        if info.data_key != key(&file.metadata()?)
             || !(2..=8192).contains(&info.spec.width)
             || !(2..=8192).contains(&info.spec.height)
             || !matches!(info.spec.fps, 30 | 60)
@@ -229,13 +264,17 @@ impl Draft {
             return Err(invalid());
         }
         Ok(Self {
-            store,
+            store, spool,
             dir,
             id: id.into(),
             file,
             meta_key,
             info,
         })
+    }
+
+    fn data_path(&self) -> PathBuf {
+        self.spool.as_ref().map_or_else(|| fd_path(&self.dir).join(DATA), |s| fd_path(s).join(&self.id))
     }
 
     fn path(&self) -> PathBuf {
@@ -250,8 +289,8 @@ impl Draft {
             return Err(invalid());
         }
         let base = fd_path(&self.dir);
-        for (name, inode, links) in [(DATA, self.info.data_key, nlink), (META, self.meta_key, 1)] {
-            let m = fs::symlink_metadata(base.join(name))?;
+        for (path, inode, links) in [(self.data_path(), self.info.data_key, nlink), (base.join(META), self.meta_key, 1)] {
+            let m = fs::symlink_metadata(path)?;
             if !owned_file(&m, links) || key(&m) != inode {
                 return Err(invalid());
             }
@@ -262,7 +301,8 @@ impl Draft {
     fn remove(&self, nlink: u64) -> io::Result<()> {
         let (d, base) = self.own_names(nlink)?;
         // Не рекурсивно: даже при подмене между проверками чужие файлы не стираем.
-        fs::remove_file(base.join(DATA))?;
+        fs::remove_file(self.data_path())?;
+        if let Some(sp) = &self.spool { sp.sync_all()?; }
         fs::remove_file(base.join(META))?;
         fs::remove_dir(d)?;
         self.store.sync_all()
@@ -282,7 +322,7 @@ impl Draft {
         let src = &self.file;
         let spec = self.info.spec;
         let fmt = spec.format;
-        if !crate::record_encode::valid_file(src, spec, cancelled) {
+        if !crate::record_encode::valid_file(src, spec, cancelled)? {
             return Err(if recover { BAD } else { Error::Encoder });
         }
         let dest_path = self.path();
@@ -323,12 +363,11 @@ impl Draft {
             if !crate::proc::which("ffmpeg") {
                 return Err(Error::DraftTool);
             }
-            if !crate::record_encode::remux(src, staging.file(), fmt, recover, cancelled)
-                || !crate::record_encode::valid_file(staging.file(), spec, cancelled)
-                || (recover && !crate::record_encode::decodes(staging.file(), cancelled))
-            {
+            crate::record_encode::remux(src, staging.file(), fmt, recover, cancelled)?;
+            if !crate::record_encode::valid_file(staging.file(), spec, cancelled)? {
                 return Err(if recover { BAD } else { Error::Encoder });
             }
+            if recover { crate::record_encode::decodes(staging.file(), cancelled)?; }
         } else {
             // Файл уже прошёл проверку контейнера; сохраняем без перекодировки.
             let mut src = src;
@@ -524,8 +563,7 @@ fn perform(id: &str, recover: bool) -> Action {
         if !crate::proc::which("ffmpeg") || !crate::proc::which("ffprobe") {
             return Action::Failed(Error::DraftTool);
         }
-        let until = std::time::Instant::now() + Duration::from_secs(180);
-        match d.publish(true, &|| std::time::Instant::now() >= until) {
+        match d.publish(true, &|| false) {
             Ok(p) => Action::Open(p),
             Err(e) => Action::Failed(e),
         }
@@ -549,6 +587,8 @@ impl App {
     }
 
     pub(crate) fn record_draft_notes(&mut self, found: Vec<Notice>) {
+        self.st.record_drafts.retain(|note, id| self.st.record_draft_busy.contains(id)
+            || self.st.notifs.history.iter().any(|n| n.id == *note));
         for n in found.into_iter().take(MAX_NOTES).rev() {
             if self.st.record_drafts.values().any(|id| id == &n.id) {
                 continue;
@@ -625,6 +665,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draft_spool_and_registry_reopen_both_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        for external in [false, true] {
+            let spec = Spec { width: 40, height: 24, fps: 30, format: Format::Webm };
+            let reg = tempfile::tempdir_in(tmp.path()).unwrap();
+            let parent = tempfile::tempdir_in(tmp.path()).unwrap();
+            let mut draft = Draft::create_in(directory(reg.path()).unwrap(), parent.path(), spec, external).unwrap();
+            draft.file.write_all(b"synthetic test data").unwrap();
+            let id = draft.id.clone();
+            assert_eq!(reg.path().join(&id).join(DATA).exists(), !external);
+            if external {
+                assert!(private_dir(&parent.path().join(".hikari-record-drafts")).is_ok());
+            }
+            drop(draft);
+            let d = Draft::open(directory(reg.path()).unwrap(), &id).unwrap();
+            assert_eq!(fs::read(d.data_path()).unwrap(), b"synthetic test data");
+            d.remove(1).unwrap();
+            assert!(!reg.path().join(&id).exists());
+        }
+    }
+    #[test]
+    #[ignore = "requires local ffmpeg with libvpx/libx264"]
+    fn recover_real_synthetic_containers_without_portal() {
+        for fmt in [Format::Webm,Format::Mkv,Format::Mp4] {
+            let root = tempfile::tempdir().unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            let spec = Spec { width:48,height:32,fps:30,format:fmt };
+            let draft = Draft::create_in(directory(root.path()).unwrap(),dest.path(),spec,true).unwrap();
+            let sample = root.path().join(format!("sample.{}",fmt.key()));
+            let enc = if fmt==Format::Mp4 {"libx264"} else {"libvpx"};
+            let mut cmd=std::process::Command::new("ffmpeg");
+            cmd.args(["-v","error","-nostdin","-f","lavfi","-i","testsrc2=size=48x32:rate=30","-frames:v","9","-c:v",enc,"-threads","1"]);
+            if fmt==Format::Mp4 { cmd.args(["-movflags","empty_moov+frag_keyframe"]); }
+            assert!(cmd.arg(&sample).status().unwrap().success());
+            std::io::copy(&mut File::open(sample).unwrap(),&mut &draft.file).unwrap();
+            let id=draft.id.clone(); drop(draft);
+            let d=Draft::open(directory(root.path()).unwrap(),&id).unwrap();
+            let out=d.publish(true,&||false).unwrap();
+            assert!(out.starts_with(dest.path()));
+            assert!(!root.path().join(id).exists());
+            assert!(crate::record_encode::valid_file(&File::open(&out).unwrap(),spec,&||false).unwrap());
+            crate::record_encode::decodes(&File::open(out).unwrap(),&||false).unwrap();
+        }
+    }
     #[test]
     fn only_own_random_names_and_regular_private_files() {
         assert!(valid_id("draft-Cn3p7K"));

@@ -34,6 +34,47 @@ pub(crate) fn line(cv: &mut Canvas, a: (i32, i32), b: (i32, i32), size: i32, c: 
     }
 }
 
+/// Обычные векторные инструменты не читают пиксели экрана.
+pub(crate) fn shape(cv: &mut Canvas, m: &Mark, o: (i32,i32), k: f32) {
+    let sc = |v: i32| (v as f32 * k).round() as i32;
+    let tr = |p: (i32, i32)| (sc(p.0 - o.0), sc(p.1 - o.1));
+    let size = sc(m.size).max(1);
+    match m.tool {
+        Tool::Pen => {
+            for w in m.pts.windows(2) {
+                line(cv, tr(w[0]), tr(w[1]), size, m.color);
+            }
+            if m.pts.len() == 1 {
+                line(cv, tr(m.pts[0]), tr(m.pts[0]), size, m.color);
+            }
+        }
+        Tool::Arrow => {
+            let (Some(a), Some(b)) = (m.pts.first(), m.pts.last()) else {
+                return;
+            };
+            let (a, b) = (tr(*a), tr(*b));
+            line(cv, a, b, size, m.color);
+            let ang = ((b.1 - a.1) as f32).atan2((b.0 - a.0) as f32);
+            let len = (size as f32 * 4.0 + 10.0 * k)
+                .min(((b.0 - a.0) as f32).hypot((b.1 - a.1) as f32));
+            for d in [2.6f32, -2.6] {
+                let e = (
+                    b.0 + (len * (ang + d).cos()) as i32,
+                    b.1 + (len * (ang + d).sin()) as i32,
+                );
+                line(cv, b, e, size, m.color);
+            }
+        }
+        Tool::Rect => {
+            if let (Some(a), Some(b)) = (m.pts.first(), m.pts.last()) {
+                let (a,b) = (tr(*a), tr(*b));
+                cv.outline(norm(a.0, a.1, b.0, b.1), m.color, size);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// метка m; координаты экрана → буфер: (p - o) · k. sb — пикселей снимка на точку экрана (масштаб
 /// монитора, бывает дробным: 1.25); на экране k = 1, в файле k = sb
 pub fn paint(
@@ -48,24 +89,15 @@ pub fn paint(
 ) {
     let sc = |v: i32| (v as f32 * k).round() as i32;
     let tr = |p: (i32, i32)| (sc(p.0 - o.0), sc(p.1 - o.1));
-    let size = sc(m.size).max(1);
     match m.tool {
-        Tool::Pen => {
-            for w in m.pts.windows(2) {
-                line(cv, tr(w[0]), tr(w[1]), size, m.color);
-            }
-            if m.pts.len() == 1 {
-                line(cv, tr(m.pts[0]), tr(m.pts[0]), size, m.color);
-            }
-        }
-        Tool::Rect | Tool::Marker | Tool::Mosaic => {
+        Tool::Pen | Tool::Arrow | Tool::Rect => shape(cv,m,o,k),
+        Tool::Marker | Tool::Mosaic => {
             let (Some(a), Some(b)) = (m.pts.first(), m.pts.last()) else {
                 return;
             };
             let (a, b) = (tr(*a), tr(*b));
             let r = norm(a.0, a.1, b.0, b.1);
             match m.tool {
-                Tool::Rect => cv.outline(r, m.color, size),
                 Tool::Marker => cv.fill(r, m.color.alpha(0.38)),
                 // толщина 2 — лёгкое размытие (не прочесть, но мягко)
                 _ if m.size <= 2 => blur(cv, m, r, base, o, k, sb, sc(6).max(2)),
@@ -116,23 +148,6 @@ pub fn paint(
                         y += cell;
                     }
                 }
-            }
-        }
-        Tool::Arrow => {
-            let (Some(a), Some(b)) = (m.pts.first(), m.pts.last()) else {
-                return;
-            };
-            let (a, b) = (tr(*a), tr(*b));
-            line(cv, a, b, size, m.color);
-            let ang = ((b.1 - a.1) as f32).atan2((b.0 - a.0) as f32);
-            let len = (size as f32 * 4.0 + 10.0 * k)
-                .min((((b.0 - a.0).pow(2) + (b.1 - a.1).pow(2)) as f32).sqrt());
-            for d in [2.6f32, -2.6] {
-                let e = (
-                    b.0 + (len * (ang + d).cos()) as i32,
-                    b.1 + (len * (ang + d).sin()) as i32,
-                );
-                line(cv, b, e, size, m.color);
             }
         }
         Tool::Count => {
@@ -216,10 +231,10 @@ fn blur(cv: &mut Canvas, m: &Mark, r: R, base: &Img, o: (i32, i32), k: f32, sb: 
         for shift in [16u32, 8, 0] {
             for y in 0..h {
                 for x in 0..w {
-                    let bx = ((((full.x - cv.ox) as f32 + x as f32 + 0.5) / k + o.0 as f32) * sb)
-                        as i32;
-                    let by = ((((full.y - cv.oy) as f32 + y as f32 + 0.5) / k + o.1 as f32) * sb)
-                        as i32;
+                    let bx =
+                        ((((full.x - cv.ox) as f32 + x as f32 + 0.5) / k + o.0 as f32) * sb) as i32;
+                    let by =
+                        ((((full.y - cv.oy) as f32 + y as f32 + 0.5) / k + o.1 as f32) * sb) as i32;
                     let p = base.px
                         [(by.clamp(0, base.h - 1) * base.w + bx.clamp(0, base.w - 1)) as usize];
                     ch[y * w + x] = ((p >> shift) & 255) as f32;
@@ -326,7 +341,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         }
         ui.cv
             .ants(R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), t.ember, 4, ph);
-        ui.anim = true;
+        ui.anim |= sn.translation.is_none();
         if sn.tool == Tool::Select || sn.drag.is_some() {
             for hr in handles(r) {
                 ui.cv.fill(hr, C::hex(0x0b0909));
@@ -341,8 +356,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         ui.cv
             .pxbox(lr, &BoxStyle::new(t.panel.alpha(0.95), t.border));
         ui.cv.text_center(ui.f, PX, lr, &s, t.text);
+        if let Some(panel) = &sn.translation {
+            crate::snaptranslate::draw(ui, panel, r, w, h); return;
+        }
         toolbar(ui, sn, &crate::snap::recent(&st.set), r, w, h);
     }
+    if sn.translation.is_some() { return; }
     // перекрестье и лупа
     if let Some((_, px, py)) = sn.ptr.as_ref().filter(|p| p.0 == out) {
         let (px, py) = (*px, *py);
@@ -532,15 +551,15 @@ impl Toolbar {
     }
 }
 
-fn record_row(niri_snap: bool, mode: Mode) -> bool {
-    niri_snap && mode == Mode::Area
+fn record_row(niri_snap: bool, mode: Mode, sel: R, size: (i32, i32)) -> bool {
+    niri_snap && mode.allows_recording(sel, size)
 }
 
 pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i32) {
     let t = ui.t;
     let colors = Snap::colors(&t);
-    let actions = TOOLS.len() as i32 + 3 + 5 + sn.ocr as i32 + sn.qr as i32;
-    let fps = record_row(crate::features::NIRI && crate::features::SNAP, sn.mode)
+    let actions = TOOLS.len() as i32 + 3 + 5 + 2 * sn.ocr as i32 + sn.qr as i32;
+    let fps = record_row(crate::features::NIRI && crate::features::SNAP, sn.mode, sel, (w, h))
         .then(|| (ui.w(PX, "30 FPS").max(ui.w(PX, "60 FPS")) + 16).max(70));
     let layout = Toolbar::new(w, actions, fps);
     let bs = layout.button;
@@ -679,6 +698,7 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
     if sn.qr {
         acts.push(("qr", "qr", true));
     }
+    if sn.ocr { acts.push(("translate", "translate", true)); }
     acts.extend([
         ("copy", "copy", true),
         ("down", "save", true),
@@ -725,19 +745,26 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
             })
     });
     let err = layout.fps.and(sn.record_error);
-    if let Some((tip, center)) = err.map(|s| (s, r.right())).or(hovered) {
+    let no_stop_nearby = layout.fps.is_some()
+        && crate::record::best_button((w, h), Some(sel)).is_none();
+    let hint = no_stop_nearby.then_some((
+        "для остановки вызови скриншотилку ещё раз",
+        (r.x + r.right()) / 2,
+    ));
+    if let Some((tip, center)) = err.map(|s| (s, r.right())).or(hovered).or(hint) {
         let tip_w = (ui.w(PX, tip) + 18).min((w - 8).max(1));
         let x = if err.is_some() {
             center - tip_w
         } else {
             center - tip_w / 2
         };
-        let tr = R::new(
-            x.clamp(4, (w - tip_w - 4).max(4)),
-            (if r.y > 34 { r.y - 28 } else { r.bottom() + 6 }).clamp(0, (h - 22).max(0)),
-            tip_w,
-            22,
-        );
+        let mut y = (if r.y > 34 { r.y - 28 } else { r.bottom() + 6 }).clamp(0, (h - 22).max(0));
+        // Отдельная подсказка о режиме («экран») появляется выше панели.
+        // Постоянную подсказку записи держим чуть выше, чтобы они не перекрывались.
+        if err.is_none() && hovered.is_none() && y < h - 50 && y + 22 > h - 80 {
+            y = (h - 106).max(0);
+        }
+        let tr = R::new(x.clamp(4, (w - tip_w - 4).max(4)), y, tip_w, 22);
         ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
         ui.text_center(
             PX,
@@ -828,12 +855,13 @@ pub(crate) fn tip_of(a: &str) -> Option<&'static str> {
         "t:pick" => "пипетка: цвет в буфер · 8",
         "ocr" => "текст в буфер (tesseract)",
         "qr" => "QR-код в буфер",
+        "translate" => crate::i18n::select("перевести выделение", "translate selection"),
         "undo" => "отменить · ctrl+z",
         "copy" => "в буфер · ctrl+c",
         "save" => "сохранить · enter",
         "saveas" => "сохранить как… · ctrl+s",
         "close" => "отмена · esc",
-        "rec-start" => "начать запись",
+        "rec-start" => "начать запись · для остановки вызови скриншотилку ещё раз",
         "rec-fps" => "переключить 30 / 60 FPS",
         "s:2" | "s:4" | "s:8" => "толщина · колесо",
         "more" => "другие цвета",
@@ -868,11 +896,16 @@ mod tests {
     }
 
     #[test]
-    fn photo_only_modes_dont_reserve_recording_buttons() {
-        assert!(record_row(true, Mode::Area));
-        assert!(!record_row(false, Mode::Area));
-        assert!(!record_row(true, Mode::Window));
-        assert!(!record_row(true, Mode::Screen));
+    fn recording_buttons_in_area_and_full_screen_modes() {
+        let size = (1920, 1080);
+        let full = R::new(0, 0, 1920, 1080);
+        let part = R::new(10, 10, 500, 300);
+        assert!(record_row(true, Mode::Area, part, size));
+        assert!(record_row(true, Mode::Area, full, size));
+        assert!(record_row(true, Mode::Screen, full, size));
+        assert!(!record_row(true, Mode::Screen, part, size));
+        assert!(!record_row(true, Mode::Window, full, size));
+        assert!(!record_row(false, Mode::Screen, full, size));
         assert_eq!(Toolbar::new(1920, 18, None).width, 810);
     }
 

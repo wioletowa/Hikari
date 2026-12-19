@@ -32,6 +32,7 @@ pub enum Raw {
     Overview(bool),
     /// цель трансляции; None — трансляции нет
     Cast(Option<(u64, CastTarget)>),
+    CastUnknown,
 }
 
 /// что нужно нити действий: строковые id и свежие мелочи состояния
@@ -237,11 +238,13 @@ pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
                                 Raw::Kb(names, idx)
                             }
                             "overview" => Raw::Overview(d["open"].as_bool().unwrap_or(false)),
-                            "screencast" => Raw::Cast(parse_cast(d)),
+                            "screencast" if d["kind"].is_string() => Raw::Cast(parse_cast(d)),
+                            "screencast" => Raw::CastUnknown,
                             _ => continue,
                         };
                         send(raw);
                     }
+                    send(Raw::CastUnknown);
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -569,7 +572,9 @@ impl Wm {
                 self.kb_idx = idx;
             }
             Raw::Overview(open) => self.overview = open,
+            Raw::CastUnknown => self.cast_known = false,
             Raw::Cast(c) => {
+                self.cast_known = true;
                 self.casts = c
                     .map(|(id, target)| {
                         vec![Cast {

@@ -578,13 +578,16 @@ impl App {
         if self.st.locked || self.st.snap_wait {
             return;
         }
-        if self.st.annotate.is_some() {
-            self.annotate_mode(true);
-            return;
-        }
         let Some(output) = self.output_obj(out) else {
             return;
         };
+        if let Some(a) = &self.st.annotate {
+            if a.output == output {
+                self.annotate_mode(true);
+                return;
+            }
+            self.annotate_close();
+        }
         self.st.annotate = Some(Overlay {
             output,
             drawing: true,

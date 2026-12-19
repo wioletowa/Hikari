@@ -21,6 +21,7 @@ const ABORT: u8 = 2;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Output {
     pub name: String,
+    description: (String, String),
     global: u32,
     pub pos: (i32, i32),
     pub logical: (i32, i32),
@@ -47,11 +48,11 @@ pub enum Error {
     Cursor,
     Format(Format),
     Geometry,
-    NoStop,
     Encoder,
     File,
     Changed,
     DraftInvalid,
+    DraftStalled,
     DraftUnavailable,
     DraftTool,
 }
@@ -69,10 +70,10 @@ impl Error {
             Self::Format(Format::Mkv) => "MKV недоступен: нужен VP8 и muxer Matroska",
             Self::Format(Format::Mp4) => "MP4 недоступен: нужны FFmpeg с libx264 и GStreamer Y4M",
             Self::Geometry => "эта область или масштаб монитора не поддерживается",
-            Self::NoStop => "оставь место для кнопки «Стоп» за пределами выделения",
             Self::Encoder => "кодировщик не сохранил видео",
             Self::File => "не удалось записать файл в выбранную папку",
             Self::Changed => "монитор изменился во время записи",
+            Self::DraftStalled => crate::i18n::select("обработка видео остановилась, черновик сохранён", "video processing stalled; the draft was kept"),
             Self::DraftInvalid => "видео не читается, исходный черновик оставлен",
             Self::DraftUnavailable => "черновик уже обработан, занят или недоступен",
             Self::DraftTool => "для восстановления нужны FFmpeg и ffprobe",
@@ -109,6 +110,7 @@ pub struct Session {
 
 pub enum Update {
     Running,
+    Remembered(String),
     Done(Result<PathBuf, Error>),
 }
 
@@ -118,7 +120,7 @@ fn overlaps(a: R, b: R) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
-fn best_button((w, h): (i32, i32), area: Option<R>) -> Option<R> {
+pub(super) fn best_button((w, h): (i32, i32), area: Option<R>) -> Option<R> {
     if w < W + GAP * 2 || h < H + GAP * 2 {
         return None;
     }
@@ -135,6 +137,19 @@ fn best_button((w, h): (i32, i32), area: Option<R>) -> Option<R> {
             !overlaps(*r, R::new(a.x - 2, a.y - 2, a.w + 4, a.h + 4))
         })
     })
+}
+
+impl Output {
+    pub(super) fn permission_key(&self) -> crate::record_permission::Monitor {
+        crate::record_permission::Monitor {
+            name: self.name.clone(),
+            make_model: self.description.clone(),
+            pos: self.pos,
+            logical: self.logical,
+            physical: self.physical,
+            transform: self.transform as u32,
+        }
+    }
 }
 
 impl Capture {
@@ -168,12 +183,19 @@ impl Capture {
         let end = |p: i32| (p as f64 * scale + 0.000001).floor() as i32;
         let x = start(area.x);
         let y = start(area.y);
-        let crop = R::new(
-            x,
-            y,
-            end(area.right()).min(pw) - x,
-            end(area.bottom()).min(ph) - y,
-        );
+        // Полная ось выделения совпадает с краями монитора, даже если
+        // его логический размер округлён вниз при дробном масштабе.
+        let right = if area.x == 0 && area.w == w {
+            pw
+        } else {
+            end(area.right()).min(pw)
+        };
+        let bottom = if area.y == 0 && area.h == h {
+            ph
+        } else {
+            end(area.bottom()).min(ph)
+        };
+        let crop = R::new(x, y, right - x, bottom - y);
         let frame = prefs.frame(crop)?;
         Some(Self {
             output,
@@ -227,6 +249,7 @@ impl App {
                 let i = self.outputs.info(&obj)?;
                 Some(Output {
                     name: i.name?,
+                    description: (i.make, i.model),
                     global: i.id,
                     logical: i.logical_size?,
                     pos: i.logical_position?,
@@ -259,20 +282,18 @@ impl App {
         {
             return;
         }
-        let Some((out, r)) = self
+        let Some((mode, (out, r))) = self
             .st
             .snap
             .as_ref()
-            .filter(|s| {
-                s.mode == crate::snap::Mode::Area
-                    && !s.busy
-                    && s.drag.is_none()
-                    && s.flash.is_none()
-            })
-            .and_then(|s| s.sel.clone())
+            .filter(|s| !s.busy && s.drag.is_none() && s.flash.is_none())
+            .and_then(|s| Some((s.mode, s.sel.clone()?)))
         else {
             return;
         };
+        if !mode.allows_recording(r, self.snap_out_size(&out)) {
+            return;
+        }
         let outs = self.record_outputs();
         let geometry = outs
             .iter()
@@ -295,12 +316,6 @@ impl App {
             });
         let failure = if geometry.is_none() {
             Some(Error::Geometry)
-        } else if geometry
-            .as_ref()
-            .and_then(|c| self.record_button(c))
-            .is_none()
-        {
-            Some(Error::NoStop)
         } else if !crate::proc::which("gst-launch-1.0") || !crate::proc::which("ffprobe") {
             Some(Error::Tool)
         } else {
@@ -349,7 +364,9 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let stop = Stop(flag.clone());
-            let result = run(&cap, &stop, || {
+            let result = run(&cap, &stop, |token| {
+                let _ = tx.send(Msg::Record(flag.clone(), Update::Remembered(token)));
+            }, || {
                 let _ = tx.send(Msg::Record(flag.clone(), Update::Running));
             });
             let _ = tx.send(Msg::Record(flag, Update::Done(result)));
@@ -363,6 +380,7 @@ impl App {
         let Some(s) = &mut self.st.record else {
             return;
         };
+        if s.phase == Phase::Finishing { return; }
         if s.phase == Phase::Arming {
             self.st.record = None;
         } else {
@@ -370,8 +388,20 @@ impl App {
                 .fetch_max(if abort { ABORT } else { 1 }, Ordering::AcqRel);
             s.phase = Phase::Finishing;
         }
+        self.record_frame_close();
         self.dirty(&SKind::Bar);
         self.record_sync();
+    }
+
+    /// Повторный запуск скриншотилки завершает видео, не создавая снимок.
+    pub(crate) fn record_stop_from_snap(&mut self) -> bool {
+        let Some(s) = &self.st.record else {
+            return false;
+        };
+        if s.phase != Phase::Finishing {
+            self.record_stop(false);
+        }
+        true
     }
 
     pub fn record_output_removed(&mut self, removed: u32) {
@@ -410,11 +440,9 @@ impl App {
                         && s.cap.bar_safe(&self.st, &b.output)
                 });
             if !bar {
+                // На полностью записываемом мониторе не рисуем кнопку в видео:
+                // запись всегда можно завершить повторным вызовом скриншотилки.
                 fallback = self.record_button(&s.cap);
-                if fallback.is_none() {
-                    self.record_stop(true);
-                    return;
-                }
             }
         }
 
@@ -445,6 +473,18 @@ impl App {
         }
     }
 
+    pub fn record_forget_if_disabled(&mut self) {
+        if self.st.set.record_settings.remember_monitor {
+            return;
+        }
+        // Даже если галочку снова включат до ответа портала, старая попытка
+        // больше не сможет записать выданное ей разрешение.
+        if let Some(s) = &mut self.st.record {
+            s.cap.prefs.remember_monitor = false;
+        }
+        crate::record_permission::forget();
+    }
+
     pub fn record_event(&mut self, flag: Weak<AtomicU8>, update: Update) {
         let Some(s) = &mut self.st.record else {
             return;
@@ -453,10 +493,26 @@ impl App {
             return;
         }
         match update {
-            Update::Running if s.phase == Phase::Starting => s.phase = Phase::Running,
+            Update::Remembered(token) => {
+                if s.phase == Phase::Starting && s.cap.prefs.remember_monitor
+                    && self.st.set.record_settings.remember_monitor && !self.st.locked
+                {
+                    let output = s.cap.output.clone();
+                    if self.record_outputs().contains(&output) {
+                        crate::record_permission::save(&output.permission_key(), token);
+                    }
+                }
+                return;
+            }
+            Update::Running if s.phase == Phase::Starting => {
+                s.phase = Phase::Running;
+                let (out, size, area) = (s.cap.output.name.clone(), s.cap.output.logical, s.cap.selection);
+                self.record_frame_open(&out, size, area);
+            }
             Update::Running => return,
             Update::Done(r) => {
                 self.st.record = None;
+                self.record_frame_close();
                 match r {
                     Ok(p) if self.restart => self.st.record_saved_on_restart = Some(p),
                     Ok(p) => self.record_note(p),
@@ -607,13 +663,22 @@ fn video_dir(prefs: &Prefs) -> Result<PathBuf, Error> {
     Ok(path.ok_or(Error::File)?.join("Hikari"))
 }
 
-fn run(cap: &Capture, stop: &Stop, active: impl FnOnce()) -> Result<PathBuf, Error> {
+fn run(
+    cap: &Capture,
+    stop: &Stop,
+    // Обновление токена сохраняется только в главном потоке, где читаются настройки.
+    remember: impl FnOnce(String),
+    active: impl FnOnce(),
+) -> Result<PathBuf, Error> {
     if stop.requested() {
         return Err(Error::Cancelled);
     }
     crate::record_encode::check_tools(cap)?;
     let dir = video_dir(&cap.prefs)?;
-    let portal = futures_lite::future::block_on(crate::record_portal::Portal::open(cap, stop))?;
+    let mut portal = futures_lite::future::block_on(crate::record_portal::Portal::open(cap, stop))?;
+    if let Some(token) = portal.restore_token.take().filter(|_| !stop.requested()) {
+        remember(token);
+    }
     let result = (|| {
         if stop.requested() {
             return Err(Error::Cancelled);
@@ -672,10 +737,11 @@ fn run(cap: &Capture, stop: &Stop, active: impl FnOnce()) -> Result<PathBuf, Err
             draft.discard_empty();
             return Err(e);
         }
-        draft.save(&|| stop.mode() == ABORT)
+        Ok(draft)
     })();
     futures_lite::future::block_on(portal.close());
-    result
+    drop(portal);
+    result?.save(&|| stop.mode() == ABORT)
 }
 
 #[cfg(test)]
@@ -684,6 +750,7 @@ mod tests {
     fn output() -> Output {
         Output {
             name: "test".into(),
+            description: ("test".into(), "screen".into()),
             global: 1,
             pos: (0, 0),
             logical: (1280, 720),
@@ -695,6 +762,14 @@ mod tests {
     fn crop_rounds_inward_at_fractional_scale() {
         let c = Capture::new(output(), R::new(11, 17, 103, 55), 1.5, 60, Prefs::default()).unwrap();
         assert_eq!(c.frame.crop, R::new(17, 26, 154, 82));
+    }
+    #[test]
+    fn whole_monitor_includes_last_pixel_with_fractional_scaling() {
+        let mut o = output();
+        o.logical = (1097, 617);
+        let c = Capture::new(o, R::new(0, 0, 1097, 617), 1.75, 30, Prefs::default()).unwrap();
+        assert_eq!(c.frame.crop, R::new(0, 0, 1920, 1080));
+        assert_eq!((c.frame.width, c.frame.height), (1920, 1080));
     }
     #[test]
     fn rejects_geometry_that_would_overcapture() {

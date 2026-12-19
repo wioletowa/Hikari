@@ -107,10 +107,35 @@ pub fn set(s: &mut crate::config::Settings, path: &str, v: Option<Value>) {
     }
 }
 
+pub fn always_expanded(s: &crate::config::Settings) -> bool {
+    get_bool(s, "view.always_expanded", false)
+}
+
 pub fn toggle_opt(s: &mut crate::config::Settings, sec: &str, key: &str) {
     let path = format!("{sec}.{key}");
-    let on = get_bool(s, &path, true);
+    let on = if (sec, key) == ("view", "always_expanded") {
+        always_expanded(s)
+    } else {
+        get_bool(s, &path, true)
+    };
     set(s, &path, Some(Value::Bool(!on)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{always_expanded, toggle_opt};
+    use crate::config::Settings;
+
+    #[test]
+    fn always_expanded_survives_reload_and_can_be_switched_off() {
+        let mut s = Settings::default();
+        assert!(!always_expanded(&s));
+        toggle_opt(&mut s, "view", "always_expanded");
+        let mut loaded: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(always_expanded(&loaded));
+        toggle_opt(&mut loaded, "view", "always_expanded");
+        assert!(!always_expanded(&loaded));
+    }
 }
 
 // ── числа: шаг, пределы, умолчание ──────────────────────────────────────────
@@ -474,7 +499,6 @@ impl App {
                 }
             }
             Act::LaunchDo(what) => match *what {
-                "center" => self.launcher_center(),
                 "rates" => self.launch_rates_refresh(),
                 "clear" => {
                     if self.st.lset.clear_armed {
@@ -624,14 +648,12 @@ fn general(ui: &mut Ui, st: &State, b: R) {
         &place,
         Act::Drop("launcher.view.place"),
     );
-    ui.button(
+    ui.toggle(
         R::new(rx, y, half, 26),
-        "вернуть в центр",
-        "fit",
-        Tone::Plain,
-        false,
-        true,
-        Act::LaunchDo("center"),
+        "всегда раскрыт",
+        "",
+        v.always_expanded,
+        Act::LaunchOpt("view", "always_expanded"),
     );
     y += 34;
     ui.toggle(

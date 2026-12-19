@@ -108,6 +108,7 @@ pub struct Prefs {
     pub quality: Quality,
     pub format: Format,
     pub show_cursor: bool,
+    pub remember_monitor: bool,
     pub size: Size,
     /// Пусто = стандартная папка. Выбранная папка дублируется только в настройках.
     pub directory: String,
@@ -119,6 +120,7 @@ impl Default for Prefs {
             quality: Quality::Medium,
             format: Format::Webm,
             show_cursor: true,
+            remember_monitor: false,
             size: Size::Original,
             directory: String::new(),
         }
@@ -156,16 +158,17 @@ impl Prefs {
                 }
             }
         }
-        if self.format == Format::Mp4 {
-            // H.264 / YUV420 требует чётные размеры. Без рескейла убираем только
-            // последнюю колонку/строку внутри рамки; нигде не расширяем захват.
-            if (width, height) == (crop.w, crop.h) {
-                crop.w &= !1;
-                crop.h &= !1;
-            }
-            width &= !1;
-            height &= !1;
+        // Все кодировщики получают I420 (2×2). Нечётный VP8 разрешён форматом,
+        // но NVDEC округляет его и рисует зелёную строку сверху (WebM и MKV).
+        // В исходном размере не масштабируем текст и не захватываем пиксели
+        // снаружи: убираем максимум последнюю колонку/строку. При уменьшении
+        // оставляем весь исходный crop и округляем лишь размер результата.
+        if (width, height) == (crop.w, crop.h) {
+            crop.w &= !1;
+            crop.h &= !1;
         }
+        width &= !1;
+        height &= !1;
         (width >= 2 && height >= 2).then_some(Frame {
             crop,
             width,
@@ -239,6 +242,14 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         Act::Drop("record_size"),
     );
 
+    let y = y + 34;
+    ui.toggle(
+        R::new(b.x, y + 1, b.w, 26),
+        "Запомнить выбор монитора",
+        "Первый раз нужно подтвердить. Дальше решает портал.",
+        p.remember_monitor,
+        Act::SBool("record_remember"),
+    );
     let y = y + 43;
     let t = ui.t;
     let label = if p.directory.is_empty() {
@@ -382,61 +393,46 @@ mod tests {
     }
 
     #[test]
-    fn resolution_never_expands_native_crop() {
-        let mut p = Prefs::default();
-        let o = R::new(109, 223, 3061, 1501);
-        assert_eq!(
-            p.frame(o).unwrap(),
-            Frame {
-                crop: o,
-                width: 3061,
-                height: 1501
+    fn even_video_geometry_stays_inside_selection_for_every_container() {
+        for format in [Format::Webm, Format::Mkv, Format::Mp4] {
+            for size in [Size::Original, Size::Hd1080] {
+                let p = Prefs {
+                    format,
+                    size,
+                    ..Prefs::default()
+                };
+                // Оба нечётные, только ширина, только высота и оба чётные.
+                for (w, h) in [(963, 685), (963, 684), (962, 685), (962, 684)] {
+                    let r = R::new(109, 223, w, h);
+                    let even = R::new(r.x, r.y, w & !1, h & !1);
+                    assert_eq!(
+                        p.frame(r),
+                        Some(Frame {
+                            crop: even,
+                            width: even.w,
+                            height: even.h,
+                        })
+                    );
+                }
             }
-        );
-        p.size = Size::Hd1080;
-        assert_eq!(
-            p.frame(o).unwrap(),
-            Frame {
-                crop: o,
-                width: 1920,
-                height: 941
+
+            let p = Prefs {
+                format,
+                size: Size::Hd1080,
+                ..Prefs::default()
+            };
+            for (w, h, width, height) in [(3061, 1501, 1920, 940), (1501, 3061, 940, 1920)] {
+                let crop = R::new(23, 71, w, h);
+                assert_eq!(
+                    p.frame(crop),
+                    Some(Frame {
+                        crop,
+                        width,
+                        height
+                    })
+                );
             }
-        );
-        let portrait = R::new(23, 71, 1501, 3061);
-        assert_eq!(
-            p.frame(portrait).unwrap(),
-            Frame {
-                crop: portrait,
-                width: 941,
-                height: 1920
-            }
-        );
-        let small = R::new(25, 30, 961, 685);
-        assert_eq!(
-            p.frame(small).unwrap(),
-            Frame {
-                crop: small,
-                width: 961,
-                height: 685
-            }
-        );
-        p.format = Format::Mp4;
-        assert_eq!(
-            p.frame(small).unwrap(),
-            Frame {
-                crop: R::new(25, 30, 960, 684),
-                width: 960,
-                height: 684
-            }
-        );
-        assert_eq!(
-            p.frame(o).unwrap(),
-            Frame {
-                crop: o,
-                width: 1920,
-                height: 940
-            }
-        );
+        }
     }
 
     #[test]

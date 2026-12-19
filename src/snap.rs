@@ -28,6 +28,12 @@ pub enum Mode {
     Screen,
 }
 
+impl Mode {
+    pub(crate) fn allows_recording(self, r: R, (w, h): (i32, i32)) -> bool {
+        self == Self::Area || (self == Self::Screen && r == R::new(0, 0, w, h))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Select,
@@ -91,6 +97,7 @@ pub(crate) enum Drag {
 }
 
 pub struct Snap {
+    pub outputs: HashMap<String, wayland_client::protocol::wl_output::WlOutput>,
     pub imgs: HashMap<String, Rc<Img>>,
     pub mode: Mode,
     pub sel: Option<(String, R)>,
@@ -114,6 +121,7 @@ pub struct Snap {
     pub record_error: Option<&'static str>,
     pub hint: Option<(String, Instant)>,
     /// есть tesseract / zbarimg: кнопки «текст» и «QR» в панели
+    pub translation: Option<crate::snaptranslate::Panel>,
     pub ocr: bool,
     pub qr: bool,
     /// панель инструментов перетащена сюда (точки монитора выделения); None — под выделением
@@ -425,7 +433,9 @@ fn btn_act(a: &str) -> Option<&'static str> {
         .chain(MORE_ACTS)
         .chain(RECENT_ACTS)
         .chain(OTHER)
-        .chain(["s:8", "annotate"])
+        .chain(["s:8", "annotate", "translate"])
+        .chain(crate::snaptranslate::ACTIONS.iter().copied())
+        .chain(hikari_launch::translate::languages::LANGS.iter().map(|l| l.code))
         .find(|x| *x == a)
 }
 
@@ -564,6 +574,7 @@ impl App {
         }
         let outs: Vec<String> = imgs.keys().cloned().collect();
         let mut sn = Snap {
+            outputs: outs.iter().filter_map(|s| Some((s.clone(), self.output_obj(s)?))).collect(),
             imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(),
             mode,
             sel: None,
@@ -582,6 +593,7 @@ impl App {
             record_fps: 30,
             record_error: None,
             hint: None,
+            translation: None,
             ocr: crate::proc::which("tesseract"),
             qr: crate::proc::which("zbarimg"),
             bar: None,
@@ -653,6 +665,18 @@ impl App {
         let on_btn = zone
             .as_ref()
             .is_some_and(|z| matches!(z.act, Act::SnapBtn(_)));
+        if matches!(e.kind, PointerEventKind::Press { button: 0x110, .. })
+            && zone.as_ref().is_some_and(|z| z.act == Act::SnapBtn("tr-grip"))
+        {
+            if let Some(p) = self.st.snap.as_mut().and_then(|s| s.translation.as_mut()) {
+                p.start_grip(x, y);
+            }
+            self.snap_press = None;
+            self.ptr = Some((id, x, y));
+            self.snap_cursor(Shape::Grabbing);
+            self.mark(id);
+            return;
+        }
         // шеститочие панели: левой кнопкой — тащить панель
         if matches!(e.kind, PointerEventKind::Press { button: 0x110, .. })
             && zone.as_ref().is_some_and(|z| z.act == Act::SnapBtn("grip"))
@@ -673,9 +697,9 @@ impl App {
             PointerEventKind::Axis { vertical, .. } => {
                 let d = if vertical.value120 != 0 {
                     vertical.value120.signum()
-                } else {
+                } else if vertical.discrete != 0 {
                     vertical.discrete.signum()
-                };
+                } else { self.st.snap.as_mut().and_then(|s| s.translation.as_mut()).map_or(0, |p| p.wheel_delta(vertical.absolute)) };
                 if d != 0 {
                     self.snap_wheel(d);
                 }
@@ -693,18 +717,26 @@ impl App {
                 self.snap_cursor(Shape::Crosshair);
             }
             PointerEventKind::Leave { .. } => {
+                if let Some(p) = self.st.snap.as_mut().and_then(|s| s.translation.as_mut()) {
+                    p.end_grip();
+                    p.end_text();
+                }
+
                 if self.ptr.map(|p| p.0) == Some(id) {
                     self.ptr = None;
                 }
                 self.snap_press = None;
             }
             PointerEventKind::Motion { .. } => {
-                let shape = match self.zone_at(id, x, y).map(|z| z.cur) {
-                    Some(Cur::Pointer) => Shape::Pointer,
-                    Some(Cur::Grab) => Shape::Grab,
-                    Some(Cur::Default) if on_btn => Shape::Default,
-                    _ => Shape::Crosshair,
-                };
+                let p=self.st.snap.as_ref().filter(|sn|sn.sel.as_ref().is_some_and(|(out,_)|self.surfs.get(&id).is_some_and(|s|&s.output==out))).and_then(|s|s.translation.as_ref());
+                let shape=if p.is_some_and(|p|p.gripping()){Shape::Grabbing}
+                else if p.is_some_and(|p|p.text_dragging() || !on_btn && p.hit_text(x,y)){Shape::Text}
+                else {match self.zone_at(id,x,y).map(|z|z.cur){
+                    Some(Cur::Pointer)=>Shape::Pointer,
+                    Some(Cur::Grab)=>Shape::Grab,
+                    Some(Cur::Default) if on_btn=>Shape::Default,
+                    _=>Shape::Crosshair,
+                }};
                 self.snap_cursor(shape);
             }
             PointerEventKind::Press { button, .. } if !took && button == 0x110 => {
@@ -756,7 +788,8 @@ impl App {
         }
     }
 
-    /// `snap [area|window|screen] [--delay N]` из IPC: оверлей открыт — закрыть. Для проверки без
+    /// `snap [area|window|screen] [--delay N]` из IPC: оверлей открыт — закрыть; идёт запись —
+    /// завершить её. Для проверки без
     /// мыши и клавиатуры (nest.sh): drag X0 Y0 X1 Y1 — протяжка на мониторе в фокусе, btn ДЕЙСТВИЕ —
     /// кнопка панели (t:pen, c:1, s:8, save…), key enter|esc|space|tab|undo
     pub fn snap_ipc(&mut self, args: &str) {
@@ -801,6 +834,9 @@ impl App {
                 return;
             }
             _ => {}
+        }
+        if self.record_stop_from_snap() {
+            return;
         }
         let delay = w
             .iter()
@@ -851,6 +887,24 @@ impl App {
         let Some(sn) = &mut self.st.snap else {
             return false;
         };
+        if let Some(p) = sn.translation.as_mut() {
+            if !sn.sel.as_ref().is_some_and(|(name,_)|name==&out){return !on_btn;}
+            if p.gripping() {
+                if kind == 0 { p.move_grip(x, y); }
+                if kind == 2 && button == 0x110 { p.end_grip(); }
+                return true;
+            }
+            if p.text_dragging(){
+                if kind==0 || kind==2&&button==0x110{p.move_text(x,y);}
+                if kind==2&&button==0x110{p.end_text();}
+                return true;
+            }
+            if kind==1 && button==0x110 && !on_btn{
+                p.start_text(x,y);
+                return true;
+            }
+            return !on_btn;
+        }
         let (xi, yi) = ((x as i32).clamp(0, w - 1), (y as i32).clamp(0, h - 1));
         if sn.flash.is_some() || sn.busy {
             // снимок сделан: курсор нужен только snap_tick — ушёл ли он из угла
@@ -1051,6 +1105,9 @@ impl App {
     }
 
     pub fn snap_wheel(&mut self, d: i32) {
+        if let Some(tr) = self.st.snap.as_mut().and_then(|s| s.translation.as_mut()) {
+            tr.scroll(d); self.dirty(&SKind::Snap); return;
+        }
         if let Some(sn) = &mut self.st.snap {
             let sizes = [2, 4, 8];
             let i = sizes.iter().position(|&s| s == sn.size).unwrap_or(1) as i32;
@@ -1060,6 +1117,9 @@ impl App {
     }
 
     pub fn snap_btn(&mut self, a: &str) {
+        if self.st.snap.as_ref().is_some_and(|s| s.translation.is_some()) {
+            self.translate_btn(a); return;
+        }
         if a == "annotate" && self.st.snap.is_some() {
             let out = self.ptr.and_then(|(id, _, _)| self.surfs.get(&id))
                 .filter(|s| s.kind == SKind::Snap).map(|s| s.output.clone()).unwrap_or_else(|| self.focus_out());
@@ -1103,7 +1163,7 @@ impl App {
         } else {
             match a {
                 "more" => sn.menu = !sn.menu,
-                "rec-fps" if !sn.busy && sn.mode == Mode::Area && crate::features::NIRI => {
+                "rec-fps" if !sn.busy && sn.mode != Mode::Window && crate::features::NIRI => {
                     sn.record_fps = if sn.record_fps == 60 { 30 } else { 60 };
                     sn.record_error = None;
                 }
@@ -1123,6 +1183,9 @@ impl App {
                     self.snap_done();
                 }
                 "saveas" => self.snap_finish(false, false, true),
+                "translate" if sn.ocr && !sn.busy && sn.sel.is_some() => {
+                    sn.menu = false; sn.translation = Some(Default::default()); self.run_translation();
+                }
                 "ocr" | "qr" => self.snap_read(a == "qr"),
                 "close" => self.snap_close(),
                 _ => {}
@@ -1132,6 +1195,18 @@ impl App {
     }
 
     pub fn snap_key(&mut self, e: &KeyEvent) {
+        if let Some(panel) = self.st.snap.as_ref().and_then(|s| s.translation.as_ref()) {
+            match e.keysym {
+                Keysym::Escape if panel.picking() => self.translate_btn("tr-dismiss"),
+                Keysym::Escape => self.translate_btn("tr-back"),
+                Keysym::Return | Keysym::KP_Enter if !panel.picking() => self.translate_btn("tr-run"),
+                _ if self.mods.ctrl && (e.raw_code == 46 || matches!(e.keysym, Keysym::c | Keysym::C)) => self.translate_btn("tr-copy"),
+                Keysym::Down => self.snap_wheel(1),
+                Keysym::Up => self.snap_wheel(-1),
+                _ => {}
+            }
+            return;
+        }
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
         let ptr_w = self
             .st
@@ -1279,9 +1354,8 @@ impl App {
         self.dirty(&SKind::Snap);
     }
 
-    /// собрать картинку: вырезать, нанести метки, закодировать в PNG
-    fn snap_render(&mut self) -> Option<(Vec<u8>, Img)> {
-        use image::ImageEncoder as _;
+    /// Общие пиксели результата: масштаб выделения и все видимые метки (включая мозаику).
+    pub(crate) fn snap_pixels(&mut self) -> Option<image::RgbaImage> {
         let sn = self.st.snap.as_ref()?;
         let (out, r) = sn.sel.clone()?;
         let img = sn.imgs.get(&out)?.clone();
@@ -1320,13 +1394,17 @@ impl App {
         for p in &buf {
             rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
         }
+        image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+    }
+
+    fn snap_render(&mut self) -> Option<(Vec<u8>, Img)> {
+        use image::ImageEncoder as _;
+        let pixels = self.snap_pixels()?;
         let mut png = vec![];
         image::codecs::png::PngEncoder::new(&mut png)
-            .write_image(&rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8)
+            .write_image(&pixels, pixels.width(), pixels.height(), image::ExtendedColorType::Rgba8)
             .ok()?;
-        // миниатюра для уведомления
-        let thumb = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
-            .map(|i| crate::icons::fit_in(i, crate::notif::IMG_W, crate::notif::IMG_H))?;
+        let thumb = crate::icons::fit_in(pixels, crate::notif::IMG_W, crate::notif::IMG_H);
         Some((png, thumb))
     }
 
