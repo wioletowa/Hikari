@@ -115,6 +115,8 @@ impl crate::app::App {
             "power" => self.toggle_modal(Modal::Power),
             "launcher" => self.launcher_toggle(),
             // скриншот: snap [area|window|screen] [--delay N]; открыт — закрыть
+            c @ ("annotate" | "annotate press" | "annotate release" | "annotate clear")
+                if crate::features::SNAP => self.annotate_cmd(c),
             "snap" if crate::features::SNAP => self.snap_ipc(""),
             c if crate::features::SNAP && c.starts_with("snap ") => {
                 self.snap_ipc(&c["snap ".len()..])

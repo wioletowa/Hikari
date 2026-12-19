@@ -416,6 +416,15 @@ impl App {
                 SKind::OvMedia => crate::ovmedia::draw(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)
                 SKind::Snow | SKind::Atmo => {}
+                SKind::Annotate => {
+                    if let Some(a) = &st.annotate {
+                        if !up {
+                            crate::annotate::draw_ink(&mut ui.cv, ui.f, a, (1., 1.));
+                        }
+                        crate::annotate::draw_panel(&mut ui, a, w);
+                        s.input = a.input(w);
+                    }
+                }
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
                 SKind::RecordStop => crate::record::stop_button(&mut ui, R::new(0, 0, w, h), true, st.record_pending()),
             }
@@ -458,6 +467,7 @@ impl App {
                         | SKind::DockDrag
                         | SKind::PeekEdge
                         | SKind::Snap
+                        | SKind::Annotate
                 )
             {
                 ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });
@@ -507,7 +517,7 @@ impl App {
         let keep_big = s.anim && !matches!(s.kind, SKind::Wall | SKind::Snap);
         let hash = if s.anim
             || done_closing
-            || matches!(s.kind, SKind::Wall | SKind::Snap)
+            || matches!(s.kind, SKind::Wall | SKind::Snap | SKind::Annotate)
         {
             0
         } else {
@@ -537,6 +547,11 @@ impl App {
                 &mut self.res.fonts
             };
             text_layer.render(fonts, &mut scratch, (bw, bh), dst, (pw, ph));
+            if s.kind == SKind::Annotate {
+                if let Some(a) = &self.st.annotate {
+                    crate::annotate::draw_ink_scaled(&mut Canvas::new(dst, pw, ph), fonts, a, (bw, bh));
+                }
+            }
         }
         // большой холст не держим — кроме как на время анимации (HiDPI: ~8 МиБ, которые иначе
         // выделялись бы заново каждый кадр); последний, неподвижный кадр его отпускает. Обои и

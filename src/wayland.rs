@@ -120,6 +120,9 @@ impl OutputHandler for App {
         if self.st.record.is_some() { self.record_sync(); }
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, out: wl_output::WlOutput) {
+        if self.st.annotate.as_ref().is_some_and(|a| a.output == out) {
+            self.annotate_close();
+        }
         if let Some(i) = self.outputs.info(&out) { self.record_output_removed(i.id); }
         self.ensure_output_surfaces();
     }
@@ -133,6 +136,10 @@ impl LayerShellHandler for App {
             .find(|(_, s)| s.layer.is_layer(layer))
             .map(|(i, _)| *i);
         if let Some(id) = id {
+            if self.surf_kind(id) == Some(SKind::Annotate) {
+                self.annotate_close();
+                return;
+            }
             self.destroy(id);
         }
     }

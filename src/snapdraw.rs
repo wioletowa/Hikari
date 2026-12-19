@@ -368,6 +368,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             loupe(ui, img, px, py, w, h);
         }
     }
+    if sel.is_none() && sn.drag.is_none() {
+        let bw = 228.min(w);
+        ui.button(R::new((w-bw)/2, h-54, bw, 30), crate::i18n::select("рисовать поверх окон", "draw on live screen"), "pen", Tone::Plain, false, true, Act::SnapBtn("annotate"));
+    }
     if let Some((s, t0)) = &sn.hint {
         if t0.elapsed().as_millis() < 1600 {
             let sw = ui.w(PX, s) + 32;

@@ -102,6 +102,10 @@ impl App {
             return;
         }
         // оверлей скриншота — первым: у него своя протяжка, рисование и кнопки (snap.rs)
+        if self.surf_kind(sid) == Some(SKind::Annotate) {
+            self.annotate_pointer(sid, e);
+            return;
+        }
         if self.surf_kind(sid) == Some(SKind::Snap) {
             self.snap_on_pointer(sid, e);
             return;
@@ -770,6 +774,7 @@ impl App {
                 }
             }
             Some(SKind::Desk) => self.desk_key(e),
+            Some(SKind::Annotate) => self.annotate_key(e),
             Some(SKind::Snap) => {
                 self.snap_key(e);
                 return;

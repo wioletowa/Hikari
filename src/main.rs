@@ -99,6 +99,7 @@ mod settings;
 mod shellsurf;
 mod sleep;
 mod smartpause;
+mod annotate;
 mod snap;
 mod snapcap;
 mod snapdraw;

@@ -3,6 +3,8 @@
 
 mod hidpi;
 pub use hidpi::TextLayer;
+// Та же растеризация со сглаживанием, что используется для SVG-значков.
+pub use resvg::tiny_skia;
 
 use crate::font::{Face, Fonts};
 use crate::theme::Theme;

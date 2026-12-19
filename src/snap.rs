@@ -425,7 +425,7 @@ fn btn_act(a: &str) -> Option<&'static str> {
         .chain(MORE_ACTS)
         .chain(RECENT_ACTS)
         .chain(OTHER)
-        .chain(["s:8"])
+        .chain(["s:8", "annotate"])
         .find(|x| *x == a)
 }
 
@@ -735,7 +735,7 @@ impl App {
     }
 
     /// форма курсора над оверлеем (перекрестье — его нет среди Cur шелла)
-    fn snap_cursor(&mut self, c: Shape) {
+    pub(crate) fn snap_cursor(&mut self, c: Shape) {
         if self.cursor_now == Some(c) {
             return;
         }
@@ -813,6 +813,7 @@ impl App {
             self.snap_close();
             return;
         }
+        if self.st.annotate.as_ref().is_some_and(|a| a.drawing) { self.annotate_mode(false); }
         match w
             .iter()
             .find(|a| !a.starts_with('-') && a.parse::<u32>().is_err())
@@ -1059,6 +1060,13 @@ impl App {
     }
 
     pub fn snap_btn(&mut self, a: &str) {
+        if a == "annotate" && self.st.snap.is_some() {
+            let out = self.ptr.and_then(|(id, _, _)| self.surfs.get(&id))
+                .filter(|s| s.kind == SKind::Snap).map(|s| s.output.clone()).unwrap_or_else(|| self.focus_out());
+            self.snap_close();
+            self.annotate_open(&out);
+            return;
+        }
         let Some(sn) = &mut self.st.snap else { return };
         if let Some(t) = TOOLS.iter().find(|t| t.2 == a) {
             sn.tool = t.0;

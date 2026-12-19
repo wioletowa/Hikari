@@ -110,6 +110,8 @@ pub enum SKind {
     Snow,
     /// оверлей скриншота: замороженный экран, одна поверхность на монитор (snap.rs)
     Snap,
+    /// Прозрачный слой живых пометок только на выбранном мониторе.
+    Annotate,
     /// автономная кнопка остановки записи за пределами захвата
     RecordStop,
 }
@@ -515,6 +517,7 @@ pub struct State {
     /// скриншот: открытый оверлей (snap.rs), ждём снимка, `snap screen` — без оверлея; файлы
     /// снимков по уведомлениям (кнопки «открыть», «в папке»)
     pub snap: Option<crate::snap::Snap>,
+    pub annotate: Option<crate::annotate::Overlay>,
     pub record: Option<crate::record::Session>,
     pub record_dir_picking: bool,
     pub record_drafts: HashMap<u32, String>,
@@ -711,6 +714,7 @@ pub struct App {
     pub(crate) screencopy: Option<wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
     pub(crate) snap_pending: Option<crate::snapcap::Pending>,
     pub(crate) snap_press: Option<(u32, &'static str)>,
+    pub(crate) annotate_hold: Option<std::time::Instant>,
 }
 
 pub(crate) const LOCK_BASE: u32 = u32::MAX - 64;
@@ -866,6 +870,7 @@ impl State {
             clip: Default::default(),
             emoji: Default::default(),
             snap: None,
+            annotate: None,
             record: None,
             record_dir_picking: false,
             record_drafts: HashMap::new(),
@@ -1085,6 +1090,7 @@ pub fn run() {
         },
         snap_pending: None,
         snap_press: None,
+        annotate_hold: None,
     };
 
     app.res.fonts.set_ui_size(app.st.set.font_size);

@@ -183,6 +183,10 @@ input {
 screenshot-path null
 spawn-at-startup "sh" "-c" "echo \$\$ >'$nest/shell.pid'; RUST_BACKTRACE=1 exec '$bin' >>'$nest/shell.log' 2>&1"
 binds {
+    Mod+Shift+F8 repeat=false {
+        press { spawn "$bin" "annotate" "press"; }
+        release { spawn "$bin" "annotate" "release"; }
+    }
     Mod+S { spawn "$bin" "msg" "settings"; }
     Mod+Escape { spawn "$bin" "msg" "power"; }
     Mod+Q { close-window; }

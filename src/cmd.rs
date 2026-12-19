@@ -237,6 +237,7 @@ fn help_msg(y: &Sty) {
             "скриншот: область с разметкой, окно с рамкой и тенью, монитор",
             "screenshot: area with markup, window with frame and shadow, monitor",
         ),
+        ("annotate [press|release|clear]", "рисовать поверх живого экрана", "draw on the live screen"),
         ("bar | edit", "бар / правка виджетов", "bar / edit widgets"),
         (
             "island [calendar|music|load|notifs]",
@@ -303,6 +304,7 @@ pub fn msg_ok(cmd: &str) -> bool {
         // буфер обмена; проверка без клавиатуры: clipboard query ТЕКСТ, clipboard key …
         "clipboard" => crate::features::CLIPBOARD && crate::clipboard::cmd_ok(w),
         // скриншот; проверка без мыши и клавиатуры: snap drag X0 Y0 X1 Y1, snap btn ДЕЙСТВИЕ, snap key …
+        "annotate" => crate::features::SNAP && w.next().is_none_or(|a| matches!(a, "press" | "release" | "clear")) && one(&mut w),
         "snap" => crate::features::SNAP && crate::snap::cmd_ok(w),
         // проверка без мыши: click X Y [3 — правой]
         "click" => w.clone().count() >= 2,
@@ -553,7 +555,7 @@ pub fn run(args: &[String]) -> i32 {
             send(&y, &cmd)
         }
         // для хоткея: то же, что `msg snap …`
-        Some("snap") if crate::features::SNAP => {
+        Some("snap" | "annotate") if crate::features::SNAP => {
             let cmd = a.join(" ");
             if !msg_ok(&cmd) {
                 eprintln!(

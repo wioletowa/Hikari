@@ -98,6 +98,7 @@ impl App {
         reap_inherited();
         // скриншот: вспышка догорела, курсор ушёл из горячего угла — закрыть оверлей
         self.snap_tick();
+        self.annotate_expire(Instant::now());
         if self.st.record.is_some() { self.record_sync(); }
         self.save_settings_if_changed();
         self.bak_tick();
