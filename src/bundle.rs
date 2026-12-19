@@ -51,7 +51,7 @@ fn is_look(k: &str) -> bool {
             || k.starts_with("wall")
             || k.starts_with("font")
             || k.starts_with("dock"))
-            && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "barOutputs"))
+            && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "barOutputs" | "wallPrimary" | "wallOutputs"))
 }
 
 // ── base64 (RFC 4648; crate ради 40 строк не нужен) ───────────────────────────
@@ -508,6 +508,8 @@ mod tests {
                 && !super::is_look("dockPins")
                 && !super::is_look("wallDir")
                 && !super::is_look("wallpaper")
+                && !super::is_look("wallPrimary")
+                && !super::is_look("wallOutputs")
         );
         assert_eq!(super::theme_name(" ash/../dark: 2 "), "ashdark 2");
     }

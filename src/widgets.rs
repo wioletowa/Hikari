@@ -2248,8 +2248,6 @@ impl App {
     /// каждым (после новых обоев, перестановки, смены настроек). Порог с запасом в обе стороны,
     /// чтобы виджет на границе не мигал темой при каждом пересчёте
     pub fn widget_contrast(&mut self) {
-        let out = self.focus_out();
-        let (ow, oh) = self.output_size(&out);
         let wc_id = crate::wallclock::widget(&self.st).map(|w| w.id);
         let fallback_rgb = self.st.wall_cands.first().copied();
         let mut res_bg = std::collections::HashMap::new();
@@ -2264,7 +2262,8 @@ impl App {
                 _ => continue,
             };
             let r = visible_rect(s);
-            let sample = match &self.st.wall {
+            let (ow, oh) = self.output_size(&s.output);
+            let sample = match crate::wall::image_on(&self.st, &s.output) {
                 Some(img) => wall_sample(img, ow, oh, r),
                 None => Some((if self.st.t.light { 0.9 } else { 0.1 }, None)),
             };

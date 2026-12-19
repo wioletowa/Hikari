@@ -210,6 +210,7 @@ impl App {
                 }
             }
             Msg::Wall(n, img, accent) => self.wall_ready(n, img, accent),
+            Msg::WallExtra(out, n, img) => self.wall_extra_ready(out, n, img),
             Msg::Cut(n, r) => self.cut_ready(n, r),
             Msg::CutDl(g, r) => self.cut_dl(g, r),
             Msg::Weather(w) => self.weather_got(w),

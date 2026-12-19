@@ -44,6 +44,14 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 const PAIRS: &[(&str, &str)] = &[
+    ("общие обои", "default wallpaper"),
+    ("общие эффекты", "default effects"),
+    ("маска объекта — с основных обоев", "object mask uses the primary wallpaper"),
+    ("использовать общие эффекты", "use default effects"),
+    ("монитор", "output"),
+    ("монитор палитры и часов", "palette and clock output"),
+    ("использовать общие обои", "use default wallpaper"),
+    ("не удалось открыть обои", "could not open wallpaper"),
     ("панели", "panels"),
     ("язык", "language"),
     ("время вместо процентов", "time instead of percent"),

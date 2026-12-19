@@ -11,7 +11,110 @@ use crate::settings::{num_btn, opt_btn, title};
 use crate::theme::Theme;
 use crate::ui::{Act, Cur, Tone, Ui};
 use image::RgbaImage;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+
+/// Готовая картинка отдельного выхода. Как и главные обои, позже ужимается до превью.
+pub struct ExtraWall {
+    key: String,
+    job: u64,
+    image: Option<Rc<Img>>,
+    parked: bool,
+    loading: bool,
+    at: Instant,
+}
+
+/// Смена набора обоев из IPC за одно изменение настроек.
+#[derive(serde::Deserialize)]
+pub struct WallSet {
+    pub primary: String,
+    pub paths: BTreeMap<String, String>,
+}
+
+pub fn valid_output(out: &str) -> bool {
+    !out.is_empty() && out.len() <= 128
+        && !out.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn image_path(p: &str) -> Option<String> {
+    let p = hikari_px::paths::expand(p);
+    // Рабочие папки клиента и шелла могут различаться.
+    if !p.is_absolute() {
+        return None;
+    }
+    let p = std::fs::canonicalize(p).ok()?;
+    (p.is_file() && decodable(&p)).then(|| p.to_string_lossy().into_owned())
+}
+
+pub fn parse_wall_set(txt: &str) -> Option<WallSet> {
+    let mut s: WallSet = serde_json::from_str(txt.trim()).ok()?;
+    if !valid_output(&s.primary) || !s.paths.contains_key(&s.primary)
+        || s.paths.keys().any(|out| !valid_output(out)) {
+        return None;
+    }
+    for p in s.paths.values_mut() {
+        if !p.is_empty() {
+            *p = image_path(p)?;
+        }
+    }
+    Some(s)
+}
+
+/// Без пути — вернуть общие обои, --palette — свои пиксельные.
+pub fn parse_wall_output(txt: &str) -> Option<(String, Option<String>)> {
+    let txt = txt.trim();
+    let (out, path) = txt.split_once(char::is_whitespace).unwrap_or((txt, ""));
+    if !valid_output(out) {
+        return None;
+    }
+    let path = match path.trim() {
+        "" => None,
+        "--palette" => Some(String::new()),
+        p => Some(image_path(p)?),
+    };
+    Some((out.to_string(), path))
+}
+
+/// Пустой ключ не является выходом: это общие обои.
+pub fn source_on(s: &Settings, out: &str) -> Option<PathBuf> {
+    match s.wall_outputs.get(out) {
+        Some(p) if p.trim().is_empty() => None,
+        Some(p) => Some(hikari_px::paths::expand(p.trim())),
+        None => own(s),
+    }
+}
+
+/// У другого изображения своя геометрия; маска главного сюда не переносится.
+pub fn shared_image(st: &State, out: &str) -> bool {
+    !st.wall_extra.contains_key(out)
+}
+
+/// Используется для обоев, блокировки и контраста виджетов.
+pub fn image_on<'a>(st: &'a State, out: &str) -> Option<&'a Img> {
+    st.wall_extra.get(out)
+        .and_then(|e| e.image.as_deref())
+        .or(st.wall.as_deref())
+}
+
+fn edit_source(st: &State) -> Option<PathBuf> {
+    source_on(&st.set, &st.wall_edit_out)
+}
+
+fn preview(st: &State) -> Option<&Img> {
+    if !st.wall_edit_out.is_empty() {
+        return image_on(st, &st.wall_edit_out);
+    }
+    // Общие обои могут не быть показаны ни на одном подключённом экране.
+    if source(st) == own(&st.set) {
+        return st.wall.as_deref();
+    }
+    st.wall_output_names.iter()
+        .find(|out| source_on(&st.set, out) == own(&st.set))
+        .and_then(|out| st.wall_extra.get(out))
+        .and_then(|e| e.image.as_deref())
+}
 
 pub const FITS: &[(&str, &str)] = &[("fill", "заполнить"), ("fit", "вписать")];
 pub const TONES: &[(&str, &str)] = &[
@@ -56,7 +159,7 @@ pub fn own(s: &Settings) -> Option<PathBuf> {
 
 /// что рисовать: своя картинка или None — пиксельные из палитры
 pub fn source(st: &State) -> Option<PathBuf> {
-    own(&st.set)
+    source_on(&st.set, &st.wall_main_out)
 }
 
 /// акцент берётся из картинки: «палитра из обоев»
@@ -179,6 +282,13 @@ impl Job {
 
 /// готовая картинка и цвета из неё (candidates; у сгенерированных — нет)
 pub fn prepare(j: &Job) -> (Option<Img>, Vec<u32>) {
+    prepare_image(j, true)
+}
+
+fn prepare_image(j: &Job, colors: bool) -> (Option<Img>, Vec<u32>) {
+    // Большие фото при декодировании занимают много памяти: готовим выходы по одному.
+    static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = DECODE.lock().unwrap_or_else(|e| e.into_inner());
     let bg = C(j.ramp[0]);
     if !j.own {
         // сгенерированные уже в палитре и в четверть экрана: только затемнение
@@ -191,7 +301,11 @@ pub fn prepare(j: &Job) -> (Option<Img>, Vec<u32>) {
     };
     let src = src.to_rgba8();
     // цвета нужны и без «палитры из обоев»: вкладка цвета показывает их образцами
-    let accent = candidates(&image::imageops::thumbnail(&src, 64, 64));
+    let accent = if colors {
+        candidates(&image::imageops::thumbnail(&src, 64, 64))
+    } else {
+        vec![]
+    };
     let (sw, sh) = src.dimensions();
     let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
     let filt = image::imageops::FilterType::Triangle;
@@ -608,9 +722,18 @@ pub fn shown(st: &State) -> Option<std::rc::Rc<Img>> {
     Some(img)
 }
 
-pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
+pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let t = ui.t;
     ui.cv.fill(R::new(0, 0, w, h), t.bg);
+    if let Some(extra) = st.wall_extra.get(out) {
+        // Прежняя картинка остаётся до готовности новой.
+        if let Some(img) = &extra.image {
+            cover(ui, img, w, h);
+        } else if let Some(img) = &st.wall {
+            cover(ui, img, w, h);
+        }
+        return;
+    }
     if let Some(img) = shown(st) {
         cover(ui, &img, w, h);
     }
@@ -625,13 +748,38 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let half = (b.w - 20) / 2;
     let mut y = title(ui, b.x, b.y, b.w, "картинка");
+    if !st.wall_output_names.is_empty() {
+        let selected = if st.wall_edit_out.is_empty() {
+            crate::i18n::tr("общие обои")
+        } else {
+            &st.wall_edit_out
+        };
+        opt_btn(ui, R::new(b.x, y, b.w, 26), "монитор", selected, Act::Drop("wall_target"));
+        y += 34;
+        if st.wall_output_names.len() > 1 || !s.wall_primary.is_empty() {
+            let primary = if s.wall_primary.is_empty() {
+                crate::i18n::tr("авто")
+            } else {
+                &s.wall_primary
+            };
+            opt_btn(ui, R::new(b.x, y, b.w, 26),
+                "монитор палитры и часов", primary, Act::Drop("wall_primary"));
+            y += 34;
+        }
+        if !st.wall_edit_out.is_empty() {
+            ui.button(R::new(b.x, y, b.w, 26), "использовать общие обои", "",
+                Tone::Plain, false, s.wall_outputs.contains_key(&st.wall_edit_out),
+                Act::SWall("inherit"));
+            y += 34;
+        }
+    }
     // превью в пропорциях экрана — то, что сейчас на рабочем столе
     let pv = R::new(b.x, y, 256, 144);
     ui.cv.pxbox(pv, &BoxStyle::new(t.code_bg, t.border));
     let inner = pv.inset(3);
     ui.cv.push_clip(inner);
     ui.cv.fill(inner, t.bg);
-    if let Some(img) = &st.wall {
+    if let Some(img) = preview(st) {
         let k = (inner.w as f32 / img.w as f32).max(inner.h as f32 / img.h as f32);
         let (dw, dh) = (
             (img.w as f32 * k).ceil() as i32,
@@ -660,7 +808,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.zone(pv, Act::SWall("pick"), Cur::Pointer);
     let (rx, rw) = (pv.right() + 16, b.right() - pv.right() - 16);
     let mut ry = y + 2;
-    match source(st) {
+    match edit_source(st) {
         Some(p) => {
             // имя файла — как есть, без перевода
             let name = p
@@ -712,7 +860,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         "image",
         Tone::Plain,
         false,
-        own(s).is_some(),
+        edit_source(st).is_some(),
         Act::SWall("reset"),
     );
     ry += 34;
@@ -875,15 +1023,36 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
 impl App {
     /// пересчитать обои, если изменилось то, от чего они зависят (настройки, палитра, файл,
     /// размер экрана). Пока тянут ползунок обоев — ждём, когда отпустят.
+    pub fn wallpaper_output(&self) -> String {
+        let primary = &self.st.set.wall_primary;
+        let names = self.output_names();
+        if !primary.is_empty() && names.contains(primary) {
+            primary.clone()
+        } else if (!self.st.set.wall_outputs.is_empty() || !primary.is_empty())
+            && names.contains(&self.st.wall_main_out)
+        {
+            self.st.wall_main_out.clone()
+        } else {
+            self.focus_out()
+        }
+    }
+
     pub fn sync_wall(&mut self) {
-        self.sync_cut();
         if matches!(&self.press, Some(p) if matches!(p.act, Act::SSlider(k, ..) if k.starts_with("wall")))
         {
             return;
         }
-        let (w, h) = self.output_size(&self.focus_out());
+        self.st.wall_main_out = self.wallpaper_output();
+        self.sync_cut();
+        let (w, h) = self.output_size(&self.st.wall_main_out);
         let job = Job::new(&self.st.set, &self.st.t, w, h, source(&self.st));
         let key = job.key();
+        self.sync_extra_walls(&key);
+        let key = if self.st.set.wall_primary.is_empty() && self.st.set.wall_outputs.is_empty() {
+            key
+        } else {
+            format!("{}|{key}", self.st.wall_main_out)
+        };
         if key == self.wall_key {
             return;
         }
@@ -897,11 +1066,140 @@ impl App {
         });
     }
 
+    /// Одинаковый источник и размер — общая картинка. Остальные готовятся независимо.
+    fn sync_extra_walls(&mut self, main_key: &str) {
+        let mut keep = Vec::new();
+        let enabled = !self.st.set.wall_primary.is_empty() || !self.st.set.wall_outputs.is_empty();
+        if enabled {
+            for out in self.output_names() {
+                if out == self.st.wall_main_out {
+                    continue;
+                }
+                let (w, h) = self.output_size(&out);
+                let job = Job::new(&self.st.set, &self.st.t, w, h, source_on(&self.st.set, &out));
+                let key = job.key();
+                if key == main_key {
+                    continue;
+                }
+                keep.push(out.clone());
+                if self.st.wall_extra.get(&out).is_some_and(|e| e.key == key) {
+                    continue;
+                }
+                self.wall_extra_job += 1;
+                let n = self.wall_extra_job;
+                let old = self.st.wall_extra.remove(&out);
+                let parked = old.as_ref().is_some_and(|e| e.parked);
+                self.st.wall_extra.insert(out.clone(), ExtraWall {
+                    key, job: n, image: old.and_then(|e| e.image),
+                    parked, loading: true, at: Instant::now(),
+                });
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let (img, _) = prepare_image(&job, false);
+                    let _ = tx.send(Msg::WallExtra(out, n, img));
+                });
+            }
+        }
+        let removed: Vec<String> = self.st.wall_extra.keys()
+            .filter(|out| !keep.contains(out)).cloned().collect();
+        let changed = !removed.is_empty();
+        for out in removed {
+            self.st.wall_extra.remove(&out);
+            self.st.wall_preview_stamp += 1;
+            self.dirty_wall_output(&out);
+        }
+        if changed {
+            self.fxprev_changed();
+            self.dirty(&SKind::Settings);
+        }
+    }
+
+    fn dirty_wall_output(&mut self, out: &str) {
+        for s in self.surfs.values_mut() {
+            if s.kind == SKind::Wall && s.output == out {
+                s.dirty = true;
+                s.frame_pending = false;
+            }
+        }
+        for l in &mut self.lock_surfs {
+            if l.output == out {
+                l.dirty = true;
+            }
+        }
+    }
+
+    pub fn wall_extra_ready(&mut self, out: String, n: u64, img: Option<Img>) {
+        let Some(extra) = self.st.wall_extra.get_mut(&out) else { return; };
+        if extra.job != n {
+            return;
+        }
+        extra.loading = false;
+        extra.parked = false;
+        extra.at = Instant::now();
+        if let Some(img) = img {
+            extra.image = Some(Rc::new(img));
+        } else {
+            // Оставляем прежнюю картинку или общие; не зацикливаем неудачное декодирование.
+            eprintln!("hikari: wallpaper could not be decoded on {out}");
+        }
+        self.st.wall_preview_stamp += 1;
+        self.fxprev_changed();
+        self.dirty_wall_output(&out);
+        self.dirty(&SKind::Settings);
+        self.widget_contrast();
+    }
+
+    fn wall_park_extras(&mut self) {
+        if self.st.locked {
+            return;
+        }
+        let mut freed = false;
+        for (out, e) in &mut self.st.wall_extra {
+            if e.parked || e.loading || e.at.elapsed().as_secs() < 20
+                || self.surfs.values().any(|s| s.kind == SKind::Wall && &s.output == out
+                    && (s.dirty || s.pool.is_some() || s.presented_pool.is_some()))
+            {
+                continue;
+            }
+            if let Some(img) = &e.image {
+                if img.w.max(img.h) > PARK {
+                    e.image = Some(Rc::new(shrink(img, PARK)));
+                    e.parked = true;
+                    freed = true;
+                }
+            }
+        }
+        if freed {
+            hikari_px::trim_heap();
+        }
+    }
+
+    /// Нужен полный кадр отложенной картинки. До ответа нити оставляем предыдущий wl_buffer.
+    pub fn wall_extra_need(&mut self, out: &str) -> bool {
+        let Some(e) = self.st.wall_extra.get_mut(out) else { return false; };
+        if !e.parked {
+            return false;
+        }
+        if !e.loading {
+            e.key.clear();
+            self.sync_wall();
+        }
+        self.st.wall_extra.get(out).is_some_and(|e| e.parked)
+    }
+
     pub fn wall_ready(&mut self, n: u64, img: Option<Img>, cands: Vec<u32>) {
         if n != self.wall_job {
             return;
         }
-        let new = img.map(std::rc::Rc::new);
+        let Some(img) = img else {
+            self.wall_reload = false;
+            self.st.wall_parked = false;
+            self.wall_at = std::time::Instant::now();
+            self.dirty(&SKind::Wall);
+            self.toast_note("hikari", crate::i18n::tr("не удалось открыть обои"));
+            return;
+        };
+        let new = Some(std::rc::Rc::new(img));
         // новые обои с «палитрой из обоев»: сначала их акцент. Если картинка зависит от темы
         // (тон, затемнение, поля), под новый акцент она уже готовится заново — смена начнётся
         // сразу с неё, без подмены цели посередине; эту не показываем
@@ -973,14 +1271,20 @@ impl App {
         self.wall_reload = false;
         self.wall_at = std::time::Instant::now();
         self.st.wall_stamp += 1;
+        self.st.wall_preview_stamp += 1;
+        self.fxprev_changed();
         for s in self.surfs.values_mut() {
-            if s.kind == SKind::Wall {
+            if s.kind == SKind::Wall && self.st.wall_extra.get(&s.output)
+                .is_none_or(|e| e.image.is_none())
+            {
                 s.dirty = true;
                 s.frame_pending = false;
             }
         }
-        for l in self.lock_surfs.iter_mut() {
-            l.dirty = true;
+        for l in &mut self.lock_surfs {
+            if self.st.wall_extra.get(&l.output).is_none_or(|e| e.image.is_none()) {
+                l.dirty = true;
+            }
         }
         self.dirty_panels();
         // новые обои: виджеты на них — в тон
@@ -1017,6 +1321,7 @@ impl App {
     /// не больше PARK точек по длинной стороне: превью во вкладке, замер под виджетами, первый кадр
     /// блокировки. Полную пересчитывает wall_need, когда она снова нужна
     pub fn wall_park(&mut self) {
+        self.wall_park_extras();
         let Some(img) = self.st.wall.as_ref() else {
             return;
         };
@@ -1047,18 +1352,68 @@ impl App {
         self.sync_wall();
     }
 
-    /// новый путь (пусто — пиксельные из палитры): из настроек, IPC и диалога выбора
+    /// Общая картинка (не меняет сохранённые обои отдельных мониторов).
     pub fn set_wall(&mut self, p: &str) {
+        self.set_wall_for("", p);
+    }
+
+    pub fn set_wall_for(&mut self, out: &str, p: &str) {
         let p = p.trim();
         let p = if p.is_empty() {
             String::new()
         } else {
             hikari_px::paths::expand(p).to_string_lossy().to_string()
         };
-        self.st.set.wallpaper = p.clone();
-        self.st.wall_field.set(&p);
+        if out.is_empty() {
+            self.st.set.wallpaper = p;
+        } else {
+            if !valid_output(out) {
+                return;
+            }
+            self.st.set.wall_outputs.insert(out.to_string(), p);
+        }
+        self.wall_field_sync();
         self.st.field_focus = None;
         self.settings_changed();
+    }
+
+    pub fn wall_field_sync(&mut self) {
+        let p = edit_source(&self.st)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.st.wall_field.set(&p);
+    }
+
+    pub fn set_wall_target(&mut self, out: String) {
+        if !out.is_empty() && !self.st.wall_output_names.contains(&out) {
+            self.dirty_panels();
+            return;
+        }
+        self.st.wall_edit_out = out;
+        self.st.field_focus = None;
+        self.wall_field_sync();
+        self.dirty_panels();
+    }
+
+    pub fn set_wall_set(&mut self, txt: &str) {
+        let Some(mut pair) = parse_wall_set(txt) else { return; };
+        let Some(main) = pair.paths.remove(&pair.primary) else { return; };
+        self.st.set.wall_primary = pair.primary;
+        self.st.set.wall_outputs = pair.paths;
+        self.set_wall(&main);
+        let _ = self.save_now();
+    }
+
+    pub fn set_wall_output(&mut self, txt: &str) {
+        let Some((out, path)) = parse_wall_output(txt) else { return; };
+        if let Some(path) = path {
+            self.set_wall_for(&out, &path);
+        } else {
+            self.st.set.wall_outputs.remove(&out);
+            self.wall_field_sync();
+            self.settings_changed();
+        }
+        let _ = self.save_now();
     }
 
     pub fn wall_click(&mut self, a: &Act) -> bool {
@@ -1071,7 +1426,16 @@ impl App {
                 return true;
             }
             "reset" => {
-                self.set_wall("");
+                let out = self.st.wall_edit_out.clone();
+                self.set_wall_for(&out, "");
+                return true;
+            }
+            "inherit" => {
+                if !self.st.wall_edit_out.is_empty() {
+                    s.wall_outputs.remove(&self.st.wall_edit_out);
+                }
+                self.wall_field_sync();
+                self.settings_changed();
                 return true;
             }
             "accent" => {
@@ -1090,6 +1454,76 @@ impl App {
 #[cfg(test)]
 mod tests {
     use hikari_px::gfx::{Img, C};
+
+    #[test]
+    fn per_output_fallback() {
+        let mut s = crate::config::Settings::default();
+        s.wallpaper = "/main.png".into();
+        s.wall_outputs.insert("HDMI-A-1".into(), "/other.jpg".into());
+        assert_eq!(super::source_on(&s, "DP-3").unwrap(), std::path::PathBuf::from("/main.png"));
+        assert_eq!(super::source_on(&s, "HDMI-A-1").unwrap(), std::path::PathBuf::from("/other.jpg"));
+        assert_eq!(super::source_on(&s, "unknown").unwrap(), std::path::PathBuf::from("/main.png"));
+        s.wall_outputs.insert("DP-3".into(), String::new());
+        assert!(super::source_on(&s, "DP-3").is_none());
+        s.wall_outputs.remove("DP-3");
+        assert_eq!(super::source_on(&s, "DP-3"), super::own(&s));
+    }
+
+    #[test]
+    fn output_commands_reset_and_palette() {
+        assert_eq!(super::parse_wall_output("DP-1"), Some(("DP-1".into(), None)));
+        assert_eq!(super::parse_wall_output("DP-1 --palette"),
+            Some(("DP-1".into(), Some(String::new()))));
+        assert!(super::parse_wall_output("").is_none());
+        assert!(super::parse_wall_output("DP-1 relative.png").is_none());
+        assert!(super::parse_wall_set(r#"{"primary":"DP-1","paths":{"HDMI-A-1":""}}"#).is_none());
+        let pair = super::parse_wall_set(r#"{"primary":"DP-1","paths":{"DP-1":"","HDMI-A-1":""}}"#).unwrap();
+        assert_eq!(pair.paths.len(), 2);
+    }
+
+    #[test]
+    fn separate_images_and_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("first image.png");
+        let b = dir.path().join("second image.png");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([230, 70, 30, 255]))
+            .save(&a).unwrap();
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([30, 70, 230, 255]))
+            .save(&b).unwrap();
+        let mut s = crate::config::Settings::default();
+        s.wallpaper = a.to_string_lossy().into_owned();
+        s.wall_outputs.insert("HDMI-A-1".into(), b.to_string_lossy().into_owned());
+        let (out, parsed) = super::parse_wall_output(&format!("DP-1 {}", a.display())).unwrap();
+        assert_eq!(out, "DP-1");
+        assert_eq!(parsed.unwrap(), a.canonicalize().unwrap().to_string_lossy().into_owned());
+        let t = crate::theme::Theme::new(0x404040, 0.5, 0.5, 0.5, 0.5, false);
+        let (main, _) = super::prepare_image(
+            &super::Job::new(&s, &t, 64, 36, super::source_on(&s, "DP-1")),
+            true,
+        );
+        let (other, colors) = super::prepare_image(
+            &super::Job::new(&s, &t, 36, 64, super::source_on(&s, "HDMI-A-1")),
+            false,
+        );
+        let (main, other) = (main.unwrap(), other.unwrap());
+        assert_eq!((main.w, main.h), (64, 36));
+        assert_eq!((other.w, other.h), (36, 64));
+        assert_eq!(main.px[0] & 0xffffff, 0xe6461e);
+        assert_eq!(other.px[0] & 0xffffff, 0x1e46e6);
+        assert!(colors.is_empty());
+    }
+
+    #[test]
+    fn output_settings_roundtrip() {
+        let old: crate::config::Settings = serde_json::from_str(r#"{"wallpaper":"/default.png"}"#).unwrap();
+        assert!(old.wall_outputs.is_empty());
+        let mut new = old;
+        new.wall_primary = "DP-1".into();
+        new.wall_outputs.insert("HDMI-A-1".into(), "/other.png".into());
+        let result: crate::config::Settings = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(new.wall_outputs, result.wall_outputs);
+        assert_eq!(new.wall_primary, result.wall_primary);
+    }
 
     #[test]
     fn wallpaper_colours_by_weight_and_a_far_second() {

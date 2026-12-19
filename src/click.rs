@@ -655,7 +655,8 @@ impl App {
                 }
             }
             Act::SSlider(key, from, to, seg) => {
-                let cur = crate::prefs::settings_get_f32(&self.st.set, key);
+                let cur = crate::fxset::get_f32(self.st.set.fx_for(&self.st.fx_edit_out), key)
+                    .unwrap_or_else(|| crate::prefs::settings_get_f32(&self.st.set, key));
                 let step = (to - from) / seg as f32;
                 self.slider_set(key, (cur + if up { step } else { -step }).clamp(from, to));
             }

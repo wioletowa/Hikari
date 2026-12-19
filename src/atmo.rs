@@ -10,7 +10,7 @@
 // ~10 в секунду, пока плывут клочья, иначе раз в секунду смотрит, не сменился ли свет.
 
 use crate::app::{App, SKind, State};
-use crate::config::Settings;
+use crate::fxset::{Effects, View};
 use crate::gfx::R;
 use crate::ui::{Act, Ui};
 use calloop::timer::{TimeoutAction, Timer};
@@ -127,7 +127,7 @@ fn fix_color(c: &mut String) {
 }
 
 /// значения в допустимых пределах (руками правленый файл)
-pub fn clamp(s: &mut Settings) {
+pub fn clamp(s: &mut Effects) {
     let f = &mut s.fx_fog;
     fix_mode(&mut f.mode, MODES);
     fix_color(&mut f.color);
@@ -152,7 +152,7 @@ pub fn clamp(s: &mut Settings) {
 }
 
 /// ползунок: true — ключ наш
-pub fn set_f32(s: &mut Settings, key: &str, v: f32) -> bool {
+pub fn set_f32(s: &mut Effects, key: &str, v: f32) -> bool {
     let r = |v: f32, k: f32| (v * k).round() / k;
     match key {
         "fog.density" => s.fx_fog.density = r(v, 100.0),
@@ -171,7 +171,7 @@ pub fn set_f32(s: &mut Settings, key: &str, v: f32) -> bool {
     true
 }
 
-pub fn get_f32(s: &Settings, key: &str) -> Option<f32> {
+pub fn get_f32(s: &Effects, key: &str) -> Option<f32> {
     Some(match key {
         "fog.density" => s.fx_fog.density,
         "fog.wispH" => s.fx_fog.wisp_h,
@@ -189,7 +189,7 @@ pub fn get_f32(s: &Settings, key: &str) -> Option<f32> {
 }
 
 /// переключатель: true — ключ наш
-pub fn toggle(s: &mut Settings, key: &str) -> bool {
+pub fn toggle(s: &mut Effects, key: &str) -> bool {
     let b = match key {
         "fog.wisps" => &mut s.fx_fog.wisps,
         "fog.keepObj" => &mut s.fx_fog.keep_obj,
@@ -201,7 +201,7 @@ pub fn toggle(s: &mut Settings, key: &str) -> bool {
 
 /// список «когда» вида id: варианты и текущий
 pub fn mode_opts(
-    s: &Settings,
+    s: &Effects,
     id: &str,
 ) -> Option<(&'static [(&'static str, &'static str)], String)> {
     Some(match id {
@@ -212,7 +212,7 @@ pub fn mode_opts(
 }
 
 /// выбор из списка «когда»: true — ключ наш
-pub fn set_mode(s: &mut Settings, key: &str, v: &str) -> bool {
+pub fn set_mode(s: &mut Effects, key: &str, v: &str) -> bool {
     match key {
         "fog.mode" => s.fx_fog.mode = v.into(),
         "light.mode" => s.fx_light.mode = v.into(),
@@ -221,14 +221,14 @@ pub fn set_mode(s: &mut Settings, key: &str, v: &str) -> bool {
     true
 }
 
-pub fn color<'a>(s: &'a Settings, id: &str) -> Option<&'a String> {
+pub fn color<'a>(s: &'a Effects, id: &str) -> Option<&'a String> {
     match id {
         "fog" => Some(&s.fx_fog.color),
         _ => None,
     }
 }
 
-pub fn color_mut<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut String> {
+pub fn color_mut<'a>(s: &'a mut Effects, id: &str) -> Option<&'a mut String> {
     match id {
         "fog" => Some(&mut s.fx_fog.color),
         _ => None,
@@ -250,14 +250,14 @@ fn snowy(c: i32) -> bool {
 }
 
 /// густота тумана сейчас 0–1
-pub fn fog_k(st: &State) -> f32 {
+pub fn fog_k(st: &View<'_>) -> f32 {
     // превью в настройках: туман — на своей подвкладке (выключен — во всю силу), на прочих — нет
-    match st.fx_force.get() {
-        Some("fog") if st.set.fx_fog.mode == "off" => return 1.0,
+    match st.force {
+        Some("fog") if st.cfg.fx_fog.mode == "off" => return 1.0,
         Some("fog") | None => {}
         Some(_) => return 0.0,
     }
-    match st.set.fx_fog.mode.as_str() {
+    match st.cfg.fx_fog.mode.as_str() {
         "always" => 1.0,
         "weather" => match code(st) {
             Some(45 | 48) => 1.0,
@@ -269,22 +269,22 @@ pub fn fog_k(st: &State) -> f32 {
     }
 }
 
-fn light_on(st: &State) -> bool {
-    match st.fx_force.get() {
-        Some("light") => st.set.fx_light.strength > 0.0,
+fn light_on(st: &View<'_>) -> bool {
+    match st.force {
+        Some("light") => st.cfg.fx_light.strength > 0.0,
         Some(_) => false,
-        None => st.set.fx_light.mode != "off" && st.set.fx_light.strength > 0.0,
+        None => st.cfg.fx_light.mode != "off" && st.cfg.fx_light.strength > 0.0,
     }
 }
 
 /// свет «всегда — свои оттенки»; превью выключенного света показывает свои оттенки
-fn light_always(st: &State) -> bool {
-    let m = st.set.fx_light.mode.as_str();
-    m == "always" || (m == "off" && st.fx_force.get() == Some("light"))
+fn light_always(st: &View<'_>) -> bool {
+    let m = st.cfg.fx_light.mode.as_str();
+    m == "always" || (m == "off" && st.force == Some("light"))
 }
 
 /// есть ли что рисовать на поверхности атмосферы
-pub fn on(st: &State) -> bool {
+pub fn on(st: &View<'_>) -> bool {
     if !crate::features::WEATHER {
         return false;
     }
@@ -292,8 +292,8 @@ pub fn on(st: &State) -> bool {
 }
 
 /// плывёт ли что-то (нужны кадры)
-pub fn animated(st: &State) -> bool {
-    fog_k(st) > 0.0 && st.set.fx_fog.wisps
+pub fn animated(st: &View<'_>) -> bool {
+    fog_k(st) > 0.0 && st.cfg.fx_fog.wisps
 }
 
 // ── солнце ──────────────────────────────────────────────────────────────────
@@ -474,8 +474,8 @@ fn weather_tint(code: i32, day: f32) -> Tint {
 }
 
 /// оттенки света сейчас: на фоне и на объекте
-fn light_tints(st: &State, elev: f32) -> (Tint, Tint) {
-    let l = &st.set.fx_light;
+fn light_tints(st: &View<'_>, elev: f32) -> (Tint, Tint) {
+    let l = &st.cfg.fx_light;
     if !light_on(st) {
         return (Tint::NONE, Tint::NONE);
     }
@@ -508,7 +508,7 @@ fn light_tints(st: &State, elev: f32) -> (Tint, Tint) {
 /// свет для слоя объекта (он выше атмосферы и тонируется сам): оттенки фона и объекта,
 /// умноженные на альфу — [r, g, b, a]. Смешивать их по точке так же, как атмосфера: mix_k
 pub fn obj_tints(st: &State) -> Option<([f32; 4], [f32; 4])> {
-    let (bg, ob) = light_tints(st, sun_now(st).0);
+    let (bg, ob) = light_tints(&View::new(st, &st.wall_main_out), sun_now(st).0);
     let p = |t: Tint| [t.c[0] * t.a, t.c[1] * t.a, t.c[2] * t.a, t.a];
     (bg.a > 0.003 || ob.a > 0.003).then(|| (p(bg), p(ob)))
 }
@@ -559,7 +559,7 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
 /// глубина и маска монитора в разрешении буфера
 #[derive(Default)]
 struct Out {
-    key: (u64, u64, i32, i32, String),
+    key: (u64, u64, i32, i32, String, bool),
     bw: i32,
     bh: i32,
     /// 0 — далеко, 255 — близко; без объектов — по высоте (низ ближе)
@@ -590,7 +590,7 @@ impl Atmo {
     }
 }
 
-fn sample(st: &State, w: i32, h: i32) -> Out {
+fn sample(st: &State, w: i32, h: i32, shared: bool) -> Out {
     let (bw, bh) = ((w + Q - 1) / Q, (h + Q - 1) / Q);
     let n = (bw * bh) as usize;
     let mut o = Out {
@@ -601,7 +601,7 @@ fn sample(st: &State, w: i32, h: i32) -> Out {
         ..Default::default()
     };
     let map = crate::cutout::ScreenMap::new(st, w, h);
-    let cut = st.cut.data.as_ref();
+    let cut = st.cut.data.as_ref().filter(|_| shared);
     for y in 0..bh {
         for x in 0..bw {
             let (sx, sy) = ((x as f32 + 0.5) * Q as f32, (y as f32 + 0.5) * Q as f32);
@@ -626,8 +626,8 @@ fn sample(st: &State, w: i32, h: i32) -> Out {
 }
 
 /// всё, от чего зависит неподвижная картинка: сменилось — перерисовать
-fn scene_key(st: &State, elev: f32) -> String {
-    let (f, l) = (&st.set.fx_fog, &st.set.fx_light);
+fn scene_key(st: &View<'_>, elev: f32) -> String {
+    let (f, l) = (&st.cfg.fx_fog, &st.cfg.fx_light);
     format!(
         "{:?}|{:?}|{:.2}|{}|{:x}|{:.1}",
         f,
@@ -640,8 +640,8 @@ fn scene_key(st: &State, elev: f32) -> String {
 }
 
 /// один кадр атмосферы в буфер bw×bh (ARGB, умноженный на альфу)
-fn render(st: &State, o: &Out, h: i32, t: f32, px: &mut [u32]) {
-    let (f, l) = (&st.set.fx_fog, &st.set.fx_light);
+fn render(st: &View<'_>, o: &Out, h: i32, t: f32, px: &mut [u32]) {
+    let (f, l) = (&st.cfg.fx_fog, &st.cfg.fx_light);
     let (elev, _) = sun_now(st);
     let (bg, ob) = light_tints(st, elev);
     // умноженные на альфу: на пиксель — между фоном и объектом
@@ -716,11 +716,11 @@ fn render(st: &State, o: &Out, h: i32, t: f32, px: &mut [u32]) {
 
 /// превью в настройках (fxprev.rs): туман и свет кадра w×h. Возвращает буфер в клетках Q×Q
 /// (ширина, высота, ARGB с умноженной альфой); None — рисовать нечего
-pub fn preview(st: &State, w: i32, h: i32, t: f32) -> Option<(i32, i32, Vec<u32>)> {
+pub fn preview(st: &View<'_>, w: i32, h: i32, t: f32, shared: bool) -> Option<(i32, i32, Vec<u32>)> {
     if !(fog_k(st) > 0.0 || light_on(st)) || w <= 0 || h <= 0 {
         return None;
     }
-    let o = sample(st, w, h);
+    let o = sample(st, w, h, shared);
     let mut px = vec![0u32; (o.bw * o.bh) as usize];
     render(st, &o, h, t, &mut px);
     Some((o.bw, o.bh, px))
@@ -733,10 +733,17 @@ impl App {
     /// поверхности атмосферы: по одной на монитор, на слое обоев сразу над обоями — под часами
     /// (туман не съедает цифры), ореолом, снегом и столом
     pub fn sync_atmo(&mut self) {
-        if !on(&self.st) {
-            for id in self.find(&SKind::Atmo) {
+        let outputs: Vec<_> = self.output_names().into_iter()
+            .filter(|out| on(&View::new(&self.st, out))).collect();
+        for id in self.find(&SKind::Atmo) {
+            if !outputs.contains(&self.surfs[&id].output) {
                 self.destroy(id);
             }
+        }
+        self.st.atmo.outs.retain(|out, _| outputs.contains(out));
+        self.st.atmo.bufs.retain(|id, _| self.surfs.contains_key(id));
+        self.st.atmo.drawn.retain(|id, _| self.surfs.contains_key(id));
+        if outputs.is_empty() {
             self.st.atmo.outs.clear();
             self.st.atmo.drop_bufs();
             if let Some(t) = self.st.atmo.timer.take() {
@@ -745,7 +752,7 @@ impl App {
             return;
         }
         let mut made = false;
-        for out in self.output_names() {
+        for out in outputs {
             if self.find_on(&SKind::Atmo, &out).is_some() {
                 continue;
             }
@@ -787,7 +794,7 @@ impl App {
     }
 
     fn atmo_frame(&mut self) -> Duration {
-        if !on(&self.st) {
+        if self.find(&SKind::Atmo).is_empty() {
             return Duration::from_secs(1);
         }
         let now = Instant::now();
@@ -796,9 +803,7 @@ impl App {
             a.at.map_or(0.0, |p| now.duration_since(p).as_secs_f32())
                 .min(0.5);
         a.at = Some(now);
-        let anim = animated(&self.st);
         let elev = sun_now(&self.st).0;
-        let key = scene_key(&self.st, elev);
         let mut active = false;
         let mut relight = false;
         for id in self.find(&SKind::Atmo) {
@@ -809,20 +814,28 @@ impl App {
                 continue;
             }
             let (out, w, h) = (s.output.clone(), s.w, s.h);
+            let fx = View::new(&self.st, &out);
+            if !on(&fx) {
+                continue;
+            }
+            let anim = animated(&fx);
+            let key = scene_key(&fx, elev);
             if anim && self.snow_covered(&out, w, h) {
                 continue;
             }
             active |= anim;
+            let shared = crate::wall::shared_image(&self.st, &out);
             let okey = (
                 self.st.cut.job,
                 self.st.wall_stamp,
                 w,
                 h,
                 self.st.set.wall_fit.clone(),
+                shared,
             );
             let fresh = a.outs.get(&out).is_none_or(|o| o.key != okey);
             if fresh {
-                let mut o = sample(&self.st, w, h);
+                let mut o = sample(&self.st, w, h, shared);
                 o.key = okey;
                 a.outs.insert(out.clone(), o);
             }
@@ -831,7 +844,7 @@ impl App {
             }
             // та же сцена, движутся только клочья: композитору — лишь их полоса внизу
             let band = (anim && !fresh && a.drawn.get(&id) == Some(&key))
-                .then(|| 1.0 - self.st.set.fx_fog.wisp_h);
+                .then(|| 1.0 - fx.cfg.fx_fog.wisp_h);
             if self.atmo_draw(&mut a, id, band) {
                 // свет сменился: слой объекта тонируется сам — и его заново
                 if a.drawn.insert(id, key.clone()).is_none_or(|k| k != key) {
@@ -896,7 +909,7 @@ impl App {
         let px: &mut [u32] = unsafe {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
         };
-        render(&self.st, o, s.h, a.t, px);
+        render(&View::new(&self.st, &s.output), o, s.h, a.t, px);
         let surf = s.layer.wl_surface().clone();
         let y0 = band.map_or(0, |b| ((b * bh as f32).floor() as i32 - 1).clamp(0, bh));
         surf.damage_buffer(0, y0, bw, bh - y0);
@@ -920,7 +933,7 @@ fn pct(v: f32) -> String {
 /// подвкладка тумана или света; возвращает низ
 pub fn tab(ui: &mut Ui, st: &State, b: R, id: &'static str) -> i32 {
     use crate::settings::opt_btn;
-    let s = &st.set;
+    let s = st.set.fx_for(&st.fx_edit_out);
     let t = ui.t;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
@@ -1108,7 +1121,7 @@ mod tests {
 
     #[test]
     fn own_tints_split_background_and_object() {
-        let mut s = crate::config::Settings::default();
+        let mut s = super::Effects::default();
         assert!(super::set_f32(&mut s, "light.objWarm", 0.9));
         assert_eq!(super::get_f32(&s, "light.objWarm"), Some(0.9));
         // затемнение темнит, синева синит, желтизна желтит

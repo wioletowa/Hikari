@@ -346,7 +346,7 @@ impl App {
             return;
         };
         self.st.wclock.id = w.id;
-        let out = self.focus_out();
+        let out = self.wallpaper_output();
         if out.is_empty() {
             return;
         }

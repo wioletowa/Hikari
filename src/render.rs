@@ -94,11 +94,23 @@ impl App {
         // ручки расстановки рисуют рамку по положению и размеру виджета — после него
         ids.sort_by_key(|i| self.surfs[i].kind == SKind::EditHandles);
         // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
-        if self.st.wall_parked && ids.iter().any(|i| self.surfs[i].kind == SKind::Wall) {
+        if self.st.wall_parked && ids.iter().any(|i| {
+            let s = &self.surfs[i];
+            s.kind == SKind::Wall && crate::wall::shared_image(&self.st, &s.output)
+        }) {
             self.wall_need();
-            ids.retain(|i| self.surfs[i].kind != SKind::Wall);
+            ids.retain(|i| {
+                let s = &self.surfs[i];
+                s.kind != SKind::Wall || !crate::wall::shared_image(&self.st, &s.output)
+            });
         }
         for id in ids {
+            let out = self.surfs.get(&id)
+                .filter(|s| s.kind == SKind::Wall)
+                .map(|s| s.output.clone());
+            if out.as_deref().is_some_and(|out| self.wall_extra_need(out)) {
+                continue;
+            }
             self.draw(id);
         }
         if grid_waiting
@@ -321,7 +333,7 @@ impl App {
                         ui.cv.image_scaled(img, R::new(0, -rise, img.w, img.h), 1.0);
                     }
                 }
-                SKind::Wall => crate::wall::draw(&mut ui, st, w, h),
+                SKind::Wall => crate::wall::draw(&mut ui, st, &s.output, w, h),
                 SKind::WallClock => crate::wallclock::draw(&mut ui, st, w, h),
                 SKind::WallObj => crate::wallobj::draw(&mut ui, st, w, h),
                 SKind::Bar => {

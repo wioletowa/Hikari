@@ -125,7 +125,7 @@ impl App {
     /// слой объекта на мониторе часов: картинка — когда сменились обои, маска или экран
     pub fn sync_wallobj(&mut self) {
         let have = self.find(&SKind::WallObj);
-        let out = self.focus_out();
+        let out = self.wallpaper_output();
         if out.is_empty() {
             for id in have {
                 self.destroy(id);
