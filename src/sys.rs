@@ -65,7 +65,7 @@ pub struct Sys {
     temp_path: Option<String>,
     tick: u64,
     pub want_gpu: bool,
-    gpu_rx: Option<std::sync::mpsc::Receiver<(f32, f32)>>,
+    gpu_query: NvidiaQuery,
     /// AMD (amdgpu): температура и загрузка из /sys, без процессов
     gpu_sys: Option<(String, Option<String>)>,
     /// power/runtime_status карты NVIDIA: на ноутбуке она спит (RTD3), а nvidia-smi её будит
@@ -74,6 +74,123 @@ pub struct Sys {
     pub gpu_sleep: bool,
     /// батарея ноутбука; None — батареи нет
     pub bat: Option<Bat>,
+}
+
+type GpuReading = (f32, f32);
+
+const GPU_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const GPU_MAX_OUTPUT: usize = 64 * 1024;
+
+#[derive(Default)]
+struct NvidiaQuery {
+    // Пока нить не закончила и не подобрала ребёнка, следующий запрос не запускаем.
+    pending: Option<std::sync::mpsc::Receiver<Option<GpuReading>>>,
+    accept: bool,
+}
+
+impl NvidiaQuery {
+    fn poll(&mut self, active: bool) -> Option<GpuReading> {
+        // Если за время запроса датчик скрыли или карта уснула, результат уже не нужен.
+        self.accept &= active;
+        let rx = self.pending.as_ref()?;
+        match rx.try_recv() {
+            Ok(result) => {
+                self.pending = None;
+                result.filter(|_| self.accept)
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                None
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        }
+    }
+
+    fn start(&mut self, mut cmd: std::process::Command, timeout: std::time::Duration) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        if std::thread::Builder::new()
+            .name("nvidia-query".into())
+            .spawn(move || {
+                let result = query_nvidia(&mut cmd, timeout);
+                let _ = tx.send(result);
+            })
+            .is_err()
+        {
+            return false;
+        }
+        self.pending = Some(rx);
+        self.accept = true;
+        true
+    }
+}
+
+/// Читаем вывод с потолком размера и времени в рабочей нити, не задерживая Wayland.
+/// Неблокирующий pipe нужен и на случай, если процесс ничего не пишет или не закрывает stdout.
+fn query_nvidia(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<GpuReading> {
+    use std::process::Stdio;
+    let mut child = crate::proc::owned(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let output = collect_gpu_output(&mut child, timeout);
+    if output.is_none() {
+        let _ = child.kill();
+    }
+    // try_wait уже мог подобрать процесс; wait сохраняет его статус.
+    let _ = child.wait();
+    let output = output?;
+    // На системе с несколькими картами берём первую строку.
+    let line = std::str::from_utf8(&output).ok()?.lines().next()?;
+    let (temp, load) = line.split_once(',')?;
+    let temp: f32 = temp.trim().parse().ok()?;
+    let load: f32 = load.trim().parse().ok()?;
+    (temp.is_finite() && load.is_finite()).then(|| (temp, (load / 100.0).clamp(0.0, 1.0)))
+}
+
+fn collect_gpu_output(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<Vec<u8>> {
+    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use std::io::{ErrorKind, Read};
+    use std::time::{Duration, Instant};
+
+    let mut pipe = child.stdout.take()?;
+    let flags = fcntl_getfl(&pipe).ok()?;
+    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK).ok()?;
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut buf = [0; 4096];
+    loop {
+        let status = child.try_wait().ok()?;
+        loop {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) if out.len() + n <= GPU_MAX_OUTPUT => out.extend_from_slice(&buf[..n]),
+                Ok(_) => return None,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        if let Some(status) = status {
+            return status.success().then_some(out);
+        }
+        std::thread::sleep(
+            Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
 }
 
 /// датчики amdgpu: hwmon temp1_input (edge) и gpu_busy_percent той же карты
@@ -364,12 +481,6 @@ impl Sys {
             std::time::Instant::now(),
         );
         // видеокарта: nvidia-smi — процесс, поэтому раз в 3 с и только если нужно
-        if let Some(rx) = &self.gpu_rx {
-            if let Ok((t, l)) = rx.try_recv() {
-                self.gpu_temp = t;
-                self.gpu_load = l;
-            }
-        }
         if let (true, Some((tp, busy))) = (self.want_gpu, &self.gpu_sys) {
             self.gpu_temp = fs::read_to_string(tp)
                 .ok()
@@ -391,28 +502,21 @@ impl Sys {
                 .map(|v| v.trim() == "suspended")
                 .unwrap_or(false);
         }
+        let active = self.want_gpu && self.gpu_sys.is_none() && !self.gpu_sleep;
+        if let Some((t, l)) = self.gpu_query.poll(active) {
+            self.gpu_temp = t;
+            self.gpu_load = l;
+        }
         if self.gpu_sleep {
             self.gpu_temp = 0.0;
             self.gpu_load = 0.0;
-        } else if self.want_gpu && self.gpu_sys.is_none() && self.tick % 3 == 0 {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.gpu_rx = Some(rx);
-            std::thread::spawn(move || {
-                if let Ok(o) = std::process::Command::new("nvidia-smi")
-                    .args([
-                        "--query-gpu=temperature.gpu,utilization.gpu",
-                        "--format=csv,noheader,nounits",
-                    ])
-                    .output()
-                {
-                    let s = String::from_utf8_lossy(&o.stdout);
-                    let mut it = s
-                        .trim()
-                        .split(',')
-                        .map(|x| x.trim().parse::<f32>().unwrap_or(0.0));
-                    let _ = tx.send((it.next().unwrap_or(0.0), it.next().unwrap_or(0.0) / 100.0));
-                }
-            });
+        } else if active && self.tick % 3 == 0 {
+            let mut cmd = std::process::Command::new("nvidia-smi");
+            cmd.args([
+                "--query-gpu=temperature.gpu,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ]);
+            self.gpu_query.start(cmd, GPU_TIMEOUT);
         }
         // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
         if self.tick % 5 == 0 {
@@ -814,5 +918,90 @@ mod net_tests {
         rates(&sys, (200.0, 0.0), "TX counter reset, valid RX");
         sample(&mut sys, start, 3, Some("eth0"), &[("eth0", 600, 700)]);
         rates(&sys, (300.0, 600.0), "counter reset rebased");
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::{query_nvidia, GpuReading, NvidiaQuery, GPU_TIMEOUT};
+    use std::fs;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    fn mock(script: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    fn finish(query: &mut NvidiaQuery) -> Option<GpuReading> {
+        let limit = Instant::now() + Duration::from_secs(5);
+        while query.pending.is_some() {
+            if let Some(result) = query.poll(true) {
+                return Some(result);
+            }
+            assert!(Instant::now() < limit, "GPU worker did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+
+    #[test]
+    fn nvidia_parses_first_gpu_only_after_success() {
+        assert_eq!(
+            query_nvidia(&mut mock("printf '47, 23\n58, 87\n'"), GPU_TIMEOUT),
+            Some((47.0, 0.23))
+        );
+        assert!(query_nvidia(&mut mock("printf '47, 23\n'; exit 1"), GPU_TIMEOUT).is_none());
+        assert!(query_nvidia(&mut mock("printf 'NaN, 23\n'"), GPU_TIMEOUT).is_none());
+        assert!(query_nvidia(&mut mock("printf '47, N/A\n'"), GPU_TIMEOUT).is_none());
+    }
+
+    #[test]
+    fn nvidia_timeout_kills_and_reaps_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("pid");
+        let mut cmd = mock(r#"printf '%s' "$$" > "$1"; exec sleep 30"#);
+        cmd.arg("mock-nvidia").arg(&path);
+        let started = Instant::now();
+        assert!(query_nvidia(&mut cmd, Duration::from_millis(200)).is_none());
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        let pid: i32 = fs::read_to_string(path).unwrap().parse().unwrap();
+        // SAFETY: waitpid for the child started by this test; WNOHANG does not block.
+        assert_eq!(
+            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+        eprintln!("mock timeout: {elapsed:?}, child {pid} reaped (ECHILD)");
+    }
+
+    #[test]
+    fn nvidia_bounds_output() {
+        let started = Instant::now();
+        assert!(query_nvidia(&mut Command::new("yes"), GPU_TIMEOUT).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        eprintln!("oversized mock stdout rejected in {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn nvidia_single_flight_discard_and_retry() {
+        let mut query = NvidiaQuery::default();
+        assert!(query.start(mock("sleep 0.2; printf '47, 23\n'"), GPU_TIMEOUT));
+        for _ in 0..3 {
+            assert!(!query.start(mock("printf '60, 99\n'"), GPU_TIMEOUT));
+        }
+        // Visibility changed while the first request was pending.
+        assert!(query.poll(false).is_none());
+        assert_eq!(finish(&mut query), None);
+        assert!(query.start(mock("printf '48, 24\n'"), GPU_TIMEOUT));
+        assert_eq!(finish(&mut query), Some((48.0, 0.24)));
+        eprintln!(
+            "single-flight: 3 duplicate starts rejected; stale result ignored; retry succeeded"
+        );
     }
 }
