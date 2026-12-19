@@ -345,7 +345,17 @@ impl App {
             || (src == "gpu"
                 && (self.st.popup_is("sys")
                     || crate::island::shows_sys(&self.st)
-                    || s.on_bar("gpu")))
+                    || (self.st.popup_is("island")
+                        && s.island_tiles.iter().any(|t| t.kind == "load" && t.opts.iter().any(|o| o == "gpu")))
+                    || (s.gpu_metrics_enabled()
+                        && !self.st.bar_hidden
+                        && !s.bar_hidden.iter().any(|m| m == "gpu")
+                        && (if crate::island::on(s) {
+                            s.island_mods.iter().chain(&s.island_left).chain(&s.island_right)
+                                .any(|m| m == "gpu")
+                        } else {
+                            s.on_bar("gpu")
+                        }))))
     }
 
     // ── простой: замок и гашение экрана ─────────────────────────────────────

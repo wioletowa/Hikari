@@ -112,6 +112,20 @@ pub const JOBS_COLOR: &[(&str, &str)] = &[
     ("text", "как текст"),
 ];
 
+pub const GPU_STYLES: &[(&str, &str)] = &[
+    ("inherit", "как у процессора"),
+    ("gauge", "шкала"),
+    ("graph", "график"),
+    ("number", "число"),
+];
+
+pub const GPU_VRAM: &[(&str, &str)] = &[
+    ("off", "выкл"),
+    ("used", "занято (MiB)"),
+    ("total", "занято / всего (MiB)"),
+    ("percent", "процент"),
+];
+
 /// есть ли у модуля свои настройки (шестерёнка)
 fn has_opts(m: &str) -> bool {
     matches!(
@@ -339,6 +353,14 @@ fn module_sample(ui: &mut Ui, st: &State, r: R, m: &str, hidden: bool) {
         ui.text_in(PX, r, "скрыт", t.text_faint);
         return;
     }
+    if m == "gpu" && !st.set.gpu_metrics_enabled() {
+        ui.text_in(PX, r, "выкл", t.text_faint);
+        return;
+    }
+    if m == "gpu" && !st.sys.has_gpu {
+        ui.text_in(PX, r, "нет датчиков GPU", t.text_faint);
+        return;
+    }
     if m == "sep" {
         ui.cv.sep(r.x + 4, r.cy(), t.text_dim);
         return;
@@ -523,7 +545,26 @@ fn gear_body(ui: &mut Ui, st: &State, d: R, m: &str) -> i32 {
             tog(ui, &mut y, "дата", s.clock_date, "clock_date");
             tog(ui, &mut y, "12 часов (AM/PM)", s.clock_12h, "clock_12h");
         }
-        "cpu" | "ram" | "gpu" | "disk" => opt(
+        "gpu" => {
+            opt(
+                ui,
+                &mut y,
+                "вид",
+                pick(GPU_STYLES, &s.gpu_style),
+                Act::Drop("gpu_style"),
+            );
+            tog(ui, &mut y, "загрузка GPU", s.gpu_show_load, "gpu_show_load");
+            tog(ui, &mut y, "температура", s.gpu_show_temp, "gpu_show_temp");
+            opt(
+                ui,
+                &mut y,
+                "видеопамять",
+                pick(GPU_VRAM, &s.gpu_vram),
+                Act::Drop("gpu_vram"),
+            );
+            tog(ui, &mut y, "значок вместо подписи", s.gpu_icon, "gpu_icon");
+        }
+        "cpu" | "ram" | "disk" => opt(
             ui,
             &mut y,
             "вид",

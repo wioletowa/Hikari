@@ -609,6 +609,57 @@ pub(crate) fn workspace_dots(
     }
 }
 
+/// Показатели GPU и образец ширины для них: при колебаниях нагрузки бар не прыгает.
+fn gpu_text(cfg: &Settings, s: &crate::sys::Sys, reserve: bool) -> String {
+    if s.gpu_sleep && !reserve {
+        return crate::i18n::tr("сон").into();
+    }
+    let mut values = Vec::with_capacity(3);
+    if cfg.gpu_show_load {
+        values.push(if reserve {
+            "100%".into()
+        } else if s.gpu_load_valid {
+            format!("{:.0}%", s.gpu_load * 100.0)
+        } else {
+            "—%".into()
+        });
+    }
+    if cfg.gpu_show_temp {
+        values.push(if reserve {
+            "100°C".into()
+        } else if s.gpu_temp_valid {
+            format!("{:.0}°C", s.gpu_temp)
+        } else {
+            "—°C".into()
+        });
+    }
+    let used = s.gpu_vram_used;
+    let total = s.gpu_vram_total;
+    let max = used.unwrap_or(0).max(total.unwrap_or(0)).max(9999);
+    let mib = |n: Option<u64>| n.map_or_else(|| "—".into(), |n| n.to_string());
+    match cfg.gpu_vram.as_str() {
+        "used" => values.push(if reserve {
+            format!("{max}MiB")
+        } else {
+            format!("{}MiB", mib(used))
+        }),
+        "total" => values.push(if reserve {
+            format!("{max}/{max}MiB")
+        } else {
+            format!("{}/{}MiB", mib(used), mib(total))
+        }),
+        "percent" => values.push(if reserve {
+            "VRAM 100%".into()
+        } else if let Some((u, t)) = used.zip(total).filter(|(_, t)| *t > 0) {
+            format!("VRAM {:.0}%", (100.0 * u as f64 / t as f64).clamp(0.0, 100.0))
+        } else {
+            "VRAM —%".into()
+        }),
+        _ => {}
+    }
+    values.join(" | ")
+}
+
 /// модуль бара: рисует (или только меряет) с левого края x, возвращает ширину
 pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) -> i32 {
     let t = ui.t;
@@ -948,7 +999,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         }
         "cpu" | "ram" | "temp" | "gpu" | "disk" => {
             // видеокарту нечем спросить (нет amdgpu и nvidia-smi) — модуля нет
-            if m == "gpu" && !st.sys.has_gpu {
+            if m == "gpu" && (!st.sys.has_gpu || !st.set.gpu_metrics_enabled()) {
                 return 0;
             }
             let s = &st.sys;
@@ -965,13 +1016,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     format!("{}%", (s.mem * 100.0).round()),
                     s.mem > 0.85,
                 ),
-                // спящую дискретку ноутбука не будим (sys.rs): «сон» вместо цифр
-                "gpu" if s.gpu_sleep => ("gpu", 0.0, crate::i18n::tr("сон").to_string(), false),
                 "gpu" => (
                     "gpu",
                     s.gpu_load,
-                    format!("{}%", (s.gpu_load * 100.0).round()),
-                    s.gpu_load > 0.95 || s.gpu_temp > 85.0,
+                    gpu_text(&st.set, s, false),
+                    !s.gpu_sleep && ((s.gpu_load_valid && s.gpu_load > 0.95)
+                        || (s.gpu_temp_valid && s.gpu_temp > 85.0)),
                 ),
                 "disk" => (
                     "disk",
@@ -986,31 +1036,43 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     s.temp > 80.0,
                 ),
             };
-            let lw = ui.w(PX, label);
+            let gpu_icon = m == "gpu" && st.set.gpu_icon;
+            let lw = if gpu_icon { 14 } else { ui.w(PX, label) };
             // у диска истории нет: «график» — шкалой
-            let style = if m == "disk" && st.set.cpu_style == "graph" {
+            let style = if m == "gpu" {
+                st.set.gpu_bar_style()
+            } else if m == "disk" && st.set.cpu_style == "graph" {
                 "gauge"
             } else {
                 st.set.cpu_style.as_str()
             };
             let gw = if style == "number" { 0 } else { 48 };
             // число — в слоте по двузначному: без хвоста пустоты до соседа
-            let nw = ui.w(PX, &txt).max(ui.w(PX, "88%"));
+            let nw = if m == "gpu" {
+                ui.w(PX, &txt).max(ui.w(PX, &gpu_text(&st.set, s, true)))
+            } else {
+                ui.w(PX, &txt).max(ui.w(PX, "88%"))
+            };
             let w = lw + 6 + gw + if gw > 0 { 6 } else { 0 } + nw;
             if measure {
                 return w;
             }
             let r = R::new(x, 0, w, H - 1);
             let hov = ui.hover(r);
-            ui.text_in(
-                PX,
-                R::new(x, 0, lw, H - 1),
-                label,
-                if hov { t.text_dim } else { t.text_faint },
-            );
+            if gpu_icon {
+                ui.cv.icon("dev_tv", x, cy - 7, 2, if hov { t.text } else { t.red });
+            } else {
+                ui.text_in(
+                    PX,
+                    R::new(x, 0, lw, H - 1),
+                    label,
+                    if hov { t.text_dim } else { t.text_faint },
+                );
+            }
             let gx = x + lw + 6;
             let col = if hot { t.ember } else { t.red };
-            if style == "graph" {
+            let can_draw = m != "gpu" || (s.gpu_load_valid && !s.gpu_sleep);
+            if style == "graph" && can_draw {
                 let src = match m {
                     "cpu" => "cpu",
                     "ram" => "ram",
@@ -1031,7 +1093,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     );
                 }
                 ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
-            } else if style == "gauge" {
+            } else if style == "gauge" && can_draw {
                 ui.cv.gauge(
                     R::new(gx, cy - 5, 48, 10),
                     6,
@@ -1792,4 +1854,52 @@ struct BarPlace {
 /// экрана из списка нет (ноутбук без своего монитора) — тоже везде, иначе бара не осталось бы нигде
 pub fn shown_on(list: &[String], present: &[String], out: &str) -> bool {
     list.is_empty() || list.iter().any(|o| o == out) || !present.iter().any(|n| list.contains(n))
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_independent_style() {
+        let mut cfg: Settings = serde_json::from_str(r#"{"cpuStyle":"graph"}"#).unwrap();
+        assert!(cfg.gpu_metrics_enabled());
+        assert_eq!(cfg.gpu_bar_style(), "graph");
+        assert!(!cfg.gpu_show_temp);
+        assert_eq!(cfg.gpu_vram, "off");
+        cfg.gpu_style = "number".into();
+        assert_eq!(cfg.gpu_bar_style(), "number");
+        assert_eq!(cfg.cpu_style, "graph");
+        cfg.gpu_show_load = false;
+        cfg.gpu_style = "gauge".into();
+        assert!(!cfg.gpu_metrics_enabled());
+        assert_eq!(cfg.gpu_bar_style(), "number");
+    }
+
+    #[test]
+    fn formatting_selected_and_missing_metrics() {
+        let mut cfg = Settings::default();
+        let mut s = crate::sys::Sys::default();
+        s.gpu_load = 0.37;
+        s.gpu_temp = 54.0;
+        s.gpu_load_valid = true;
+        s.gpu_temp_valid = true;
+        s.gpu_vram_used = Some(2048);
+        s.gpu_vram_total = Some(8192);
+        assert_eq!(gpu_text(&cfg, &s, false), "37%");
+        cfg.gpu_show_temp = true;
+        cfg.gpu_vram = "used".into();
+        assert_eq!(gpu_text(&cfg, &s, false), "37% | 54°C | 2048MiB");
+        cfg.gpu_show_load = false;
+        cfg.gpu_vram = "total".into();
+        assert_eq!(gpu_text(&cfg, &s, false), "54°C | 2048/8192MiB");
+        cfg.gpu_vram = "percent".into();
+        assert_eq!(gpu_text(&cfg, &s, false), "54°C | VRAM 25%");
+        s.gpu_vram_total = None;
+        s.gpu_temp_valid = false;
+        assert_eq!(gpu_text(&cfg, &s, false), "—°C | VRAM —%");
+        cfg.gpu_show_temp = false;
+        cfg.gpu_vram = "off".into();
+        assert_eq!(gpu_text(&cfg, &s, false), "");
+    }
 }

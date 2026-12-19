@@ -481,6 +481,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("максимум", "high"),
     ("не удалось сменить профиль питания", "couldn't change the power profile"),
     ("видеокарта", "gpu"),
+    ("нет датчиков GPU", "no GPU sensors"),
+    ("загрузка GPU", "GPU usage"),
+    ("видеопамять", "VRAM"),
+    ("занято (MiB)", "used (MiB)"),
+    ("занято / всего (MiB)", "used / total (MiB)"),
+    ("значок вместо подписи", "icon instead of label"),
     ("диск /", "disk /"),
     ("процессы", "processes"),
     // ── виджеты ──

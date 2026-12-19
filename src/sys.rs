@@ -30,6 +30,50 @@ impl Series {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct GpuReading {
+    temp: Option<f32>,
+    load: Option<f32>,
+    used: Option<u64>, // MiB
+    total: Option<u64>, // MiB
+}
+
+fn finite(raw: &str) -> Option<f32> {
+    raw.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// nvidia-smi сообщает MiB без единиц; первая строка — одна видеокарта.
+fn parse_nvidia_gpu(raw: &str) -> Option<GpuReading> {
+    let mut it = raw.lines().next()?.split(',').map(str::trim);
+    let temp = finite(it.next()?);
+    let load = finite(it.next()?).map(|v| (v / 100.0).clamp(0.0, 1.0));
+    let used = it.next()?.parse::<u64>().ok();
+    let total = it.next()?.parse::<u64>().ok().filter(|n| *n > 0);
+    Some(GpuReading { temp, load, used, total })
+}
+
+/// Датчики одной карты AMD: температура (миллиградусы), загрузка (%), память (байты).
+struct AmdGpu {
+    temp: std::path::PathBuf,
+    device: std::path::PathBuf,
+}
+
+fn read_num<T: std::str::FromStr>(p: &std::path::Path) -> Option<T> {
+    fs::read_to_string(p).ok()?.trim().parse().ok()
+}
+
+impl AmdGpu {
+    fn read(&self) -> GpuReading {
+        let temp = read_num::<f32>(&self.temp).filter(|v| v.is_finite()).map(|v| v / 1000.0);
+        let load = read_num::<f32>(&self.device.join("gpu_busy_percent"))
+            .filter(|v| v.is_finite()).map(|v| (v / 100.0).clamp(0.0, 1.0));
+        let used = read_num::<u64>(&self.device.join("mem_info_vram_used")).map(|v| v / 1048576);
+        let total = read_num::<u64>(&self.device.join("mem_info_vram_total"))
+            .map(|v| v / 1048576).filter(|v| *v > 0);
+        GpuReading { temp, load, used, total }
+    }
+}
+
 #[derive(Default)]
 pub struct Sys {
     pub cpu: f32,
@@ -42,6 +86,10 @@ pub struct Sys {
     pub temp: f32,
     pub gpu_temp: f32,
     pub gpu_load: f32,
+    pub gpu_temp_valid: bool,
+    pub gpu_load_valid: bool,
+    pub gpu_vram_used: Option<u64>,
+    pub gpu_vram_total: Option<u64>,
     pub rx: f64,
     pub tx: f64,
     pub disk: f32,
@@ -65,9 +113,9 @@ pub struct Sys {
     temp_path: Option<String>,
     tick: u64,
     pub want_gpu: bool,
-    gpu_rx: Option<std::sync::mpsc::Receiver<(f32, f32)>>,
-    /// AMD (amdgpu): температура и загрузка из /sys, без процессов
-    gpu_sys: Option<(String, Option<String>)>,
+    gpu_rx: Option<std::sync::mpsc::Receiver<Option<GpuReading>>>,
+    /// AMD (amdgpu): температура, загрузка и видеопамять из /sys, без процессов
+    gpu_sys: Option<AmdGpu>,
     /// power/runtime_status карты NVIDIA: на ноутбуке она спит (RTD3), а nvidia-smi её будит
     nv_pm: Option<String>,
     /// дискретная NVIDIA спит: датчики не спрашиваем
@@ -76,8 +124,8 @@ pub struct Sys {
     pub bat: Option<Bat>,
 }
 
-/// датчики amdgpu: hwmon temp1_input (edge) и gpu_busy_percent той же карты
-fn find_gpu() -> Option<(String, Option<String>)> {
+/// датчики amdgpu: hwmon temp1_input (edge), загрузка и VRAM той же карты
+fn find_gpu() -> Option<AmdGpu> {
     for e in fs::read_dir("/sys/class/hwmon").ok()?.flatten() {
         let p = e.path();
         if fs::read_to_string(p.join("name"))
@@ -88,11 +136,10 @@ fn find_gpu() -> Option<(String, Option<String>)> {
         {
             continue;
         }
-        let busy = p.join("device/gpu_busy_percent");
-        return Some((
-            p.join("temp1_input").to_string_lossy().into(),
-            busy.exists().then(|| busy.to_string_lossy().into()),
-        ));
+        return Some(AmdGpu {
+            temp: p.join("temp1_input"),
+            device: p.join("device"),
+        });
     }
     None
 }
@@ -255,6 +302,16 @@ impl Sys {
         s
     }
 
+    fn apply_gpu(&mut self, reading: Option<GpuReading>) {
+        let r = reading.unwrap_or_default();
+        self.gpu_temp_valid = r.temp.is_some();
+        self.gpu_load_valid = r.load.is_some();
+        self.gpu_temp = r.temp.unwrap_or(0.0);
+        self.gpu_load = r.load.unwrap_or(0.0);
+        self.gpu_vram_used = r.used;
+        self.gpu_vram_total = r.total;
+    }
+
     fn read_cpu() -> Option<(u64, u64)> {
         let t = fs::read_to_string("/proc/stat").ok()?;
         let line = t.lines().next()?;
@@ -364,54 +421,53 @@ impl Sys {
             std::time::Instant::now(),
         );
         // видеокарта: nvidia-smi — процесс, поэтому раз в 3 с и только если нужно
-        if let Some(rx) = &self.gpu_rx {
-            if let Ok((t, l)) = rx.try_recv() {
-                self.gpu_temp = t;
-                self.gpu_load = l;
+        if let Some(result) = self.gpu_rx.as_ref().map(|rx| rx.try_recv()) {
+            use std::sync::mpsc::TryRecvError;
+            match result {
+                Ok(reading) => {
+                    self.gpu_rx = None;
+                    self.apply_gpu(reading);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.gpu_rx = None;
+                    self.apply_gpu(None);
+                }
+                Err(TryRecvError::Empty) => {}
             }
         }
-        if let (true, Some((tp, busy))) = (self.want_gpu, &self.gpu_sys) {
-            self.gpu_temp = fs::read_to_string(tp)
-                .ok()
-                .and_then(|v| v.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
-                / 1000.0;
-            self.gpu_load = busy
-                .as_ref()
-                .and_then(|b| fs::read_to_string(b).ok())
-                .and_then(|v| v.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
-                / 100.0;
+        if !self.want_gpu {
+            self.apply_gpu(None);
+        }
+        if let (true, Some(amd)) = (self.want_gpu, &self.gpu_sys) {
+            let reading = amd.read();
+            self.gpu_sleep = false;
+            self.apply_gpu(Some(reading));
         } else if self.want_gpu && self.tick % 3 == 0 {
-            // спящую дискретку (ноутбук, RTD3) не будим: nvidia-smi раз в 3 с не дал бы ей уснуть
-            self.gpu_sleep = self
-                .nv_pm
-                .as_ref()
+            // Не будим спящую дискретку: nvidia-smi не дал бы ей уснуть.
+            self.gpu_sleep = self.nv_pm.as_ref()
                 .and_then(|p| fs::read_to_string(p).ok())
-                .map(|v| v.trim() == "suspended")
-                .unwrap_or(false);
+                .is_some_and(|v| v.trim() == "suspended");
         }
         if self.gpu_sleep {
-            self.gpu_temp = 0.0;
-            self.gpu_load = 0.0;
-        } else if self.want_gpu && self.gpu_sys.is_none() && self.tick % 3 == 0 {
+            self.apply_gpu(None);
+        } else if self.want_gpu
+            && self.gpu_sys.is_none()
+            && self.tick % 3 == 0
+            && self.gpu_rx.is_none()
+        {
             let (tx, rx) = std::sync::mpsc::channel();
             self.gpu_rx = Some(rx);
             std::thread::spawn(move || {
-                if let Ok(o) = std::process::Command::new("nvidia-smi")
+                let reading = std::process::Command::new("nvidia-smi")
                     .args([
-                        "--query-gpu=temperature.gpu,utilization.gpu",
+                        "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
                         "--format=csv,noheader,nounits",
                     ])
                     .output()
-                {
-                    let s = String::from_utf8_lossy(&o.stdout);
-                    let mut it = s
-                        .trim()
-                        .split(',')
-                        .map(|x| x.trim().parse::<f32>().unwrap_or(0.0));
-                    let _ = tx.send((it.next().unwrap_or(0.0), it.next().unwrap_or(0.0) / 100.0));
-                }
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .and_then(|o| parse_nvidia_gpu(&String::from_utf8_lossy(&o.stdout)));
+                let _ = tx.send(reading);
             });
         }
         // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
@@ -814,5 +870,48 @@ mod net_tests {
         rates(&sys, (200.0, 0.0), "TX counter reset, valid RX");
         sample(&mut sys, start, 3, Some("eth0"), &[("eth0", 600, 700)]);
         rates(&sys, (300.0, 600.0), "counter reset rebased");
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn nvidia_first_row_and_missing_fields() {
+        let r = parse_nvidia_gpu("51, 2, 802, 8188\n42, 7, 100, 4096").unwrap();
+        assert_eq!(r.temp, Some(51.0));
+        assert_eq!(r.load, Some(0.02));
+        assert_eq!(r.used, Some(802));
+        assert_eq!(r.total, Some(8188));
+        let r = parse_nvidia_gpu("N/A, 0, N/A, 0").unwrap();
+        assert_eq!(r.temp, None);
+        assert_eq!(r.load, Some(0.0));
+        assert_eq!(r.used, None);
+        assert_eq!(r.total, None);
+        assert!(parse_nvidia_gpu("").is_none());
+    }
+
+    #[test]
+    fn amd_vram_bytes_to_mib() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::write(p.join("temp1_input"), "54000").unwrap();
+        fs::write(p.join("gpu_busy_percent"), "37").unwrap();
+        fs::write(p.join("mem_info_vram_used"), "1073741824").unwrap();
+        fs::write(p.join("mem_info_vram_total"), "8589934592").unwrap();
+        let amd = AmdGpu { temp: p.join("temp1_input"), device: p.to_path_buf() };
+        let r = amd.read();
+        assert_eq!(r.temp, Some(54.0));
+        assert_eq!(r.load, Some(0.37));
+        assert_eq!(r.used, Some(1024));
+        assert_eq!(r.total, Some(8192));
+        fs::remove_file(p.join("mem_info_vram_used")).unwrap();
+        assert_eq!(amd.read().used, None);
+        let mut s = Sys::default();
+        s.apply_gpu(Some(r));
+        s.apply_gpu(None);
+        assert!(!s.gpu_temp_valid && !s.gpu_load_valid);
+        assert_eq!(s.gpu_vram_used, None);
     }
 }

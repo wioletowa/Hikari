@@ -307,6 +307,14 @@ pub struct Settings {
     pub plugin_params: std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
     /// gauge | graph | number
     pub cpu_style: String,
+    /// inherit | gauge | graph | number — независимое оформление модуля GPU
+    pub gpu_style: String,
+    pub gpu_show_load: bool,
+    pub gpu_show_temp: bool,
+    /// off | used | total | percent — отображение видеопамяти
+    pub gpu_vram: String,
+    /// пиксельный значок вместо подписи gpu
+    pub gpu_icon: bool,
     /// модуль fan: gauge | graph | number — как цп и память (процент работы), rpm — значок и обороты
     pub fan_style: String,
     /// столы в баре: boxes — квадраты с номером, dots — точки, активный — квадрат
@@ -794,6 +802,11 @@ impl Default for Settings {
                 "power",
             ]),
             cpu_style: "gauge".into(),
+            gpu_style: "inherit".into(),
+            gpu_show_load: true,
+            gpu_show_temp: false,
+            gpu_vram: "off".into(),
+            gpu_icon: false,
             fan_style: "gauge".into(),
             ws_style: "boxes".into(),
             temp_style: "full".into(),
@@ -1176,6 +1189,12 @@ impl Settings {
         if self.ws_style != "dots" {
             self.ws_style = "boxes".into();
         }
+        if !crate::bartab::GPU_STYLES.iter().any(|(v, _)| *v == self.gpu_style.as_str()) {
+            self.gpu_style = "inherit".into();
+        }
+        if !crate::bartab::GPU_VRAM.iter().any(|(v, _)| *v == self.gpu_vram.as_str()) {
+            self.gpu_vram = "off".into();
+        }
         if !matches!(self.fan_style.as_str(), "graph" | "number" | "rpm") {
             self.fan_style = "gauge".into();
         }
@@ -1364,6 +1383,21 @@ impl Settings {
             .chain(&self.bar_center)
             .chain(&self.bar_right)
             .any(|x| x == m)
+    }
+
+    /// есть ли хотя бы один показатель в модуле GPU (иначе модуль не занимает места)
+    pub fn gpu_metrics_enabled(&self) -> bool {
+        self.gpu_show_load || self.gpu_show_temp || self.gpu_vram != "off"
+    }
+
+    pub fn gpu_bar_style(&self) -> &str {
+        if !self.gpu_show_load {
+            "number"
+        } else if self.gpu_style == "inherit" {
+            &self.cpu_style
+        } else {
+            &self.gpu_style
+        }
     }
 
     /// плеер виден и без всплывашки звука: модуль `media` в баре или виджет музыки
