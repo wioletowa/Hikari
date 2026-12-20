@@ -12,6 +12,17 @@ pub struct Section {
     pub text: String,
     pub spans: Vec<R>,
     pub words: Vec<Vec<WordBox>>,
+    reflow: bool,
+}
+impl Section {
+    pub fn request_text(&self) -> std::borrow::Cow<'_, str> {
+        if self.reflow {
+            // Сервис иначе может перевести визуальные строки плаката отдельно, даже в одном запросе.
+            self.text.replace('\n', " ").into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
 }
 #[derive(Clone, Debug)]
 struct Token {
@@ -270,9 +281,33 @@ fn quote_start(words: &[Token], names: &[Vec<String>]) -> Option<usize> {
 }
 // В общем режиме ни большой отдельный символ, ни отдалённый слабый фрагмент не задают
 // геометрию строки. Это проверка рамок/уверенности OCR, не распознавание объектов на снимке.
+fn cjk(c: char) -> bool {
+    matches!(c as u32,0x3040..=0x30ff|0x3400..=0x4dbf|0x4e00..=0x9fff|0xf900..=0xfaff|0x20000..=0x2fa1f)
+}
+fn cjk_mark(c: char) -> bool {
+    cjk(c) || "。、！？「」『』（）・，．：；?!".contains(c)
+}
+fn join_source(chunk: &[&Token]) -> String {
+    let mut s = String::new();
+    for (i, w) in chunk.iter().enumerate() {
+        if i > 0 {
+            let prev = chunk[i - 1];
+            let continuous = prev.text.chars().last().is_some_and(cjk_mark)
+                && w.text.chars().next().is_some_and(cjk_mark)
+                && (w.bbox.x - prev.bbox.right()) <= prev.bbox.h.max(w.bbox.h).max(4);
+            if !continuous {
+                s.push(' ')
+            }
+        }
+        s.push_str(&w.text)
+    }
+    s
+}
+
 fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
     let count = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
-    let solid = |t: &Token| t.conf >= 58. && letters(&t.text) && count(&t.text) >= 2;
+    let is_cjk = |t: &Token| t.text.chars().any(cjk);
+    let solid = |t: &Token| t.conf >= 58. && letters(&t.text) && (count(&t.text) >= 2 || is_cjk(t));
     let h = median(
         words
             .iter()
@@ -287,6 +322,10 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
         let body = solid(t) && n >= 3;
         let limit = if body { h } else { h.min(typical * 5 / 4) };
         let height = t.bbox.h;
+        // Кандзи и кана могут составлять слово из единственного знака, включая короткий штрих.
+        if is_cjk(t) {
+            return height <= h.max(typical) * 2 && t.bbox.w <= h.max(typical) * (n as i32 + 3);
+        }
         // Высота пустых знаков (точка/тире) естественно мала. Для слова или цифры это не так.
         height <= limit * 7 / 4
             && (n == 0 || height * 2 >= h)
@@ -310,15 +349,59 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
         let between = before.is_some_and(|p| solid(p) && aligned(p) && close(p, t))
             && next.is_some_and(|p| solid(p) && aligned(p) && close(p, t));
         let n = count(&t.text);
-        let punctuation = t.text.chars().all(|c| " .,!?;:—–-'’()«»".contains(c));
-        let connector = t
+        let punctuation = t
             .text
             .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, ':' | '%' | '.' | ',' | '-'))
-            && n > 0;
+            .all(|c| " .,!?;:—–-'’()«»№。、！？「」『』".contains(c));
+        let connector = t.text.chars().all(|c| {
+            c.is_ascii_digit()
+                || matches!(c, ':' | '%' | '.' | ',' | '-' | '–' | '(' | ')' | '[' | ']')
+        }) && n > 0;
+        // Время или номер часто идут ПОСЛЕ односимвольного слова или знака №, а не
+        // непосредственно рядом с «надёжным словом». Не теряем их на краю фразы.
+        let numeric = connector
+            && t.conf >= 65.
+            && current.iter().any(solid)
+            && current.last().is_some_and(|p| close(p, t));
+        // Два уверенно прочитанных слова по обе стороны поддерживают небольшое,
+        // чуть менее уверенное слово в том же алфавите («ждём ещё две»).
+        let supported = between
+            && t.conf >= 30.
+            && n >= 3
+            && t.text.chars().all(char::is_alphabetic)
+            && [before, next].into_iter().flatten().all(|p| {
+                p.conf >= 80.
+                    && [super::Script::Cyr, super::Script::Lat]
+                        .into_iter()
+                        .any(|k| super::clean(&p.text, k) && super::clean(&t.text, k))
+            });
+        // Первое слово абзаца иногда прочитано верно, но имеет низкую уверенность:
+        // у него есть поддержка только справа. Не принимать это за автономный чип/значок.
+        let weak_start = current.is_empty()
+            && i == 0
+            && t.conf >= 17.
+            && (3..=16).contains(&n)
+            && t.text.chars().all(char::is_alphabetic)
+            && t.text.chars().skip(1).all(char::is_lowercase)
+            && t.bbox.h * 3 >= h * 2
+            && t.bbox.h * 4 <= h * 5
+            && t.bbox.w * 3 >= h * n as i32
+            && next.zip(words.get(i + 2)).is_some_and(|(a, b)| {
+                [a, b]
+                    .into_iter()
+                    .all(|p| p.conf >= 80. && solid(p) && aligned(p))
+                    && close(t, a)
+                    && close(a, b)
+                    && [super::Script::Cyr, super::Script::Lat]
+                        .into_iter()
+                        .any(|k| [t, a, b].into_iter().all(|p| super::clean(&p.text, k)))
+            });
         let keep = !link(&t.text)
             && aligned(t)
             && (solid(t)
+                || numeric
+                || supported
+                || weak_start
                 || (adjacent && t.conf >= 44. && (n == 1 || connector || punctuation))
                 || (between && t.conf >= 38. && n >= 2 && letters(&t.text)));
         let gap = current.last().is_some_and(|p| !close(p, t));
@@ -339,6 +422,68 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
     groups
 }
 
+// Разрыв строки внутри надписи на плакате — не граница предложения. Объединяем только
+// минимум три целые соседние строки одной высоты с общим центром или полем,
+// когда следующие строки явно продолжаются со строчной буквы. Чипы не объединяем.
+fn continuation_rows(rows: &[Row], typical: i32) -> Vec<bool> {
+    let span = |r: &Row| {
+        let chunks = plain_chunks(&r.words, typical);
+        if chunks.len() != 1 {
+            return None;
+        }
+        let words = &chunks[0];
+        let first = words.iter().min_by_key(|t| t.ordinal)?;
+        let last = words.iter().max_by_key(|t| t.ordinal)?;
+        let bounds = words.iter().map(|t| t.bbox).reduce(union)?;
+        let n = words
+            .iter()
+            .flat_map(|t| t.text.chars())
+            .filter(|c| c.is_alphabetic())
+            .count();
+        (n >= 5
+            && words.len() >= 2
+            && words.len() == r.words.len()
+            && words
+                .iter()
+                .all(|t| !link(&t.text) && !t.text.starts_with(['@', '!', '#'])))
+        .then(|| {
+            (
+                bounds,
+                first.text.chars().find(|c| c.is_alphabetic()),
+                last.text.chars().last(),
+            )
+        })
+    };
+    let spans: Vec<_> = rows.iter().map(span).collect();
+    let candidate = |pair: &[Option<(R, Option<char>, Option<char>)>]| {
+        let (Some((a, _, last)), Some((b, first, _))) = (pair[0], pair[1]) else {
+            return false;
+        };
+        let gap = b.y - a.bottom();
+        let same_height = a.h.min(b.h) * 3 >= a.h.max(b.h) * 2;
+        let h = a.h.max(b.h);
+        let same_column =
+            (a.x - b.x).abs() <= h / 3 || ((a.x + a.right()) - (b.x + b.right())).abs() <= h;
+        let overlap = a.right().min(b.right()) - a.x.max(b.x);
+        let line_finished = last.is_none_or(|c| ".!?…。！？:;".contains(c));
+        same_height
+            && same_column
+            && gap >= -(h / 5)
+            && gap <= h
+            && overlap * 4 >= a.w.min(b.w) * 3
+            && !line_finished
+            && first.is_some_and(char::is_lowercase)
+    };
+    let mut breaks = vec![false; rows.len()];
+    let pair: Vec<_> = spans.windows(2).map(candidate).collect();
+    for i in 0..pair.len().saturating_sub(1) {
+        if pair[i] && pair[i + 1] {
+            breaks[i + 1] = true;
+            breaks[i + 2] = true;
+        }
+    }
+    breaks
+}
 pub(super) fn split(
     raw: &[Vec<(Word, String)>],
     scale: i32,
@@ -389,6 +534,7 @@ pub(super) fn split(
         })
         .unwrap_or_default();
 
+    let continuation = chat.is_none().then(|| continuation_rows(&rows,height));
     let mut sections: Vec<Section> = vec![];
     let mut last: Option<(R, (u32, u32))> = None;
     for (i, row) in rows.iter().enumerate() {
@@ -460,7 +606,10 @@ pub(super) fn split(
                 continue;
             }
             let bounds = chunk.iter().map(|t| t.bbox).reduce(union).unwrap();
-            let cont = last.is_some_and(|(r, b)| {
+            let linked = !new_fragment
+                && continuation.as_ref().is_some_and(|c| c[i])
+                && last.is_some();
+            let cont = linked || last.is_some_and(|(r, b)| {
                 let gap = bounds.y - r.bottom();
                 let similar = bounds.h.min(r.h) * 3 >= bounds.h.max(r.h) * 2;
                 let aligned = (bounds.x - r.x).abs()
@@ -472,40 +621,56 @@ pub(super) fn split(
                 let clipped = sections
                     .last()
                     .is_some_and(|s| s.text.ends_with("...") || s.text.ends_with('…'));
-                !is_quote
-                    && !new_fragment
-                    && gap >= -height / 4
-                    && gap
-                        <= if chat.is_some() {
-                            height * 3 / 2
-                        } else {
-                            height * 3 / 4
-                        }
-                    && aligned
-                    && (chat.is_some()
-                        || (!clipped && similar && (b == row.block || gap <= height / 2)))
-            });
-            if !cont {
-                sections.push(Section {
-                    text: String::new(),
-                    spans: vec![],
-                    words: vec![],
+                let paragraph_next = chat.is_none()
+                        && b.0 == row.block.0
+                        && chunk.len() >= 3
+                        && chunk.iter().min_by_key(|t| t.ordinal).is_some_and(|t| {
+                            t.text
+                                .chars()
+                                .find(|c| c.is_alphabetic())
+                                .is_some_and(char::is_lowercase)
+                        })
+                        && sections.last().is_some_and(|s| {
+                            s.text.split_whitespace().count() >= 4
+                                && s.text.ends_with(|c| !".!?…。！？:;".contains(c))
+                        })
+                        && gap <= height;
+                    !is_quote
+                        && !new_fragment
+                        && gap >= -height / 4
+                        && (paragraph_next
+                            || gap
+                                <= if chat.is_some() {
+                                    height * 3 / 2
+                                } else {
+                                    height * 3 / 4
+                                })
+                        && aligned
+                        && (chat.is_some()
+                            || (!clipped
+                                && similar
+                                && (paragraph_next || b == row.block || gap <= height / 2)))
                 });
+            if !cont {
+                sections.push(Section::default());
             }
             // Geometry processing uses physical x; TSV word order preserves RTL and mixed runs.
             let mut chunk = chunk.iter().collect::<Vec<_>>();
             chunk.sort_by_key(|t| t.ordinal);
             let out = sections.last_mut().expect("previous fragment");
+            let wraps = cont
+                && chat.is_none()
+                && out.text.ends_with(|c| !".!?…。！？:;".contains(c))
+                && chunk[0]
+                    .text
+                    .chars()
+                    .find(|c| c.is_alphabetic())
+                    .is_some_and(char::is_lowercase);
             if !out.text.is_empty() {
                 out.text.push('\n');
             }
-            out.text.push_str(
-                &chunk
-                    .iter()
-                    .map(|w| w.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
+            out.text.push_str(&join_source(&chunk));
+            out.reflow |= linked || wraps;
             out.spans.push(bounds);
             out.words.push(
                 chunk
@@ -563,6 +728,7 @@ pub(super) fn bounded(
                 size += 1;
             }
             current.text.push_str(line);
+            current.reflow = block.reflow;
             size += chars;
             current.spans.push(span);
             current.words.push(words);
@@ -623,6 +789,7 @@ mod tests {
                 R::new(1, 40, 70, 10),
             ],
             words: vec![vec![], vec![], vec![]],
+            reflow: false,
         };
         let (p, limited) = bounded(vec![block.clone()], 8, 24, 7);
         assert!(!limited);
@@ -756,6 +923,138 @@ mod tests {
         let (found, _) = split(&[title, caption], 1, 320, 120);
         assert_eq!(found.len(), 2);
         assert_eq!(found[1].text, "caption here");
+    }
+
+    #[test]
+    fn preserves_data_after_a_short_word_and_cjk_short_tokens() {
+        let (got, _) = split(
+            &[
+                line(1, 20, &[(12, "Звук"), (48, "в"), (59, "19:30.")]),
+                line(2, 70, &[(12, "Билет"), (55, "№"), (68, "42.")]),
+                line(3, 110, &[(12, "Names"), (53, "(RFC"), (88, "6761)")]),
+                line(
+                    4,
+                    150,
+                    &[
+                        (12, "図書"),
+                        (30, "館"),
+                        (41, "は"),
+                        (51, "六"),
+                        (62, "時"),
+                        (72, "。"),
+                    ],
+                ),
+            ],
+            1,
+            500,
+            220,
+        );
+        assert_eq!(
+            got.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+            [
+                "Звук в 19:30.",
+                "Билет № 42.",
+                "Names (RFC 6761)",
+                "図書館は六時。"
+            ]
+        );
+    }
+    #[test]
+    fn keeps_weak_word_between_high_confidence_neighbors_only() {
+        let mut a = line(
+            1,
+            20,
+            &[(12, "ждём"), (49, "ещё"), (77, "две"), (106, "минуты.")],
+        );
+        a[1].0.conf = 36.;
+        let (out, _) = split(&[a], 1, 400, 80);
+        assert_eq!(out[0].text, "ждём ещё две минуты.");
+    }
+    #[test]
+    fn centered_continuations_keep_five_drawable_lines_in_one_request() {
+        let text = [
+            line(1, 20, &[(75, "Use"), (103, "the"), (131, "light")]),
+            line(2, 39, &[(65, "you"), (93, "already"), (149, "have")]),
+            line(3, 58, &[(71, "to"), (92, "show"), (127, "others")]),
+            line(4, 77, &[(72, "where"), (113, "the"), (141, "next")]),
+            line(5, 96, &[(78, "step"), (112, "begins.")]),
+        ];
+        let (found, _) = split(&text, 1, 320, 120);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].spans.len(), 5);
+        assert_eq!(
+            found[0].request_text(),
+            "Use the light you already have to show others where the next step begins."
+        );
+        assert_eq!(
+            found[0].text,
+            "Use the light\nyou already have\nto show others\nwhere the next\nstep begins."
+        );
+    }
+
+    #[test]
+    fn keeps_weak_opening_word_with_two_aligned_neighbors_not_an_icon() {
+        let mut a = line(
+            1,
+            20,
+            &[
+                (12, "Item"),
+                (45, "price"),
+                (83, "and"),
+                (108, "fees"),
+                (141, "convert"),
+            ],
+        );
+        a[0].0.conf = 18.5;
+        let b = line(
+            2,
+            40,
+            &[
+                (12, "to"),
+                (33, "your"),
+                (64, "currency."),
+                (178, "Learn"),
+                (220, "more."),
+            ],
+        );
+        let (found, _) = split(&[a.clone(), b.clone()], 1, 320, 120);
+        assert_eq!(
+            found[0].request_text(),
+            "Item price and fees convert to your currency."
+        );
+        a[0].0.text = "ICO".into();
+        a[0].1 = "ICO".into();
+        let (found, _) = split(&[a, b], 1, 320, 120);
+        assert!(found.iter().all(|s| !s.text.contains("ICO")));
+    }
+    #[test]
+    fn detached_chips_headers_and_urls_are_not_centered_continuations() {
+        let chips = [
+            line(
+                1,
+                20,
+                &[(55, "live"), (86, "show"), (193, "tiny"), (225, "settings")],
+            ),
+            line(2, 39, &[(65, "start"), (104, "here")]),
+            line(3, 58, &[(52, "more"), (88, "options")]),
+            line(
+                4,
+                77,
+                &[(54, "go"), (73, "to"), (105, "https://demo.invalid/a")],
+            ),
+        ];
+        let (found, _) = split(&chips, 1, 320, 120);
+        assert_eq!(found[0].text, "live show");
+        assert_eq!(found[1].text, "tiny settings");
+        assert!(found.iter().all(|s| !s.text.contains("https://")));
+        let complete = [
+            line(5, 20, &[(70, "We"), (90, "wait.")]),
+            line(6, 39, &[(46, "Getting"), (100, "ready now")]),
+            line(7, 58, &[(54, "Talks"), (91, "start soon")]),
+        ];
+        assert!(continuation_rows(&rows(&complete, 1, 320, 120), 14)
+            .iter()
+            .all(|b| !b));
     }
 
     #[test]

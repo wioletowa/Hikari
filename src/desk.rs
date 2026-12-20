@@ -1015,6 +1015,7 @@ impl App {
 
     /// сетка под монитор, бары, размер; места — заново по ней
     pub fn desk_relayout(&mut self) {
+        if self.st.locked { return; }
         let Some(out) = self
             .surfs
             .values()
@@ -1031,28 +1032,16 @@ impl App {
             icon_size(&self.st),
             lines(&self.st),
         );
-        self.st.desk.blocked = self
-            .surfs
-            .values()
-            // часы за объектом занимают место так же, как над обоями: смена слоя не
-            // перекладывает значки (спящая поверхность часов — не в счёт)
-            .filter(|s| {
-                !s.closing
-                    && s.output == out
-                    && match s.kind {
-                        SKind::Widget(_) => true,
-                        SKind::WallClock => crate::wallclock::on(&self.st),
-                        _ => false,
-                    }
-            })
-            .map(crate::widgets::visible_rect)
-            .collect();
+        self.st.desk.blocked=self.st.widget_frames.values().filter(|(o,_)|o==&out).map(|(_,r)|*r).collect();
+        let preview = self.st.config_test.is_some();
         let d = &mut self.st.desk;
         let (items, g, blocked) = (d.items.clone(), d.grid, d.blocked.clone());
-        let before = d.cells().clone();
-        let placement = layout(&items, d.cells(), &g, &blocked);
-        d.placement = placement;
-        if *d.cells() != before {
+        // Настраиваем виджеты: временно видны даже выключенные. Не переносим файлы
+        // навсегда только потому, что их место занял предпросмотр.
+        let mut cells = d.cells().clone();
+        d.placement = layout(&items, &mut cells, &g, &blocked);
+        if !preview && !self.st.editing && *d.cells() != cells {
+            *d.cells() = cells;
             save_places(&d.places);
         }
         self.dirty(&SKind::Desk);

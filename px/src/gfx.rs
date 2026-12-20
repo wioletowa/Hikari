@@ -253,12 +253,21 @@ impl<'a> Canvas<'a> {
     /// проявление панели: при k клетка видна, если её порог ниже k. Узор — из настроек
     /// (set_reveal): Байер, строки, шум, диагональ или крупные блоки
     pub fn dissolve(&mut self, k: f32, cell: i32) {
+        self.dissolve_to(k, cell, C(0));
+    }
+
+    /// То же проявление поверх заданного фона; исходные видимые пиксели не меняются.
+    pub fn dissolve_to(&mut self, k: f32, cell: i32, bg: C) {
         let r = R::new(-self.ox, -self.oy, self.w, self.h);
-        self.dissolve_rect(r, k, cell);
+        self.mask_reveal(r, k, cell, bg.premul());
     }
 
     /// то же проявление, но только внутри r (появление отдельных значков, меню внутри окна)
     pub fn dissolve_rect(&mut self, r: R, k: f32, cell: i32) {
+        self.mask_reveal(r, k, cell, 0);
+    }
+
+    fn mask_reveal(&mut self, r: R, k: f32, cell: i32, hidden: u32) {
         if k >= 1.0 {
             return;
         }
@@ -271,7 +280,7 @@ impl<'a> Canvas<'a> {
         // порог клетки в 0..256; клетка видна, если порог < lvl
         let lvl = (k.clamp(0.0, 1.0) * 256.0) as i32;
         // три способа, по замерам самый быстрый для своего узора (tools: шелл ~0.2–0.3 мс на
-        // панель 780×560): Байер — поштучно по таблице, строки и диагональ — отрезками нулей
+        // панель 780×560): Байер — поштучно по таблице, строки и диагональ — отрезками фона
         // (сплошные куски), шум — маской без ветвлений
         if matches!(style, Reveal::Dither | Reveal::Blocks) {
             // четыре строки узора на всю ширину — заранее, чтобы в цикле не делить на клетку
@@ -289,7 +298,7 @@ impl<'a> Canvas<'a> {
                 let row = (y * w + r.x) as usize;
                 for (p, &h) in self.buf[row..row + r.w as usize].iter_mut().zip(hide) {
                     if h {
-                        *p = 0;
+                        *p = hidden;
                     }
                 }
             }
@@ -319,7 +328,7 @@ impl<'a> Canvas<'a> {
                 }
                 let row = (y * self.w + r.x) as usize;
                 for (p, &m) in self.buf[row..row + r.w as usize].iter_mut().zip(&keep) {
-                    *p &= m;
+                    *p = (*p & m) | (hidden & !m);
                 }
             }
             return;
@@ -342,7 +351,7 @@ impl<'a> Canvas<'a> {
             let row = (y * self.w + r.x) as usize;
             let line = &mut self.buf[row..row + r.w as usize];
             for &(a, b) in &runs {
-                line[a..b].fill(0);
+                line[a..b].fill(hidden);
             }
         }
     }
@@ -1299,6 +1308,9 @@ pub fn icon7(name: &str) -> Option<&'static [&'static str; 7]> {
         "image" => &[
             "#######", "#.....#", "#.#...#", "#...#.#", "#..####", "#.#####", "#######",
         ],
+        "power_plug" => &[
+            ".#.#...", ".#.#...", "#####..", "#...#..", ".###...", "..#....", "..####.",
+        ],
         "power" => &[
             "...#...", ".#.#.#.", "#..#..#", "#.....#", "#.....#", ".#...#.", "..###..",
         ],
@@ -1480,6 +1492,12 @@ pub fn icon7(name: &str) -> Option<&'static [&'static str; 7]> {
         "grid" => &[
             ".......", ".##.##.", ".##.##.", ".......", ".##.##.", ".##.##.", ".......",
         ],
+        "faders" => &[
+            ".#.....", "#######", ".#.....", ".......", ".....#.", "#######", ".....#.",
+        ],
+        "puzzle" => &[
+            "..###..", "..###..", "######.", "####...", "####...", "######.", "######.",
+        ],
         "drag" => &[
             "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#",
         ],
@@ -1549,6 +1567,7 @@ pub fn icon7(name: &str) -> Option<&'static [&'static str; 7]> {
         "window" => &[
             "#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######",
         ],
+        "phone" => &[".#####.",".#...#.",".#...#.",".#...#.",".#...#.",".#####.","..###.."],
         "screen" => &[
             "#######", "#.....#", "#.....#", "#.....#", "#######", "...#...", "..###..",
         ],
@@ -1702,6 +1721,29 @@ impl RoundBox {
 #[cfg(test)]
 mod rounded_tests {
     use super::*;
+
+    #[test]
+    fn reveal_background_uses_the_same_cells_in_every_style() {
+        let (w, h) = (94, 61);
+        let source = vec![0xffa0_90f0; (w * h) as usize];
+        let bg = C::hex(0x261533);
+        for (name, style) in Reveal::ALL {
+            set_reveal(style, 2);
+            let mut first = source.clone();
+            Canvas::new(&mut first, w, h).dissolve_to(0.0, 4, bg);
+            assert!(first.iter().all(|&p| p == bg.0), "{name}");
+            let mut direct = source.clone();
+            Canvas::new(&mut direct, w, h).dissolve(0.48, 4);
+            let mut on_bg = source.clone();
+            Canvas::new(&mut on_bg, w, h).dissolve_to(0.48, 4, bg);
+            assert!(on_bg.contains(&bg.0) && on_bg.contains(&source[0]), "{name}");
+            assert!(direct.iter().zip(on_bg).all(|(&a, b)| b == if a == 0 { bg.0 } else { a }), "{name}");
+            let mut last = source.clone();
+            Canvas::new(&mut last, w, h).dissolve_to(1.0, 4, bg);
+            assert_eq!(last, source, "{name}");
+        }
+        set_reveal(Reveal::Dither, 1);
+    }
 
     #[test]
     fn smooth_rect_seam_between_fill_and_stroke_is_opaque() {

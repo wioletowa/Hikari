@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct Leds {
     /// яркость 0..1; None — подсветки нет (стационарный монитор)
     pub bright: Option<f32>,
+    /// Число уже перечисленных экранных устройств; не добавляет опросов при выключенном Flow.
+    pub(crate) screen_devices: usize,
     /// Последнее изменение для OSD. Ползунок панели по-прежнему управляет первым экраном.
     pub screen_osd: Option<f32>,
     pub kbd: f32,
@@ -134,6 +136,7 @@ pub fn spawn(tx: Sender<Msg>) {
                 let kbd = changed(&mut keyboards);
                 let now = Leds {
                     bright: screens.first().and_then(Backlight::level),
+                    screen_devices: screens.len(),
                     screen_osd: screen.or(last.screen_osd),
                     kbd: kbd.unwrap_or(last.kbd),
                     caps: any_on(&caps),

@@ -13,6 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 tempfile = "3"
+# Формат --xml у системного zbarimg; оба крейта уже в дереве зависимостей hikari-px.
+roxmltree = "0.20"
+base64 = "0.22"
+http = "1"
 qrcode = { version = "0.14.1", default-features = false }
 zeroize = "1"
 rustix = { version = "1", features = ["fs"] }
@@ -69,7 +73,8 @@ umbriel = []
 labwc = []
 
 [workspace]
-members = ["px", "launch"]
+members = ["px", "launch", "connect-daemon"]
+default-members = ["."]
 
 [profile.release]
 opt-level = 3

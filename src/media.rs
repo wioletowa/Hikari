@@ -5,11 +5,39 @@
 // один раз и пикселизуется под стиль. Кнопки — playerctl -p <плеер> play-pause / next / previous.
 
 use crate::app::{App, Msg, SKind};
+use crate::ui::Act;
 use calloop::channel::Sender;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WidgetControls {
+    pub control: bool,
+    pub play: bool,
+    pub pause: bool,
+    pub previous: bool,
+    pub next: bool,
+    pub seek: bool,
+}
+impl WidgetControls {
+    const PROPS: [&str; 6] = [
+        "CanControl", "CanPlay", "CanPause", "CanGoPrevious", "CanGoNext", "CanSeek"
+    ];
+
+    fn from_properties(p: &HashMap<String, zbus::zvariant::OwnedValue>) -> Self {
+        let has = |k| p.get(k).and_then(|v| bool::try_from(v).ok()).unwrap_or_default();
+        Self {
+            control: has("CanControl"),
+            play: has("CanPlay"),
+            pause: has("CanPause"),
+            previous: has("CanGoPrevious"),
+            next: has("CanGoNext"),
+            seek: has("CanSeek"),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct MediaState {
@@ -30,6 +58,7 @@ pub struct MediaState {
     pub repeat: String,
     /// перемешивание; None — плеер не умеет
     pub shuffle: Option<bool>,
+    pub widget_controls: WidgetControls,
 }
 
 impl Default for MediaState {
@@ -48,6 +77,7 @@ impl Default for MediaState {
             played: None,
             repeat: String::new(),
             shuffle: None,
+            widget_controls: WidgetControls::default(),
         }
     }
 }
@@ -56,6 +86,20 @@ impl MediaState {
     pub fn playing(&self) -> bool {
         self.status == "Playing"
     }
+    pub fn can_widget(&self, action: &Act) -> bool {
+        let caps = self.widget_controls;
+        if !caps.control || self.inst.is_empty() {
+            return false;
+        }
+        match action {
+            Act::MediaPlay | Act::WidgetMusicToggle(..) => if self.playing() { caps.pause } else { caps.play },
+            Act::MediaPrev => caps.previous,
+            Act::MediaNext => caps.next,
+            Act::MediaSeek => caps.seek && self.length.is_finite() && self.length > 0.0,
+            _ => false,
+        }
+    }
+
     /// позиция сейчас, с; пока играет — идёт сама
     pub fn now_pos(&self) -> f64 {
         let p = if self.playing() {
@@ -153,7 +197,60 @@ fn watch_players(tx: Sender<Msg>) {
     }
 }
 
+const PATH: &str = "/org/mpris/MediaPlayer2";
+const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+
+fn widget_controls(bus: Option<&zbus::blocking::Connection>, inst: &str) -> WidgetControls {
+    let Some(c) = bus.filter(|_| !inst.is_empty()) else {
+        return WidgetControls::default();
+    };
+    let dest = format!("{MPRIS}{inst}");
+    c.call_method(Some(dest.as_str()), PATH, Some(PROPERTIES), "GetAll", &(PLAYER,))
+        .ok()
+        .and_then(|reply| reply.body().deserialize().ok())
+        .map_or_else(WidgetControls::default, |properties| WidgetControls::from_properties(&properties))
+}
+
+/// Кнопки нового виджета обновляются и от чистой смены Can*: трек и статус
+/// могут остаться прежними. Запрашиваем свойства только замеченного плеера.
+fn watch_widget_controls(tx: Sender<Msg>) {
+    use zbus::blocking::{fdo::DBusProxy, MessageIterator};
+    let Ok(c) = zbus::blocking::connection::Builder::session()
+        .map(|b| b.method_timeout(std::time::Duration::from_secs(2)))
+        .and_then(|b| b.build()) else { return };
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal)
+        .interface(PROPERTIES).and_then(|b| b.member("PropertiesChanged"))
+        .and_then(|b| b.path(PATH)).and_then(|b| b.arg(0, PLAYER)).map(|b| b.build());
+    let Ok(rule) = rule else { return };
+    let Ok(messages) = MessageIterator::for_match_rule(rule, &c, Some(16)) else { return };
+    let Ok(dbus) = DBusProxy::new(&c) else { return };
+    for m in messages.flatten() {
+        let Ok((_, changed, invalidated)) = m.body().deserialize::<(
+            String, HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>,
+        )>() else { continue };
+        if !WidgetControls::PROPS.iter().any(|&p| changed.contains_key(p) || invalidated.iter().any(|i| i == p)) {
+            continue;
+        }
+        let header = m.header();
+        let Some(sender) = header.sender() else { continue };
+        for name in dbus.list_names().unwrap_or_default() {
+            let Some(inst) = name.as_str().strip_prefix(MPRIS) else { continue };
+            if dbus.get_name_owner(name.clone().into()).is_ok_and(|owner| owner.as_str() == sender.as_str()) {
+                if tx.send(Msg::MediaWidgetControls(inst.into(), widget_controls(Some(&c), inst))).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 pub fn spawn(tx: Sender<Msg>) {
+    let caps_tx = tx.clone();
+    std::thread::Builder::new()
+        .name("mpris-controls".into())
+        .spawn(move || watch_widget_controls(caps_tx))
+        .ok();
     let t = tx.clone();
     std::thread::Builder::new()
         .name("mpris".into())
@@ -163,7 +260,9 @@ pub fn spawn(tx: Sender<Msg>) {
         .name("media".into())
         .spawn(move || {
             // кто что умеет (повтор, перемешивание) — по одному вопросу шине на плеер
-            let bus = zbus::blocking::Connection::session().ok();
+            let bus = zbus::blocking::connection::Builder::session()
+                .map(|b| b.method_timeout(std::time::Duration::from_secs(2)))
+                .and_then(|b| b.build()).ok();
             let mut caps: HashMap<String, (bool, bool)> = HashMap::new();
             loop {
                 let fmt = "{{playerInstance}}\t{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}\t{{album}}\t{{loop}}\t{{shuffle}}";
@@ -187,7 +286,9 @@ pub fn spawn(tx: Sender<Msg>) {
                     } else {
                         *caps.entry(inst.to_string()).or_insert_with(|| player_caps(bus.as_ref(), inst))
                     };
-                    let _ = tx.send(Msg::Media(parse_line(&l, cap)));
+                    let mut m = parse_line(&l, cap);
+                    m.widget_controls = widget_controls(bus.as_ref(), inst);
+                    let _ = tx.send(Msg::Media(m));
                 }
                 let _ = c.wait();
                 let _ = tx.send(Msg::Media(MediaState::default()));
@@ -239,6 +340,7 @@ fn parse_line(l: &str, cap: (bool, bool)) -> MediaState {
             "false" if cap.1 => Some(false),
             _ => None,
         },
+        widget_controls: WidgetControls::default(),
     }
 }
 
@@ -366,6 +468,27 @@ impl App {
         self.media_pick_sync();
     }
 
+    pub fn media_widget_controls(&mut self, inst: &str, controls: WidgetControls) {
+        if let Some(p) = self.st.players.iter_mut().find(|p| p.inst == inst) {
+            p.widget_controls = controls;
+        }
+        if self.st.media.inst != inst || self.st.media.widget_controls == controls {
+            return;
+        }
+        self.st.media.widget_controls = controls;
+        let ids: Vec<_> = self.st.set.widgets.iter()
+            .filter(|w| crate::widgets::styled_media(w))
+            .map(|w| w.id).collect();
+        self.dirty_where(|k| matches!(k, SKind::Widget(id) if ids.contains(id)));
+    }
+
+    /// Клик/отпускание могло прийти между сменой возможностей и новой отрисовкой.
+    pub(crate) fn widget_media_rejects(&self, sid: u32, act: &Act) -> bool {
+        let Some(SKind::Widget(id)) = self.surf_kind(sid) else { return false };
+        self.st.set.widgets.iter().any(|w| w.id == id && crate::widgets::styled_media(w))
+            && (self.st.editing || !self.st.media.can_widget(act))
+    }
+
     /// список живых плееров с шины: ушедшие забываются (playerctl об уходе не всегда скажет)
     pub fn media_players(&mut self, live: Vec<String>) {
         self.st.players.retain(|p| live.contains(&p.inst));
@@ -431,7 +554,12 @@ impl App {
 
     /// захват звука для эквалайзера — пока тот где-то виден и музыка играет
     pub fn viz_sync(&self) {
-        viz_wanted(self.media_visible() && self.st.media.playing());
+        let visible = if self.st.config_test.is_some() {
+            self.st.runtime_settings().viz_placed()
+        } else {
+            self.media_visible()
+        };
+        viz_wanted(visible && self.st.media.playing());
     }
 
     /// поправить показанный плеер и его запись в списке плееров

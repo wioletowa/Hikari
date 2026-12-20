@@ -50,6 +50,9 @@ pub struct Part {
     pub id: String,
     pub name: String,
     pub name_en: String,
+    // Метаданные сетки необязательны: ошибочное объявление не ломает сам плагин.
+    pub allowed_spans: Option<toml::Value>,
+    pub default_span: Option<toml::Value>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -57,6 +60,22 @@ pub struct Part {
 pub struct Launch {
     pub prefix: String,
     pub name: String,
+}
+
+impl Part {
+    pub(crate) fn widget_spans(&self) -> Option<crate::widget_layout::SpanSpec> {
+        let pair = |v:&toml::Value| -> Option<[u8;2]> {
+            let a=v.as_array()?;
+            if a.len()!=2 { return None; }
+            Some([u8::try_from(a[0].as_integer()?).ok()?, u8::try_from(a[1].as_integer()?).ok()?])
+        };
+        let a=self.allowed_spans.as_ref()?.as_array()?;
+        if a.is_empty() || a.len()>24 { return None; }
+        let a:Vec<_>=a.iter().filter_map(pair).filter(|p|(1..=4).contains(&p[0])&&(1..=3).contains(&p[1])).collect();
+        if a.is_empty() { return None; }
+        let d=self.default_span.as_ref().and_then(pair);
+        Some(crate::widget_layout::SpanSpec::plugin(&a,d))
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -391,6 +410,7 @@ impl App {
         }
         if changed {
             self.plug_sync_shared();
+            if self.st.set.widgets.iter().any(|w| w.kind=="plugin") {self.sync_widgets();}
             self.dirty_where(|k| {
                 matches!(k, SKind::Bar | SKind::Widget(_) | SKind::Modal)
             });

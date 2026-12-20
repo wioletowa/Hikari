@@ -23,6 +23,7 @@ pub const TABS: &[(&str, &str, &str)] = &[
     ("cal", "cal", "календарь"),
     ("calc", "calc", "калькулятор"),
     ("clock", "clock", "часы"),
+    (crate::screen_time_ui::KIND, "chart", "экранное время"),
 ];
 /// содержимое любой вкладки — один размер окна на всю панель
 pub const TAB_SIZE: (i32, i32) = (660, 372);
@@ -548,6 +549,7 @@ impl App {
         let v = v.clamp(0.0, 1.0);
         self.st.audio.volume = v;
         self.st.ctl_hold = Some(std::time::Instant::now() + std::time::Duration::from_millis(1200));
+        self.st.flow_volume.manual_override();
         crate::audio::set_volume(v);
         self.dirty(&crate::app::SKind::Popup);
     }
@@ -556,6 +558,7 @@ impl App {
         let v = v.clamp(0.01, 1.0);
         self.st.leds.bright = Some(v);
         self.st.ctl_hold = Some(std::time::Instant::now() + std::time::Duration::from_millis(1200));
+        self.st.flow_brightness.manual_override();
         crate::leds::set_brightness(v);
         self.dirty(&crate::app::SKind::Popup);
     }

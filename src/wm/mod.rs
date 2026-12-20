@@ -55,7 +55,32 @@ mod backend;
 pub use backend::set_cursor;
 #[cfg(feature = "hyprland")]
 pub use backend::{reset_borders, set_borders};
-pub use backend::{game_focused, layout_only, spawn_stream, Raw, APPID_HINT, NAME};
+pub use backend::{game_focused, layout_only, Raw, APPID_HINT, NAME};
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FocusUpdate {
+    Unrelated,
+    Changed,
+    Snapshot,
+    Disconnected,
+}
+pub(crate) fn screen_time_event(raw: &Raw) -> FocusUpdate {
+    #[cfg(not(any(feature = "sway", feature = "hyprland", feature = "umbriel", feature = "labwc")))]
+    {
+        if raw.get("HikariCastDisconnected").is_some() {
+            return FocusUpdate::Disconnected;
+        }
+        if raw.get("WindowsChanged").and_then(|w| w.get("windows")).is_some_and(|w| w.is_array()) {
+            return FocusUpdate::Snapshot;
+        }
+        if ["WindowFocusChanged", "WindowOpenedOrChanged", "WindowClosed"].iter().any(|k| raw.get(*k).is_some()) {
+            return FocusUpdate::Changed;
+        }
+    }
+    let _ = raw;
+    FocusUpdate::Unrelated
+}
 
 use std::sync::mpsc;
 
@@ -173,6 +198,10 @@ pub enum Do {
 #[derive(Default)]
 pub struct Wm {
     pub ws: Vec<Ws>,
+    #[cfg(feature = "umbriel")]
+    output_focus: Option<String>,
+    #[cfg(feature = "umbriel")]
+    umbriel_focus: std::sync::Arc<std::sync::Mutex<backend::FocusPolicy>>,
     pub wins: Vec<Win>,
     pub kb_names: Vec<String>,
     pub kb_idx: usize,
@@ -182,6 +211,8 @@ pub struct Wm {
     pub casting: bool,
     /// Есть полный снимок активных трансляций от текущего соединения.
     pub cast_known: bool,
+    /// Текущий поток IPC прислал полный список окон; устаревшие флаги фокуса не используем.
+    pub(crate) windows_ready: bool,
     pub casts: Vec<Cast>,
     /// спрятанные «свёрнутые» окна
     pub hidden: Vec<u64>,
@@ -220,6 +251,13 @@ impl Wm {
         }
     }
 
+    pub(crate) fn watch(&self, send: impl Fn(Raw) + Send + 'static) {
+        #[cfg(feature = "umbriel")]
+        backend::spawn_stream(std::sync::Arc::downgrade(&self.umbriel_focus), send);
+        #[cfg(not(feature = "umbriel"))]
+        backend::spawn_stream(send);
+    }
+
     pub fn act(&self, a: Do) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(a);
@@ -228,6 +266,10 @@ impl Wm {
 
     // ── запросы ─────────────────────────────────────────────────────────────
     pub fn focused_output(&self) -> String {
+        #[cfg(feature = "umbriel")]
+        if let Some(out) = &self.output_focus {
+            return out.clone();
+        }
         self.ws
             .iter()
             .find(|w| w.focused)

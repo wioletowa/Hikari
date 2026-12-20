@@ -545,7 +545,7 @@ impl App {
                 let mut texts = vec![];
                 let mut words = vec![];
                 for section in recognized.sections {
-                    texts.push(section.text);
+                    texts.push(section.request_text().into_owned());
                     words.push(section.words);
                 }
                 send(Message::Read(
@@ -815,6 +815,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         Phase::Done => "",
     };
     let ready = !p.translated.is_empty();
+    let mut overflow = false;
     let mut hits = p.hits.borrow_mut();
     let build_hits = hits.0 != p.epoch || hits.1 != Some(sel);
     if build_hits {
@@ -840,7 +841,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
                         p.source.rows(sel, &mut hits.2, Some(i));
                     }
                 } else {
-                    v.draw(ui, sel, answer, i, build_hits.then_some(&mut hits.2));
+                    overflow |= v.draw(ui, sel, answer, i, build_hits.then_some(&mut hits.2));
                 }
             }
         }
@@ -1093,7 +1094,9 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         } else {
             l("Перевод", "Translation")
         };
-        let meta = if p.from.is_none() {
+        let meta = if overflow && !p.full && matches!(p.phase, Phase::Done) {
+            l("не всё уместилось", "not all text fits").into()
+        } else if p.from.is_none() {
             p.detected
                 .as_deref()
                 .map(|s| {
@@ -1156,7 +1159,11 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
                 },
                 "",
                 "tr-full",
-                Tone::Ghost,
+                if overflow && !p.full {
+                    Tone::Primary
+                } else {
+                    Tone::Ghost
+                },
                 true,
             );
         }
@@ -1287,6 +1294,19 @@ mod tests {
         p.move_grip(40., 40.);
         assert_eq!(p.pos, Some((484, 403)));
     }
+    #[test]
+    fn full_copy_uses_provider_answer_not_abbreviated_overlay() {
+        let a = "Подарочные подписки на неделю";
+        let b = "Первые участники…"; // Многоточие реально прислал провайдер.
+        let mut p = Panel::default();
+        p.answers = vec![Some(a.into()), Some(b.into())];
+        p.collect_ready();
+        assert_eq!(
+            p.copy_text().as_deref(),
+            Some("Подарочные подписки на неделю\n\nПервые участники…")
+        );
+    }
+
     #[test]
     fn changing_languages_clears_all_answers_but_can_reuse_geometry() {
         let mut p = Panel::default();

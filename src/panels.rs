@@ -167,6 +167,9 @@ impl App {
 
     // ── всплывашки бара ─────────────────────────────────────────────────────
     pub fn open_popup(&mut self, kind: &'static str, out: &str, ax: i32) {
+        if kind == "bat" && self.st.sys.bat.is_none() && self.st.profiles.is_none() {
+            return;
+        }
         if kind == "cal" { self.record_find_drafts(); }
         self.st.ctl_out = false;
         // островок ещё сворачивается — довернуть сразу: щелчок по нему раскроет заново
@@ -293,7 +296,10 @@ impl App {
         match kind {
             "bat" => {
                 self.power_profiles(None);
-                self.bat_limit_read();
+                if self.st.sys.bat.is_some() {
+                    self.bat_limit_read();
+                    self.battery_history_opened();
+                }
             }
             "net" => net::refresh_wifi(self.tx.clone()),
             "bt" => net::refresh_bt(self.tx.clone()),
@@ -307,6 +313,9 @@ impl App {
             "wallhaven" => self.wh_opened(),
             "fan" => self.st.fan.sample(),
             "sys" => self.st.procs.sample(),
+            crate::screen_time_ui::KIND => {
+                self.screen_time_tick(std::time::Instant::now());
+            }
             _ => {}
         }
         self.viz_sync();
@@ -358,7 +367,7 @@ impl App {
     pub fn close_popup(&mut self) {
         // раскрытый островок сворачивается сам: края рассыпаются до свёрнутой полосы
         // (island::draw_panel), поверхность уходит потом (island_tick)
-        if self.st.popup_is("island") && self.st.set.anim() {
+        if self.st.popup_is("island") && self.st.animations() {
             if self.st.island.closing.is_none() {
                 self.st.island.closing = Some(std::time::Instant::now());
                 // меню трея из островка уходит вместе с ним
@@ -434,16 +443,16 @@ impl App {
     }
 
     // ── меню ────────────────────────────────────────────────────────────────
-    pub fn open_menu(&mut self, m: menu::MenuState) {
+    pub fn open_menu(&mut self, mut m: menu::MenuState) {
         self.close_menu();
         let out = m.output.clone();
-        let (w, h) = menu::size(&m, &mut self.res.fonts);
         let (ow, oh) = self.output_size(&out);
+        if m.panel.is_some(){m.nav.height=(oh-self.bar_reserve_bottom(&out)-16).max(1);}
+        let (w, h) = menu::size(&m, &mut self.res.fonts);
         let x = m.x.clamp(4, (ow - w - 8).max(4));
         // над точкой (из списка трея) — низ меню у курсора; нижний бар не закрываем
         let y = if m.above { m.y - h } else { m.y };
         let y = y.clamp(4, (oh - h - 8 - self.bar_reserve_bottom(&out)).max(4));
-        let mut m = m;
         m.last = Some((w, h));
         self.st.menu = Some(m);
         self.mk_catcher(&out);
@@ -465,7 +474,7 @@ impl App {
         }
     }
     pub fn close_menu(&mut self) {
-        if self.st.field_focus == Some("w_hex") {
+        if matches!(self.st.field_focus, Some("w_hex" | "w_font_search" | "w_photo_minutes")) {
             self.st.field_focus = None;
         }
         if self.st.menu.take().is_some() {

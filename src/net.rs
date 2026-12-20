@@ -6,7 +6,7 @@ use calloop::channel::Sender;
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::OnceLock;
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 #[derive(Clone, Default, Debug)]
@@ -487,6 +487,7 @@ pub struct BtDev {
 
 #[derive(Clone, Default, Debug)]
 pub struct BtState {
+    pub(crate) observed: bool,
     pub present: bool,
     pub powered: bool,
     pub discovering: bool,
@@ -517,8 +518,11 @@ pub fn system() -> Option<Connection> {
 type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
 
 fn query_bt() -> BtState {
+    SYS.get().map(query_bt_on).unwrap_or_default()
+}
+
+fn query_bt_on(c: &Connection) -> BtState {
     let mut s = BtState::default();
-    let Some(c) = SYS.get() else { return s };
     let Ok(p) = Proxy::new(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager") else {
         return s;
     };
@@ -528,6 +532,7 @@ fn query_bt() -> BtState {
     let Ok(objs) = m.body().deserialize::<Objects>() else {
         return s;
     };
+    s.observed = true;
     let b = |m: &HashMap<String, OwnedValue>, k: &str| {
         matches!(m.get(k).map(|v| &**v), Some(Value::Bool(true)))
     };
@@ -598,31 +603,60 @@ pub fn spawn_bt(tx: Sender<Msg>) {
         .name("bluez".into())
         .spawn(move || {
             let Some(c) = system() else { return };
-            let _ = tx.send(Msg::Bt(query_bt()));
-            let Ok(rule) = zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .sender("org.bluez")
-                .map(|r| r.build())
-            else {
-                return;
-            };
-            let Ok(it) = MessageIterator::for_match_rule(rule, &c, Some(64)) else {
-                return;
-            };
-            let mut last = std::time::Instant::now();
-            for m in it {
-                if m.is_err() {
-                    continue;
-                }
-                // пачки сигналов при поиске устройств — не чаще раза в 300 мс
-                if last.elapsed().as_millis() < 300 {
-                    continue;
-                }
-                last = std::time::Instant::now();
-                let _ = tx.send(Msg::Bt(query_bt()));
-            }
+            bt_monitor(&c, |s| tx.send(Msg::Bt(s)).is_ok());
         })
         .ok();
+}
+
+fn bt_monitor(c: &Connection, mut publish: impl FnMut(BtState) -> bool) {
+    use futures_lite::{future, stream, StreamExt};
+    use std::time::{Duration, Instant};
+    use zbus::{message::Type, MatchRule, MessageStream};
+
+    let subscribe = || {
+        let changes = MatchRule::builder().msg_type(Type::Signal)
+            .sender("org.bluez").ok()?.build();
+        let ownership = MatchRule::builder().msg_type(Type::Signal)
+            .sender("org.freedesktop.DBus").ok()?
+            .interface("org.freedesktop.DBus").ok()?
+            .member("NameOwnerChanged").ok()?
+            .arg(0, "org.bluez").ok()?.build();
+        let changes = future::block_on(MessageStream::for_match_rule(changes, c.inner(), Some(64))).ok()?;
+        let ownership = future::block_on(MessageStream::for_match_rule(ownership, c.inner(), Some(8))).ok()?;
+        Some(stream::or(changes, ownership))
+    };
+    let stream = subscribe();
+    // Снимок после подписки не пропускает появление Battery1 или отключение
+    // между GetManagedObjects и AddMatch. Панель Bluetooth не надо открывать.
+    if !publish(query_bt_on(c)) {
+        return;
+    }
+    let Some(mut stream) = stream else { return };
+    const CHANGES: Duration = Duration::from_millis(300);
+    let mut after = Instant::now() + CHANGES;
+    while let Some(Ok(_)) = future::block_on(stream.next()) {
+        if Instant::now() < after {
+            // Гасим пачку событий, но всегда читаем финальный снимок по окончании
+            // окна. Раньше единственный последний сигнал просто терялся.
+            let elapsed = future::block_on(future::or(async {
+                async_io::Timer::at(after).await;
+                true
+            }, async {
+                while let Some(Ok(_)) = stream.next().await {
+                    future::yield_now().await;
+                }
+                false
+            }));
+            if !elapsed {
+                break;
+            }
+        }
+        if !publish(query_bt_on(c)) {
+            return;
+        }
+        after = Instant::now() + CHANGES;
+    }
+    let _ = publish(BtState::default());
 }
 
 pub fn bt_power(adapter: &str, on: bool, tx: Sender<Msg>) {

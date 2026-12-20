@@ -7,9 +7,9 @@ use calloop::channel::Sender;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::OnceLock;
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Dev {
@@ -45,6 +45,8 @@ pub struct AudioState {
     pub volume: f64,
     pub muted: bool,
     pub sink: String,
+    /// Existing pactl info verified a local, canonical server for the Flow volume route.
+    pub(crate) flow_cookie: Option<String>,
     pub sinks: Vec<Dev>,
     pub source: String,
     pub sources: Vec<Dev>,
@@ -61,6 +63,11 @@ fn pactl_json(args: &[&str]) -> Value {
     let mut c = Command::new("pactl");
     if let Ok(all) = std::env::var("LC_ALL") {
         c.env_remove("LC_ALL").env("LANG", all);
+    }
+    // The info record has localized yes/no values. Read it in C without
+    // changing the descriptions in the device and stream lists.
+    if args == ["info"] {
+        c.env("LC_MESSAGES", "C");
     }
     let o = c
         .env("LC_NUMERIC", "C")
@@ -130,7 +137,27 @@ pub fn label(set: &crate::config::Settings, d: &Dev) -> String {
         .unwrap_or_else(|| d.desc.clone())
 }
 
-fn defaults() -> (String, String) {
+fn flow_local_cookie(info: &Value, runtime: Option<&std::path::Path>) -> Option<String> {
+    let path = runtime?.join("pulse/native");
+    if !path.is_absolute() || !matches!(info.get("is_local").and_then(Value::as_str), Some("yes")) {
+        return None;
+    }
+    let endpoint = info.get("server_string")?.as_str()?;
+    if endpoint.strip_prefix("unix:").unwrap_or(endpoint) != path.to_str()? {
+        return None;
+    }
+    let cookie = info.get("cookie")?.as_str()?;
+    (cookie.len() == 9
+        && cookie.bytes().enumerate().all(|(i, b)| {
+            if i == 4 {
+                b == b':'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        }))
+    .then(|| cookie.to_owned())
+}
+fn defaults() -> (String, String, Option<String>) {
     let info = pactl_json(&["info"]);
     (
         info["default_sink_name"].as_str().unwrap_or("").to_string(),
@@ -138,6 +165,12 @@ fn defaults() -> (String, String) {
             .as_str()
             .unwrap_or("")
             .to_string(),
+        flow_local_cookie(
+            &info,
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .as_deref()
+                .map(std::path::Path::new),
+        ),
     )
 }
 fn sinks() -> Vec<Dev> {
@@ -242,7 +275,7 @@ fn facility(l: &str) -> u8 {
 /// переспросить отмеченное, остальное взять из прошлого состояния
 fn refresh(mut a: AudioState, what: u8) -> AudioState {
     if what & SERVER != 0 {
-        (a.sink, a.source) = defaults();
+        (a.sink, a.source, a.flow_cookie) = defaults();
     }
     if what & (SINK | SERVER) != 0 {
         a.sinks = sinks();
@@ -611,4 +644,29 @@ fn icon_names(p: &serde_json::Value) -> Vec<String> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod flow_local_endpoint {
+    use super::*;
+    #[test]
+    fn accept_only_default_private_socket_and_matching_cookie_format() {
+        let dir = Some(std::path::Path::new("/run/user/1001"));
+        let mut v = serde_json::json!({"is_local":"yes","server_string":"unix:/run/user/1001/pulse/native","cookie":"cafe:0123"});
+        assert_eq!(flow_local_cookie(&v, dir).as_deref(), Some("cafe:0123"));
+        for endpoint in [
+            "tcp:192.0.2.1:4713",
+            "/run/user/1002/pulse/native",
+            "unix:/tmp/custom.sock",
+        ] {
+            v["server_string"] = endpoint.into();
+            assert_eq!(flow_local_cookie(&v, dir), None);
+        }
+        v["server_string"] = "/run/user/1001/pulse/native".into();
+        v["is_local"] = "no".into();
+        assert_eq!(flow_local_cookie(&v, dir), None);
+        v["is_local"] = "yes".into();
+        v["cookie"] = "different".into();
+        assert_eq!(flow_local_cookie(&v, dir), None);
+    }
 }

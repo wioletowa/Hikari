@@ -125,7 +125,8 @@ impl App {
     /// слой объекта на мониторе часов: картинка — когда сменились обои, маска или экран
     pub fn sync_wallobj(&mut self) {
         let have = self.find(&SKind::WallObj);
-        let out = self.focus_out();
+        let out=crate::wallclock::widget(&self.st).and_then(|w|self.st.widget_frames.get(&w.id))
+            .map(|(out,_)|out.clone()).unwrap_or_default();
         if out.is_empty() {
             for id in have {
                 self.destroy(id);
@@ -137,7 +138,9 @@ impl App {
             // засыпает вместе с часами (и тогда же, когда они), а не уходит: место в стопке слоя
             // обоев остаётся. Картинка объекта (до ~40 МиБ на 4K) — прочь: спящий слой её не
             // рисует, а включат часы снова — испечётся заново
-            self.st.wallobj.img = None;
+            if self.st.wallobj.img.take().is_some() {
+                self.dirty(&SKind::WallClock);
+            }
             self.st.wallobj.mix = Vec::new();
             self.st.wallobj.key.clear();
             let wait = self
@@ -179,6 +182,7 @@ impl App {
             let b = bake(&self.st, ow, oh);
             self.st.wallobj.mix = b.as_ref().map(|b| b.1.clone()).unwrap_or_default();
             self.st.wallobj.img = b.map(|b| Rc::new(b.0));
+            self.dirty(&SKind::WallClock);
         }
         let cur = have
             .iter()

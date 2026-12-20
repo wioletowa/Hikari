@@ -400,7 +400,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     let fw = w - 6;
     let v = view(st);
     let now = std::time::Instant::now();
-    let animate = v.anim && st.set.anim();
+    let animate = v.anim && st.animations();
     let g = l.paint_placement(animate, now);
     let margin = (l.position.0, g.top);
     let layout = Layout::new(&v, &l.rows, g.budget);
@@ -960,7 +960,7 @@ impl App {
             }
         }
         let t0 = std::time::Instant::now();
-        let anim = self.st.set.anim() && view(&self.st).anim;
+        let anim = self.st.animations() && view(&self.st).anim;
         let _ = self.handle.insert_source(
             calloop::timer::Timer::immediate(),
             move |_, _, app: &mut App| {

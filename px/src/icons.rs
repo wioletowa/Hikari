@@ -456,6 +456,11 @@ impl Icons {
         own.or_else(|| self.find("application-x-executable", size))
     }
 
+    /// Исходные цвета, даже если для остальных поверхностей выбран тонированный стиль.
+    pub fn app_color(&mut self, name: &str, size: i32) -> Option<std::rc::Rc<Img>> {
+        self.app_raw(name, size).or_else(|| self.generic(size))
+    }
+
     fn app_raw(&mut self, name: &str, size: i32) -> Option<std::rc::Rc<Img>> {
         let key = (name.to_string(), size);
         if let Some(i) = self.imgs.get(&key) {

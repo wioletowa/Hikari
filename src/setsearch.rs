@@ -90,7 +90,8 @@ entries! {
         "dnd" => "не беспокоить" ; "do not disturb",
         "cast_dnd" => "тихо при демонстрации экрана" ; "do not disturb during screen sharing",
         "notif_timeout" => "время уведомлений на экране" ; "notification timeout",
-        "notif_pos" => "место уведомлений" ; "notification position",
+        "notif_pos" => "место уведомлений (углы или по центру)" ; "notification position (corners or center)",
+        "notif_mode" => "вид уведомлений (минимальный, только имя, обычный)" ; "notification display (minimal, sender only, normal)",
         "notif_offset" => "отступ уведомлений" ; "notification offset",
         "notif_hover_pause" => "пауза уведомления под курсором" ; "pause notifications on hover",
         "notif_max" => "сколько карточек уведомлений" ; "maximum notification cards",
@@ -115,6 +116,7 @@ entries! {
         "snow_fps" => "кадров в секунду эффекты обоев" ; "wallpaper effects FPS",
     }
     "desk"/"" {
+        "widget_grid" => "плотность сетки виджетов" ; "widget grid density",
         "desk" => "показывать значки на рабочем столе" ; "show desktop icons",
         "desk_hidden" => "скрытые файлы на столе" ; "hidden files on desktop",
         "desk_thumbs" => "миниатюры на рабочем столе" ; "desktop thumbnails",
@@ -155,6 +157,8 @@ entries! {
         "record_remember" => "запомнить выбор монитора" ; "remember display selection",
     }
     "system"/"" {
+        "screen_time_enabled" => "учитывать экранное время" ; "track screen time",
+        "screen_time_clear" => "очистить историю экранного времени" ; "clear screen time history",
         "lock_after" => "заблокировать через" ; "lock screen timeout",
         "screen_off_after" => "погасить экран через" ; "screen off timeout",
     }
@@ -204,6 +208,8 @@ impl Entry {
             "bar_margin" => s.bar_float,
             "bar_radius" => s.bar_float || !crate::bar::strip(s),
             "smart_pause_delay" => s.smart_pause,
+            "screen_time_enabled" => st.screen_time.available || st.screen_time.enabled(),
+            "screen_time_clear" => st.screen_time.has_history(),
             _ => true,
         }
     }
@@ -234,6 +240,9 @@ impl Entry {
             Act::LaunchOpt(sec, key) => {
                 self.key.strip_prefix(sec).and_then(|s| s.strip_prefix('.')) == Some(*key)
             }
+            Act::SNotifMode(_) => self.key == "notif_mode",
+            Act::SNotifPos(_) => self.key == "notif_pos",
+            Act::WidgetGridPreset(_) => self.key == "widget_grid",
             Act::SDockShape(_) => self.key == "dock_shape",
             Act::SDockMark(_) => self.key == "dock_dots",
             _ => false,
@@ -345,7 +354,7 @@ fn paint_glow(cv: &mut crate::gfx::Canvas, r: R, tint: crate::gfx::C, a: f32) {
 }
 
 pub fn glow(ui: &mut Ui, st: &State, focus: Focus, r: R, body: R) {
-    let a = glow_strength(focus.at.elapsed(), st.set.anim());
+    let a = glow_strength(focus.at.elapsed(), st.animations());
     let clip = R::new(body.x - 4, body.y - 4, body.w + 8, body.h + 8);
     if a <= 0.0 || r.w < 9 || r.inter(&clip).h < 13 {
         return;
@@ -359,7 +368,7 @@ pub fn glow(ui: &mut Ui, st: &State, focus: Focus, r: R, body: R) {
     ui.cv.push_clip(clip);
     paint_glow(&mut ui.cv, r, tint, a * if t.light { 0.17 } else { 0.23 });
     ui.cv.pop_clip();
-    ui.anim |= st.set.anim();
+    ui.anim |= st.animations();
 }
 
 impl App {
@@ -501,6 +510,12 @@ mod tests {
     #[test]
     fn each_search_target_points_to_a_real_zone_on_its_tab() {
         let mut st = State::new(Settings::default(), crate::wm::Wm::default());
+        // Обе зоны экранного времени условны: поддерживаемый вход и сохранённая история.
+        let history_dir = tempfile::tempdir().unwrap();
+        let history = history_dir.path().join("screen-time.json");
+        std::fs::write(&history, "{}").unwrap();
+        st.screen_time = crate::screen_time::ScreenTime::load(history);
+        st.screen_time.available = true;
         let mut fonts = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("");
         let mut buf = vec![0; 800 * 600];
@@ -518,6 +533,7 @@ mod tests {
                 let Some(t) = crate::settings::find(tab) else {
                     continue;
                 };
+                st.flow_ui.cancel_launch_review();
                 st.stab = tab;
                 if tab == "launcher" {
                     st.lset.tab = sub;

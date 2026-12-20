@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "clipIn": false,
+  "clipOut": false,
+  "openReceived": false,
+  "notifications": false,
+  "calls": false,
+  "pauseOnCall": false,
+  "mediaRemote": false,
+  "volumeRemote": false,
+  "findMe": false,
+  "sendBattery": false,
+  "lowBattery": 0
+}

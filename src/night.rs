@@ -10,6 +10,8 @@ use std::process::{Child, Command, Stdio};
 pub struct Night {
     /// работал при последней проверке (по этому рисует бар, обновляет tick)
     pub on: bool,
+    /// Объявлена компоновщиком в реестре Wayland; отдельный вывод всё ещё может не поддерживать гамму.
+    pub(crate) gamma_available: bool,
     child: Option<Child>,
     args: Vec<String>,
 }
@@ -23,8 +25,11 @@ impl Night {
     }
     fn stop(&mut self) {
         if let Some(mut c) = self.child.take() {
-            // wlsunset сам возвращает гамму, когда завершается
-            unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
+            // Только собственный Child. При разрыве соединения Wayland оригинальная
+            // гамма восстанавливается протоколом; зависший помощник не держит переключение.
+            if matches!(c.try_wait(), Ok(None)) {
+                let _ = c.kill();
+            }
             let _ = c.wait();
         }
     }
@@ -73,18 +78,42 @@ pub fn args(set: &crate::config::Settings) -> Vec<String> {
     a
 }
 
+fn desired_args(
+    set: &crate::config::Settings,
+    flow: bool,
+    gamma_available: bool,
+) -> Option<Vec<String>> {
+    if !(set.night || flow && gamma_available) {
+        return None;
+    }
+    let mut a = args(set);
+    if flow && gamma_available {
+        // Время включения определяет граф. wlsunset требует -T > -t; разница
+        // в 1 K даёт заданную температуру без второго расписания или сигналов.
+        a[3] = (set.num("night_temp") + 1).to_string();
+    }
+    Some(a)
+}
+
 impl App {
     pub fn night_sync(&mut self) {
-        let s = &self.st.set;
-        if !s.night || !crate::proc::which("wlsunset") {
-            if self.st.night.on {
-                self.st.night.stop();
-                self.st.night.on = false;
+        if self.st.config_test.is_some() {
+            return;
+        }
+        let args = desired_args(
+            self.st.runtime_settings(),
+            self.st.flow_platform.night_light,
+            self.st.night.gamma_available,
+        );
+        let Some(a) = args.filter(|_| crate::proc::which("wlsunset")) else {
+            let was_on = self.st.night.on;
+            self.st.night.stop();
+            self.st.night.on = false;
+            if was_on {
                 self.dirty(&SKind::Bar);
             }
             return;
-        }
-        let a = args(s);
+        };
         if self.st.night.running() && self.st.night.args == a {
             return;
         }
@@ -124,6 +153,32 @@ mod tests {
         assert_eq!(super::geo("1, 2, 3"), None);
         assert_eq!(super::geo("95, 0"), None);
         assert_eq!(super::geo(""), None);
+    }
+
+    #[test]
+    fn flow_night_light_restores_current_manual_setting_and_needs_gamma() {
+        let mut s = crate::config::Settings {
+            night: false,
+            night_temp: 3500,
+            ..Default::default()
+        };
+        assert_eq!(super::desired_args(&s, false, true), None);
+        assert_eq!(super::desired_args(&s, true, false), None);
+        let original = s.clone();
+        let warm = super::desired_args(&s, true, true).unwrap();
+        assert_eq!(&warm[..4], ["-t", "3500", "-T", "3501"]);
+        assert_eq!(&warm[4..], &super::args(&s)[4..]);
+        assert!(s == original);
+        s.night = true;
+        s.night_on_h = 13;
+        s.night_off_h = 23;
+        s.night_temp = 4250;
+        let warm = super::desired_args(&s, true, true).unwrap();
+        assert_eq!(&warm[..4], ["-t", "4250", "-T", "4251"]);
+        let restored = super::desired_args(&s, false, true).unwrap();
+        assert_eq!(&restored[..4], ["-t", "4250", "-T", "6500"]);
+        assert_eq!(&restored[4..], ["-S", "23:00", "-s", "13:00"]);
+        assert_eq!(super::desired_args(&s, true, false), Some(restored));
     }
 
     #[test]

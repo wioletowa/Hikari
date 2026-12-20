@@ -10,17 +10,34 @@ use std::path::PathBuf;
 pub use hikari_px::paths::{config_dir, data_dir, home, state_dir, write_atomic};
 
 /// Блокировка вне дерева настроек переживает замену каталога при восстановлении.
-pub fn settings_lock() -> std::io::Result<std::fs::File> {
-    let dir = config_dir();
-    std::fs::create_dir_all(&dir)?;
-    let file = std::fs::File::options()
+fn open_settings_lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::File::options()
         .create(true)
         .append(true)
-        .open(dir.join(".hikari.lock"))?;
+        .open(dir.join(".hikari.lock"))
+}
+
+pub fn settings_lock() -> std::io::Result<std::fs::File> {
+    let file = open_settings_lock(&config_dir())?;
     file.lock()?;
     Ok(file)
 }
 
+/// Импорт не ждёт занятую блокировку в потоке интерфейса.
+pub(crate) fn try_settings_lock(dir: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    let file = open_settings_lock(dir)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+
+pub(crate) fn settings_try_lock() -> std::io::Result<std::fs::File> {
+    try_settings_lock(&config_dir())?.ok_or_else(|| std::io::ErrorKind::WouldBlock.into())
+}
 pub fn read_object(
     path: &std::path::Path,
 ) -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
@@ -43,7 +60,7 @@ pub fn settings_path() -> PathBuf {
 #[serde(default, rename_all = "camelCase")]
 pub struct Widget {
     pub id: u32,
-    /// clock | graph | net | media | cal | note
+    /// clock | tileclock | wallclock | graph | net | media | cal | notes | timer | plugin | btbattery
     pub kind: String,
     pub on: bool,
     pub x: i32,
@@ -59,6 +76,13 @@ pub struct Widget {
     /// accent | bright | blue | cyan | teal | ok | warn | orange | coral | pink | violet |
     /// text | wall | #RRGGBB
     pub color: String,
+    /// Пусто — старый шрифт этого вида виджета; @shell — шрифт шелла.
+    #[serde(
+        default,
+        deserialize_with = "crate::widget_fonts::deserialize",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub font_family: String,
     /// авто-контраст текста/тени от яркости обоев: None — как в общих настройках
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contrast: Option<bool>,
@@ -67,7 +91,15 @@ pub struct Widget {
     pub label: bool,
     /// часы: секунды, дата; заметка: текст
     pub seconds: bool,
-    pub date: bool,
+    /// None — дата по умолчанию выбранного циферблата; старое true/false читается без потерь.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub terminal_black: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expressive_hours_color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expressive_minutes_color: String,
     pub text: String,
     /// таймер: громкость сигнала 0..1
     pub volume: f32,
@@ -80,7 +112,7 @@ pub struct Widget {
     pub plate_shape: String,
     pub plate_tone: String,
     pub plate_shadow: String,
-    /// музыка: стиль eq (обычный, с эквалайзером) | card; пусто — eq
+    /// музыка: eq | card | cover | dot; пусто — eq
     pub look: String,
     /// музыка-карточка: пройденная часть полосы snake | flat | pixel; пусто — snake
     pub progress: String,
@@ -89,8 +121,21 @@ pub struct Widget {
     pub disc: String,
     /// музыка-карточка: обложка пиксельной сеткой (иначе гладкая)
     pub pixel_art: bool,
+    #[serde(default, skip_serializing_if = "tile_clock_default")]
+    pub tile_clock: crate::widget_clock_tiles::TileClock,
+    #[serde(default, deserialize_with = "crate::widget_photo::read_album", skip_serializing_if = "crate::widget_photo::Album::empty")]
+    pub photo: crate::widget_photo::Album,
+    /// Bluetooth: дополнить сетку до четырёх мест, пока есть подключённое устройство.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bt_fixed_slots: bool,
     pub w: i32,
     pub h: i32,
+}
+
+fn is_false(value: &bool) -> bool { !*value }
+
+fn tile_clock_default(clock: &crate::widget_clock_tiles::TileClock) -> bool {
+    *clock == crate::widget_clock_tiles::TileClock::default()
 }
 
 impl Default for Widget {
@@ -106,11 +151,15 @@ impl Default for Widget {
             anim: "scroll".into(),
             size: "m".into(),
             color: "accent".into(),
+            font_family: String::new(),
             contrast: None,
             frame: true,
             label: true,
             seconds: true,
-            date: true,
+            date: None,
+            terminal_black: false,
+            expressive_hours_color: String::new(),
+            expressive_minutes_color: String::new(),
             text: String::new(),
             volume: 0.7,
             weather: false,
@@ -122,6 +171,9 @@ impl Default for Widget {
             progress: String::new(),
             disc: String::new(),
             pixel_art: true,
+            tile_clock: Default::default(),
+            photo: Default::default(),
+            bt_fixed_slots: false,
             w: 0,
             h: 0,
         }
@@ -129,6 +181,10 @@ impl Default for Widget {
 }
 
 impl Widget {
+    pub fn clock_date(&self) -> bool {
+        self.date.unwrap_or_else(|| !crate::widgets::modern_clock_face(self))
+    }
+
     pub fn new(id: u32, kind: &str) -> Widget {
         let mut w = Widget {
             id,
@@ -138,9 +194,16 @@ impl Widget {
         if kind == "clock" {
             w.frame = false;
         }
+        if matches!(kind, "tileclock" | "btbattery" | "photo") {
+            // New Bluetooth batteries use the same body as the 1×1 calendar.
+            // Deserialization leaves any previously chosen frame=false intact.
+            w.frame = kind == "btbattery";
+            w.seconds = false;
+            w.date = Some(false);
+            w.auto = false;
+        }
         if kind == "wallclock" {
             w.frame = false;
-            w.date = true;
             w.weather = true;
             w.seconds = false;
         }
@@ -235,6 +298,8 @@ pub struct Settings {
     /// 1 — y и h виджетов — видимая рамка (widgets::migrate)
     #[serde(default)]
     pub widgets_v: u32,
+    /// None до появления выхода с действительной геометрией.
+    pub widget_grid: Option<crate::widget_layout::Layout>,
     /// прежние настройки больших часов за объектом — только прочитать: теперь это виджет
     /// «wallclock» (переход — fx_v 2, wallclock::migrate)
     #[serde(skip_serializing)]
@@ -307,6 +372,14 @@ pub struct Settings {
     pub plugin_params: std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
     /// gauge | graph | number
     pub cpu_style: String,
+    /// inherit | gauge | graph | number — независимое оформление модуля GPU
+    pub gpu_style: String,
+    pub gpu_show_load: bool,
+    pub gpu_show_temp: bool,
+    /// off | used | total | percent — отображение видеопамяти
+    pub gpu_vram: String,
+    /// пиксельный значок вместо подписи gpu
+    pub gpu_icon: bool,
     /// модуль fan: gauge | graph | number — как цп и память (процент работы), rpm — значок и обороты
     pub fan_style: String,
     /// столы в баре: boxes — квадраты с номером, dots — точки, активный — квадрат
@@ -425,8 +498,8 @@ pub struct Settings {
     pub lock_after: u32,
     pub screen_off_after: u32,
     pub dnd: bool,
-    /// время карточки: программа может попросить своё (notifAppTimeout), срочные висят до закрытия
-    /// (notifCriticalStay), под курсором таймер стоит (notifHoverPause)
+    /// Старый выбор времени приложения сохраняем для уже существующих настроек.
+    /// В интерфейсе теперь только время шелла, по умолчанию оно и используется.
     pub notif_app_timeout: bool,
     pub notif_critical_stay: bool,
     pub notif_hover_pause: bool,
@@ -435,6 +508,7 @@ pub struct Settings {
     pub notif_timeout: u32,
     /// где карточки уведомлений: top-right | top-left | top | bottom-right | bottom-left | bottom
     pub notif_pos: String,
+    pub notif_mode: String,
     /// где OSD громкости и яркости: bottom | top | center
     pub osd_pos: String,
     /// на что OSD отвечает (OSD_KINDS)
@@ -588,6 +662,8 @@ pub struct Settings {
     /// карточек на экране сразу и сколько хранит история
     pub notif_max: u32,
     pub notif_history: u32,
+    /// Ключ приложения → последнее отображаемое имя; уведомления остаются только в истории.
+    pub notif_history_only: std::collections::BTreeMap<String, String>,
     /// картинки в уведомлениях (значки, превью от программ)
     pub notif_images: bool,
     /// обложки музыки по ссылкам из сети (иначе — только локальные файлы)
@@ -635,6 +711,13 @@ fn group(m: &str) -> i32 {
         "clock" | "notif" | "settings" | "power" | "jobs" => 6,
         _ => 7,
     }
+}
+
+/// Скрытость хранится в самом элементе, чтобы перенос не отделял её от разделителя.
+pub(crate) const BAR_HIDDEN_SEPARATOR: &str = "sep:hidden";
+
+pub(crate) fn bar_module_kind(id: &str) -> &str {
+    if id == BAR_HIDDEN_SEPARATOR { "sep" } else { id }
 }
 
 pub const ALL_MODULES: &[(&str, &str)] = &[
@@ -738,6 +821,7 @@ impl Default for Settings {
             // новые настройки — без перехода; прочитанные без fxV (старый файл) — с ним
             fx_v: 2,
             widgets_v: 1,
+            widget_grid: None,
             wclock: true,
             wclock_size: "m".into(),
             wclock_date: true,
@@ -795,6 +879,11 @@ impl Default for Settings {
                 "power",
             ]),
             cpu_style: "gauge".into(),
+            gpu_style: "inherit".into(),
+            gpu_show_load: true,
+            gpu_show_temp: false,
+            gpu_vram: "off".into(),
+            gpu_icon: false,
             fan_style: "gauge".into(),
             ws_style: "boxes".into(),
             temp_style: "full".into(),
@@ -873,6 +962,7 @@ impl Default for Settings {
             cast_dnd: true,
             notif_timeout: 7,
             notif_pos: "top-right".into(),
+            notif_mode: "normal".into(),
             osd_pos: "bottom".into(),
             osd_kinds: crate::notif::OSD_KINDS
                 .iter()
@@ -910,7 +1000,7 @@ impl Default for Settings {
             dock_launcher: true,
             launcher_cmd: String::new(),
             launcher: serde_json::json!({}),
-            control_pages: ["net", "bt", "media", "sys", "weather", "cal", "calc", "clock"]
+            control_pages: ["net", "bt", "media", "sys", "weather", "cal", "calc", "clock", crate::screen_time_ui::KIND]
                 .map(String::from)
                 .to_vec(),
             control_sliders: vec!["vol".into(), "bright".into()],
@@ -982,6 +1072,7 @@ impl Default for Settings {
             agent_tray: true,
             notif_max: 4,
             notif_history: 50,
+            notif_history_only: Default::default(),
             notif_images: true,
             media_art_net: true,
             smart_pause: false,
@@ -1020,13 +1111,18 @@ impl Settings {
     }
 
     pub fn from_disk(map: serde_json::Map<String, serde_json::Value>) -> Self {
+        let s = Self::parse_disk(map);
+        hikari_px::time::set_12h(s.clock_12h);
+        s
+    }
+
+    pub(crate) fn parse_disk(map: serde_json::Map<String, serde_json::Value>) -> Self {
         let t = serde_json::Value::Object(map).to_string();
         let mut s = Settings::lenient(&t);
         s.migrate(&t);
         s.migrate_seps();
         s.widgets.retain(|w| w.kind != "agent");
         s.sanitize();
-        hikari_px::time::set_12h(s.clock_12h);
         s
     }
 
@@ -1073,6 +1169,8 @@ impl Settings {
         self.bar_outputs.truncate(16);
         // как у ползунка: ниже 0.15 панели почти невидимы, а тень и размытие под ними — «битые рамки» (#8)
         self.glass = self.glass.clamp(0.15, 1.0);
+        // Старый общий «глаз» превращаем в локальное состояние уже существующих разделителей.
+        self.migrate_hidden_separators();
         // модули, которых больше нет (лаунчер, «стол», профиль, погода, скрипты)
         for l in [
             &mut self.bar_left,
@@ -1081,9 +1179,10 @@ impl Settings {
         ] {
             // модули, которых нет в каталоге или не собранных (features.rs), — убрать
             l.retain(|m| {
+                let m = bar_module_kind(m);
                 // модуль плагина живёт, пока лежит сам плагин: пропавший просто не рисуется
                 m.starts_with("plugin:")
-                    || ALL_MODULES.iter().any(|(id, _)| id == m) && crate::features::module_on(m)
+                    || ALL_MODULES.iter().any(|(id, _)| *id == m) && crate::features::module_on(m)
             });
         }
         // пластинка стала обложкой карточки музыки: перевести до отбора по видам
@@ -1099,6 +1198,7 @@ impl Settings {
         self.widgets
             .retain(|w| crate::widgets::KINDS.iter().any(|(k, _)| *k == w.kind));
         for w in &mut self.widgets {
+            w.photo.sanitize();
             if w.kind != "wallclock" {
                 w.weather = false;
             }
@@ -1135,6 +1235,10 @@ impl Settings {
         crate::fxset::migrate(self);
         crate::wallclock::migrate(self);
         crate::widgets::migrate(self);
+        for w in self.widgets.iter_mut().filter(|w| w.kind == "tileclock") {
+            w.tile_clock.sanitize();
+        }
+        crate::widget_layout::retain_current(self);
         crate::atmo::clamp(self);
         for p in [
             &mut self.fx_snow,
@@ -1177,6 +1281,12 @@ impl Settings {
         self.snow_speed = self.snow_speed.clamp(0.3, 2.0);
         if self.ws_style != "dots" {
             self.ws_style = "boxes".into();
+        }
+        if !crate::bartab::GPU_STYLES.iter().any(|(v, _)| *v == self.gpu_style.as_str()) {
+            self.gpu_style = "inherit".into();
+        }
+        if !crate::bartab::GPU_VRAM.iter().any(|(v, _)| *v == self.gpu_vram.as_str()) {
+            self.gpu_vram = "off".into();
         }
         if !matches!(self.fan_style.as_str(), "graph" | "number" | "rpm") {
             self.fan_style = "gauge".into();
@@ -1224,6 +1334,9 @@ impl Settings {
                 .any(|(k, _)| *k == self.media_viz)
         {
             self.media_viz = "bars".into();
+        }
+        if !crate::notif::Mode::ALL.iter().any(|mode| mode.id() == self.notif_mode) {
+            self.notif_mode = "normal".into();
         }
         if !crate::notif::POS.iter().any(|(k, _)| *k == self.notif_pos) {
             self.notif_pos = "top-right".into();
@@ -1368,6 +1481,21 @@ impl Settings {
             .any(|x| x == m)
     }
 
+    /// есть ли хотя бы один показатель в модуле GPU (иначе модуль не занимает места)
+    pub fn gpu_metrics_enabled(&self) -> bool {
+        self.gpu_show_load || self.gpu_show_temp || self.gpu_vram != "off"
+    }
+
+    pub fn gpu_bar_style(&self) -> &str {
+        if !self.gpu_show_load {
+            "number"
+        } else if self.gpu_style == "inherit" {
+            &self.cpu_style
+        } else {
+            &self.gpu_style
+        }
+    }
+
     /// плеер виден и без всплывашки звука: модуль `media` в баре или виджет музыки
     pub fn media_placed(&self) -> bool {
         self.on_bar("media") || self.widgets.iter().any(|w| w.on && w.kind == "media")
@@ -1380,6 +1508,72 @@ impl Settings {
                 .widgets
                 .iter()
                 .any(|w| w.on && w.kind == "media" && crate::widgets::media_look(w) == "eq")
+    }
+
+    pub(crate) fn bar_module_hidden(&self, id: &str) -> bool {
+        id == BAR_HIDDEN_SEPARATOR || self.bar_hidden.iter().any(|m| m == id)
+    }
+
+    pub(crate) fn migrate_hidden_separators(&mut self) {
+        if !self.bar_hidden.iter().any(|m| m == "sep") {
+            return;
+        }
+        self.bar_hidden.retain(|m| m != "sep");
+        for side in [&mut self.bar_left, &mut self.bar_center, &mut self.bar_right] {
+            for id in side.iter_mut().filter(|id| id.as_str() == "sep") {
+                *id = BAR_HIDDEN_SEPARATOR.into();
+            }
+        }
+    }
+
+    pub(crate) fn toggle_bar_separator(&mut self, side: usize, slot: usize) -> bool {
+        if side > 2 {
+            return false;
+        }
+        self.migrate_hidden_separators();
+        let Some(id) = self.side_mut(side).get_mut(slot) else { return false };
+        match id.as_str() {
+            "sep" => *id = BAR_HIDDEN_SEPARATOR.into(),
+            BAR_HIDDEN_SEPARATOR => *id = "sep".into(),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn reset_bar_side(&mut self, side: usize) {
+        if side <= 2 {
+            self.migrate_hidden_separators();
+            let mut defaults = Self::default();
+            *self.side_mut(side) = std::mem::take(defaults.side_mut(side));
+        }
+    }
+
+    pub(crate) fn place_bar_module(
+        &mut self,
+        from: Option<(usize, usize)>,
+        name: String,
+        to: (usize, usize),
+        open: usize,
+    ) -> bool {
+        if to.0 > 2 {
+            return false;
+        }
+        // Индекс назначения посчитан редактором без перетаскиваемой строки.
+        let moved = if let Some((side, slot)) = from {
+            if side > 2 { return false; }
+            let source = self.side_mut(side);
+            if source.get(slot) != Some(&name) {
+                return false; // раскладка успела смениться; не удаляем чужой модуль
+            }
+            source.remove(slot)
+        } else {
+            // Новый элемент из каталога, не из сохранённой строки со скрытостью.
+            bar_module_kind(&name).to_owned()
+        };
+        let target = self.side_mut(to.0);
+        let at = if to.0 == open { to.1.min(target.len()) } else { target.len() };
+        target.insert(at, moved);
+        true
     }
 
     /// модули стороны бара: 0 — слева, 1 — по центру, 2 — справа
@@ -1400,8 +1594,9 @@ impl Settings {
         if self
             .bar_left
             .iter()
+            .chain(&self.bar_center)
             .chain(&self.bar_right)
-            .any(|m| m == "sep")
+            .any(|m| bar_module_kind(m) == "sep")
         {
             return;
         }
@@ -1481,7 +1676,16 @@ impl Settings {
     }
 
     pub fn next_widget_id(&self) -> u32 {
-        self.widgets.iter().map(|w| w.id).max().unwrap_or(0) + 1
+        // Даже после удаления и до синхронизации старый placement или архив
+        // не должен привязаться к новому виджету; не вторгаемся в ID таймеров CLI.
+        let used: std::collections::BTreeSet<_> = self.widgets.iter().map(|w| w.id)
+            .chain(self.widget_grid.iter().flat_map(|l| l.entries.keys().chain(l.legacy.keys()).copied()))
+            .collect();
+        let cap = crate::timer::LAUNCH;
+        let highest = used.range(..cap).next_back().copied().unwrap_or(0);
+        if highest + 1 < cap { highest + 1 } else {
+            (1..cap).find(|id| !used.contains(id)).unwrap_or(0)
+        }
     }
 
     pub fn widget_mut(&mut self, id: u32) -> Option<&mut Widget> {
@@ -1501,6 +1705,20 @@ impl Settings {
 mod tests {
     use super::Settings;
 
+    #[test]
+    fn deleted_widget_cannot_reclaim_an_archived_or_still_mapped_id() {
+        use crate::widget_layout::{Layout, Legacy, Position, Span};
+        let mut s = Settings::default();
+        let mut grid = Layout::default();
+        grid.apply(24, "eDP-1", Span::new(2,1), Position::AutoObject);
+        grid.legacy.insert(25, Legacy{x:10,y:15,w:0,h:0,size:"m".into(),auto:false});
+        s.widget_grid = Some(grid);
+        assert_eq!(s.next_widget_id(),26);
+        s.sanitize();
+        assert!(s.widget_grid.as_ref().unwrap().entries.is_empty());
+        assert_eq!(s.next_widget_id(),26);
+    }
+
     fn load(raw: &str) -> Settings {
         let mut s = Settings::lenient(raw);
         s.migrate(raw);
@@ -1518,6 +1736,58 @@ mod tests {
         }
         std::fs::write(&p, "{}").unwrap();
         assert!(super::read_object(&p).unwrap().is_empty());
+    }
+
+    #[test]
+    fn separator_legacy_visibility_migrates_all_instances_once() {
+        let v = serde_json::json!({
+            "barV": 1,
+            "barLeft": ["cpu", "sep", "clock"],
+            "barCenter": ["sep", "ram", "sep:hidden"],
+            "barRight": ["temp", "sep", "settings"],
+            "barHidden": ["sep", "cpu", "sep"]
+        });
+        let mut s = Settings::parse_disk(v.as_object().unwrap().clone());
+        assert_eq!(s.bar_hidden, ["cpu"]);
+        assert_eq!(s.bar_left, ["cpu", "sep:hidden", "clock"]);
+        assert_eq!(s.bar_center, ["sep:hidden", "ram", "sep:hidden"]);
+        assert_eq!(s.bar_right, ["temp", "sep:hidden", "settings"]);
+        assert!(s.toggle_bar_separator(1, 0));
+        assert_eq!(s.bar_center, ["sep", "ram", "sep:hidden"]);
+        let restored = Settings::parse_disk(serde_json::from_str(&s.to_json()).unwrap());
+        assert_eq!(restored.bar_hidden, ["cpu"]);
+        assert_eq!(restored.bar_center, s.bar_center);
+        assert!(restored.bar_module_hidden("cpu"));
+        assert!(!restored.bar_module_hidden("sep"));
+    }
+
+    #[test]
+    fn separator_order_survives_drag_add_delete_and_zone_reset() {
+        let mut s = Settings::parse_disk(serde_json::from_value(serde_json::json!({
+            "barV": 1,
+            "barLeft": ["cpu", "sep:hidden", "ram", "sep", "settings"],
+            "barCenter": ["clock", "sep:hidden", "vol"],
+            "barRight": ["temp", "sep:hidden", "power"],
+            "barHidden": ["vol"]
+        })).unwrap());
+        // Drag moves the raw element, not all other values with the same spelling.
+        assert!(s.place_bar_module(Some((0, 1)), super::BAR_HIDDEN_SEPARATOR.into(), (0, 2), 0));
+        assert_eq!(s.bar_left, ["cpu", "ram", "sep:hidden", "sep", "settings"]);
+        assert!(s.place_bar_module(Some((0, 2)), super::BAR_HIDDEN_SEPARATOR.into(), (1, 0), 0));
+        assert_eq!(s.bar_left, ["cpu", "ram", "sep", "settings"]);
+        assert_eq!(s.bar_center, ["clock", "sep:hidden", "vol", "sep:hidden"]);
+        // Add is visible even before another visible separator. Delete preserves both neighbors.
+        assert!(s.place_bar_module(None, "sep".into(), (1, 2), 1));
+        assert_eq!(s.bar_center, ["clock", "sep:hidden", "sep", "vol", "sep:hidden"]);
+        s.side_mut(1).remove(2);
+        assert_eq!(s.bar_center, ["clock", "sep:hidden", "vol", "sep:hidden"]);
+        assert!(!s.place_bar_module(Some((1, 2)), super::BAR_HIDDEN_SEPARATOR.into(), (0, 0), 0));
+        assert_eq!(s.bar_center, ["clock", "sep:hidden", "vol", "sep:hidden"]);
+        s.reset_bar_side(0);
+        assert_eq!(s.bar_left, Settings::default().bar_left);
+        assert_eq!(s.bar_center, ["clock", "sep:hidden", "vol", "sep:hidden"]);
+        assert_eq!(s.bar_right, ["temp", "sep:hidden", "power"]);
+        assert!(s.bar_module_hidden("vol"));
     }
 
     #[test]

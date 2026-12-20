@@ -26,6 +26,8 @@ pub const SIZES: &[(&str, &str)] = &[("s", "небольшие"), ("m", "сре�
 pub struct WallClock {
     pub rect: R,
     key: String,
+    auto_key: String,
+    auto_rect: R,
     /// чей виджет сейчас за объектом: ушёл наверх — часы засыпают, когда его виджет нарисуется
     pub id: u32,
 }
@@ -54,7 +56,7 @@ fn shows_weather(w: &Widget) -> bool {
 
 /// верхняя строка (дата, погода) — её высота с отступом; 0 — строки нет
 fn info_h(w: &Widget, f: &mut crate::font::Fonts) -> i32 {
-    if w.date || shows_weather(w) {
+    if w.clock_date() || shows_weather(w) {
         f.line(crate::font::PX24) + GAP
     } else {
         0
@@ -63,7 +65,7 @@ fn info_h(w: &Widget, f: &mut crate::font::Fonts) -> i32 {
 
 /// строка цифр в строку и одна строка столбика: с секундами — «00:00:00» и три строки
 fn row_tpl(w: &Widget) -> &'static str {
-    if w.seconds {
+    if w.seconds && crate::widgets::clock_face_shows_seconds(w) {
         "00:00:00"
     } else {
         "00:00"
@@ -71,7 +73,7 @@ fn row_tpl(w: &Widget) -> &'static str {
 }
 
 fn stack_n(w: &Widget) -> i32 {
-    if w.seconds {
+    if w.seconds && crate::widgets::clock_face_shows_seconds(w) {
         3
     } else {
         2
@@ -158,7 +160,7 @@ pub fn migrate(s: &mut Settings) {
         } else {
             "m".into()
         };
-        w.date = s.wclock_date;
+        w.date = Some(s.wclock_date);
         w.weather = s.wclock_weather;
         w.seconds = s.wclock_seconds;
         s.widgets.push(w);
@@ -249,17 +251,47 @@ fn place(
     best.1
 }
 
+#[cfg(test)]
 pub fn draw(ui: &mut Ui, st: &State, fw: i32, fh: i32) {
+    draw_with_clock_contrast(ui, st, fw, fh, None);
+}
+
+pub(crate) fn draw_with_clock_contrast(
+    ui: &mut Ui, st: &State, fw: i32, fh: i32,
+    contrast: Option<&crate::widget_clock_contrast::Source<'_>>,
+) {
     ui.cv.clear(C(0));
     let Some(w) = widget(st) else { return };
-    let saved = crate::widgets::apply_contrast(ui, st, w);
+    let frame = R::new(0, 0, fw, fh);
+    if frame.empty() {
+        return;
+    }
+    let compact = crate::widgets::widget_is_compact(st, w, frame);
+    ui.cv.push_clip(frame);
+    let editing_here = st.editing && st.widget_frames.get(&w.id)
+        .is_some_and(|(o,_)|o==&st.widget_edit_out);
+    let saved = if editing_here {
+        // Контраст считается от настоящей подложки редактора, а не от обоев под ней.
+        let saved=ui.t; let s=&st.set;
+        ui.t=crate::theme::Theme::new(s.accent_rgb(),s.tint,s.glass_v(),s.lift,s.inner,false)
+            .with_accent2(s.accent2_rgb());
+        Some(saved)
+    } else { crate::widgets::apply_contrast(ui, st, w) };
     let t = ui.t;
     let c = crate::widgets::widget_color(&t, st, w);
+    if editing_here {
+        // Часы редактируются над объектом; весь прочий рабочий стол остаётся как был.
+        ui.cv.fill(R::new(0, 0, fw, fh), C::hex(0x10191b).alpha(0.92));
+    }
     // тот же рисунок, что у часов над обоями, — слой меняется, вид нет: подложку (panel) здесь не
     // рисуем, но отступ под неё (frame) тот же, чтобы цифры не сдвинулись и не выросли
-    crate::widgets::clock_fit(ui, w, R::new(0, 0, fw, fh), c);
+    if compact {
+        crate::widgets::compact_widget(ui, st, w, frame, c);
+    } else {
+        crate::widgets::clock_fit_with_contrast(ui, w, frame, c, contrast);
+    }
     // погода — строкой в правом верхнем углу (только для стиля «цифры», где есть её переключатель)
-    if shows_weather(w) {
+    if !compact && shows_weather(w) {
         if let Some(wt) = crate::weather::ready(st) {
             let f = crate::font::PX;
             let s = crate::weather::deg(wt.temp);
@@ -277,7 +309,7 @@ pub fn draw(ui: &mut Ui, st: &State, fw: i32, fh: i32) {
     }
     let t = ui.t;
     // расстановка: рамка как у обычных виджетов, ручки углов — на EditHandles
-    if st.editing {
+    if editing_here {
         // спрятанный: как у виджетов над обоями — затемнён и закрытый глаз
         if !w.on {
             let r = R::new(0, 0, fw, fh);
@@ -295,29 +327,36 @@ pub fn draw(ui: &mut Ui, st: &State, fw: i32, fh: i32) {
         }
         ui.zone(r, Act::WDrag(w.id), Cur::Grab);
     }
+    ui.cv.pop_clip();
 }
 
 impl App {
-    /// поверхность часов на мониторе в фокусе: место и заплатка — когда сменились обои, маска,
-    /// место, размер или экран
-    pub fn sync_wallclock(&mut self) {
-        let have = self.find(&SKind::WallClock);
-        // «за объектом» выключили, места своего нет — остаются там, где стояли
-        let rect = self.st.wclock.rect;
-        if let Some(w) = self
-            .st
-            .set
-            .widgets
-            .iter_mut()
-            .find(|w| w.kind == "wallclock" && !w.auto && w.x == -1 && w.y == -1)
-        {
-            (w.x, w.y) = if rect.w > 0 {
-                (rect.x, rect.y)
-            } else {
-                (48, 120)
-            };
+    /// Кешируем поиск по маске: смена фокуса и движение мыши не пересчитывают её.
+    pub(crate) fn widget_auto_clock_frame(&mut self,w:&Widget,out:&str,sz:(i32,i32),bounds:R,frame:R)->R {
+        let (ow,oh)=sz;
+        let key=format!("{out}|{sz:?}|{bounds:?}|{}:{}|{}|{}|{}|{}|{}|{}|{}|{}|{}:{}:{}|{:?}",
+            frame.w,frame.h,self.st.wall_stamp,self.st.cut.job,self.st.cut.data.is_some(),
+            self.st.set.wall_fit,w.style,w.seconds,w.clock_date(),w.weather,
+            self.st.set.font_widgets,self.st.set.font_shell,self.st.set.font_size,w.font_family);
+        if key!=self.st.wclock.auto_key {
+            let f = self.res.widget_fonts.pick(Some(w), false, self.st.set.font_size,
+                &mut self.res.fonts, &mut self.res.wfonts);
+            let l=lay(w,f,frame.w,frame.h);
+            let (x,y)=place(&self.st,ow,oh,frame.w,frame.h,self.bar_bottom(out),l.dig_y,l.dig_h);
+            self.st.wclock.auto_rect=R::new(x.clamp(bounds.x,(bounds.right()-frame.w).max(bounds.x)),
+                y.clamp(bounds.y,(bounds.bottom()-frame.h).max(bounds.y)),frame.w,frame.h);
+            self.st.wclock.auto_key=key;
         }
-        let Some(w) = widget(&self.st).cloned() else {
+        self.st.wclock.auto_rect
+    }
+
+    /// Обои и вырезка обновились: авто-часы и занятые ими клетки пересчитываются вместе.
+    pub fn sync_wallclock(&mut self) { self.sync_widgets(); }
+
+    pub(crate) fn sync_wallclock_surface(&mut self) {
+        let have=self.find(&SKind::WallClock);
+        let active=widget(&self.st).and_then(|w|self.st.widget_frames.get(&w.id).cloned().map(|(out,r)|(w.id,out,r)));
+        let Some((id,out,r))=active else {
             // поверхность не убираем — засыпает на своём месте в стопке слоя обоев: проснувшись,
             // не придётся пересоздавать стол, снег и сетку над ней. Часы ушли наверх виджетом —
             // спят, только когда он нарисуется (без пустого кадра между ними)
@@ -345,46 +384,15 @@ impl App {
             self.sync_wallobj();
             return;
         };
-        self.st.wclock.id = w.id;
-        let out = self.focus_out();
-        if out.is_empty() {
-            return;
-        }
-        // заплатка — из полной картинки обоев: отложенную уменьшенную сначала вернуть
+        self.st.wclock.id=id;
         if self.st.wall_parked && self.st.cut.data.is_some() {
             self.wall_need();
             return;
         }
-        let (ow, oh) = self.output_size(&out);
-        let (fw, fh) = frame_size(&w, &mut self.res.wfonts);
-        let s = &self.st.set;
-        let spot = if w.auto {
-            format!("auto:{}", self.bar_bottom(&out))
-        } else {
-            format!("{},{}", w.x, w.y)
-        };
-        let key = format!(
-            "{out}|{ow}x{oh}|{fw}x{fh}|{spot}|{}|{}|{}|{}|{}{}",
-            self.st.wall_stamp,
-            self.st.cut.job,
-            self.st.cut.data.is_some(),
-            s.wall_fit,
-            w.date || shows_weather(&w),
-            w.seconds
-        );
-        let fresh = key != self.st.wclock.key;
-        if fresh {
-            let (x, y) = if w.auto {
-                let top = self.bar_bottom(&out);
-                let l = lay(&w, &mut self.res.wfonts, fw, fh);
-                place(&self.st, ow, oh, fw, fh, top, l.dig_y, l.dig_h)
-            } else {
-                crate::widgets::keep_visible(w.x, w.y, fw, fh, ow, oh)
-            };
-            self.st.wclock.rect = R::new(x, y, fw, fh);
-            self.st.wclock.key = key;
-        }
-        let r = self.st.wclock.rect;
+        let key=format!("{out}|{r:?}|{}",self.st.wall_stamp);
+        let fresh=key!=self.st.wclock.key;
+        self.st.wclock.key=key;
+        self.st.wclock.rect=r;
         let cur = have
             .iter()
             .copied()
@@ -393,7 +401,7 @@ impl App {
             self.destroy(id);
         }
         // при расстановке — на нижнем слое и ловит мышь; иначе на слое обоев, мышь сквозь
-        let edit = self.st.editing;
+        let edit = self.st.editing && self.st.widget_edit_out==out;
         let side = if edit { "edit" } else { "wall" };
         match cur {
             Some(id) => {
@@ -409,6 +417,7 @@ impl App {
                         } else {
                             Layer::Background
                         });
+                        s.layer.set_keyboard_interactivity(if edit {KeyboardInteractivity::OnDemand} else {KeyboardInteractivity::None});
                         s.input = (!edit).then(Vec::new);
                         s.apply_input(&self.compositor);
                         // коммит до restack_above, чтобы новый слой вступил в силу раньше перестройки
@@ -417,27 +426,11 @@ impl App {
                         back = !edit;
                     }
                 }
-                let mut waiting_configure = false;
-                let has_pending = self
-                    .surfs
-                    .get(&id)
-                    .is_some_and(|s| s.pending_margin.is_some());
-                if fresh {
-                    if !has_pending {
-                        self.move_surface(id, r.x, r.y);
-                    }
-                    if let Some(s) = self.surfs.get_mut(&id) {
-                        if s.w != r.w || s.h != r.h {
-                            s.layer.set_size(r.w as u32, r.h as u32);
-                            s.layer.commit();
-                            waiting_configure = true;
-                        }
-                    }
-                }
+                let waiting_configure = self.sync_widget_frame(id, r);
                 if layer_changed || (fresh && !waiting_configure) {
                     self.dirty(&SKind::WallClock);
                 }
-                if edit && (layer_changed || (fresh && !has_pending && !waiting_configure)) {
+                if edit && (layer_changed || (fresh && !waiting_configure)) {
                     self.dirty(&SKind::EditGrid);
                 }
                 if back {
@@ -460,7 +453,7 @@ impl App {
                     (r.w, r.h),
                     (r.y, 0, 0, r.x),
                     -1,
-                    KeyboardInteractivity::None,
+                    if edit {KeyboardInteractivity::OnDemand} else {KeyboardInteractivity::None},
                 );
                 if let Some(s) = self.surfs.get_mut(&id) {
                     s.margin = (r.x, r.y);
@@ -483,46 +476,7 @@ impl App {
         self.sync_wallobj();
     }
 
-    /// тянут уголок часов: размер от начального на сдвиг мыши; место перестаёт быть «само»
-    pub fn wallclock_resize(&mut self, id: u32, corner: u8, dx: f64, dy: f64) {
-        let Some(sid) = self.find(&SKind::WallClock).into_iter().next() else {
-            return;
-        };
-        let Some((sw, sh, mx, my, out)) = self
-            .surfs
-            .get(&sid)
-            .map(|s| (s.w, s.h, s.margin.0, s.margin.1, s.output.clone()))
-        else {
-            return;
-        };
-        let (fx, fy, fw, fh) = *self.st.wresize_from.get_or_insert((mx, my, sw, sh));
-        let (ow, oh) = self.output_size(&out);
-        let left = corner == 0 || corner == 2;
-        let top = corner == 0 || corner == 1;
-        let (nx, ny, nw, nh) = crate::widgets::resize_rect(
-            fx, fy, fw, fh, MIN.0, MIN.1, ow, oh, corner, dx, dy,
-        );
-        if let Some(w) = self.st.set.widget_mut(id) {
-            if (w.w, w.h, w.x, w.y) == (nw, nh, nx, ny) && !w.auto {
-                return;
-            }
-            w.w = nw;
-            w.h = nh;
-            w.auto = false;
-            w.x = nx;
-            w.y = ny;
-        }
-        if let Some(s) = self.surfs.get_mut(&sid) {
-            if s.w == nw && s.h == nh && s.pending_margin.is_none() {
-                self.move_surface(sid, nx, ny);
-                self.dirty(&SKind::EditGrid);
-            } else {
-                s.pending_margin = Some((nx, ny, nw, nh, left, top));
-                s.pending_at = Some(std::time::Instant::now());
-            }
-        }
-        self.sync_wallclock();
-    }
+
 }
 
 #[cfg(test)]

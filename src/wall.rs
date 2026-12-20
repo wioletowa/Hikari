@@ -12,6 +12,7 @@ use crate::theme::Theme;
 use crate::ui::{Act, Cur, Tone, Ui};
 use image::RgbaImage;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub const FITS: &[(&str, &str)] = &[("fill", "заполнить"), ("fit", "вписать")];
 pub const TONES: &[(&str, &str)] = &[
@@ -177,21 +178,51 @@ impl Job {
     }
 }
 
-/// готовая картинка и цвета из неё (candidates; у сгенерированных — нет)
-pub fn prepare(j: &Job) -> (Option<Img>, Vec<u32>) {
+/// Внешний None — запрос отменён; (None, []) — актуальный файл не удалось прочитать.
+fn prepare_from(
+    j: &Job,
+    source: &Path,
+    current: &impl Fn() -> bool,
+) -> Option<(Option<Img>, Vec<u32>)> {
+    if !current() {
+        return None;
+    }
     let bg = C(j.ramp[0]);
     if !j.own {
         // сгенерированные уже в палитре и в четверть экрана: только затемнение
         let mut i = generate(bg, C(j.ramp[3]), C(j.border), j.light);
-        dim(&mut i, bg, j.dim);
-        return (Some(crate::icons::from_rgba(&i)), vec![]);
+        if !dim_while(&mut i, bg, j.dim, current) {
+            return None;
+        }
+        let img = crate::icons::from_rgba(&i);
+        return current().then(|| (Some(img), vec![]));
     }
-    let Ok(src) = image::open(&j.path) else {
-        return (None, vec![]);
+    let src = if source == j.path.as_path() {
+        image::open(source)
+    } else {
+        // Расширение ссылки могло задавать формат файла: не теряем его при нормализации пути.
+        image::ImageFormat::from_path(&j.path).and_then(|format| {
+            let mut reader = image::ImageReader::open(source)?;
+            reader.set_format(format);
+            reader.decode()
+        })
     };
-    let src = src.to_rgba8();
+    // Декодер работает синхронно: устаревший результат бросаем сразу после его возврата.
+    if !current() {
+        return None;
+    }
+    let Ok(src) = src else {
+        return Some((None, vec![]));
+    };
+    let src = src.into_rgba8();
+    if !current() {
+        return None;
+    }
     // цвета нужны и без «палитры из обоев»: вкладка цвета показывает их образцами
     let accent = candidates(&image::imageops::thumbnail(&src, 64, 64));
+    if !current() {
+        return None;
+    }
     let (sw, sh) = src.dimensions();
     let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
     let filt = image::imageops::FilterType::Triangle;
@@ -203,13 +234,18 @@ pub fn prepare(j: &Job) -> (Option<Img>, Vec<u32>) {
         );
         let mut pic = image::imageops::resize(&src, rw, rh, filt);
         drop(src);
-        tone(&mut pic, j);
+        if !tone_while(&mut pic, &j.tone, j.ramp, current) {
+            return None;
+        }
         let (r, g, b) = bg.rgbf();
         let mut o = RgbaImage::from_pixel(
             tw,
             th,
             image::Rgba([(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]),
         );
+        if !current() {
+            return None;
+        }
         image::imageops::overlay(&mut o, &pic, ((tw - rw) / 2) as i64, ((th - rh) / 2) as i64);
         o
     } else {
@@ -218,26 +254,44 @@ pub fn prepare(j: &Job) -> (Option<Img>, Vec<u32>) {
         let crop = image::imageops::crop_imm(&src, cx, cy, cw, ch);
         let mut o = image::imageops::resize(&*crop, tw, th, filt);
         drop(src);
-        tone(&mut o, j);
+        if !tone_while(&mut o, &j.tone, j.ramp, current) {
+            return None;
+        }
         o
     };
-    dim(&mut out, bg, j.dim);
-    // большой декод уже не нужен: вернуть память системе
-    hikari_px::trim_heap();
-    (Some(crate::icons::from_rgba(&out)), accent)
+    if !dim_while(&mut out, bg, j.dim, current) {
+        return None;
+    }
+    let img = crate::icons::from_rgba(&out);
+    current().then_some((Some(img), accent))
 }
 
 fn lum(p: &image::Rgba<u8>) -> f32 {
     (0.299 * p.0[0] as f32 + 0.587 * p.0[1] as f32 + 0.114 * p.0[2] as f32) / 255.0
 }
 
+pub(crate) fn tone_image(i: &mut RgbaImage, mode: &str, ramp: [u32;6]) {
+    tone_while(i, mode, ramp, &|| true);
+}
+
+/// Проверка партии пикселей, а не каждого в отдельности.
+const CANCEL_CHECK_PIXELS: usize = 8192;
+
 /// окраска: яркость картинки → тона палитры (растянутая между 2-м и 98-м процентилем)
-fn tone(i: &mut RgbaImage, j: &Job) {
-    if j.tone != "tint" && j.tone != "palette" {
-        return;
+fn tone_while(
+    i: &mut RgbaImage,
+    mode: &str,
+    ramp: [u32; 6],
+    current: &impl Fn() -> bool,
+) -> bool {
+    if mode != "tint" && mode != "palette" {
+        return current();
     }
     let mut hist = [0u32; 256];
-    for p in i.pixels() {
+    for (k, p) in i.pixels().enumerate() {
+        if k % CANCEL_CHECK_PIXELS == 0 && !current() {
+            return false;
+        }
         hist[(lum(p) * 255.0) as usize] += 1;
     }
     let n = i.width() * i.height();
@@ -253,11 +307,14 @@ fn tone(i: &mut RgbaImage, j: &Job) {
     };
     let (lo, hi) = (at(0.02), at(0.98));
     let span = (hi - lo).max(0.1);
-    let r = j.ramp.map(C);
+    let r = ramp.map(C);
     let w = i.width();
     for (k, p) in i.pixels_mut().enumerate() {
+        if k % CANCEL_CHECK_PIXELS == 0 && !current() {
+            return false;
+        }
         let l = ((lum(p) - lo) / span).clamp(0.0, 1.0);
-        let c = if j.tone == "palette" {
+        let c = if mode == "palette" {
             // клетка = пиксель картинки: байеровский дизеринг между соседними тонами
             let (x, y) = (k as u32 % w, k as u32 / w);
             let d = BAYER4[((y & 3) * 4 + (x & 3)) as usize] as f32 / 16.0 - 0.47;
@@ -275,19 +332,24 @@ fn tone(i: &mut RgbaImage, j: &Job) {
             255,
         ];
     }
+    current()
 }
 
-fn dim(i: &mut RgbaImage, bg: C, k: f32) {
+fn dim_while(i: &mut RgbaImage, bg: C, k: f32, current: &impl Fn() -> bool) -> bool {
     if k <= 0.0 {
-        return;
+        return current();
     }
     let (r, g, b) = bg.rgbf();
     let to = [r * 255.0, g * 255.0, b * 255.0];
-    for p in i.pixels_mut() {
+    for (i, p) in i.pixels_mut().enumerate() {
+        if i % CANCEL_CHECK_PIXELS == 0 && !current() {
+            return false;
+        }
         for c in 0..3 {
             p.0[c] = (p.0[c] as f32 + (to[c] - p.0[c] as f32) * k).round() as u8;
         }
     }
+    current()
 }
 
 /// серый акцент для бесцветных обоев: читается на тёмных панелях, без оттенка
@@ -608,15 +670,76 @@ pub fn shown(st: &State) -> Option<std::rc::Rc<Img>> {
     Some(img)
 }
 
-pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
-    let t = ui.t;
-    ui.cv.fill(R::new(0, 0, w, h), t.bg);
-    if let Some(img) = shown(st) {
-        cover(ui, &img, w, h);
+/// Стартовый эффект живёт на поверхности, а не в задании декодера: готовый кадр может
+/// прийти раньше configure одного из выходов или сильно позже первого пустого кадра.
+#[derive(Clone, Copy, Default)]
+pub enum StartupReveal {
+    #[default]
+    Off,
+    Armed,
+    Playing { at: Instant, duration_ms: f32 },
+}
+
+impl StartupReveal {
+    pub fn pending(self) -> bool {
+        !matches!(self, Self::Off)
     }
-    if fade_k(st).is_some() && !fade_done(st) {
-        ui.anim = true;
+
+    fn frame(&mut self, set: &Settings, has_image: bool, replacing: bool) -> Option<f32> {
+        // Если обычная смена началась до первого кадра, не накладываем на неё запуск.
+        // Уже идущее проявление не обрываем: новая картинка сменится под той же маской.
+        if (replacing && matches!(self, Self::Armed)) || (!set.anim() && has_image) {
+            *self = Self::Off;
+        }
+        if !has_image {
+            return None;
+        }
+        match *self {
+            Self::Off => None,
+            Self::Armed => {
+                // Взять скорость при старте кадра: быстрый reload не откатывает уже
+                // показанные клетки и не зацикливает анимацию с битым значением.
+                *self = Self::Playing {
+                    at: Instant::now(),
+                    duration_ms: 600.0 * set.anim_speed.max(0.1).min(4.0),
+                };
+                Some(0.0)
+            }
+            Self::Playing { at, duration_ms } => {
+                let (k, done) = crate::render::reveal_timed(at, false, duration_ms);
+                if done {
+                    *self = Self::Off;
+                    None
+                } else {
+                    Some(k)
+                }
+            }
+        }
     }
+}
+
+fn paint(ui: &mut Ui, w: i32, h: i32, img: Option<&Img>, start: Option<f32>) {
+    let bg = ui.t.bg;
+    ui.cv.fill(R::new(0, 0, w, h), bg);
+    if let Some(img) = img.filter(|_| start != Some(0.0)) {
+        cover(ui, img, w, h);
+        if let Some(k) = start {
+            // Узор из настроек шелла, как у панелей; под скрытыми клетками свой фон,
+            // а не чужой слой. Видимые пиксели сохраняют исходную прозрачность PNG.
+            ui.cv.dissolve_to(k, 4, bg);
+        }
+    }
+}
+
+pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, startup: &mut StartupReveal) {
+    let img = shown(st);
+    let fading = fade_k(st).is_some() && !fade_done(st);
+    if !st.animations() || st.flow_platform.pause_wallpaper {
+        *startup = StartupReveal::Off;
+    }
+    let start = startup.frame(&st.set, img.is_some(), fading);
+    paint(ui, w, h, img.as_deref(), start);
+    ui.anim |= start.is_some() || fading;
 }
 
 // ── вкладка «обои» ──────────────────────────────────────────────────────────
@@ -872,10 +995,136 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     );
 }
 
+
+const PALETTE_CHOICES: usize = 128;
+const PALETTE_PATH_BYTES: usize = 4096;
+// В JSON один байт пути может занять до шести (экранирование управляющих символов).
+const PALETTE_MAX_FILE: u64 = ((6 * PALETTE_PATH_BYTES + 64) * PALETTE_CHOICES + 2) as u64;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PaletteChoice {
+    path: String,
+    rgb: u32,
+}
+
+/// Локальная память выбора, отдельно от настроек и экспорта тем.
+#[derive(Default)]
+pub(crate) struct PaletteMemory {
+    choices: Vec<PaletteChoice>,
+    shown: Option<String>,
+    save_pending: bool,
+}
+
+impl PaletteMemory {
+    fn path() -> PathBuf {
+        hikari_px::paths::state_dir().join("wall-palette.json")
+    }
+
+    pub(crate) fn read() -> Self {
+        Self::read_from(&Self::path())
+    }
+
+    fn read_from(path: &Path) -> Self {
+        use std::{io::Read, os::unix::fs::OpenOptionsExt};
+        // Локальное состояние можно править руками, но FIFO/устройство не должно
+        // останавливать запуск шелла или заставлять нас читать бесконечно.
+        let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        else {
+            return Self::default();
+        };
+        if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= PALETTE_MAX_FILE) {
+            return Self::default();
+        }
+        let mut bytes = Vec::new();
+        if file.take(PALETTE_MAX_FILE + 1).read_to_end(&mut bytes).is_err()
+            || bytes.len() as u64 > PALETTE_MAX_FILE
+        {
+            return Self::default();
+        }
+        let choices: Vec<PaletteChoice> = serde_json::from_slice(&bytes).unwrap_or_default();
+        let mut memory = Self::default();
+        for entry in choices.into_iter().rev() {
+            if valid_palette_key(&entry.path) && entry.rgb <= 0xffffff {
+                memory.remember(&entry.path, entry.rgb);
+            }
+        }
+        memory.save_pending = false;
+        memory
+    }
+
+    fn save_to(&mut self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        serde_json::to_writer(&mut tmp, &self.choices)?;
+        tmp.flush()?;
+        tmp.persist(path)?;
+        self.save_pending = false;
+        Ok(())
+    }
+
+    fn remember(&mut self, path: &str, rgb: u32) -> bool {
+        if let Some(i) = self.choices.iter().position(|c| c.path == path) {
+            if i == 0 && self.choices[0].rgb == rgb {
+                return false;
+            }
+            self.choices.remove(i);
+        }
+        self.choices.insert(0, PaletteChoice { path: path.into(), rgb });
+        self.choices.truncate(PALETTE_CHOICES);
+        self.save_pending = true;
+        true
+    }
+
+    fn automatic(
+        &self, enabled: bool, path: Option<&str>, cands: &mut Vec<u32>, rank: u32,
+    ) -> Option<usize> {
+        if !enabled || cands.is_empty() {
+            return None;
+        }
+        let remembered = path.and_then(|path| self.choices.iter().find(|c| c.path == path));
+        let Some(choice) = remembered else {
+            return Some((rank as usize).min(cands.len() - 1));
+        };
+        if let Some(i) = cands.iter().position(|&c| c == choice.rgb) {
+            return Some(i);
+        }
+        // Файл заменили или список оттенков изменился: точный цвет остаётся образцом,
+        // но не занимает шестое место (вкладка цветов рассчитана на пять).
+        if cands.len() >= 5 {
+            cands.pop();
+        }
+        cands.push(choice.rgb);
+        Some(cands.len() - 1)
+    }
+}
+
+fn valid_palette_key(path: &str) -> bool {
+    path.len() <= PALETTE_PATH_BYTES && Path::new(path).is_absolute()
+}
+
+fn stable_palette_source(job: &Job) -> Option<PathBuf> {
+    if !job.own {
+        return None;
+    }
+    std::fs::canonicalize(&job.path).ok()
+}
+
+fn current_palette_click(
+    click_job: u64, displayed_job: u64, requested_job: u64, shown: &Path, wanted: Option<&Path>,
+) -> bool {
+    click_job == displayed_job && displayed_job == requested_job && wanted == Some(shown)
+}
+
 impl App {
     /// пересчитать обои, если изменилось то, от чего они зависят (настройки, палитра, файл,
     /// размер экрана). Пока тянут ползунок обоев — ждём, когда отпустят.
     pub fn sync_wall(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         self.sync_cut();
         if matches!(&self.press, Some(p) if matches!(p.act, Act::SSlider(k, ..) if k.starts_with("wall")))
         {
@@ -887,38 +1136,76 @@ impl App {
         if key == self.wall_key {
             return;
         }
+        if self.wall_job != 0 && self.wall_job_path != job.path {
+            // Пользователь успел выбрать другой файл: это обычная смена, не стартовый эффект.
+            self.finish_wall_startup(false);
+        }
         self.wall_key = key;
         self.wall_job += 1;
         self.wall_job_path = job.path.clone();
-        let (n, tx) = (self.wall_job, self.tx.clone());
-        std::thread::spawn(move || {
-            let (img, accent) = prepare(&job);
-            let _ = tx.send(Msg::Wall(n, img, accent));
-        });
+        let n = self.wall_job;
+        if self.wall_worker.is_none() {
+            let tx = self.tx.clone();
+            match crate::wall_worker::Worker::spawn(move |n, job: Job, ticket| {
+                // Ключ и декод берутся из одного источника, даже если исходная ссылка изменится.
+                let source = stable_palette_source(&job);
+                let key = source
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .filter(|s| valid_palette_key(s))
+                    .map(str::to_owned);
+                let prepared = prepare_from(
+                    &job,
+                    source.as_deref().unwrap_or(&job.path),
+                    &|| ticket.current(),
+                );
+                // Буферы декодирования (в том числе отменённого) уже освобождены.
+                if job.own {
+                    hikari_px::trim_heap();
+                }
+                let Some((img, accent)) = prepared else {
+                    return true;
+                };
+                !ticket.current() || tx.send(Msg::Wall(n, img, accent, key)).is_ok()
+            }) {
+                Ok(worker) => self.wall_worker = Some(worker),
+                Err(err) => eprintln!("hikari: wallpaper worker: {err}"),
+            }
+        }
+        if !self.wall_worker.as_ref().is_some_and(|worker| worker.submit(n, job)) {
+            // Следующая смена сможет поднять рабочий поток; ту же ошибку не повторяем по кругу.
+            self.wall_worker = None;
+            self.wall_ready(n, None, vec![], None);
+        }
     }
 
-    pub fn wall_ready(&mut self, n: u64, img: Option<Img>, cands: Vec<u32>) {
-        if n != self.wall_job {
+    pub fn wall_ready(
+        &mut self, n: u64, img: Option<Img>, mut cands: Vec<u32>, key: Option<String>,
+    ) {
+        if n != self.wall_job || own(&self.st.set).unwrap_or_default() != self.wall_job_path {
             return;
         }
         let new = img.map(std::rc::Rc::new);
-        // новые обои с «палитрой из обоев»: сначала их акцент. Если картинка зависит от темы
-        // (тон, затемнение, поля), под новый акцент она уже готовится заново — смена начнётся
-        // сразу с неё, без подмены цели посередине; эту не показываем
-        if self.wall_job_path != self.wall_shown_path
-            && !cands.is_empty()
-            && accent_from_image(&self.st.set)
-        {
-            self.st.wall_cands = cands.clone();
-            let job = self.wall_job;
-            let pick = self.st.set.wall_pick as usize;
-            self.wall_pick(pick);
-            if self.wall_job != job {
+        if new.is_none() {
+            // Ошибка чтения оставляет штатный однотонный фон. Поздний ручной выбор не запуск.
+            self.finish_wall_startup(true);
+        }
+        // Сначала акцент. Если картинка зависит от темы, сюда придёт пересчитанная
+        // цель, а эта не подменит кадр и образцы посреди смены.
+        let pick = self.wall_palette.automatic(
+            accent_from_image(&self.st.set), key.as_deref(), &mut cands, self.st.set.wall_pick,
+        );
+        if let Some(i) = pick {
+            self.apply_wall_palette(cands[i], second(&cands, i), None);
+            if self.wall_job != n {
                 return;
             }
         }
         let same = self.wall_job_path == self.wall_shown_path;
         self.wall_shown_path = self.wall_job_path.clone();
+        self.st.wall_cands = cands;
+        self.st.wall_cands_job = n;
+        self.wall_palette.shown = key;
         // та же картинка, перекрашенная (тон, затемнение от новой темы), пока идёт смена: подменить
         // цель, а смену вести дальше с того же шага — не начинать заново с середины
         let fading =
@@ -943,7 +1230,8 @@ impl App {
         let cur = self.st.wall.take();
         let old = from
             .or(cur)
-            .filter(|_| !reload && self.st.set.anim() && self.st.set.wall_fade != "none")
+            .filter(|_| !reload && self.st.animations() && !self.st.flow_platform.pause_wallpaper
+                && self.st.set.wall_fade != "none")
             .and_then(|o| {
                 let n = new.as_ref()?;
                 if o.w == n.w && o.h == n.h {
@@ -958,10 +1246,30 @@ impl App {
         *self.st.wall_mix.borrow_mut() = None;
         self.st.wall = new;
         self.wall_shown();
-        self.st.wall_cands = cands;
-        if accent_from_image(&self.st.set) {
-            let pick = self.st.set.wall_pick as usize;
-            self.wall_pick(pick);
+    }
+
+    pub(crate) fn flow_finish_wall_animation(&mut self) {
+        self.finish_wall_startup(true);
+        self.st.wall_fade = None;
+        self.st.wall_prev = None;
+        *self.st.wall_mix.borrow_mut() = None;
+        self.dirty(&SKind::Wall);
+    }
+
+    fn finish_wall_startup(&mut self, stop_playing: bool) {
+        self.wall_initialising = false;
+        let mut changed = false;
+        for s in self.surfs.values_mut().filter(|s| match s.wall_startup {
+            StartupReveal::Off => false,
+            StartupReveal::Armed => true,
+            StartupReveal::Playing { .. } => stop_playing,
+        }) {
+            s.wall_startup = StartupReveal::Off;
+            s.dirty = true;
+            changed = true;
+        }
+        if changed {
+            self.dirty(&SKind::WallObj);
         }
     }
 
@@ -985,26 +1293,55 @@ impl App {
         self.dirty_panels();
         // новые обои: виджеты на них — в тон
         self.widget_contrast();
+        // Цвет Моноблока может измениться при том же среднем тоне прямоугольника.
+        let local: Vec<u32> = self.st.set.widgets.iter()
+            .filter(|w| crate::widgets::local_clock_contrast(w, self.st.set.widget_contrast))
+            .map(|w| w.id).collect();
+        if !local.is_empty() {
+            self.dirty_where(|k| match k {
+                SKind::WallClock => true,
+                SKind::Widget(id) => local.contains(id),
+                _ => false,
+            });
+        }
         // большие часы: заплатка объекта — с новой картинки
         self.sync_wallclock();
     }
 
-    /// акцент — i-й по весу цвет обоев (номер запоминается для следующих), второй — к нему
-    pub fn wall_pick(&mut self, i: usize) {
-        let cands = &self.st.wall_cands;
-        if cands.is_empty() {
+    /// Явный выбор образца. Старую кнопку после смены картинки не применяем.
+    pub fn wall_pick(&mut self, i: usize, job: u64) {
+        if !current_palette_click(
+            job, self.st.wall_cands_job, self.wall_job,
+            &self.wall_shown_path, own(&self.st.set).as_deref(),
+        ) {
             return;
         }
-        let at = i.min(cands.len() - 1);
-        let hex = format!("#{:06x}", cands[at]);
-        let hex2 = second(cands, at)
-            .map(|c| format!("#{c:06x}"))
-            .unwrap_or_default();
+        let cands = &self.st.wall_cands;
+        let Some(&rgb) = cands.get(i) else {
+            return;
+        };
+        let second = second(cands, i);
+        if let Some(path) = self.wall_palette.shown.clone() {
+            self.wall_palette.remember(&path, rgb);
+            if self.wall_palette.save_pending {
+                if let Err(e) = self.wall_palette.save_to(&PaletteMemory::path()) {
+                    eprintln!("hikari: wall-palette: {e}");
+                }
+            }
+        }
+        self.apply_wall_palette(rgb, second, Some(i as u32));
+    }
+
+    fn apply_wall_palette(&mut self, rgb: u32, second: Option<u32>, manual_rank: Option<u32>) {
+        let hex = format!("#{rgb:06x}");
+        let hex2 = second.map(|c| format!("#{c:06x}")).unwrap_or_default();
         let s = &mut self.st.set;
-        let changed =
-            hex != s.accent || hex2 != s.accent2 || !s.wall_accent || s.wall_pick != i as u32;
+        let changed = hex != s.accent || hex2 != s.accent2 || !s.wall_accent
+            || manual_rank.is_some_and(|rank| s.wall_pick != rank);
         s.wall_accent = true;
-        s.wall_pick = i as u32;
+        if let Some(rank) = manual_rank {
+            s.wall_pick = rank;
+        }
         s.accent = hex.clone();
         s.accent2 = hex2;
         if changed {
@@ -1039,6 +1376,9 @@ impl App {
 
     /// полная картинка снова нужна (обои перерисовать, блокировка): пересчитать её в нити
     pub fn wall_need(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         if !self.st.wall_parked || self.wall_reload {
             return;
         }
@@ -1092,6 +1432,215 @@ mod tests {
     use hikari_px::gfx::{Img, C};
 
     #[test]
+    fn wallpaper_palette_remembers_exact_colours_across_restart() {
+        use super::{stable_palette_source, Job, PaletteMemory, Settings, Theme};
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("one");
+        let b = tmp.path().join("two");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let a = a.join("same.png");
+        let b = b.join("same.png");
+        std::fs::write(&a, "").unwrap();
+        std::fs::write(&b, "").unwrap();
+        let alias = tmp.path().join("alias.png");
+        std::os::unix::fs::symlink(&a, &alias).unwrap();
+        let state = tmp.path().join("wall-palette.json");
+        let settings = Settings::default();
+        let theme = Theme::new(0x123456, 0.8, 0.6, 0.3, 0.8, false);
+        let key = |path| {
+            stable_palette_source(&Job::new(&settings, &theme, 64, 64, path))
+                .map(|p| p.into_os_string().into_string().unwrap())
+        };
+        let ka = key(Some(a)).unwrap();
+        let kb = key(Some(b)).unwrap();
+        assert_ne!(ka, kb);
+        assert_eq!(key(Some(alias)).as_deref(), Some(ka.as_str()));
+        assert!(key(None).is_none());
+        let mut original = PaletteMemory::default();
+        assert!(original.remember(&ka, 0xff8800));
+        assert!(original.remember(&kb, 0x2266dd));
+        original.save_to(&state).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&state).unwrap().permissions().mode() & 0o777, 0o600);
+
+        let stored = std::fs::read(&state).unwrap();
+        let reloaded = PaletteMemory::read_from(&state);
+        let mut ca = vec![0x999999, 0xff8800];
+        let mut cb = vec![0x2266dd, 0x888888];
+        let a = reloaded.automatic(true, Some(&ka), &mut ca, 0).unwrap();
+        let b = reloaded.automatic(true, Some(&kb), &mut cb, 1).unwrap();
+        assert_eq!((ca[a], cb[b]), (0xff8800, 0x2266dd));
+        assert_eq!(std::fs::read(&state).unwrap(), stored);
+    }
+
+    #[test]
+    fn wallpaper_palette_symlink_retains_original_image_format() {
+        use super::{prepare_from, stable_palette_source, Job, Settings, Theme};
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("no-extension");
+        let alias = tmp.path().join("wall.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([90, 160, 30, 255]))
+            .save_with_format(&data, image::ImageFormat::Png)
+            .unwrap();
+        std::os::unix::fs::symlink(&data, &alias).unwrap();
+        let settings = Settings::default();
+        let theme = Theme::new(0x123456, 0.8, 0.6, 0.3, 0.8, false);
+        let job = Job::new(&settings, &theme, 16, 16, Some(alias));
+        let stable = stable_palette_source(&job).unwrap();
+        assert_eq!(stable, data);
+        let (img, colors) = prepare_from(&job, &stable, &|| true).unwrap();
+        assert!(img.is_some() && !colors.is_empty());
+    }
+
+    #[test]
+    #[ignore = "uses two authored UHD fixtures and the real image decoder"]
+    fn rapid_4k_changes_cancel_after_decode_and_render_only_latest_file() {
+        use super::{prepare_from, stable_palette_source, Job, Settings, Theme};
+        use crate::wall_worker::Worker;
+        use std::{cell::Cell, sync::mpsc, time::Duration};
+
+        const WAIT: Duration = Duration::from_secs(30);
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("old.jpg");
+        let b = tmp.path().join("new.jpg");
+        let alias = tmp.path().join("selected.jpg");
+        for (path, rgb) in [(&a, [212, 40, 35]), (&b, [12, 144, 227])] {
+            image::RgbImage::from_pixel(3840, 2160, image::Rgb(rgb))
+                .save(path)
+                .unwrap();
+        }
+        std::os::unix::fs::symlink(&b, &alias).unwrap();
+
+        let settings = Settings {
+            wall_pixel: 1,
+            wall_fit: "fill".into(),
+            wall_tone: String::new(),
+            wall_dim: 0.0,
+            ..Settings::default()
+        };
+        let theme = Theme::new(0x123456, 0.8, 0.6, 0.3, 0.8, false);
+        let (entered, observed) = mpsc::channel();
+        let (decoded, decoded_at) = mpsc::channel();
+        let (release, blocker) = mpsc::channel();
+        let (finished, results) = mpsc::channel();
+        let worker = Worker::spawn(move |id, job: Job, ticket| {
+            entered.send(id).unwrap();
+            let stable = stable_palette_source(&job).unwrap();
+            let n = Cell::new(0);
+            let result = prepare_from(&job, &stable, &|| {
+                n.set(n.get() + 1);
+                if id == 1 && n.get() == 2 {
+                    decoded.send(id).unwrap();
+                    blocker.recv_timeout(WAIT).unwrap();
+                }
+                ticket.current()
+            });
+            let done = n.get();
+            let result = result.map(|(img, colors)| {
+                let img = img.unwrap();
+                let center = img.px[(img.w * (img.h / 2) + img.w / 2) as usize];
+                (img.w, img.h, center, colors, stable)
+            });
+            finished.send((id, done, result)).is_ok()
+        }).unwrap();
+        let job = |p| Job::new(&settings, &theme, 3840, 2160, Some(p));
+        assert!(worker.submit(1, job(a.clone())));
+        assert_eq!(decoded_at.recv_timeout(WAIT).unwrap(), 1);
+        for id in 2..16 {
+            let path = if id % 2 == 0 { &b } else { &a };
+            assert!(worker.submit(id, job(path.clone())));
+        }
+        assert!(worker.submit(16, job(alias)));
+        release.send(()).unwrap();
+
+        assert_eq!(results.recv_timeout(WAIT).unwrap(), (1, 2, None));
+        let (id, _, result) = results.recv_timeout(WAIT).unwrap();
+        let (w, h, center, colors, stable) = result.unwrap();
+        assert_eq!((id, w, h, stable), (16, 3840, 2160, b));
+        assert_eq!(center >> 24, 255);
+        assert!(center >> 16 & 255 < 20 && center >> 8 & 255 > 130 && center & 255 > 215);
+        assert!(colors.iter().any(|c| c >> 16 < 30 && c & 255 > 200));
+        assert_eq!(observed.recv_timeout(WAIT).unwrap(), 1);
+        assert_eq!(observed.recv_timeout(WAIT).unwrap(), 16);
+        assert!(observed.try_recv().is_err());
+    }
+
+    #[test]
+    fn wallpaper_palette_does_not_record_fallback_and_preserves_old_rgb() {
+        use super::PaletteMemory;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("wall-palette.json");
+        let mut memory = PaletteMemory::read_from(&state);
+        let mut c = vec![0x000010, 0x000020, 0x000030, 0x000040, 0x000050];
+        assert_eq!(memory.automatic(true, Some("/new"), &mut c, 2), Some(2));
+        assert_eq!(memory.automatic(true, None, &mut c, 100), Some(4));
+        assert!(memory.choices.is_empty());
+        assert!(!state.exists());
+        memory.remember("/old", 0x987654);
+        let before = c.clone();
+        assert_eq!(memory.automatic(false, Some("/old"), &mut c, 2), None);
+        assert_eq!(c, before);
+        assert_eq!(memory.automatic(true, Some("/old"), &mut c, 2), Some(4));
+        assert_eq!(c.len(), 5);
+        assert_eq!(c[4], 0x987654);
+        assert_eq!(memory.automatic(true, Some("/old"), &mut vec![], 2), None);
+    }
+
+    #[test]
+    fn wallpaper_palette_rejects_stale_clicks_and_removed_wallpaper() {
+        use super::current_palette_click;
+        use std::path::Path;
+        let a = Path::new("/a");
+        let b = Path::new("/b");
+        assert!(current_palette_click(4, 4, 4, a, Some(a)));
+        assert!(!current_palette_click(3, 4, 4, a, Some(a)));
+        assert!(!current_palette_click(4, 4, 5, a, Some(a)));
+        assert!(!current_palette_click(4, 4, 4, a, Some(b)));
+        assert!(!current_palette_click(4, 4, 4, a, None));
+    }
+
+    #[test]
+    fn wallpaper_palette_retries_same_choice_after_failed_write() {
+        use super::PaletteMemory;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("not-created");
+        let state = dir.join("wall-palette.json");
+        let mut memory = PaletteMemory::default();
+        assert!(memory.remember("/same.jpg", 0x112233));
+        assert!(memory.save_to(&state).is_err());
+        assert!(!memory.remember("/same.jpg", 0x112233));
+        assert!(memory.save_pending);
+        std::fs::create_dir(dir).unwrap();
+        memory.save_to(&state).unwrap();
+        assert!(!memory.save_pending);
+        let reloaded = PaletteMemory::read_from(&state);
+        assert!(!reloaded.save_pending);
+        assert_eq!(reloaded.choices[0].rgb, 0x112233);
+    }
+
+    #[test]
+    fn wallpaper_palette_bounds_history_and_ignores_damaged_state() {
+        use super::{PALETTE_CHOICES, PaletteMemory};
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("wall-palette.json");
+        std::fs::write(&state, "{misshapen").unwrap();
+        let mut memory = PaletteMemory::read_from(&state);
+        assert!(memory.choices.is_empty());
+        for i in 0..=PALETTE_CHOICES {
+            memory.remember(&format!("/image/{i}"), i as u32);
+        }
+        assert_eq!(memory.choices.len(), PALETTE_CHOICES);
+        assert!(!memory.choices.iter().any(|c| c.path == "/image/0"));
+        assert!(!memory.remember(&format!("/image/{PALETTE_CHOICES}"), PALETTE_CHOICES as u32));
+        assert!(memory.remember("/image/1", 0xffffff));
+        memory.save_to(&state).unwrap();
+        let loaded = PaletteMemory::read_from(&state);
+        assert_eq!(loaded.choices.len(), PALETTE_CHOICES);
+        assert_eq!((loaded.choices[0].path.as_str(), loaded.choices[0].rgb), ("/image/1", 0xffffff));
+    }
+
+    #[test]
     fn wallpaper_colours_by_weight_and_a_far_second() {
         // три четверти оранжевого, четверть синего, серое не голосует
         let img = image::RgbaImage::from_fn(64, 64, |x, y| match (x < 48, y < 60) {
@@ -1140,6 +1689,124 @@ mod tests {
             c[0]
         );
     }
+    #[test]
+    fn startup_waits_for_image_and_is_independent_per_surface() {
+        use super::{Settings, StartupReveal};
+        use std::time::{Duration, Instant};
+        let set = Settings {
+            animations: true,
+            anim_speed: 1.0,
+            ..Default::default()
+        };
+        let mut a = StartupReveal::Armed;
+        let mut b = StartupReveal::Armed;
+        assert_eq!(a.frame(&set, false, false), None);
+        assert!(a.pending());
+        assert_eq!(a.frame(&set, true, false), Some(0.0));
+        a = StartupReveal::Playing {
+            at: Instant::now() - Duration::from_secs(2),
+            duration_ms: 600.0,
+        };
+        assert_eq!(a.frame(&set, true, false), None);
+        assert!(!a.pending());
+        assert_eq!(b.frame(&set, true, false), Some(0.0));
+        assert_eq!(a.frame(&set, true, false), None); // пересоздание буфера не новый запуск
+    }
+
+    #[test]
+    fn startup_respects_animation_speed_and_does_not_replace_wall_change() {
+        use super::{Settings, StartupReveal};
+        use std::time::{Duration, Instant};
+        let set = Settings {
+            animations: true,
+            anim_speed: 4.0,
+            ..Default::default()
+        };
+        let mut a = StartupReveal::Armed;
+        assert_eq!(a.frame(&set, true, false), Some(0.0));
+        let StartupReveal::Playing { duration_ms, .. } = a else { panic!("expected a reveal") };
+        assert_eq!(duration_ms, 2400.0);
+        a = StartupReveal::Playing {
+            at: Instant::now() - Duration::from_millis(800),
+            duration_ms,
+        };
+        assert!(a.frame(&set, true, false).is_some_and(|k| (0.0..1.0).contains(&k)));
+        assert!(a.frame(&set, true, true).is_some()); // уже идущий эффект не перескакивает
+        let mut not_yet_shown = StartupReveal::Armed;
+        assert_eq!(not_yet_shown.frame(&set, true, true), None);
+        assert!(!not_yet_shown.pending());
+        let no_motion = Settings { animations: false, ..set };
+        let mut b = StartupReveal::Armed;
+        assert_eq!(b.frame(&no_motion, true, false), None);
+        assert!(!b.pending());
+    }
+
+    #[test]
+    fn startup_wallpaper_frames() {
+        use crate::gfx::Canvas;
+        use crate::theme::Theme;
+        use crate::ui::Ui;
+        let t = Theme::new(0x9b69f5, 0.6, 0.8, 0.0, 1.0, false);
+        let mut f = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("hicolor");
+        let mut render = |image: &Img, progress| {
+            let (w, h) = (image.w, image.h);
+            let mut px = vec![0; (w * h) as usize];
+            super::paint(
+                &mut Ui {
+                    cv: Canvas::new(&mut px, w, h),
+                    f: &mut f,
+                    ic: &mut icons,
+                    t,
+                    zones: vec![],
+                    ptr: None,
+                    down: false,
+                    anim: false,
+                    blink: false,
+                    tr: |s| s,
+                },
+                w,
+                h,
+                Some(image),
+                progress,
+            );
+            px
+        };
+        let img = Img {
+            w: 96,
+            h: 64,
+            px: (0..96 * 64)
+                .map(|p| if p / 96 < 32 { 0 } else { 0xff70_22d4 })
+                .collect(),
+        };
+        let bg = t.bg.premul();
+        let first = render(&img, Some(0.0));
+        let mid = render(&img, Some(0.5));
+        let last = render(&img, None);
+        assert!(first.iter().all(|&p| p == bg));
+        assert!(mid.contains(&bg) && mid.contains(&0) && mid.contains(&0xff70_22d4));
+        assert!(mid.iter().zip(&img.px).all(|(&p, &orig)| p == orig || p == bg));
+        assert_eq!(last, img.px);
+
+        // По запросу тестового стенда сохраняем кадры действительного рендера, без Wayland.
+        if let Some(dir) = std::env::var_os("HIKARI_TEST_WALL_FRAMES").map(std::path::PathBuf::from) {
+            let src = image::open(dir.join("input.png")).unwrap().into_rgba8();
+            let image = crate::icons::from_rgba(&src);
+            for (file, progress) in [
+                ("start.png", Some(0.0)),
+                ("middle.png", Some(0.55)),
+                ("end.png", None),
+            ] {
+                let pixels = render(&image, progress);
+                let frame = image::RgbaImage::from_fn(src.width(), src.height(), |x, y| {
+                    let p = pixels[(y * src.width() + x) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                });
+                frame.save(dir.join(file)).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn generated_wallpaper_glows_in_the_accent() {
         let (bg, acc) = (C(0xff101010), C(0xffd0352d));

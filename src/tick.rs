@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 impl App {
     // ── тик: часы, датчики, файл настроек ───────────────────────────────────
     pub(crate) fn tick_interval(&self) -> Duration {
-        let fast = !self.st.notifs.popups.is_empty()
+        let fast = self.st.notifs.has_test()
+            || !self.st.notifs.popups.is_empty()
             || !self.st.notifs.leaving.is_empty()
             || self.st.osd.is_some()
             || self.st.field_focus.is_some()
@@ -60,7 +61,7 @@ impl App {
             Some((step, _)) => ms.min(step),
             None => ms,
         };
-        Duration::from_millis(ms)
+        Duration::from_millis(self.st.photo.next_ms(ms))
     }
 
     /// батарея садится: одно уведомление на 10% и одно на 5%, пока не поставят на зарядку
@@ -95,16 +96,22 @@ impl App {
     }
 
     pub(crate) fn tick(&mut self) {
+        self.config_tick();
         reap_inherited();
+        self.screen_time_tick(Instant::now());
         // скриншот: вспышка догорела, курсор ушёл из горячего угла — закрыть оверлей
         self.snap_tick();
         self.annotate_expire(Instant::now());
-        if self.st.record.is_some() { self.record_sync(); }
+        if self.st.record.is_some() {
+            self.record_tick(Instant::now());
+        }
         self.save_settings_if_changed();
-        self.bak_tick();
-        self.icons_poll();
+        if self.st.config_test.is_none() && !self.config_save_blocked {
+            self.bak_tick();
+            self.icons_poll();
+            self.upd_tick();
+        }
         self.news_tick();
-        self.upd_tick();
         // превью эффектов обоев: таймер мог не запуститься (вкладку открыли путём мимо
         // settings_changed) — подхватить; на паузе — кадр под новый размер
         self.fxprev_sync();
@@ -123,7 +130,9 @@ impl App {
         let blink = (self.st.started.elapsed().as_millis() / 500) % 2 == 0;
         if blink != self.st.blink {
             self.st.blink = blink;
-            if self.st.field_focus.is_some() {
+            if matches!(self.st.field_focus, Some("w_font_search" | "w_photo_minutes")) {
+                self.dirty(&SKind::Menu);
+            } else if self.st.field_focus.is_some() {
                 self.dirty_panels();
                 self.dirty_where(|k| matches!(k, SKind::Widget(_) | SKind::Popup));
             }
@@ -153,8 +162,11 @@ impl App {
         if crate::launcher::busy(&self.st) {
             self.dirty(&SKind::Modal);
         }
+        self.photo_tick();
         self.jobs_tick();
-        self.plug_tick();
+        if self.st.config_test.is_none() {
+            self.plug_tick();
+        }
         if let Some((_, ids)) = crate::vinyl::frames(&self.st) {
             self.dirty_where(|k| matches!(k, SKind::Widget(id) if ids.contains(id)));
         }
@@ -193,14 +205,28 @@ impl App {
                     .iter()
                     .all(|n| *n == fo || !self.bar_on(n));
             self.st.sys.want_gpu = self.st.sys.has_gpu && self.uses("gpu") && !hidden;
+            let had_battery = self.st.sys.bat.is_some();
             self.st.sys.sample();
+            self.flow_refresh();
+            if self.st.popup_is("bat") && had_battery != self.st.sys.bat.is_some() {
+                if self.st.sys.bat.is_some() {
+                    self.bat_limit_read();
+                    self.battery_history_opened();
+                    self.resize_popup();
+                } else if self.st.profiles.is_some() {
+                    self.resize_popup();
+                } else {
+                    self.close_popup();
+                }
+                self.dirty(&SKind::Popup);
+            }
             self.wifi_qr_sync();
             if self.st.popup_is("sys") || crate::island::shows_sys(&self.st) {
                 self.st.procs.sample();
             }
             // вентилятор: история копится, пока модуль в баре, — открытая всплывашка видит прошлое
             if crate::features::FAN
-                && (self.st.set.on_bar("fan")
+                && (self.st.runtime_settings().on_bar("fan")
                     || self.st.popup_is("fan")
                     || crate::island::shows_fan(&self.st))
             {
@@ -226,17 +252,21 @@ impl App {
                 self.dirty(&SKind::OvMedia);
             }
             let lt = local_now();
-            let sec_needed =
-                self.st.set.clock_seconds
-                    || self
-                        .st
-                        .set
-                        .widgets
-                        .iter()
-                        .any(|w| w.on && w.kind == "wallclock" && w.seconds)
-                    || self.st.set.widgets.iter().any(|w| {
-                        w.on && (w.kind == "clock" || w.kind == "graph" || w.kind == "net")
-                    });
+            let playing = self.st.media.playing();
+            let updates_each_second = |w: &crate::config::Widget| {
+                w.on && (matches!(w.kind.as_str(), "graph" | "net")
+                    || (w.kind == "clock" && (!crate::widgets::modern_clock_face(w)
+                        || (w.seconds && crate::widgets::clock_face_shows_seconds(w))))
+                    || (w.kind == "wallclock" && w.seconds && crate::widgets::clock_face_shows_seconds(w))
+                    || (w.kind == "tileclock" && w.tile_clock.show_seconds)
+                    || (playing && crate::widgets::styled_media(w)
+                        && (!crate::widget_music_pages::is_dot(w)
+                            || (self.st.widget_frames.contains_key(&w.id)
+                                && self.st.widget_music_pages.progress_each_second(w.id,&self.st.media)))))
+            };
+            let live_widgets: Vec<u32> = self.st.set.widgets.iter()
+                .filter(|w| updates_each_second(w)).map(|w| w.id).collect();
+            let sec_needed = self.st.set.clock_seconds || !live_widgets.is_empty();
             if lt.min != self.last_min {
                 // новая минута: всё, где есть часы
                 self.last_min = lt.min;
@@ -255,25 +285,14 @@ impl App {
                 // одинаковый кадр отсекается уже после рисования — работа CPU всё равно идёт
                 self.dirty(&SKind::Bar);
                 if sec_needed {
-                    let ids: Vec<u32> = self
-                        .st
-                        .set
-                        .widgets
-                        .iter()
-                        .filter(|w| {
-                            w.on && (matches!(w.kind.as_str(), "clock" | "graph" | "net")
-                                || (w.kind == "wallclock" && w.seconds))
-                        })
-                        .map(|w| w.id)
-                        .collect();
                     let wall = self
                         .st
                         .set
                         .widgets
                         .iter()
-                        .any(|w| w.on && w.kind == "wallclock" && w.seconds);
+                        .any(|w| w.on && w.kind == "wallclock" && w.seconds && crate::widgets::clock_face_shows_seconds(w));
                     self.dirty_where(|k| match k {
-                        SKind::Widget(id) => ids.contains(id),
+                        SKind::Widget(id) => live_widgets.contains(id),
                         SKind::WallClock => wall,
                         _ => false,
                     });
@@ -342,14 +361,24 @@ impl App {
     }
 
     pub(crate) fn uses(&self, src: &str) -> bool {
-        let s = &self.st.set;
+        let s = self.st.runtime_settings();
         s.widgets
             .iter()
             .any(|w| w.on && w.kind == "graph" && w.source == src)
             || (src == "gpu"
                 && (self.st.popup_is("sys")
                     || crate::island::shows_sys(&self.st)
-                    || s.on_bar("gpu")))
+                    || (self.st.popup_is("island")
+                        && s.island_tiles.iter().any(|t| t.kind == "load" && t.opts.iter().any(|o| o == "gpu")))
+                    || (s.gpu_metrics_enabled()
+                        && !self.st.bar_hidden
+                        && !s.bar_hidden.iter().any(|m| m == "gpu")
+                        && (if crate::island::on(s) {
+                            s.island_mods.iter().chain(&s.island_left).chain(&s.island_right)
+                                .any(|m| m == "gpu")
+                        } else {
+                            s.on_bar("gpu")
+                        }))))
     }
 
     // ── простой: замок и гашение экрана ─────────────────────────────────────

@@ -248,6 +248,7 @@ impl Wm {
                 }
             }
             "WindowsChanged" => {
+                self.windows_ready = d["windows"].is_array();
                 self.wins = d["windows"]
                     .as_array()
                     .map(|a| a.iter().map(parse_win).collect())
@@ -321,7 +322,10 @@ impl Wm {
                 out.push(Ev::KbSwitched);
             }
             // весь список — в начале потока, дальше по одному: начался (или сменился) и кончился
-            "HikariCastDisconnected" => self.cast_known = false,
+            "HikariCastDisconnected" => {
+                self.cast_known = false;
+                self.windows_ready = false;
+            }
             "CastsChanged" => {
                 self.cast_known = d["casts"].as_array().is_some_and(|a| a.iter().all(|v| cast_of(v).is_some()));
                 self.casts = d["casts"]

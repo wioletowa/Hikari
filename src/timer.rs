@@ -279,6 +279,31 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, size: &str, r: R, c: C) {
     let tm = st.timers.get(&id).cloned().unwrap_or_default();
     let n = now();
     let shown = tm.shown(n);
+    if id!=TAB && (r.w<144 || r.h<144) {
+        let bh=(r.h/3).clamp(18,26).min(r.h.max(1));
+        let ring=R::new(r.x,r.y,r.w,(r.h-bh-4).max(1));
+        let s=fmt(shown);
+        let mut face=font::px(24);
+        if ui.w(face,&s)>ring.w-4 || ring.h<34 {face=PX;}
+        let frac=if tm.running()||tm.left>0 {shown as f32/tm.set.max(1) as f32}
+            else {shown.min(3600) as f32/3600.0};
+        let rad=((ring.w.min(ring.h)-4).max(2) as f32)/2.0;
+        for i in 0..36 {
+            let a=(i as f32*10.0-90.0).to_radians();
+            let x=(ring.x+ring.w/2) as f32+rad*a.cos();
+            let y=ring.cy() as f32+rad*a.sin();
+            ui.cv.fill(R::new(x as i32-1,y as i32-1,2,2),if tm.done && st.blink{t.ember}
+                else if (i as f32)<frac*36.0{c}else{t.border});
+        }
+        ui.text_center(face,ring,&s,t.text_hi);
+        ui.zone(ring,Act::TimerWheel(id),Cur::Default);
+        let bw=((r.w-4)/2).max(1);
+        ui.button(R::new(r.x,r.bottom()-bh,bw,bh),"",if tm.running() {"pause"}else{"play"},
+            Tone::Primary,false,tm.running()||tm.left>0||(tm.set>0&&!tm.done),Act::TimerGo(id));
+        ui.button(R::new(r.x+bw+4,r.bottom()-bh,bw,bh),"","stop",Tone::Plain,false,
+            tm.set>0||tm.done||tm.left>0,Act::TimerReset(id));
+        return;
+    }
     let ring = R::new(r.x, r.y, r.w, r.h - 38);
     let (cx, cy) = (ring.x + ring.w / 2, ring.y + ring.h / 2);
     let rad = (ring.w.min(ring.h) / 2 - 6) as f32;

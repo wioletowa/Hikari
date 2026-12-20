@@ -46,7 +46,6 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
     let mut eq = crate::widgets::STYLES.to_vec();
     eq.push(("off", "выкл"));
     Some(match key {
-        "notif_pos" => (list(crate::notif::POS), s.notif_pos.clone()),
         "osd_pos" => (list(crate::notif::OSD_POS), s.osd_pos.clone()),
         "notif_max" => (nums(&[1, 2, 3, 4, 5, 6, 8]), s.notif_max.to_string()),
         "clip_pos" => (list(crate::clipboard::POSITIONS), s.clip_pos.clone()),
@@ -189,6 +188,8 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             list(&[("gauge", "шкала"), ("graph", "график"), ("number", "число")]),
             s.cpu_style.clone(),
         ),
+        "gpu_style" => (list(crate::bartab::GPU_STYLES), s.gpu_style.clone()),
+        "gpu_vram" => (list(crate::bartab::GPU_VRAM), s.gpu_vram.clone()),
         "jobs_pct" => (list(crate::bartab::JOBS_PCT), s.jobs_pct.clone()),
         "jobs_label" => (list(crate::bartab::JOBS_LABEL), s.jobs_label.clone()),
         "jobs_idle" => (list(crate::bartab::JOBS_IDLE), s.jobs_idle.clone()),
@@ -376,10 +377,10 @@ impl App {
         let Some(key) = self.st.drop.take().map(|d| d.key) else {
             return;
         };
+        let preview = self.notif_edit_capture(matches!(key, "notif_max" | "notif_history"));
         let s = &mut self.st.set;
         let num = v.parse::<u32>().unwrap_or(0);
         match key {
-            "notif_pos" => s.notif_pos = v,
             "osd_pos" => s.osd_pos = v,
             "notif_max" => s.notif_max = num.max(1),
             "clip_pos" => s.clip_pos = v,
@@ -420,6 +421,8 @@ impl App {
             "cursor_theme" => s.cursor_theme = v,
             "ws_style" => s.ws_style = v,
             "cpu_style" => s.cpu_style = v,
+            "gpu_style" => s.gpu_style = v,
+            "gpu_vram" => s.gpu_vram = v,
             "jobs_pct" => s.jobs_pct = v,
             "jobs_label" => s.jobs_label = v,
             "jobs_idle" => s.jobs_idle = v,
@@ -457,7 +460,6 @@ impl App {
         }
         // поверхности, которые от этого пересоздаются на новом месте
         match key {
-            "notif_pos" => self.renew_notif(SKind::Notifs),
             "osd_pos" => self.renew_notif(SKind::Osd),
             "dock_side" | "dock_hide" => {
                 for k in [SKind::Dock, SKind::DockEdge] {
@@ -472,5 +474,6 @@ impl App {
             self.media_sync();
         }
         self.settings_changed();
+        self.notif_edit_finished(preview);
     }
 }

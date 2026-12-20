@@ -26,6 +26,15 @@ const HEAD_H: i32 = 22;
 /// шаг колеса, пикселей
 const WHEEL: i32 = 48;
 
+/// Umbriel не уменьшает окно ниже заявленного минимума. Оставить место под рамку и
+/// зазоры, а на невысоком экране пользоваться штатной прокруткой вкладок и списка.
+fn umbriel_window_size((w, h): (i32, i32), (side, bars): (i32, i32)) -> (i32, i32) {
+    (
+        w.saturating_sub(side).saturating_sub(32).clamp(600, SIZE.0),
+        h.saturating_sub(bars).saturating_sub(48).clamp(240, SIZE.1),
+    )
+}
+
 pub struct Tab {
     pub id: &'static str,
     pub name: &'static str,
@@ -72,14 +81,14 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         &[
             tab("wall", "обои", "image", crate::wall::tab, "обои, картинка, папка обоев, подгонка, окраска, затемнение, пиксельные клетки, смена обоев, wallhaven, ключ"),
             tab("wallfx", "эффекты обоев", "snow", crate::wallfx::tab, "осадки, снег, дождь, гроза, листья, сакура, туман, свет, объекты на обоях, вырезка, глубина, ореол, кадров в секунду"),
-            tab("desk", "рабочий стол", "grid", crate::desk::tab, "рабочий стол, виджеты, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов, в тон обоям"),
+            tab("desk", "рабочий стол", "screen", crate::desk::tab, "рабочий стол, виджеты, плотность сетки, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов, в тон обоям"),
         ],
     ),
     (
         "панели",
         &[
-            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, островок, форма бара, ширина, отступ, скругление, край экрана, автоскрытие, поверх полноэкранного"),
-            tab("control", "панель управления", "grid", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
+            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, автоскрытие, поверх полноэкранного"),
+            tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
             tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
             tab("ovm", "плеер в обзоре", "play", tab_ovm, "плеер в обзоре, обложка, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
             tab("notif", "уведомления", "bell", tab_notif, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, место, картинки"),
@@ -89,21 +98,24 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "инструменты",
         &[
+            tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, симуляция, Simulation"),
             tab("launcher", "лаунчер", "search", crate::launchset::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
             tab("clipboard", "буфер обмена", "copy", crate::clipboard::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
-            tab("plugins", "плагины", "grid", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
+            tab("plugins", "плагины", "puzzle", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
             tab("snap", "скриншоты", "camera", crate::snap::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление"),
         ],
     ),
     (
         "система",
         &[
-            tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы"),
+            tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы, экранное время, screen time, учёт, приватность"),
             tab("place", "место и погода", "snow", tab_place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
+            tab("phone", "телефон", "phone", crate::connect::tab, "телефон, phone, android, kde connect, hikari-connect, передача файлов, найти телефон"),
             tab("bt", "bluetooth", "bt", crate::bttab::tab, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
             tab("media", "звук и плееры", "speaker", tab_media, "обложки из сети, умная пауза, плееры, микшер, музыка"),
             tab("games", "игры", "play", crate::games::tab, "игры, не беспокоить в играх, steam, gamescope, app-id"),
             tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, файл настроек, перечитать"),
+            tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации"),
             tab("backups", "копии", "save", crate::backups::tab, "копии, резервные, бэкап, сохранить, вернуть, восстановить"),
             tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
         ],
@@ -473,20 +485,45 @@ impl App {
         if self.st.sel_widget == 0 {
             self.st.sel_widget = self.st.set.widgets.first().map(|w| w.id).unwrap_or(0);
         }
+        let size = if crate::features::UMBRIEL {
+            let out = self.focus_out();
+            let mut reserved = (0, self.bar_bottom(&out) + self.bar_reserve_bottom(&out));
+            if self.st.set.dock_hide == "never" {
+                if let Some(dock) = self.find_on(&SKind::Dock, &out).and_then(|id| self.surfs.get(&id)) {
+                    let panel = crate::dock::panel(&self.st, dock.w, dock.h);
+                    let margin = self.st.set.dock_margin;
+                    if matches!(self.st.set.dock_side.as_str(), "left" | "right") {
+                        reserved.0 += panel.w + margin;
+                    } else {
+                        reserved.1 += panel.h + margin;
+                    }
+                }
+            }
+            umbriel_window_size(self.output_size(&out), reserved)
+        } else {
+            SIZE
+        };
         self.st.settings_shown = self
-            .mk_window(SKind::Settings, "hikari-settings", "настройки", SIZE)
+            .mk_window(SKind::Settings, "hikari-settings", "настройки", size)
             .is_some();
         self.dirty(&SKind::Bar);
         self.fxprev_changed();
     }
 
     pub fn close_settings(&mut self) {
+        self.st.flow_ui.cancel_launch_review();
+        self.dismiss_notif_test();
         for id in self.find(&SKind::Settings) {
             self.destroy(id);
         }
+        self.st.phone = Default::default();
         self.st.settings_shown = false;
+        self.st.screen_time.clear_pending = false;
         self.st.search_focus = None;
         self.st.search_seek.set(false);
+        if self.st.config_path_mode.is_some() {
+            self.config_path_cancel();
+        }
         self.st.field_focus = None;
         self.st.drop = None;
         // код настроек велик, а нужен изредка: через полминуты — из памяти
@@ -644,6 +681,25 @@ pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
 impl App {
     /// при открытии вкладки: свои темы читаются с диска
     pub fn tab_probe(&mut self) {
+        if self.st.stab == "config" && self.st.set_search.text.is_empty() {
+            // Ensure Configuration is visible when opened through the preview
+            // overlay or selected by keyboard; do not reset scrolling on draws.
+            let mut y = 2;
+            for (_, group) in GROUPS {
+                let shown: Vec<_> = group.iter().filter(|t| tab_on(t.id)).collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                y += HEAD_H;
+                if let Some(i) = shown.iter().position(|t| t.id == "config") {
+                    let at = y + i as i32 * ROW_H;
+                    let h = list_rect(self.settings_size().1).h;
+                    self.st.stab_scroll = self.st.stab_scroll.max(at + ROW_H - h).min(at).max(0);
+                    break;
+                }
+                y += shown.len() as i32 * ROW_H + 8;
+            }
+        }
         if self.st.stab == "backups" {
             self.bak_refresh();
         }
@@ -656,6 +712,7 @@ impl App {
     }
 
     pub fn settings_key(&mut self, e: &KeyEvent) {
+        if self.flow_key(e) { return; }
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
         }
@@ -663,7 +720,9 @@ impl App {
             match e.keysym {
                 Keysym::Escape => {
                     // поиск: Esc сначала стирает, потом уходит из поля
-                    if f == "set_search" && !self.st.set_search.text.is_empty() {
+                    if f == "config_path" {
+                        self.config_path_cancel();
+                    } else if f == "set_search" && !self.st.set_search.text.is_empty() {
                         self.st.set_search.set("");
                         self.st.stab_scroll = 0;
                         self.st.search_pos = 0;
@@ -699,7 +758,9 @@ impl App {
                     return self.settings_key(e);
                 }
                 Keysym::Return | Keysym::KP_Enter => {
-                    if f == "hex" {
+                    if f == "config_path" {
+                        self.config_path_submit();
+                    } else if f == "hex" {
                         self.apply_hex();
                     } else if f == "fx_hex" {
                         self.settings_click(&Act::SCycle("fx_hex_apply"));
@@ -746,6 +807,7 @@ impl App {
                         "wh_key" => &mut self.st.wh_key_field,
                         "wh_dir" => &mut self.st.wh_dir_field,
                         "shot_path" => &mut self.st.shot_path_field,
+                        "config_path" => &mut self.st.config_path,
                         _ => &mut self.st.wall_field,
                     };
                     App::edit_field(field, e, &mods);
@@ -765,7 +827,45 @@ impl App {
             self.dirty_panels();
             return;
         }
+        if self.st.stab == "notif" && self.st.drop.is_none() && !self.mods.ctrl && !self.mods.alt {
+            let f = self.st.notif_settings_focus;
+            match e.keysym {
+                Keysym::Tab | Keysym::ISO_Left_Tab => {
+                    let back = self.mods.shift || e.keysym == Keysym::ISO_Left_Tab;
+                    if f == 2 && !back {
+                        self.st.notif_settings_focus = 0; // дальше — штатная навигация вкладок
+                    } else if f > 0 || !back {
+                        self.st.notif_settings_focus = if back { f.saturating_sub(1) } else { f + 1 };
+                        self.st.sscroll = (0, "notif");
+                        self.dirty(&SKind::Settings);
+                        return;
+                    }
+                }
+                Keysym::Escape if f != 0 => {
+                    self.st.notif_settings_focus = 0;
+                    self.dirty(&SKind::Settings);
+                    return;
+                }
+                _ => {
+                    if let Some(act) = crate::notif_settings::key_action(&self.st.set, f, e.keysym) {
+                        self.settings_click(&act);
+                        return;
+                    }
+                }
+            }
+        }
         match e.keysym {
+            Keysym::Escape if self.st.stab == "config" && self.st.config_path_mode.is_some() => {
+                self.config_path_cancel();
+            }
+            Keysym::Escape
+                if self.st.stab == "config"
+                    && self.st.config_plan.is_some()
+                    && self.st.config_test.is_none()
+                    && !self.st.config_picker_busy =>
+            {
+                self.config_cancel_review();
+            }
             Keysym::Escape => self.close_settings(),
             // поиск: «/» или Ctrl+F
             Keysym::slash | Keysym::f | Keysym::F
@@ -806,5 +906,27 @@ impl App {
         if self.st.settings_shown {
             self.dirty_panels();
         }
+    }
+}
+
+#[cfg(test)]
+mod umbriel_window_tests {
+    use super::*;
+
+    #[test]
+    fn settings_fit_small_umbriel_outputs_and_keep_both_scroll_areas() {
+        // 1280×720 в масштабе 150% — 853×480 логических точек.
+        for (output, reserved, expected) in [
+            ((853, 480), (0, 32), (800, 400)),
+            ((800, 500), (0, 32), (768, 420)),
+            ((800, 500), (70, 32), (698, 420)),
+            ((853, 480), (0, 96), (800, 336)),
+        ] {
+            let (w, h) = umbriel_window_size(output, reserved);
+            assert_eq!((w, h), expected);
+            assert!(w < output.0 - reserved.0 && h < output.1 - reserved.1);
+            assert!(body_rect(w, h).h > WHEEL && list_rect(h).h > WHEEL);
+        }
+        assert_eq!(umbriel_window_size((1920, 1080), (0, 32)), SIZE);
     }
 }

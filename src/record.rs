@@ -4,7 +4,7 @@ use crate::app::{App, Msg, SKind, State};
 use crate::gfx::{BoxStyle, R};
 use crate::record_opts::{Format, Frame, Prefs};
 use crate::ui::{Act, Cur, Tone, Ui};
-use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -13,9 +13,6 @@ use std::time::{Duration, Instant};
 use wayland_client::protocol::{wl_callback, wl_output};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
-const W: i32 = 112;
-const H: i32 = 32;
-const GAP: i32 = 8;
 const ABORT: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,8 +95,39 @@ impl Stop {
 enum Phase {
     Arming,
     Starting,
-    Running,
+    Running { since: Instant, seconds: u64 },
     Finishing,
+}
+
+impl Phase {
+    fn button(self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Starting => Some(Cow::Borrowed("Отмена")),
+            Self::Running { seconds, .. } => Some(Cow::Owned(format_elapsed(seconds))),
+            Self::Arming | Self::Finishing => None,
+        }
+    }
+
+    fn advance(&mut self, now: Instant) -> bool {
+        let Self::Running { since, seconds } = self else {
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(*since).as_secs();
+        if elapsed <= *seconds {
+            return false;
+        }
+        *seconds = elapsed;
+        true
+    }
+}
+
+fn format_elapsed(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if h == 0 {
+        format!("{m:02}:{s:02}")
+    } else {
+        format!("{h}:{m:02}:{s:02}")
+    }
 }
 
 pub struct Session {
@@ -109,35 +137,12 @@ pub struct Session {
 }
 
 pub enum Update {
-    Running,
+    Running(Instant),
     Remembered(String),
     Done(Result<PathBuf, Error>),
 }
 
 pub struct Barrier(Weak<AtomicU8>);
-
-fn overlaps(a: R, b: R) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
-}
-
-pub(super) fn best_button((w, h): (i32, i32), area: Option<R>) -> Option<R> {
-    if w < W + GAP * 2 || h < H + GAP * 2 {
-        return None;
-    }
-    [
-        R::new(w - W - GAP, GAP, W, H),
-        R::new(GAP, GAP, W, H),
-        R::new(w - W - GAP, h - H - GAP, W, H),
-        R::new(GAP, h - H - GAP, W, H),
-    ]
-    .into_iter()
-    .find(|r| {
-        area.is_none_or(|a| {
-            // Отступ также отделяет край после округления дробного масштаба.
-            !overlaps(*r, R::new(a.x - 2, a.y - 2, a.w + 4, a.h + 4))
-        })
-    })
-}
 
 impl Output {
     pub(super) fn permission_key(&self) -> crate::record_permission::Monitor {
@@ -209,35 +214,26 @@ impl Capture {
     pub(super) fn resizes(&self) -> bool {
         (self.frame.width, self.frame.height) != (self.frame.crop.w, self.frame.crop.h)
     }
-
-    fn bar_safe(&self, st: &State, out: &str) -> bool {
-        if crate::island::on(&st.set) {
-            return false;
-        }
-        if out != self.output.name {
-            return true;
-        }
-        let (w, h) = self.output.logical;
-        let (m, _, bh) = crate::bar::geo(&st.set, w);
-        let y = if crate::bar::low(&st.set) {
-            h - m - bh
-        } else {
-            m
-        };
-        !overlaps(self.selection, R::new(0, y - 2, w, bh + 4))
-    }
 }
 
 impl State {
-    pub fn record_bar(&self, out: &str) -> bool {
-        self.record.as_ref().is_some_and(|s| {
-            matches!(s.phase, Phase::Starting | Phase::Running) && s.cap.bar_safe(self, out)
+    pub(crate) fn flow_recording(&self) -> bool {
+        // Arming до запроса портала, Finishing до завершения фактического потока.
+        self.record.is_some()
+    }
+
+    fn record_controls(&self) -> Option<&Session> {
+        self.record.as_ref().filter(|s| {
+            matches!(s.phase, Phase::Starting | Phase::Running { .. }) && !self.locked
         })
     }
-    pub fn record_pending(&self) -> bool {
-        self.record
-            .as_ref()
-            .is_some_and(|s| s.phase == Phase::Starting)
+
+    pub fn record_bar_has_stop(&self) -> bool {
+        self.record_controls().is_some()
+    }
+
+    pub fn record_bar_label(&self) -> Option<Cow<'static, str>> {
+        self.record_controls()?.phase.button()
     }
 }
 
@@ -258,17 +254,6 @@ impl App {
                 })
             })
             .collect()
-    }
-
-    fn record_button(&self, cap: &Capture) -> Option<(String, R)> {
-        let fallback = best_button(cap.output.logical, Some(cap.selection))
-            .map(|r| (cap.output.name.clone(), r));
-        fallback.or_else(|| {
-            self.record_outputs()
-                .into_iter()
-                .filter(|o| o.global != cap.output.global && o.pos != cap.output.pos)
-                .find_map(|o| best_button(o.logical, None).map(|r| (o.name, r)))
-        })
     }
 
     pub fn record_start(&mut self, fps: u8) {
@@ -337,14 +322,15 @@ impl App {
         self.wifi_qr_clear();
         self.close_popup_now();
         let flag = Arc::new(AtomicU8::new(0));
-        self.conn
-            .display()
-            .sync(&self.qh, Barrier(Arc::downgrade(&flag)));
+        let barrier = Barrier(Arc::downgrade(&flag));
         self.st.record = Some(Session {
             cap,
             flag,
             phase: Phase::Arming,
         });
+        // Слои Flow уже сняты, когда компоновщик обработает этот барьер.
+        self.flow_refresh();
+        self.conn.display().sync(&self.qh, barrier);
     }
 
     fn record_arm(&mut self, token: &Weak<AtomicU8>) {
@@ -367,12 +353,11 @@ impl App {
             let result = run(&cap, &stop, |token| {
                 let _ = tx.send(Msg::Record(flag.clone(), Update::Remembered(token)));
             }, || {
-                let _ = tx.send(Msg::Record(flag.clone(), Update::Running));
+                let _ = tx.send(Msg::Record(flag.clone(), Update::Running(Instant::now())));
             });
             let _ = tx.send(Msg::Record(flag, Update::Done(result)));
         });
-        self.dirty(&SKind::Bar);
-        self.dirty(&SKind::RecordStop);
+        self.dirty_record_controls();
         self.record_sync();
     }
 
@@ -389,7 +374,7 @@ impl App {
             s.phase = Phase::Finishing;
         }
         self.record_frame_close();
-        self.dirty(&SKind::Bar);
+        self.dirty_record_controls();
         self.record_sync();
     }
 
@@ -415,61 +400,22 @@ impl App {
         }
     }
 
-    pub fn record_sync(&mut self) {
-        let active = self
-            .st
-            .record
-            .as_ref()
-            .filter(|s| s.phase != Phase::Finishing);
-        if active.is_some_and(|s| self.st.locked || !self.record_outputs().contains(&s.cap.output))
-        {
-            self.record_stop(true);
-            return;
-        }
-        let mut fallback = None;
-        if let Some(s) = active.filter(|s| matches!(s.phase, Phase::Starting | Phase::Running)) {
-            let focus = self.st.game.fullscreen.then(|| self.focus_out());
-            let bar = !self.st.bar_hidden
-                && self.surfs.values().any(|b| {
-                    b.kind == SKind::Bar
-                        && b.configured
-                        && !b.closing
-                        && self.bar_on(&b.output)
-                        && (self.st.peek.on
-                            || (!self.bar_tucked(&b.output) && focus.as_deref() != Some(&b.output)))
-                        && s.cap.bar_safe(&self.st, &b.output)
-                });
-            if !bar {
-                // На полностью записываемом мониторе не рисуем кнопку в видео:
-                // запись всегда можно завершить повторным вызовом скриншотилки.
-                fallback = self.record_button(&s.cap);
-            }
-        }
+    fn dirty_record_controls(&mut self) {
+        let island = self.st.popup_is("island");
+        self.dirty_where(|kind| *kind == SKind::Bar || (island && *kind == SKind::Popup));
+    }
 
-        let old = self.find(&SKind::RecordStop);
-        for id in old {
-            if !self.surfs.get(&id).is_some_and(|b| {
-                fallback
-                    .as_ref()
-                    .is_some_and(|(o, r)| &b.output == o && b.margin == (r.x, r.y))
-            }) {
-                self.destroy(id);
-            }
+    pub fn record_tick(&mut self, now: Instant) {
+        if self.st.record.as_mut().is_some_and(|s| s.phase.advance(now)) {
+            self.dirty_record_controls();
         }
-        if let Some((out, r)) = fallback {
-            if self.find(&SKind::RecordStop).is_empty() {
-                self.mk(
-                    SKind::RecordStop,
-                    &out,
-                    Layer::Overlay,
-                    "hikari-record-stop",
-                    Anchor::TOP | Anchor::LEFT,
-                    (W, H),
-                    (r.y, 0, 0, r.x),
-                    -1,
-                    KeyboardInteractivity::None,
-                );
-            }
+        self.record_sync();
+    }
+
+    pub fn record_sync(&mut self) {
+        let active = self.st.record.as_ref().filter(|s| s.phase != Phase::Finishing);
+        if active.is_some_and(|s| self.st.locked || !self.record_outputs().contains(&s.cap.output)) {
+            self.record_stop(true);
         }
     }
 
@@ -504,12 +450,12 @@ impl App {
                 }
                 return;
             }
-            Update::Running if s.phase == Phase::Starting => {
-                s.phase = Phase::Running;
+            Update::Running(since) if s.phase == Phase::Starting => {
+                s.phase = Phase::Running { since, seconds: since.elapsed().as_secs() };
                 let (out, size, area) = (s.cap.output.name.clone(), s.cap.output.logical, s.cap.selection);
                 self.record_frame_open(&out, size, area);
             }
-            Update::Running => return,
+            Update::Running(_) => return,
             Update::Done(r) => {
                 self.st.record = None;
                 self.record_frame_close();
@@ -524,8 +470,7 @@ impl App {
                 }
             }
         }
-        self.dirty(&SKind::Bar);
-        self.dirty(&SKind::RecordStop);
+        self.dirty_record_controls();
         self.record_sync();
     }
 
@@ -538,7 +483,9 @@ impl App {
             self.st.shot_files.insert(id, dir.to_path_buf());
         }
         self.on_notif(crate::dbus::Incoming {
+            sender: None,
             id,
+            app_key: "internal:hikari-record".into(),
             app: "hikari-record".into(),
             icon: String::new(),
             summary: crate::i18n::tr("запись сохранена").into(),
@@ -605,11 +552,22 @@ pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
     );
 }
 
-pub fn stop_button(ui: &mut Ui, r: R, floating: bool, pending: bool) {
+pub fn bar_button_width(ui: &mut Ui, label: &str) -> i32 {
+    // Одинаковая ширина при отсчёте и ожидании портала, не прыгают соседние модули.
+    let digit = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        .into_iter()
+        .map(|d| ui.w(crate::font::PX, d))
+        .max()
+        .unwrap_or(0);
+    let elapsed = 6 * digit + 2 * ui.w(crate::font::PX, ":");
+    106.max(30 + elapsed.max(ui.w(crate::font::PX, "Отмена")).max(ui.w(crate::font::PX, label)))
+}
+
+pub fn stop_button(ui: &mut Ui, r: R, label: &str) {
     let c = crate::privacy::RED;
     let t = ui.t;
     let hover = ui.hover(r);
-    let bounds = r.inset(if floating { 2 } else { 3 });
+    let bounds = r.inset(3);
     ui.cv.pxbox(
         bounds,
         &BoxStyle::new(
@@ -628,7 +586,7 @@ pub fn stop_button(ui: &mut Ui, r: R, floating: bool, pending: bool) {
     ui.text_center(
         crate::font::PX,
         R::new(bounds.x + 20, bounds.y, bounds.w - 24, bounds.h),
-        if pending { "Отмена" } else { "Стоп" },
+        label,
         t.text,
     );
     ui.zone(r, Act::RecordStop, Cur::Pointer);
@@ -759,6 +717,118 @@ mod tests {
         }
     }
     #[test]
+    fn recording_timer_starts_at_running_and_ticks_once_per_second() {
+        let since = Instant::now();
+        let mut phase = Phase::Starting;
+        assert!(!phase.advance(since + Duration::from_secs(30)));
+        assert_eq!(phase.button().as_deref(), Some("Отмена"));
+        phase = Phase::Running { since, seconds: 0 };
+        assert_eq!(phase.button().as_deref(), Some("00:00"));
+        assert!(!phase.advance(since + Duration::from_millis(999)));
+        assert!(phase.advance(since + Duration::from_secs(1)));
+        assert_eq!(phase.button().as_deref(), Some("00:01"));
+        assert!(!phase.advance(since + Duration::from_millis(1999)));
+        assert!(phase.advance(since + Duration::from_secs(3599)));
+        assert_eq!(phase.button().as_deref(), Some("59:59"));
+        assert!(phase.advance(since + Duration::from_secs(3600)));
+        assert_eq!(phase.button().as_deref(), Some("1:00:00"));
+        assert!(!phase.advance(since + Duration::from_secs(200)));
+        assert_eq!(format_elapsed(99 * 3600 + 1), "99:00:01");
+        assert_eq!(format_elapsed(100 * 3600 + 1), "100:00:01");
+        assert!(Phase::Finishing.button().is_none());
+        assert!(Phase::Arming.button().is_none());
+    }
+
+    fn assert_hit(ui: &Ui, r: R) -> R {
+        let hit = ui.zones.iter().find(|z| z.act == Act::RecordStop).unwrap();
+        let x = hit.r.x + hit.r.w / 2;
+        let y = hit.r.cy();
+        assert!(r.contains(x as f64, y as f64));
+        assert_eq!(
+            ui.zones.iter().rev().find(|z| z.r.contains(x as f64, y as f64)).unwrap().act,
+            Act::RecordStop,
+        );
+        assert_eq!(hit.cur, Cur::Pointer);
+        hit.r
+    }
+
+    fn preview(name: &str, ui: &Ui, w: i32, h: i32) {
+        let Some(dir) = std::env::var_os("HIKARI_RECORD_PREVIEW") else { return };
+        let path = PathBuf::from(dir).join(name);
+        let mut rgb = Vec::new();
+        for p in &ui.cv.buf[..(w * h) as usize] {
+            let p = if *p >> 24 == 0 { 0x18202d } else { *p };
+            rgb.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+        }
+        let img = image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap();
+        let file = std::fs::File::create_new(path).unwrap();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
+            .unwrap();
+    }
+
+    #[test]
+    fn recording_button_in_bar_and_both_island_states() {
+        const W: i32 = 720;
+        const H: i32 = crate::app::BAR_H + crate::bar::SHADE;
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
+        st.record = Some(Session { cap, flag: Arc::new(AtomicU8::new(0)), phase: Phase::Starting });
+        assert!(st.record_bar_has_stop());
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("");
+        let mut pixels = vec![0; (W * H) as usize];
+        let mut pane = Vec::new();
+        let mut ui = Ui {
+            cv: crate::gfx::Canvas::new(&mut pixels, W, H),
+            f: &mut fonts,
+            ic: &mut icons,
+            t: st.t,
+            zones: vec![],
+            ptr: None,
+            down: false,
+            anim: false,
+            blink: false,
+            tr: crate::i18n::tr,
+        };
+        let draw = |ui: &mut Ui, st: &State| {
+            ui.zones.clear();
+            crate::bar::draw(ui, st, "test", W, H);
+            assert_hit(ui, R::new(0, 0, W, H))
+        };
+        // Не сравниваем фон бара: подтверждаем выделенную зону и красный маркер.
+        let pending = draw(&mut ui, &st);
+        let since = Instant::now();
+        st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 65 };
+        let running = draw(&mut ui, &st);
+        assert_eq!((pending.x, pending.w), (running.x, running.w));
+        preview("recording-bar.png", &ui, W, H);
+        let in_running = |x: i32, y: i32| (y * W + x) as usize;
+        assert_eq!(ui.cv.buf[in_running(running.x + 14, (H - 3) / 2)], crate::privacy::RED.0);
+        st.set.bar_island = true;
+        st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 3600 };
+        ui.cv.buf.fill(0);
+        draw(&mut ui, &st);
+        preview("recording-island.png", &ui, W, H);
+        // Проверка раскрытого островка отдельным холстом в обеих позициях.
+        let (w, h) = crate::island::panel_size(&st);
+        pane.resize((w * h) as usize, 0);
+        ui.cv = crate::gfx::Canvas::new(&mut pane, w, h);
+        for edge in ["top", "bottom"] {
+            st.set.island_edge = edge.into();
+            ui.zones.clear();
+            crate::island::draw_panel(&mut ui, &st, "test", w, h);
+            assert_hit(&ui, R::new(0, 0, w, h));
+        }
+        // После Stop/Cancel закрепление снимается, зона не остаётся даже до финализации.
+        st.record.as_mut().unwrap().phase = Phase::Finishing;
+        assert!(!st.record_bar_has_stop());
+        ui.zones.clear();
+        crate::island::draw_panel(&mut ui, &st, "test", w, h);
+        assert!(!ui.zones.iter().any(|z| z.act == Act::RecordStop));
+    }
+
+    #[test]
     fn crop_rounds_inward_at_fractional_scale() {
         let c = Capture::new(output(), R::new(11, 17, 103, 55), 1.5, 60, Prefs::default()).unwrap();
         assert_eq!(c.frame.crop, R::new(17, 26, 154, 82));
@@ -782,12 +852,5 @@ mod tests {
         let mut o = output();
         o.transform = wl_output::Transform::_90;
         assert!(Capture::new(o, R::new(0, 0, 100, 100), 1.5, 30, Prefs::default()).is_none());
-    }
-    #[test]
-    fn fallback_does_not_cover_capture() {
-        let area = R::new(0, 0, 1280, 500);
-        let pos = best_button((1280, 720), Some(area)).unwrap();
-        assert!(pos.y >= 500);
-        assert!(best_button((1280, 720), Some(R::new(0, 0, 1280, 720))).is_none());
     }
 }

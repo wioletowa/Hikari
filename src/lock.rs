@@ -269,6 +269,12 @@ impl App {
         if self.lock.is_some() || self.st.locked {
             return;
         }
+        // Ending a settings preview refreshes Flow. Announce real lock intent first
+        // so that refresh cannot arm a launch or restore a pending device write.
+        self.st.locked = true;
+        self.st.flow_power.set_suspended(true);
+        self.flow_suspend_local_actions(true);
+        self.config_end_test();
         self.annotate_close();
         // Остановить источник; уже снятые кадры завершаются штатным EOS.
         self.record_stop(false);
@@ -277,7 +283,8 @@ impl App {
         if self.st.snap.is_some() {
             self.snap_close();
         }
-        self.st.locked = true;
+        self.screen_time_reset_input();
+        self.dismiss_notif_test();
         self.st.lock_at = Some(Instant::now());
         if let Some(en) = self
             .st
@@ -299,6 +306,8 @@ impl App {
             }
             Err(_) => {
                 self.st.locked = false;
+                self.st.flow_power.set_suspended(false);
+                self.flow_suspend_local_actions(false);
                 self.restore_kb();
             }
         }
@@ -349,6 +358,8 @@ impl App {
         }
         self.drop_lock_surfs();
         self.st.locked = false;
+        self.st.flow_power.set_suspended(false);
+        self.flow_suspend_local_actions(false);
         self.st.lock_field.wipe();
         self.restore_kb();
         let _ = self.conn.roundtrip();

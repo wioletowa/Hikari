@@ -112,14 +112,17 @@ impl OutputHandler for App {
         &mut self.outputs
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.config_end_test();
         self.ensure_output_surfaces();
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.config_end_test();
         self.ensure_output_surfaces();
         self.launcher_output_changed();
         if self.st.record.is_some() { self.record_sync(); }
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, out: wl_output::WlOutput) {
+        self.config_end_test();
         if self.st.annotate.as_ref().is_some_and(|a| a.output == out) {
             self.annotate_close();
         }
@@ -129,7 +132,7 @@ impl OutputHandler for App {
             self.snap_close();
         }
         if let Some(i) = self.outputs.info(&out) { self.record_output_removed(i.id); }
-        self.ensure_output_surfaces();
+        self.output_removed = true;
     }
 }
 
@@ -144,6 +147,9 @@ impl LayerShellHandler for App {
             if self.surf_kind(id) == Some(SKind::Annotate) {
                 self.annotate_close();
                 return;
+            }
+            if self.surf_kind(id) == Some(SKind::ConfigTest) {
+                self.config_end_test();
             }
             self.destroy(id);
         }
@@ -235,6 +241,8 @@ impl SessionLockHandler for App {
         self.lock = None;
         self.drop_lock_surfs();
         self.st.locked = false;
+        self.st.flow_power.set_suspended(false);
+        self.flow_suspend_local_actions(false);
     }
     fn configure(
         &mut self,
@@ -302,6 +310,9 @@ impl SeatHandler for App {
         _: wl_seat::WlSeat,
         cap: Capability,
     ) {
+        if self.st.editing && matches!(cap, Capability::Keyboard | Capability::Pointer) {
+            self.widget_editor_cancel();
+        }
         if cap == Capability::Keyboard {
             if let Some(k) = self.keyboard.take() {
                 k.release();
@@ -314,7 +325,10 @@ impl SeatHandler for App {
             self.cursor_dev = None;
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {
+        self.screen_time_reset_input();
+        if self.st.editing { self.widget_editor_cancel(); }
+    }
 }
 
 impl KeyboardHandler for App {
@@ -343,7 +357,9 @@ impl KeyboardHandler for App {
             self.kb_surf = None;
             // клавиатура ушла от шелла: отпускания Shift и прочих он уже не увидит — не держать
             // их «нажатыми» (иначе виджеты тянутся без магнитов)
+            let was_shift=self.mods.shift;
             self.mods = Modifiers::default();
+            if was_shift && self.st.editing { self.widget_editor_modifiers_changed(); }
         }
         if let Some(sid) = sid {
             if let Some(SKind::Widget(_)) = self.surf_kind(sid) {
@@ -401,7 +417,11 @@ impl KeyboardHandler for App {
         _: RawModifiers,
         _: u32,
     ) {
+        let changed = self.mods.shift != m.shift;
         self.mods = m;
+        if changed && self.st.editing {
+            self.widget_editor_modifiers_changed();
+        }
     }
 }
 
@@ -581,17 +601,26 @@ impl Dispatch<ext_idle_notifier_v1::ExtIdleNotifierV1, ()> for App {
 impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, u8> for App {
     fn event(
         app: &mut Self,
-        _: &ext_idle_notification_v1::ExtIdleNotificationV1,
+        obj: &ext_idle_notification_v1::ExtIdleNotificationV1,
         e: ext_idle_notification_v1::Event,
         kind: &u8,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if *kind >= 2 {
+            match e {
+                ext_idle_notification_v1::Event::Idled => app.screen_time_input_event(obj, false, *kind == 3),
+                ext_idle_notification_v1::Event::Resumed => app.screen_time_input_event(obj, true, *kind == 3),
+                _ => {}
+            }
+            return;
+        }
         match e {
             ext_idle_notification_v1::Event::Idled if !app.st.caffeine.on => {
                 if *kind == 0 {
                     app.lock_now();
                 } else {
+                    app.config_end_test();
                     app.st.wm.act(crate::wm::Do::MonitorsOff);
                 }
             }

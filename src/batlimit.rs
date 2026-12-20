@@ -38,13 +38,16 @@ pub fn read() -> Option<u8> {
 impl App {
     /// всплывашка батареи открылась: какой порог (и есть ли он вообще)
     pub fn bat_limit_read(&mut self) {
-        if !self.st.bat_limit_busy {
+        if self.st.sys.bat.is_some() && !self.st.bat_limit_busy {
             self.st.bat_limit = read();
         }
     }
 
     /// выбрали порог: подсветить сразу, записать в фоне
     pub fn bat_limit_set(&mut self, v: u8) {
+        if self.st.sys.bat.is_none() {
+            return;
+        }
         let Some(p) = path() else { return };
         if self.st.bat_limit == Some(v) || self.st.bat_limit_busy {
             return;

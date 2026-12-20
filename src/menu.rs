@@ -13,7 +13,10 @@ pub enum MAct {
     Tray(String, String, i32),
     Widget(u32, &'static str, String),
     WidgetDel(u32),
-    /// редактор виджетов: вид для «+»
+    WidgetPlugin(String),
+    WidgetSpan(u32, crate::widget_layout::Span),
+    WidgetPlace(u32),
+    /// редактор виджетов: сразу добавить экземпляр из каталога
     WidgetAdd(&'static str),
     MoveToWs(u64, u64),
     Dock(String, &'static str),
@@ -115,6 +118,9 @@ pub struct MenuState {
     pub widget: Option<u32>,
     /// панель настроек виджета (wpanel) вместо строк меню: снимок виджета — для размера
     pub panel: Option<crate::config::Widget>,
+    pub(crate) nav: crate::wpanel::Nav,
+    pub(crate) widget_fonts: crate::widget_fonts::Picker,
+    pub(crate) photo_minutes: crate::ui::Field,
 }
 
 impl MenuState {
@@ -130,6 +136,9 @@ impl MenuState {
             last: None,
             widget: None,
             panel: None,
+            nav: Default::default(),
+            widget_fonts: Default::default(),
+            photo_minutes: Default::default(),
         }
     }
     fn top(&self) -> &(String, Vec<MItem>) {
@@ -167,7 +176,7 @@ fn row_h(r: &MItem) -> i32 {
 
 pub fn size(m: &MenuState, f: &mut Fonts) -> (i32, i32) {
     if let Some(w) = &m.panel {
-        return crate::wpanel::size(w);
+        return crate::wpanel::size(w, m.nav, m.widget_fonts.options.len());
     }
     let rows = m.rows();
     let mut w = W_MIN;
@@ -202,7 +211,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> Option<R> {
     let (w, h) = match m.from {
         Some((fw, fh, at)) => {
             let (tw, th) = size(m, ui.f);
-            let dur = if st.set.anim() {
+            let dur = if st.animations() {
                 170.0 * st.set.anim_speed.max(0.1)
             } else {
                 0.0
@@ -420,13 +429,18 @@ impl App {
     }
 
     fn resize_menu(&mut self) {
-        let anim = self.st.set.anim();
+        let anim = self.st.animations();
+        let bounds=self.st.menu.as_ref().and_then(|m|m.panel.as_ref().map(|_| {
+            let (ow,oh)=self.output_size(&m.output);
+            (ow,oh-self.bar_reserve_bottom(&m.output))
+        }));
         let Some(m) = self.st.menu.as_mut() else {
             return;
         };
+        if let Some((_,oh))=bounds { m.nav.height=(oh-16).max(1); }
         let (w, h) = size(m, &mut self.res.fonts);
         // плавно — только вниз и вправо (меню над точкой растёт вверх: ему пришлось бы ехать)
-        let smooth = anim && !m.above;
+        let smooth = anim && !m.above && m.panel.is_none();
         let prev = m.last.unwrap_or((w, h));
         m.last = Some((w, h));
         m.from = smooth.then(|| (prev.0, prev.1, std::time::Instant::now()));
@@ -438,6 +452,12 @@ impl App {
                 } else {
                     (w, h)
                 };
+                if let Some((ow,oh))=bounds {
+                    let (x,y)=crate::wpanel::panel_position(s.margin,(w,h+4),(ow,oh));
+                    s.layer.set_margin(y,0,0,x);
+                    s.margin=(x,y); s.applied=(x,y);
+                    s.zones.clear();
+                }
                 s.layer.set_size(w as u32, (h + 4) as u32);
                 s.layer.commit();
                 s.dirty = true;
@@ -446,11 +466,23 @@ impl App {
     }
 
     pub fn menu_act(&mut self, a: MAct) {
+        let widget = matches!(a, MAct::WidgetAdd(_) | MAct::WidgetPlugin(_) | MAct::WidgetSpan(..)
+            | MAct::WidgetPlace(_) | MAct::Widget(..) | MAct::WidgetDel(_));
+        self.run_menu_act(a);
+        if widget { self.widget_history_note(); }
+    }
+
+    fn run_menu_act(&mut self, a: MAct) {
         match a {
-            MAct::WidgetAdd(k) => {
-                // выбор вида в редакторе: его добавит «+»
-                self.st.add_kind = k;
-                self.dirty(&crate::app::SKind::EditBar);
+            MAct::WidgetAdd(k) => { self.settings_click(&Act::SWidgetAdd(k)); }
+            MAct::WidgetPlugin(src) => {
+                let mut w=crate::config::Widget::new(self.st.widget_editor.next_widget_id(&self.st.set),"plugin");
+                w.source=src;
+                self.widget_place_new(w);
+            }
+            MAct::WidgetSpan(id,span) => self.widget_editor_size(id,span),
+            MAct::WidgetPlace(id) => {
+                if let Some(w)=self.st.set.widgets.iter().find(|w|w.id==id).cloned(){self.widget_place_new(w);}
             }
             MAct::MoveToWs(id, target) => {
                 let wm = &self.st.wm;
@@ -466,84 +498,37 @@ impl App {
                     self.close_popup();
                 }
             }
-            MAct::Widget(id, "layer", kind) => {
-                // одни часы, два слоя: над обоями (виджет) или за объектом обоев (одни на экран —
-                // прежние «за объектом» уходят наверх, туда же, где стояли)
-                let wc_rect = self.st.wclock.rect;
-                let wc_cur = crate::wallclock::widget(&self.st).map(|w| w.id);
-                // рамка этих часов на экране: их виджет, а поверхность обоев — только если она их
-                let cur = self
-                    .surfs
-                    .values()
-                    .find(|o| !o.closing && o.kind == SKind::Widget(id))
-                    .or_else(|| {
-                        self.surfs.values().find(|o| {
-                            !o.closing && o.kind == SKind::WallClock && wc_cur == Some(id)
-                        })
-                    })
-                    .map(crate::widgets::visible_rect);
-                let fonts = &mut self.res.wfonts;
-                if kind == "wallclock" {
-                    for w in self
-                        .st
-                        .set
-                        .widgets
-                        .iter_mut()
-                        .filter(|w| w.kind == "wallclock" && w.id != id)
-                    {
-                        w.kind = "clock".into();
-                        w.auto = false;
-                        // те, что сейчас видны за объектом (и стояли «само», x = y = -1), встают
-                        // наверху там же и того же размера
-                        if wc_cur == Some(w.id) && wc_rect.w > 1 {
-                            w.x = wc_rect.x;
-                            w.y = wc_rect.y;
-                            let (a, b) = crate::widgets::size_of(w, fonts);
-                            if (a - 4, b - 4 - crate::widgets::RISE) != (wc_rect.w, wc_rect.h) {
-                                w.w = wc_rect.w;
-                                w.h = wc_rect.h;
-                            }
-                        }
-                    }
-                }
-                // часы остаются где стояли и того же размера. Подложку (frame) не трогаем: часы за
-                // объектом рисуются без неё и так, а наверху она снова нужна
-                if let Some(w) = self.st.set.widget_mut(id) {
-                    if w.kind != kind {
-                        w.auto = false;
-                        w.kind = kind;
-                        if let Some(r) = cur {
-                            w.x = r.x;
-                            w.y = r.y;
-                            // по содержимому у нового слоя выйдет другой размер (минимумы разные) —
-                            // закрепить прежний
-                            let got = if w.kind == "wallclock" {
-                                crate::wallclock::frame_size(w, fonts)
-                            } else {
-                                let (a, b) = crate::widgets::size_of(w, fonts);
-                                (a - 4, b - 4 - crate::widgets::RISE)
-                            };
-                            if got != (r.w, r.h) {
-                                w.w = r.w;
-                                w.h = r.h;
-                            }
-                        }
-                    }
-                }
-                self.settings_changed();
-                // смена слоя — без анимаций: новая поверхность — сразу целиком, будто часы и не
-                // исчезали; прежняя держит свой кадр, пока новая не нарисуется (render.rs, holds)
-                let past = std::time::Instant::now()
-                    .checked_sub(std::time::Duration::from_secs(10))
-                    .unwrap_or_else(std::time::Instant::now);
-                for o in self.surfs.values_mut() {
-                    if o.fresh && (o.kind == SKind::Widget(id) || o.kind == SKind::WallClock) {
-                        o.fresh = false;
-                        o.born = past;
-                    }
-                }
-                self.dirty(&SKind::EditGrid);
+            MAct::Widget(id, key @ ("layer" | "look" | "style" | "auto" | "clock_type"
+                | "tile_direction" | "tile_seconds"), val) => {
+                self.widget_change_kind_or_style(id,key,&val);
             }
+            MAct::Widget(id, "reset", val) if self.st.set.widgets.iter().any(|w| w.id == id && w.kind == "tileclock") => {
+                self.widget_change_kind_or_style(id, "reset", &val);
+            }
+            MAct::Widget(id, key @ ("tile_hour_color" | "tile_minute_color" | "tile_second_color"), val) => {
+                if let Some(w) = self.st.set.widget_mut(id) {
+                    crate::widgets::set_opt(w, key, &val);
+                }
+                self.dirty(&SKind::Widget(id));
+            }
+            MAct::Widget(id, key @ ("terminal_ink" | "expressive_hours" | "expressive_minutes"), val) => {
+                if let Some(w) = self.st.set.widget_mut(id) {
+                    crate::widgets::set_opt(w, key, &val);
+                }
+                self.dirty(&SKind::Widget(id));
+                self.dirty(&SKind::WallClock);
+            }
+            MAct::Widget(id, "photo_auto", mode) => {
+                if let Some(w) = self.st.set.widget_mut(id).filter(|w| w.kind == "photo") {
+                    crate::widgets::set_opt(w, "photo_auto", &mode);
+                    self.st.field_focus = None;
+                    self.photo_tick();
+                    if mode == "custom" {
+                        self.focus_photo_minutes(id);
+                    }
+                }
+            }
+            MAct::Widget(id, "photo_minutes_focus", _) => self.focus_photo_minutes(id),
             MAct::Widget(id, "hex_focus", _) => {
                 if let Some(w) = self.st.set.widget_mut(id) {
                     if w.color.starts_with('#') && self.st.w_hex.text.is_empty() {
@@ -565,18 +550,18 @@ impl App {
                 self.settings_changed();
             }
             MAct::Widget(id, "dup", _) => {
-                let s = &mut self.st.set;
-                if let Some(mut w) = s.widgets.iter().find(|w| w.id == id).cloned() {
-                    w.id = s.next_widget_id();
-                    w.x += 24;
-                    w.y += 24;
+                if let Some(mut w) = self.st.set.widgets.iter().find(|w| w.id == id).cloned() {
+                    w.id = self.st.widget_editor.next_widget_id(&self.st.set);
+                    if w.kind=="wallclock" {w.kind="clock".into();}
                     w.auto = false;
-                    s.widgets.push(w);
+                    self.widget_place_by(w, Some(id));
                 }
                 self.close_menu();
-                self.settings_changed();
             }
             MAct::Widget(id, key, val) => {
+                if self.st.field_focus == Some("w_photo_minutes") {
+                    self.st.field_focus = None;
+                }
                 if key == "color" {
                     self.st.field_focus = None;
                     if !val.starts_with('#') {
@@ -610,10 +595,63 @@ impl App {
                 }
             }
             MAct::WidgetDel(id) => {
+                if let Some(images) = self.st.set.widgets.iter()
+                    .find(|w| w.id == id && w.kind == "photo").map(|w| w.photo.images.clone())
+                {
+                    self.widget_history_remove_photos(&images);
+                }
                 self.st.set.widgets.retain(|w| w.id != id);
+                if let Some(l) = self.st.set.widget_grid.as_mut().filter(|l| l.version == 1) {
+                    l.entries.remove(&id);
+                }
+                if self.st.sel_widget == id { self.st.sel_widget = 0; }
+                self.widget_editor_cancel();
                 self.settings_changed();
             }
         }
+    }
+
+    fn focus_photo_minutes(&mut self, id: u32) {
+        let Some(m) = self.st.menu.as_mut().filter(|m| m.widget == Some(id)
+            && m.nav.page == crate::wpanel::Page::Look) else { return };
+        let Some(w) = self.st.set.widgets.iter().find(|w| w.id == id && w.kind == "photo"
+            && w.photo.interval_mode() == "custom") else { return };
+        if self.st.field_focus != Some("w_photo_minutes") {
+            m.photo_minutes.set(&w.photo.minutes().to_string());
+            m.photo_minutes.select_all();
+        }
+        self.st.field_focus = Some("w_photo_minutes");
+        self.dirty(&SKind::Menu);
+    }
+
+    fn photo_minutes_key(&mut self, e: &KeyEvent) {
+        match e.keysym {
+            Keysym::Tab | Keysym::ISO_Left_Tab => {
+                self.st.field_focus = None;
+                self.widget_panel_key(e);
+            }
+            Keysym::Return | Keysym::KP_Enter | Keysym::Escape => {
+                self.st.field_focus = None;
+            }
+            _ => {
+                if let Some(m) = self.st.menu.as_mut() {
+                    let before = m.photo_minutes.clone();
+                    if Self::edit_field(&mut m.photo_minutes, e, &self.mods) {
+                        let text = &m.photo_minutes.text;
+                        if text.len() > 3 || !text.bytes().all(|b| b.is_ascii_digit()) {
+                            m.photo_minutes = before;
+                        } else if let Some((id, n)) = m.widget.zip(crate::widget_photo::photo_minutes(text)) {
+                            let changed = self.st.set.widget_mut(id).filter(|w| w.kind == "photo")
+                                .is_some_and(|w| w.photo.set_minutes(n));
+                            if changed {
+                                self.photo_tick();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.dirty(&SKind::Menu);
     }
 
     fn apply_widget_hex(&mut self, id: u32, close_focus: bool) {
@@ -637,10 +675,147 @@ impl App {
         }
     }
 
+    pub(crate) fn widget_panel_go(&mut self, cmd: &'static str) {
+        if let Some(m)=self.st.menu.as_mut() {
+            if let Some(w)=&m.panel {
+                m.nav.go(w,cmd);
+                m.cur=None;
+                if cmd == "font" && m.nav.page == crate::wpanel::Page::Font {
+                    m.widget_fonts = Default::default();
+                    m.widget_fonts.refresh();
+                    self.st.field_focus = Some("w_font_search");
+                } else if m.nav.page != crate::wpanel::Page::Font {
+                    self.st.field_focus = None;
+                }
+            }
+        }
+        self.resize_menu(); self.dirty(&SKind::Menu);
+    }
+
+    pub(crate) fn widget_font_pick(&mut self, id: u32, name: &str) {
+        if !self.st.menu.as_ref().is_some_and(|m| m.widget == Some(id)
+            && m.nav.page == crate::wpanel::Page::Font
+            && m.widget_fonts.options.iter().any(|option| option == name))
+        {
+            return;
+        }
+        let Some(w) = self.st.set.widget_mut(id).filter(|w| crate::widget_fonts::supports(w)) else {
+            return;
+        };
+        let changed = w.font_family != name;
+        crate::widgets::set_opt(w, "font_family", name);
+        // Обычное сохранение settings.json. Не применяем глобальную тему и не трогаем
+        // состояние перетаскивания/сетки; за объектом только пересчитываем маску.
+        self.st.field_focus = None;
+        if let Some(m) = self.st.menu.as_mut() {
+            m.nav.page = crate::wpanel::Page::Look;
+            m.nav.part = 0;
+            m.cur = None;
+        }
+        if changed {
+            self.res.widget_fonts.retain(&self.st.set.widgets);
+            self.dirty(&SKind::Widget(id));
+            if crate::wallclock::widget(&self.st).is_some_and(|w| w.id == id) {
+                self.sync_widgets();
+                self.dirty(&SKind::WallClock);
+            }
+        }
+        self.menu_refresh();
+        self.widget_history_note();
+    }
+
+    fn widget_panel_key(&mut self,e:&KeyEvent) {
+        let detail=self.st.menu.as_ref().is_some_and(|m|m.nav.detail());
+        match e.keysym {
+            Keysym::Escape if !detail => { self.close_menu(); return; }
+            Keysym::Escape | Keysym::BackSpace if detail => { self.widget_panel_go("look"); return; }
+            _ => {}
+        }
+        let Some((&sid,s))=self.surfs.iter().find(|(_,s)|s.kind==SKind::Menu && !s.closing) else {return;};
+        let zones: Vec<_>=s.zones.iter().filter(|z|crate::wpanel::focusable(&z.act)).cloned().collect();
+        if zones.is_empty(){return;}
+        let m=self.st.menu.as_mut().unwrap();
+        let n=zones.len();
+        match e.keysym {
+            Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::Left | Keysym::Up | Keysym::Right | Keysym::Down => {
+                let back=matches!(e.keysym,Keysym::ISO_Left_Tab|Keysym::Left|Keysym::Up)||(e.keysym==Keysym::Tab&&self.mods.shift);
+                m.cur=Some(match(m.cur,back){(Some(i),true)=>(i.min(n-1)+n-1)%n,(Some(i),false)=>(i+1)%n,(None,true)=>n-1,(None,false)=>0});
+            }
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                if let Some(z)=m.cur.and_then(|i|zones.get(i)) {
+                    self.on_click(z.act.clone(),crate::click::LMB,sid,z.r);
+                }
+            }
+            _=>return,
+        }
+        self.dirty(&SKind::Menu);
+    }
+
     pub fn menu_key(&mut self, e: &KeyEvent) {
+        if self.st.menu.as_ref().is_some_and(|m| m.widget.is_some())
+            && self.widget_editor_history_key(e)
+        {
+            return;
+        }
+        // Text input keeps its usual key routing; only successful field edits
+        // get remembered, and a field focused on Ctrl+Z never replays widget history.
+        let field = matches!(self.st.field_focus, Some("w_hex" | "w_photo_minutes"));
+        self.run_menu_key(e);
+        if field { self.widget_history_note(); }
+    }
+
+    fn run_menu_key(&mut self, e: &KeyEvent) {
+        if self.st.field_focus == Some("w_photo_minutes") {
+            self.photo_minutes_key(e);
+            return;
+        }
+        if self.st.field_focus == Some("w_font_search") {
+            match e.keysym {
+                Keysym::Escape => self.widget_panel_go("look"),
+                Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::Down | Keysym::Up => {
+                    self.st.field_focus = None;
+                    self.widget_panel_key(e);
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    let first = self.st.menu.as_ref().and_then(|m| {
+                        if m.widget_fonts.query.text.trim().is_empty() { return None; }
+                        Some((m.widget?, m.widget_fonts.options.first()?.clone()))
+                    });
+                    if let Some((id, name)) = first {
+                        self.widget_font_pick(id, &name);
+                    }
+                }
+                _ => {
+                    let mut resize = false;
+                    if let Some(m) = self.st.menu.as_mut() {
+                        let query = &mut m.widget_fonts.query;
+                        let before = query.text.clone();
+                        if Self::edit_field(query, e, &self.mods) {
+                            if query.text.chars().count() > 96 {
+                                let trimmed: String = query.text.chars().take(96).collect();
+                                query.set(&trimmed);
+                            }
+                            if query.text != before {
+                                m.widget_fonts.refresh();
+                                m.nav.part = 0;
+                                m.cur = None;
+                                resize = true;
+                            }
+                        }
+                    }
+                    if resize { self.resize_menu(); }
+                    self.dirty(&SKind::Menu);
+                }
+            }
+            return;
+        }
         if self.st.field_focus == Some("w_hex") {
             if let Some(id) = self.st.menu.as_ref().and_then(|m| m.widget) {
                 match e.keysym {
+                    Keysym::Tab | Keysym::ISO_Left_Tab=>{
+                        self.st.field_focus=None;
+                        self.widget_panel_key(e);
+                    }
                     Keysym::Escape => {
                         self.st.field_focus = None;
                         self.dirty(&SKind::Menu);
@@ -660,6 +835,9 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.st.menu.as_ref().is_some_and(|m|m.panel.is_some()) {
+            self.widget_panel_key(e); return;
         }
         let Some(m) = self.st.menu.as_mut() else {
             return;

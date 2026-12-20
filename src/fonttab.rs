@@ -14,7 +14,7 @@ const ROWS: usize = 10;
 const ROW_H: i32 = 26;
 
 /// установленные семейства (один раз за жизнь шелла)
-fn installed() -> &'static Vec<String> {
+pub(crate) fn installed() -> &'static Vec<String> {
     static L: OnceLock<Vec<String>> = OnceLock::new();
     L.get_or_init(|| {
         let out = std::process::Command::new("fc-list")

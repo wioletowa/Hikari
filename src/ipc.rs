@@ -102,9 +102,55 @@ fn same_user(s: &UnixStream) -> bool {
     r == 0 && cred.uid == unsafe { libc::getuid() }
 }
 
+/// При повреждённых настройках лаунчер использует последний рабочий снимок.
+/// Это не разрешает менять settings.json и не снимает ограничения активного теста.
+fn ipc_allowed_during_config_conflict(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "settings"
+            | "settings config"
+            | "ping"
+            | "lock"
+            | "quit"
+            | "restart"
+            | "launcher"
+            | "launcher --emoji"
+            | "emoji"
+            | "launcher key up"
+            | "launcher key down"
+            | "launcher key enter"
+            | "launcher key esc"
+    ) || cmd.starts_with("launcher query ")
+}
+
 impl crate::app::App {
     // ── команды (IPC) ───────────────────────────────────────────────────────
     pub fn ipc(&mut self, cmd: &str) {
+        if cmd.trim() == "config-test-end" {
+            self.config_end_test();
+            return;
+        }
+        if self.config_save_blocked {
+            if cmd.trim() == "reload" {
+                self.config_reload_external();
+                return;
+            }
+            if !ipc_allowed_during_config_conflict(cmd.trim()) {
+                return;
+            }
+        }
+        if self.st.config_test.is_some()
+            && !matches!(
+                cmd.trim(),
+                "settings" | "settings config" | "ping" | "lock" | "quit" | "restart" | "reload"
+            )
+            && !cmd.starts_with("click ")
+        {
+            return;
+        }
+        if matches!(cmd.trim(), "quit" | "restart" | "reload") {
+            self.config_end_test();
+        }
         match cmd.trim() {
             "night" => self.night_toggle(),
             "caffeine" => self.toggle_caffeine(),
@@ -191,6 +237,11 @@ impl crate::app::App {
                     .ok();
                 match crate::config::Settings::read() {
                     Ok(s) => {
+                        // Reload/backup restore replaces the entire live configuration.
+                        // A draft from the previous configuration cannot survive that boundary.
+                        if self.st.editing {
+                            self.widget_editor_abandon();
+                        }
                         self.set_mtime = mtime;
                         self.set_saved = s.clone();
                         self.st.set = s;
@@ -242,6 +293,7 @@ impl crate::app::App {
         // окно настроек (xdg) — последним: где оно на экране, шелл не знает, координаты — внутри окна
         // виджеты рабочего стола — под баром (SKind::Widget(0) — «любой виджет»)
         let order = [
+            SKind::ConfigTest,
             SKind::Menu,
             SKind::Popup,
             SKind::Bar,
@@ -283,6 +335,8 @@ impl crate::app::App {
         let Some(t) = crate::settings::find(tab).map(|x| x.id) else {
             return;
         };
+        self.st.flow_ui.cancel_launch_review();
+        if t != "phone" { self.st.phone = Default::default(); }
         self.st.stab = t;
         if !self.st.settings_shown {
             self.open_settings();
@@ -290,5 +344,45 @@ impl crate::app::App {
             self.tab_probe();
         }
         self.dirty_panels();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ipc_allowed_during_config_conflict;
+
+    #[test]
+    fn launcher_still_routes_ipc_while_settings_saves_are_blocked() {
+        for cmd in [
+            "launcher",
+            "launcher query 2+2",
+            "launcher key up",
+            "launcher key down",
+            "launcher key enter",
+            "launcher key esc",
+            "launcher --emoji",
+            "emoji",
+            "settings config",
+            "ping",
+        ] {
+            assert!(ipc_allowed_during_config_conflict(cmd), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn config_conflict_does_not_allow_settings_changes_or_arbitrary_clicks() {
+        for cmd in [
+            "night",
+            "wallpaper",
+            "wallpaper /tmp/example.png",
+            "hide",
+            "edit",
+            "click 5 5",
+            "launcher center",
+            "launcher key shift-enter",
+            "launcher unknown",
+        ] {
+            assert!(!ipc_allowed_during_config_conflict(cmd), "{cmd}");
+        }
     }
 }

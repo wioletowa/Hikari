@@ -70,11 +70,6 @@ impl App {
                 s.pass_through(&self.compositor);
             }
         }
-        // Плавающий Стоп должен остаться поверх затемнения. record_sync создаст
-        // его на прежнем месте, если бар по-прежнему недоступен.
-        for id in self.find(&SKind::RecordStop) {
-            self.destroy(id);
-        }
     }
 
     pub(crate) fn record_frame_close(&mut self) {

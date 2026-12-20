@@ -401,6 +401,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             ui.anim = true;
         }
     }
+    if sn.drag.is_none() && !sn.busy && !sn.menu && !sn.hint.as_ref().is_some_and(|(_,t)| t.elapsed().as_millis()<1600) {
+        if let (Some(qr),Some(sel)) = (&sn.qr,sel) { qr.draw(ui, out, sel, w, h); }
+    }
     ui.zone(R::new(0, 0, w, h), Act::Block, Cur::Default);
     // зоны кнопок должны быть поверх «фона»: переставим фон в начало
     if let Some(bg) = ui.zones.pop() {
@@ -558,12 +561,23 @@ fn record_row(niri_snap: bool, mode: Mode, sel: R, size: (i32, i32)) -> bool {
 pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i32) {
     let t = ui.t;
     let colors = Snap::colors(&t);
-    let actions = TOOLS.len() as i32 + 3 + 5 + 2 * sn.ocr as i32 + sn.qr as i32;
+    let actions = TOOLS.len() as i32 + 3 + 5 + 2 * sn.ocr as i32;
     let fps = record_row(crate::features::NIRI && crate::features::SNAP, sn.mode, sel, (w, h))
         .then(|| (ui.w(PX, "30 FPS").max(ui.w(PX, "60 FPS")) + 16).max(70));
     let layout = Toolbar::new(w, actions, fps);
     let bs = layout.button;
-    let r = layout.place(sel, sn.bar, w, h);
+    let mut r = layout.place(sel, sn.bar, w, h);
+    // Если панель в автоматическом положении, оставим непосредственно под
+    // прочитанным кодом строку адреса. Ручное положение панели остаётся прежним.
+    if sn.bar.is_none() {
+        if let Some(chip)=sn.qr.as_ref().and_then(|q|q.preferred(ui,sel,w,h)) {
+            let overlap=r.inter(&chip.inset(-3));
+            if overlap.w>0 && overlap.h>0 {
+                if chip.bottom()+6+r.h<=h-TOOLBAR_PAD {r.y=chip.bottom()+6;}
+                else if sel.y-r.h-32>=TOOLBAR_PAD {r.y=sel.y-r.h-32;}
+            }
+        }
+    }
     sn.bar_rect.set(Some(r));
     ui.cv.pxbox(
         r,
@@ -691,12 +705,9 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
     divider(ui, bx);
     bx += layout.divider;
     let mut acts: Vec<(&str, &str, bool)> = vec![("left", "undo", !sn.marks.is_empty())];
-    // распознать: текст (tesseract) и QR (zbarimg) — только если они есть
+    // текст и перевод — только если есть OCR
     if sn.ocr {
         acts.push(("text", "ocr", true));
-    }
-    if sn.qr {
-        acts.push(("qr", "qr", true));
     }
     if sn.ocr { acts.push(("translate", "translate", true)); }
     acts.extend([
@@ -745,9 +756,8 @@ pub(crate) fn toolbar(ui: &mut Ui, sn: &Snap, recent: &[C], sel: R, w: i32, h: i
             })
     });
     let err = layout.fps.and(sn.record_error);
-    let no_stop_nearby = layout.fps.is_some()
-        && crate::record::best_button((w, h), Some(sel)).is_none();
-    let hint = no_stop_nearby.then_some((
+    let full_record = layout.fps.is_some() && sel == R::new(0, 0, w, h);
+    let hint = full_record.then_some((
         "для остановки вызови скриншотилку ещё раз",
         (r.x + r.right()) / 2,
     ));
@@ -854,7 +864,6 @@ pub(crate) fn tip_of(a: &str) -> Option<&'static str> {
         "t:count" => "номерок · 7",
         "t:pick" => "пипетка: цвет в буфер · 8",
         "ocr" => "текст в буфер (tesseract)",
-        "qr" => "QR-код в буфер",
         "translate" => crate::i18n::select("перевести выделение", "translate selection"),
         "undo" => "отменить · ctrl+z",
         "copy" => "в буфер · ctrl+c",

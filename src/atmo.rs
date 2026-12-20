@@ -285,7 +285,7 @@ fn light_always(st: &State) -> bool {
 
 /// есть ли что рисовать на поверхности атмосферы
 pub fn on(st: &State) -> bool {
-    if !crate::features::WEATHER {
+    if !crate::features::WEATHER || st.flow_platform.pause_wallpaper {
         return false;
     }
     fog_k(st) > 0.0 || light_on(st)

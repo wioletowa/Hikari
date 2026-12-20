@@ -5,12 +5,57 @@
 use crate::app::*;
 use crate::gfx::{Canvas, R};
 use crate::theme::CLEAR;
-use crate::ui::Ui;
+use crate::ui::{Act, Ui, Zone};
 use smithay_client_toolkit::{compositor::Region, shm::slot::SlotPool};
 use std::time::Instant;
 use wayland_client::protocol::wl_shm;
 
+/// Empty Bluetooth tiles keep the same layer placement, with an explicit
+/// empty input region (a null region would intercept the entire surface).
+pub(crate) fn widget_input_regions(
+    st: &State,
+    widget: Option<&crate::config::Widget>,
+    frame: R,
+    zones: &[crate::ui::Zone],
+) -> Vec<R> {
+    if widget.is_some_and(|w| crate::widgets::widget_idle_hidden(st, w)) {
+        return Vec::new();
+    }
+    if !st.editing && widget.is_some_and(crate::widget_music_pages::is_dot) {
+        return zones.iter().map(|z| z.r.inter(&frame)).filter(|r| !r.empty()).collect();
+    }
+    (!frame.empty()).then_some(frame).into_iter().collect()
+}
+
+pub(crate) fn widget_painted_zone(zones: &[Zone]) -> Option<(u32, R)> {
+    zones.iter().find_map(|zone| match zone.act {
+        Act::WDrag(id) => Some((id, zone.r)),
+        _ => None,
+    })
+}
+
+pub(crate) fn screen_widget_frame(
+    painted: Option<(u32, R)>, margin: (i32, i32), id: u32,
+) -> Option<R> {
+    painted.filter(|&(widget, _)| widget == id)
+        .map(|(_, r)| R::new(r.x + margin.0, r.y + margin.1, r.w, r.h))
+}
+
 impl Surf {
+    fn clock_paint_origin(&self, rise: i32) -> (i32, i32) {
+        let margin = self.pending_margin.and_then(|(x, y, w, h, right, bottom)| {
+            let ready = (self.w, self.h) == (w, h)
+                || self.pending_at.is_some_and(|t| t.elapsed() >= PENDING_MAX);
+            ready.then(|| (if right { x + w - self.w } else { x },
+                if bottom { y + h - self.h } else { y }))
+        }).unwrap_or(self.margin);
+        // Буфер проявляется несколько кадров; считаем по окончательному месту.
+        (margin.0, margin.1 + rise)
+    }
+
+    pub(crate) fn widget_painted_rect(&self, id: u32) -> Option<R> {
+        screen_widget_frame(self.widget_painted, self.margin, id)
+    }
     pub(crate) fn pass_through(
         &mut self,
         compositor: &smithay_client_toolkit::compositor::CompositorState,
@@ -87,12 +132,10 @@ impl App {
                     && !self.st.stale_grids.contains(id)
                     && !(grid_waiting && s.kind == SKind::WallObj)
                     && !self.st.holds.iter().any(|h| h.sid == **id)
-                    && !matches!(s.kind, SKind::Snow | SKind::Atmo)
+                    && !matches!(s.kind, SKind::Snow | SKind::Atmo | SKind::EditHandles)
             })
             .map(|(i, _)| *i)
             .collect();
-        // ручки расстановки рисуют рамку по положению и размеру виджета — после него
-        ids.sort_by_key(|i| self.surfs[i].kind == SKind::EditHandles);
         // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
         if self.st.wall_parked && ids.iter().any(|i| self.surfs[i].kind == SKind::Wall) {
             self.wall_need();
@@ -100,6 +143,13 @@ impl App {
         }
         for id in ids {
             self.draw(id);
+        }
+        // Новый буфер виджета мог только что изменить геометрию: ручки идут
+        // последними, включая слой, помеченный уже внутри draw().
+        if let Some(id) = self.find_on(&SKind::EditHandles, &self.st.widget_edit_out) {
+            if self.surfs.get(&id).is_some_and(|s| s.dirty && s.configured && !s.frame_pending) {
+                self.draw(id);
+            }
         }
         if grid_waiting
             && !self.surfs.iter().any(|(id, s)| {
@@ -132,6 +182,7 @@ impl App {
             return;
         };
         s.dirty = false;
+        let wall_startup_before = s.wall_startup;
         if s.fresh {
             s.fresh = false;
             s.born = Instant::now();
@@ -220,16 +271,52 @@ impl App {
         let mut done_closing = false;
         let blur: Vec<R>;
         let text_layer;
-        let widget = matches!(s.kind, SKind::Widget(_) | SKind::WallClock);
+        let widget_painted;
+        // раскрытый островок собирается сам (island::draw_panel): без всплытия и проявления
+        let island = s.kind == SKind::Popup && s.anchor_side == "island";
+        let rise = match s.kind {
+            _ if island || s.anchor_side.starts_with("launcher") => 0,
+            SKind::Modal | SKind::Popup => 12,
+            SKind::Widget(_) => crate::widgets::RISE,
+            SKind::Osd | SKind::EditBar | SKind::Dock | SKind::OvMedia => 8,
+            SKind::Menu => 4,
+            _ => 0,
+        };
+        let (w, h) = (s.w, s.h - rise);
+        let (widget, default_shell) = match s.kind {
+            SKind::Widget(id) => {
+                let widget = self.st.set.widgets.iter().find(|widget| widget.id == id);
+                let use_shell = widget.is_some_and(|widget| {
+                    crate::widgets::widget_uses_shell_font(&self.st, widget, w, h)
+                });
+                (widget, use_shell)
+            }
+            SKind::WallClock => (crate::wallclock::widget(&self.st), false),
+            _ => (None, true),
+        };
+        let sel = if s.kind == SKind::EditHandles {
+            self.widget_editor_painted_rect(self.st.sel_widget, &s.output)
+        } else {
+            None
+        };
+        let clock_ink = if let Some(w) = widget.filter(|w| !s.closing
+            && crate::widgets::local_clock_contrast(w, self.st.set.widget_contrast)) {
+            let screen = self.output_size(&s.output);
+            let origin = s.clock_paint_origin(rise);
+            crate::widget_clock_contrast::Source::for_widget(
+                &self.st, w, screen, origin, s.kind == SKind::WallClock, &s.clock_ink,
+            )
+        } else {
+            None
+        };
+        let fonts = self.res.widget_fonts.pick(
+            widget, default_shell, self.st.set.font_size,
+            &mut self.res.fonts, &mut self.res.wfonts,
+        );
         {
             let mut ui = Ui {
                 cv: Canvas::new(buf, bw, bh),
-                // виджеты стола — своим шрифтом (fontWidgets)
-                f: if widget {
-                    &mut self.res.wfonts
-                } else {
-                    &mut self.res.fonts
-                },
+                f: &mut *fonts,
                 ic: &mut self.res.icons,
                 t: self.st.t,
                 zones: vec![],
@@ -290,23 +377,12 @@ impl App {
             if s.closing && finished {
                 done_closing = true;
             }
-            // раскрытый островок собирается сам (island::draw_panel): без всплытия и проявления
-            let island = s.kind == SKind::Popup && s.anchor_side == "island";
-            let rise = match s.kind {
-                _ if island || s.anchor_side.starts_with("launcher") => 0,
-                SKind::Modal | SKind::Popup => 12,
-                SKind::Widget(_) => crate::widgets::RISE,
-                SKind::Osd | SKind::EditBar | SKind::Dock | SKind::OvMedia => 8,
-                SKind::Menu => 4,
-                _ => 0,
-            };
             ui.cv.opacity = if island && !s.closing {
                 1.0
             } else {
                 (0.35 + 0.65 * k).min(1.0)
             };
             ui.cv.oy = rise - ((1.0 - k) * rise as f32).round() as i32;
-            let (w, h) = (s.w, s.h - rise);
             // Не повторять текст поверх маски буфера обмена или пиксельных эффектов.
             ui.cv.text_layer.enabled = up
                 && pw > bw
@@ -322,9 +398,17 @@ impl App {
                         ui.cv.image_scaled(img, R::new(0, -rise, img.w, img.h), 1.0);
                     }
                 }
-                SKind::Wall => crate::wall::draw(&mut ui, st, w, h),
-                SKind::WallClock => crate::wallclock::draw(&mut ui, st, w, h),
-                SKind::WallObj => crate::wallobj::draw(&mut ui, st, w, h),
+                SKind::Wall => crate::wall::draw(&mut ui, st, w, h, &mut s.wall_startup),
+                SKind::WallClock =>
+                    crate::wallclock::draw_with_clock_contrast(&mut ui, st, w, h, clock_ink.as_ref()),
+                // Копию участка обоев над часами не показываем раньше самого изображения.
+                SKind::WallObj => {
+                    if !self.surfs.values().any(|wall| {
+                        wall.kind == SKind::Wall && wall.output == s.output && wall.wall_startup.pending()
+                    }) {
+                        crate::wallobj::draw(&mut ui, st, w, h);
+                    }
+                }
                 SKind::Bar => {
                     s.input = crate::bar::draw(&mut ui, st, &s.output, w, h).map(|r| vec![r])
                 }
@@ -364,53 +448,47 @@ impl App {
                     None => {}
                 },
                 SKind::Settings => crate::settings::draw(&mut ui, st, w, h),
+                SKind::ConfigTest => crate::config_ui::overlay(&mut ui, st, w, h),
                 SKind::Tip => crate::privacy::draw_tip(&mut ui, st, w, h),
                 SKind::Desk => crate::desk::draw(&mut ui, st, w, h),
                 SKind::Info => crate::desk::draw_info(&mut ui, st, w, h),
                 SKind::Popup => crate::popups::draw(&mut ui, st, w, h),
                 SKind::Menu => s.input = crate::menu::draw(&mut ui, st, w, h).map(|r| vec![r]),
                 // ввод — только над живыми карточками: поля под въезд и распадающиеся — насквозь
-                SKind::Notifs => {
-                    s.input = Some(crate::notif::draw(&mut ui, st, w, h).into_iter().collect())
+                SKind::Notifs(lane) => {
+                    s.input = Some(crate::notif::draw(&mut ui, st, w, h, *lane).into_iter().collect())
                 }
+                SKind::NotifSample => crate::notif::draw_test(&mut ui, st, w, h, Instant::now()),
                 SKind::Osd => crate::notif::draw_osd(&mut ui, st, w, h),
-                SKind::Widget(wid) => crate::widgets::draw(&mut ui, st, *wid, w, h),
-                SKind::EditBar => crate::widgets::draw_editbar(&mut ui, st, w, h),
+                SKind::Widget(wid) => {
+                    crate::widgets::draw_with_clock_contrast(&mut ui, st, *wid, w, h, clock_ink.as_ref());
+                    // Прозрачный запас для подъёма/тени не ловит клики
+                    // соседей. Берём смещение текущего (ещё анимированного) кадра.
+                    let frame = R::new(ui.cv.ox, ui.cv.oy, (w-4).max(0), (h-4).max(0));
+                    s.input = Some(widget_input_regions(st, widget, frame, &ui.zones));
+                }
+                SKind::EditBar => crate::widget_editor::draw_toolbar(&mut ui, st, w, h),
                 // мышь сквозь сетку — к виджетам и столу
                 SKind::EditGrid => {
-                    crate::widgets::draw_grid(&mut ui, st, w, h);
+                    crate::widget_editor::draw_grid(&mut ui, st, &s.output, w, h);
                     s.input = Some(vec![]);
                 }
                 SKind::EditHandles => {
-                    let out = s.output.clone();
-                    let wc_id = crate::wallclock::widget(st).map(|w| w.id);
-                    let sel = self
-                        .surfs
-                        .values()
-                        .find(|o| {
-                            !o.closing
-                                && o.output == out
-                                && (o.kind == SKind::Widget(st.sel_widget)
-                                    || (o.kind == SKind::WallClock && wc_id == Some(st.sel_widget)))
-                        })
-                        .map(crate::widgets::visible_rect)
-                        // пока виджет тащат, рамку с ручками не рисуем: отдельная поверхность
-                        // отстаёт от виджета на кадр и на быстром драге висит позади
-                        .filter(|_| self.wdrag_vel.is_none());
-                    s.input = Some(crate::widgets::draw_handles(&mut ui, st, sel));
+                    s.input = Some(crate::widget_editor::draw_handles(&mut ui, st, &s.output, sel));
                 }
                 // уходящий док (смена размера, скрытие) рисуется без курсора: состояние наведения ведёт
                 // только живой, иначе они по очереди сбрасывали бы увеличение
                 // область ввода — в координатах поверхности: холст дока сдвинут на всплытие (oy),
                 // без сдвига нижние пиксели панели (самое дно экрана при отступе 0) не ловили курсор
                 SKind::Dock => {
-                    let r = crate::dock::draw(&mut ui, st, w, h, !s.closing);
-                    // ввод — панель и поднятые над ней значки (их места тянутся за значком)
-                    let oy = ui.cv.oy;
-                    let mut inp = vec![R::new(r.x, r.y + oy, r.w, r.h)];
-                    // зоны уже со сдвигом холста
-                    inp.extend(ui.zones.iter().map(|z| z.r));
-                    s.input = Some(inp);
+                    let dragging = crate::dock::draw(&mut ui, st, w, h, !s.closing, &s.zones);
+                    // Панель и значки — зоны уже со сдвигом холста. Запас буфера для роста,
+                    // тени и подписи пропускает ввод в окно под доком.
+                    s.input = Some(if dragging {
+                        vec![R::new(0, 0, s.w, s.h)]
+                    } else {
+                        ui.zones.iter().map(|z| z.r).collect()
+                    });
                 }
                 SKind::DockEdge | SKind::PeekEdge => {}
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
@@ -428,7 +506,6 @@ impl App {
                 }
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
                 SKind::RecordFrame(paint) => ui.cv.clear(paint.color(st)),
-                SKind::RecordStop => crate::record::stop_button(&mut ui, R::new(0, 0, w, h), true, st.record_pending()),
             }
             // QR содержит секрет: не сохраняем его в снимке анимации закрытия.
             let sensitive = s.kind == SKind::Popup && st.wifi_qr_sensitive();
@@ -437,7 +514,7 @@ impl App {
             let keep = !s.closing
                 && !stable_record_bar
                 && !sensitive
-                && st.set.anim()
+                && st.animations()
                 && st.set.anim_close
                 && finished
                 && matches!(
@@ -471,6 +548,7 @@ impl App {
                         | SKind::Snap
                         | SKind::Annotate
                         | SKind::RecordFrame(_)
+                        | SKind::ConfigTest
                 )
             {
                 ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });
@@ -489,7 +567,7 @@ impl App {
                     }
                 }
             }
-            if !s.closing && (stable_record_bar || sensitive || !st.set.anim_close || !st.set.anim()) {
+            if !s.closing && (stable_record_bar || sensitive || !st.set.anim_close || !st.animations()) {
                 s.last = None;
             }
             let replay = snap.is_some();
@@ -511,6 +589,10 @@ impl App {
             } else {
                 std::mem::take(&mut ui.cv.blur)
             };
+            widget_painted = match s.kind {
+                SKind::Widget(_) | SKind::WallClock if !s.closing => widget_painted_zone(&ui.zones),
+                _ => None,
+            };
             s.zones = std::mem::take(&mut ui.zones);
             s.anim = ui.anim;
             text_layer = ui.cv.text_layer;
@@ -529,6 +611,7 @@ impl App {
         if hash != 0
             && hash == s.drawn
             && s.input == s.input_set
+            && widget_painted == s.widget_painted
             && blur == s.blur_set
             && s.pending_margin.is_none()
         {
@@ -544,11 +627,6 @@ impl App {
         s.drawn = hash;
         if up {
             let dst = unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) };
-            let fonts = if widget {
-                &mut self.res.wfonts
-            } else {
-                &mut self.res.fonts
-            };
             text_layer.render(fonts, &mut scratch, (bw, bh), dst, (pw, ph));
             if s.kind == SKind::Annotate {
                 if let Some(a) = &self.st.annotate {
@@ -565,6 +643,16 @@ impl App {
             scratch
         };
         let surf = s.layer.wl_surface().clone();
+        if buffer.attach_to(&surf).is_err() {
+            s.wall_startup = wall_startup_before;
+            s.drawn = 0;
+            s.frame_pending = false;
+            s.dirty = true;
+            self.surfs.insert(id, s);
+            return;
+        }
+        let selected = self.st.sel_widget;
+        let old_widget_rect = s.widget_painted_rect(selected);
         if let Some(vp) = &s.viewport {
             vp.set_destination(s.w.max(1), s.h.max(1));
         }
@@ -602,25 +690,23 @@ impl App {
             s.frame_pending = true;
         }
         if let Some((tx, ty, tw, th, ar, ab)) = s.pending_margin {
-            let mx = if ar { tx + tw - s.w } else { tx };
-            let my = if ab { ty + th - s.h } else { ty };
-            if s.margin != (mx, my) {
-                s.layer.set_margin(my, 0, 0, mx);
-                s.margin = (mx, my);
-                self.conn.display().sync(&self.qh, (id, mx, my));
+            let ready = (s.w, s.h) == (tw, th)
+                || s.pending_at.is_some_and(|t| t.elapsed() >= PENDING_MAX);
+            // Не ставим буфер прежнего размера в новое место, если tick пришёл
+            // раньше configure. Остальные поверхности оставляют свой протокол.
+            if ready || !matches!(s.kind, SKind::Widget(_) | SKind::WallClock) {
+                let mx = if ar { tx + tw - s.w } else { tx };
+                let my = if ab { ty + th - s.h } else { ty };
+                if s.margin != (mx, my) {
+                    s.layer.set_margin(my, 0, 0, mx);
+                    s.margin = (mx, my);
+                    self.conn.display().sync(&self.qh, (id, mx, my));
+                }
             }
-            // размер тот — или композитор дал другой и ждать его больше нечего
-            if (s.w, s.h) == (tw, th) || s.pending_at.is_some_and(|t| t.elapsed() >= PENDING_MAX) {
+            if ready {
                 s.pending_margin = None;
                 s.pending_at = None;
             }
-        }
-        if buffer.attach_to(&surf).is_err() {
-            s.drawn = 0;
-            s.frame_pending = false;
-            s.dirty = true;
-            self.surfs.insert(id, s);
-            return;
         }
         if s.kind == SKind::Popup {
             if self.st.wifi_qr_sensitive() {
@@ -630,6 +716,10 @@ impl App {
             }
         }
         s.layer.commit();
+        s.widget_painted = widget_painted;
+        if s.output == self.st.widget_edit_out && old_widget_rect != s.widget_painted_rect(selected) {
+            self.dirty(&SKind::EditHandles);
+        }
         let grid_ready = s.kind == SKind::EditGrid && !self.st.stale_grids.contains(&id);
         if split {
             // Пока композитор держит один буфер, его memfd остаётся целиком.
@@ -638,8 +728,13 @@ impl App {
         }
         // обои рисуются один раз: буфер у композитора, свой не держим. Пока идёт смена обоев,
         // кадры нужны дальше — буфер остаётся до последнего
-        if s.kind == SKind::Wall && !s.anim {
-            s.release_pool = true;
+        if s.kind == SKind::Wall {
+            s.release_pool = !s.anim;
+            if wall_startup_before.pending() && !s.wall_startup.pending() {
+                if let Some(obj) = self.find_on(&SKind::WallObj, &s.output) {
+                    self.mark(obj);
+                }
+            }
         }
         let drawn_kind = (!s.closing).then(|| (s.kind.clone(), s.output.clone(), s.w, s.h));
         self.surfs.insert(id, s);
@@ -678,6 +773,9 @@ fn frame_hash(px: &[u32], dims: [i32; 4]) -> u64 {
 }
 
 pub fn reveal_of(st: &State, s: &Surf, dur_ms: f32) -> (f32, bool) {
+    if !st.animations() {
+        return (if s.closing { 0.0 } else { 1.0 }, true);
+    }
     reveal_at(&st.set, s.born, s.closing, dur_ms)
 }
 
@@ -693,7 +791,12 @@ pub fn reveal_at(
     }
     // закрытие быстрее открытия
     let dur = dur_ms * set.anim_speed.max(0.1) * if closing { 0.7 } else { 1.0 };
-    let t = (born.elapsed().as_secs_f32() * 1000.0 / dur).min(1.0);
+    reveal_timed(born, closing, dur)
+}
+
+/// Общая кривая проявления; длительность в миллисекундах уже рассчитана вызывающим кодом.
+pub(crate) fn reveal_timed(born: Instant, closing: bool, dur_ms: f32) -> (f32, bool) {
+    let t = (born.elapsed().as_secs_f32() * 1000.0 / dur_ms).min(1.0);
     // открытие: быстро и мягко садится (ease-out cubic); закрытие: разгоняется (ease-in)
     let k = if closing {
         1.0 - t * t
@@ -782,6 +885,7 @@ impl App {
         if (s.w, s.h) == (1, 1) {
             return;
         }
+        s.widget_painted = None;
         s.layer.set_size(1, 1);
         s.layer.commit();
         s.dirty = true;

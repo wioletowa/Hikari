@@ -433,7 +433,7 @@ pub fn module(ui: &mut Ui, st: &State, x: i32, h: i32, measure: bool) -> i32 {
     } else {
         at
     };
-    let anim = st.set.anim();
+    let anim = st.animations();
     let k = if anim {
         (at.elapsed().as_millis() as f32 / (POP_MS * st.set.anim_speed.max(0.1))).min(1.0)
     } else {
@@ -1358,11 +1358,8 @@ pub fn spawn(tx: calloop::channel::Sender<Msg>, want: Arc<AtomicBool>) {
 impl App {
     /// из тика: нити — искать ли; законченные — со временем из списка; крутится — кадр бару
     pub fn jobs_tick(&mut self) {
-        let want = placed(&self.st.set)
-            && (self.st.set.jobs_pkg
-                || self.st.set.jobs_build
-                || self.st.set.jobs_dl
-                || self.st.set.jobs_fetch);
+        let s = self.st.runtime_settings();
+        let want = placed(s) && (s.jobs_pkg || s.jobs_build || s.jobs_dl || s.jobs_fetch);
         self.st.jobs.want.store(want, Ordering::Relaxed);
         let n = self.st.jobs.done.len();
         self.st.jobs.done.retain(|d| d.at.elapsed() < DONE_KEEP);
@@ -1458,7 +1455,9 @@ impl App {
                 .notes
                 .insert(id, (j.file.clone().filter(|_| ok), win));
             let n = crate::dbus::Incoming {
+                sender: None,
                 id,
+                app_key: "internal:jobs".into(),
                 app: crate::i18n::tr("задачи").into(),
                 icon: String::new(),
                 summary,

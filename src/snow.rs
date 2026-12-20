@@ -552,7 +552,7 @@ impl Snow {
 
 /// идёт ли снег по настройке и времени года
 pub fn on(st: &State) -> bool {
-    if !crate::features::WEATHER {
+    if !crate::features::WEATHER || st.flow_platform.pause_wallpaper {
         return false;
     }
     kind(st).is_some()

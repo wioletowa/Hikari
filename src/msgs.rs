@@ -8,7 +8,30 @@ use std::time::Duration;
 impl App {
     // ── сообщения нитей ─────────────────────────────────────────────────────
     pub(crate) fn on_msg(&mut self, m: Msg) {
+        if self.st.config_test.is_some()
+            && matches!(
+                &m,
+                Msg::Backups(..)
+                    | Msg::Themes(..)
+                    | Msg::Wall(..)
+                    | Msg::WhApplied(..)
+                    | Msg::Cut(..)
+                    | Msg::CutDl(..)
+                    | Msg::Desk(..)
+                    | Msg::DeskRenamed(..)
+                    | Msg::DeskDropped(..)
+                    | Msg::DeskPlaced(..)
+                    | Msg::DeskPasted(..)
+                    | Msg::HidePicked(..)
+                    | Msg::PhotoImported(..)
+                    | Msg::PrepareSleep
+            )
+        {
+            self.config_end_test();
+        }
         match m {
+            Msg::Connect(visit, r) => self.phone_result(visit, r),
+            Msg::ConfigPicked { save, path } => self.config_picked(save, path),
             Msg::Backups(entries, result, reload) => {
                 self.st.backups = entries;
                 self.st.bak_busy = false;
@@ -20,10 +43,31 @@ impl App {
                 self.dirty_panels();
             }
             Msg::Wm(v) => {
+                #[cfg(feature = "umbriel")]
+                if !self.st.wm.accepts_focus_sample(&v) {
+                    return;
+                }
                 let layout_only = wm::layout_only(&v);
                 let overview = self.st.wm.overview;
                 let ws_before = self.st.wm.ws.iter().find(|w| w.focused).map(|w| w.id);
+                let focus_update = self.st.screen_time.observe(|| wm::screen_time_event(&v));
+                let changed = focus_update == Some(wm::FocusUpdate::Changed);
+                let before = if changed {
+                    self.st.wm.focused_win().map(|w| (w.id, w.app_id.clone()))
+                } else { None };
                 let evs = self.st.wm.handle(v);
+                if matches!(focus_update, Some(wm::FocusUpdate::Disconnected | wm::FocusUpdate::Snapshot)) {
+                    self.st.screen_time.stop_segment();
+                }
+                if self.st.screen_time.enabled() && (overview != self.st.wm.overview ||
+                    (changed &&
+                        before.as_ref().map(|(id, app)| (*id, app.as_str()))
+                        != self.st.wm.focused_win().map(|w| (w.id, w.app_id.as_str())))) {
+                    self.st.screen_time.stop_segment();
+                }
+                if self.st.wm.casting && self.st.notifs.has_test() {
+                    self.dismiss_notif_test();
+                }
                 self.island_ws(ws_before);
                 self.tuck_sync();
                 // фокус мог уйти на другой монитор: полоса у края — за ним
@@ -50,6 +94,7 @@ impl App {
                     }
                 }
                 self.game_sync();
+                self.flow_refresh();
                 self.wifi_qr_sync();
                 if !layout_only {
                     self.sync_dock();
@@ -68,6 +113,8 @@ impl App {
                 let touched = old.ready && (a.volume != old.volume || a.muted != old.muted);
                 let mic = old.ready && (a.mic != old.mic || a.mic_muted != old.mic_muted);
                 self.st.audio = a;
+                self.st.flow_volume.audio_changed();
+                self.flow_refresh();
                 // первые секунды — состояние при старте, а не действие человека
                 if self.st.started.elapsed() > Duration::from_millis(2500) {
                     if touched {
@@ -115,6 +162,7 @@ impl App {
                 });
             }
             Msg::Media(m) => self.media_got(m),
+            Msg::MediaWidgetControls(inst, caps) => self.media_widget_controls(&inst, caps),
             Msg::Players(l) => self.media_players(l),
             Msg::SmartPause(r) => {
                 self.st.spause = r;
@@ -167,13 +215,21 @@ impl App {
                     b.busy = std::mem::take(&mut self.st.bt.busy);
                 }
                 // адаптер включился (или шелл запустился с включённым): доверенные — подключить
+                let mut batteries: Vec<u32> = self.st.set.widgets.iter()
+                    .filter(|w| w.kind == "btbattery" && (w.on || self.st.editing))
+                    .map(|w| w.id).collect();
+                if !batteries.is_empty() && !crate::widget_bt_battery::changed(&self.st.bt, &b) {
+                    batteries.clear();
+                }
                 let came_up = b.present && b.powered && !(self.st.bt.present && self.st.bt.powered);
                 self.st.bt = b;
+                self.flow_refresh();
                 self.island_bt();
                 if came_up && self.st.set.bt_connect_on {
                     crate::net::bt_connect_pass(self.tx.clone());
                 }
-                self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar));
+                self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar)
+                    || matches!(k, SKind::Widget(id) if batteries.contains(id)));
             }
             Msg::Pam(ok) => self.on_pam(ok),
             Msg::WhResults(gen, r) => self.wh_results(gen, r),
@@ -184,20 +240,12 @@ impl App {
                 self.st.camera = u;
                 self.dirty(&SKind::Bar);
             }
-            Msg::Profiles(profiles, failed) => {
-                self.st.profiles_busy = false;
-                self.st.profiles = profiles;
-                if failed {
-                    self.toast_note(
-                        crate::i18n::tr("батарея"),
-                        crate::i18n::tr("не удалось сменить профиль питания"),
-                    );
-                }
-                if self.st.popup_is("bat") {
-                    self.dirty(&SKind::Popup);
-                }
+            Msg::ProfilesRefresh => self.power_profiles(None),
+            Msg::Profiles(profiles, selected, failed) => {
+                self.power_profiles_received(profiles, selected, failed);
             }
             Msg::BatLimit(now, failed) => self.bat_limit_done(now, failed),
+            Msg::BatteryHistory(id, view) => self.battery_history_done(id, view),
             Msg::Leds(mut l, event) => {
                 if self.ctl_holding() {
                     l.bright = self.st.leds.bright;
@@ -212,7 +260,7 @@ impl App {
                     self.next_led_osd();
                 }
             }
-            Msg::Wall(n, img, accent) => self.wall_ready(n, img, accent),
+            Msg::Wall(n, img, accent, key) => self.wall_ready(n, img, accent, key),
             Msg::Cut(n, r) => self.cut_ready(n, r),
             Msg::CutDl(g, r) => self.cut_dl(g, r),
             Msg::Weather(w) => self.weather_got(w),
@@ -222,7 +270,10 @@ impl App {
             Msg::Clip(e) => self.clip_event(e),
             Msg::SnapGrabbed(imgs) => self.on_grabbed(imgs),
             Msg::SnapNiri(info) => self.on_niri(info),
-            Msg::Record(token, event) => self.record_event(token, event),
+            Msg::Record(token, event) => {
+                self.record_event(token, event);
+                self.flow_refresh();
+            }
             Msg::RecordDrafts(list) => self.record_draft_notes(list),
             Msg::RecordDraftDone(note, id, result) => self.record_draft_done(note, &id, result),
             Msg::RecordDirectory(r) => self.record_directory_picked(r),
@@ -234,6 +285,11 @@ impl App {
             } => self.on_snap_done(path, copied, err, thumb),
             Msg::SnapCopied(id, ok) => self.on_snap_copied(id,ok),
             Msg::SnapTranslation(event) => self.on_snap_translation(event),
+            Msg::SnapQr(update) => {
+                if let Some(qr) = self.st.snap.as_mut().and_then(|s| s.qr.as_mut()) {
+                    if let Some(out) = qr.receive(update) { self.snap_dirty_out(&out); }
+                }
+            }
             Msg::SnapText(qr, text) => self.on_snap_text(qr, text),
             Msg::ClipThumb(job, key, img) => self.clip_thumb(job, key, img),
             Msg::ClipFile(job, path, info, thumb) => self.clip_file(job, path, info, thumb),
@@ -241,13 +297,23 @@ impl App {
             Msg::Desk(dir, items) => self.desk_got(dir, items),
             Msg::DeskThumb(k, img) => self.desk_thumb(k, img),
             Msg::DeskDone(err) => self.desk_done(err),
+            Msg::PhotoImported(id, tag, names, skipped) => self.photo_imported(id, tag, names, skipped),
+            Msg::PhotoPreview(id,key,img) => self.photo_loaded(id,key,img),
             Msg::DeskDropped(paths, at, mv) => self.desk_dropped(paths, at, mv),
             Msg::DeskRenamed(dir, pairs) => self.desk_renamed(dir, pairs),
             Msg::DeskPlaced(names, at, err) => self.desk_placed(names, at, err),
             Msg::DeskInfo(s) => self.desk_info(s),
             Msg::Caffeine(gen, fd) => self.caffeine_ready(gen, fd),
             Msg::EmojiCopy(ch) => self.emoji_copied(ch),
-            Msg::PrepareSleep => self.prepare_sleep(),
+            Msg::PrepareSleep => {
+                self.st.screen_time.suspended = true;
+                self.screen_time_reset_input();
+                self.prepare_sleep();
+            }
+            Msg::ResumeSleep => {
+                self.st.screen_time.suspended = false;
+                self.screen_time_reset_input();
+            }
             Msg::HidePicked(app) => self.hide_toggle(app),
             Msg::IconsRecolored => {
                 self.res.icons.drop_cache();

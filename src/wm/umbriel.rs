@@ -10,10 +10,11 @@
 use super::{Cast, CastTarget, Do, Ev, Kb, Layout, Win, Wm, Ws};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, Weak};
+use std::time::{Duration, Instant};
 
 pub const NAME: &str = "umbriel";
 /// где посмотреть app-id окна
@@ -28,6 +29,10 @@ pub enum Raw {
         layout: bool,
     },
     Ws(Vec<Ws>),
+    OutputFocus {
+        output: String,
+        generation: u64,
+    },
     Kb(Vec<String>, usize),
     Overview(bool),
     /// цель трансляции; None — трансляции нет
@@ -74,6 +79,118 @@ fn request(req: &Value) -> Option<Value> {
 
 fn query(cmd: &str) -> Option<Value> {
     request(&json!({ "cmd": cmd })).and_then(|mut v| v.get_mut("ok").map(Value::take))
+}
+
+/// Окна и координаты запрашиваются один раз на снимок вне нити интерфейса.
+#[cfg(feature = "snap")]
+pub(crate) fn snap_info(fallback_focus: String) -> crate::snapniri::Info {
+    use std::io::Read;
+    use std::time::Duration;
+
+    fn read(cmd: &str) -> Option<Value> {
+        let mut stream = UnixStream::connect(socket()?).ok()?;
+        let limit = Some(Duration::from_millis(300));
+        stream.set_read_timeout(limit).ok()?;
+        stream.set_write_timeout(limit).ok()?;
+        writeln!(stream, "{}", json!({"cmd": cmd})).ok()?;
+        // Ответ по этому протоколу — одна строка JSON.
+        let mut line = Vec::new();
+        BufReader::new(stream)
+            .take(4 * 1024 * 1024)
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if line.last() != Some(&b'\n') {
+            return None;
+        }
+        let mut reply: Value = serde_json::from_slice(&line).ok()?;
+        Some(reply.get_mut("ok")?.take())
+    }
+
+    let outputs = read("outputs").unwrap_or_default();
+    let wins = read("windows").unwrap_or_default();
+    let focus = outputs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|o| o["focused"] == true && o["enabled"] == true && o["powered"] == true)
+        .and_then(|o| o["name"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or(fallback_focus);
+    crate::snapniri::Info {
+        wins: snap_windows(&outputs, &wins),
+        focus,
+    }
+}
+
+/// Umbriel сообщает логические координаты всего рабочего стола; оверлей — локальные.
+/// Вырезается видимая часть окна из кадра монитора, а не содержимое скрытого окна.
+#[cfg(feature = "snap")]
+fn snap_windows(outputs: &Value, wins: &Value) -> Vec<(String, crate::gfx::R, String)> {
+    use crate::gfx::R;
+
+    let mut bounds = HashMap::new();
+    for o in outputs.as_array().into_iter().flatten() {
+        let Some((name, x, y, w, h)) = (|| {
+            let name = o["name"].as_str().filter(|s| !s.is_empty())?;
+            let x = o["position"]["x"].as_i64()?;
+            let y = o["position"]["y"].as_i64()?;
+            let w = i32::try_from(o["logical_size"]["width"].as_i64()?).ok()?;
+            let h = i32::try_from(o["logical_size"]["height"].as_i64()?).ok()?;
+            Some((name, x, y, w, h))
+        })() else {
+            continue;
+        };
+        if w > 0 && h > 0 && o["enabled"] == true && o["powered"] == true {
+            bounds.insert(name, (x, y, i64::from(w), i64::from(h)));
+        }
+    }
+
+    let mut candidates: Vec<_> = wins
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|win| {
+            if win["visible"] != true || win["minimized"] == true || win["tab_hidden"] == true {
+                return None;
+            }
+            let name = win["output"].as_str()?;
+            let &(ox, oy, ow, oh) = bounds.get(name)?;
+            let (x, y, w, h) = (
+                win["x"].as_i64()?.saturating_sub(ox),
+                win["y"].as_i64()?.saturating_sub(oy),
+                win["w"].as_i64()?,
+                win["h"].as_i64()?,
+            );
+            let (left, top) = (x.max(0), y.max(0));
+            let (right, bottom) = (x.saturating_add(w).min(ow), y.saturating_add(h).min(oh));
+            if right <= left || bottom <= top {
+                return None;
+            }
+            let r = R::new(
+                left as i32,
+                top as i32,
+                (right - left) as i32,
+                (bottom - top) as i32,
+            );
+            let title = win["title"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| win["app_id"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            // Точный порядок композиции IPC не передаёт; закреплённые и плавающие поверх плиток.
+            let priority = (
+                win["pinned"] == true,
+                win["fullscreen"] == true,
+                win["floating"] == true || win["parent"].as_str().is_some_and(|s| !s.is_empty()),
+                win["active"] == true,
+            );
+            Some((priority, (name.to_owned(), r, title)))
+        })
+        .collect();
+    candidates.sort_by_key(|(priority, _)| std::cmp::Reverse(*priority));
+    candidates.into_iter().map(|(_, win)| win).collect()
 }
 
 /// действие umbriel (как `umbriel msg`): поля — аргументы; ошибка — в журнал
@@ -199,18 +316,234 @@ fn parse_cast(d: &Value) -> Option<(u64, CastTarget)> {
 /// что в окне важно бару и доку (без мест и размеров)
 type Key = (u64, String, String, Option<u64>, bool, bool, bool, bool);
 
+const FOCUS_BURST_STEP: Duration = Duration::from_millis(250);
+const FOCUS_SETTLE: Duration = Duration::from_secs(3);
+const FOCUS_IDLE_STEP: Duration = Duration::from_millis(1500);
+const FOCUS_IO_BUDGET: Duration = Duration::from_millis(150);
+const FOCUS_REPLY_LIMIT: usize = 256 * 1024;
+
+/// Владеет Wm. Поток держит Weak; до чтения сокета блокировка отпускается.
+#[derive(Default)]
+pub(super) struct FocusPolicy {
+    generation: u64,
+    outputs: Vec<String>,
+    burst_until: Option<Instant>,
+}
+
+impl FocusPolicy {
+    fn update(&mut self, names: &[String], now: Instant) -> bool {
+        let mut eligible = names.to_vec();
+        eligible.sort_unstable();
+        eligible.dedup();
+        if eligible.len() < 2 {
+            eligible.clear();
+        }
+        if self.outputs == eligible {
+            return false;
+        }
+        self.outputs = eligible;
+        self.generation = self.generation.wrapping_add(1);
+        self.burst_until = (!self.outputs.is_empty()).then_some(now + FOCUS_SETTLE);
+        true
+    }
+
+    fn accepts(&self, generation: u64, output: &str) -> bool {
+        self.generation == generation && self.outputs.iter().any(|name| name == output)
+    }
+
+    fn snapshot(&self, now: Instant) -> Option<(u64, bool)> {
+        self.burst_until.map(|until| (self.generation, now < until))
+    }
+}
+
+/// Резервный маленький запрос в фоновой нити. Неблокирующий connect (если слушатель
+/// перегружен, повторим позже) и один deadline для всей строки, включая короткие куски.
+fn request_output_focus() -> Option<Value> {
+    use rustix::net::{
+        connect, socket_with, AddressFamily, SocketAddrUnix, SocketFlags, SocketType,
+    };
+
+    let end = Instant::now() + FOCUS_IO_BUDGET;
+    let addr = SocketAddrUnix::new(socket()?).ok()?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )
+    .ok()?;
+    connect(&fd, &addr).ok()?;
+    let mut sock = UnixStream::from(fd);
+    sock.set_nonblocking(false).ok()?;
+    let remaining = end
+        .checked_duration_since(Instant::now())?
+        .max(Duration::from_micros(1));
+    sock.set_write_timeout(Some(remaining)).ok()?;
+    sock.write_all(b"{\"cmd\":\"outputs\"}\n").ok()?;
+    let mut reader = BufReader::new(sock);
+    let mut reply = Vec::new();
+    loop {
+        let remaining = end
+            .checked_duration_since(Instant::now())?
+            .max(Duration::from_micros(1));
+        reader.get_ref().set_read_timeout(Some(remaining)).ok()?;
+        let chunk = reader.fill_buf().ok()?;
+        let newline = chunk.iter().position(|b| *b == b'\n');
+        let n = newline.map_or(chunk.len(), |at| at + 1);
+        if n == 0 || reply.len() + n > FOCUS_REPLY_LIMIT {
+            return None;
+        }
+        reply.extend_from_slice(&chunk[..n]);
+        if newline.is_some() {
+            return serde_json::from_slice(&reply).ok();
+        }
+        reader.consume(n);
+    }
+}
+
+fn confirmed_output(data: &Value) -> Option<&str> {
+    data.as_array()?
+        .iter()
+        .find(|o| o["focused"] == true && o["enabled"] != false && o["powered"] != false)?
+        .get("name")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+}
+
+fn output_focus_event(
+    data: &Value,
+    last: &mut Option<String>,
+    policy: &FocusPolicy,
+    generation: u64,
+) -> Option<Raw> {
+    let output = confirmed_output(data)?;
+    if !policy.accepts(generation, output) || last.as_deref() == Some(output) {
+        return None;
+    }
+    let output = output.to_owned();
+    *last = Some(output.clone());
+    Some(Raw::OutputFocus { output, generation })
+}
+
+impl Wm {
+    pub(crate) fn follow_output_focus(&mut self, names: &[String]) {
+        let changed = self
+            .umbriel_focus
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .update(names, Instant::now());
+        if changed {
+            self.output_focus = None;
+        }
+    }
+
+    fn accepts_focus(&self, output: &str, generation: u64) -> bool {
+        let known = self.output_focus.as_deref().or_else(|| {
+            self.ws
+                .iter()
+                .find(|w| w.focused)
+                .map(|w| w.output.as_str())
+        });
+        known != Some(output)
+            && self
+                .umbriel_focus
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .accepts(generation, output)
+    }
+
+    /// Отбросить старый/повторный резервный ответ до обновления бара, дока и обоев.
+    pub(crate) fn accepts_focus_sample(&self, raw: &Raw) -> bool {
+        match raw {
+            Raw::OutputFocus { output, generation } => self.accepts_focus(output, *generation),
+            _ => true,
+        }
+    }
+}
+
 /// нить: читает поток событий, при обрыве переподключается
-pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
+pub(super) fn spawn_stream(focus: Weak<Mutex<FocusPolicy>>, send: impl Fn(Raw) + Send + 'static) {
     std::thread::Builder::new()
         .name("umbriel-events".into())
-        .spawn(move || loop {
+        .spawn(move || while focus.strong_count() != 0 {
             if let Some(mut s) = socket().and_then(|p| UnixStream::connect(p).ok()) {
                 let req = json!({"cmd": "subscribe", "events": ["windows", "workspaces", "keyboard_layout", "overview", "screencast"]});
-                if s.write_all(format!("{req}\n").as_bytes()).is_ok() {
+                if s.write_all(format!("{req}\n").as_bytes()).is_ok()
+                    && s.set_read_timeout(Some(Duration::from_secs(1))).is_ok()
+                {
                     let mut last: Option<Vec<Key>> = None;
-                    for line in BufReader::new(s).lines() {
-                        let Ok(line) = line else { break };
-                        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                    let mut last_focus = None;
+                    let mut next = Instant::now();
+                    let mut generation_seen = None;
+                    let mut failures = 0u8;
+                    let mut read_timeout = Duration::from_secs(1);
+                    let mut stream = BufReader::new(s);
+                    let mut line = Vec::new();
+                    loop {
+                        let now = Instant::now();
+                        let sample = match focus.upgrade() {
+                            Some(control) => {
+                                let policy = control.lock().unwrap_or_else(|e| e.into_inner());
+                                policy.snapshot(now)
+                            }
+                            None => return,
+                        };
+                        let timeout = match sample {
+                            Some((_, true)) => FOCUS_BURST_STEP,
+                            Some((_, false)) => Duration::from_millis(500),
+                            None => Duration::from_secs(1),
+                        };
+                        if timeout != read_timeout {
+                            read_timeout = timeout;
+                            let _ = stream.get_ref().set_read_timeout(Some(timeout));
+                        }
+                        let generation = sample.map(|(g, _)| g);
+                        if generation != generation_seen {
+                            generation_seen = generation;
+                            // Старая подсказка не могла обновить фокус после смены выходов.
+                            // Начальный workspaces остаётся быстрым путём.
+                            last_focus = None;
+                            failures = 0;
+                            next = now;
+                        }
+                        if let Some((g, burst)) = sample.filter(|_| now >= next) {
+                            let result = request_output_focus();
+                            let answer = result.as_ref().map(|v| &v["ok"]).filter(|v| v.is_array());
+                            if let Some(data) = answer {
+                                failures = 0;
+                                if let Some(control) = focus.upgrade() {
+                                    let policy = control.lock().unwrap_or_else(|e| e.into_inner());
+                                    let event = output_focus_event(data, &mut last_focus, &policy, g);
+                                    drop(policy);
+                                    if let Some(raw) = event {
+                                        let focused = confirmed_output(data);
+                                        shared(|s| {
+                                            for (_, (_, name, active, is_focused)) in s.ws.iter_mut() {
+                                                *is_focused = *active && focused == Some(name.as_str());
+                                            }
+                                        });
+                                        send(raw);
+                                    }
+                                }
+                            } else {
+                                failures = failures.saturating_add(1).min(2);
+                            }
+                            let step = if burst && failures == 0 {
+                                FOCUS_BURST_STEP
+                            } else {
+                                FOCUS_IDLE_STEP * (1 << failures)
+                            };
+                            next = now + step;
+                        }
+                        match stream.read_until(b'\n', &mut line) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
+                            Err(_) => break,
+                        }
+                        let v = serde_json::from_slice::<Value>(&line);
+                        line.clear();
+                        let Ok(v) = v else { continue };
                         let d = &v["data"];
                         let raw = match v["event"].as_str().unwrap_or("") {
                             "windows" => {
@@ -228,6 +561,9 @@ pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
                             "workspaces" => {
                                 let mut ws: Vec<Ws> = d.as_array().map(|a| a.iter().map(parse_ws).collect()).unwrap_or_default();
                                 ws.sort_by(|a, b| a.output.cmp(&b.output).then(a.idx.cmp(&b.idx)));
+                                if let Some(w) = ws.iter().find(|w| w.focused) {
+                                    last_focus = Some(w.output.clone());
+                                }
                                 shared(|s| s.ws = ws.iter().map(|w| (w.id, (w.idx, w.output.clone(), w.active, w.focused))).collect());
                                 Raw::Ws(ws)
                             }
@@ -563,7 +899,20 @@ impl Wm {
                 *was = minimized.into_iter().collect();
                 self.wins = wins;
             }
-            Raw::Ws(ws) => self.ws = ws,
+            Raw::Ws(ws) => {
+                if ws.iter().any(|w| w.focused) {
+                    self.output_focus = None;
+                }
+                self.ws = ws;
+            }
+            Raw::OutputFocus { output, generation } => {
+                if self.accepts_focus(&output, generation) {
+                    for ws in &mut self.ws {
+                        ws.focused = ws.active && ws.output == output;
+                    }
+                    self.output_focus = Some(output);
+                }
+            }
             Raw::Kb(names, idx) => {
                 if self.kb_idx != idx && !self.kb_names.is_empty() {
                     out.push(Ev::KbSwitched);
@@ -596,6 +945,46 @@ impl Wm {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "snap")]
+    #[test]
+    fn snap_uses_layout_coordinates_and_visible_clipped_windows() {
+        use crate::gfx::R;
+        let outputs = json!([
+            {"name":"left","enabled":true,"powered":true,"position":{"x":-1280,"y":-300},"logical_size":{"width":1280,"height":720},"scale":1.0},
+            {"name":"right","enabled":true,"powered":true,"position":{"x":0,"y":80},"logical_size":{"width":853,"height":480},"scale":1.5},
+            {"name":"disabled","enabled":false,"powered":true,"position":{"x":0,"y":0},"logical_size":{"width":853,"height":480}},
+            {"name":"asleep","enabled":true,"powered":false,"position":{"x":0,"y":0},"logical_size":{"width":853,"height":480}}
+        ]);
+        let wins = json!([
+            {"output":"left","x":-1210,"y":-220,"w":300,"h":400,"visible":true,"title":"Left tile"},
+            {"output":"right","x":812,"y":527,"w":100,"h":90,"visible":true,"active":true,"app_id":"fallback-app"},
+            {"output":"left","x":-1300,"y":-310,"w":90,"h":70,"visible":true,"floating":true,"title":"Top float"},
+            {"output":"right","x":120,"y":90,"w":50,"h":50,"visible":false},
+            {"output":"right","x":120,"y":90,"w":50,"h":50,"visible":true,"minimized":true},
+            {"output":"right","x":120,"y":90,"w":50,"h":50,"visible":true,"tab_hidden":true},
+            {"output":"right","x":120,"y":90,"w":0,"h":50,"visible":true},
+            {"output":"right","x":120,"y":90,"h":50,"visible":true},
+            {"output":"right","x":900,"y":90,"w":50,"h":50,"visible":true},
+            {"output":"unknown","x":120,"y":90,"w":50,"h":50,"visible":true},
+            {"output":"disabled","x":120,"y":90,"w":50,"h":50,"visible":true},
+            {"output":"asleep","x":120,"y":90,"w":50,"h":50,"visible":true}
+        ]);
+        assert_eq!(
+            snap_windows(&outputs, &wins),
+            vec![
+                ("left".into(), R::new(0, 0, 70, 60), "Top float".into()),
+                (
+                    "right".into(),
+                    R::new(812, 447, 41, 33),
+                    "fallback-app".into()
+                ),
+                ("left".into(), R::new(70, 80, 300, 400), "Left tile".into()),
+            ]
+        );
+        assert!(snap_windows(&Value::Null, &wins).is_empty());
+        assert!(snap_windows(&outputs, &Value::Null).is_empty());
+    }
+
     #[test]
     fn ids() {
         assert_eq!(ws_num("ws-12"), 12);
@@ -603,6 +992,84 @@ mod tests {
             win_num("bf4350713122fe5611a5c85a0055cab6"),
             0xbf4350713122fe56
         );
+    }
+
+    #[test]
+    fn missing_workspace_event_does_not_leave_other_output_focused() {
+        let mut wm = Wm::default();
+        let names = ["QA-A".into(), "QA-B".into()];
+        wm.follow_output_focus(&names);
+        let workspaces = json!([
+            {"id":"ws-2","output":"QA-B","index":1,"active":true,"focused":true},
+            {"id":"ws-1","output":"QA-A","index":1,"active":true,"focused":false}
+        ]);
+        wm.handle(Raw::Ws(
+            workspaces
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_ws)
+                .collect(),
+        ));
+        assert_eq!(wm.focused_output(), "QA-B");
+        let mut last = Some("QA-B".to_string());
+        let reply = json!([
+            {"name":"QA-B","focused":false,"enabled":true,"powered":true},
+            {"name":"QA-A","focused":true,"enabled":true,"powered":true}
+        ]);
+        let make = |wm: &Wm, last: &mut Option<String>| {
+            let policy = wm.umbriel_focus.lock().unwrap();
+            output_focus_event(&reply, last, &policy, policy.generation)
+        };
+        let event = make(&wm, &mut last).unwrap();
+        assert!(wm.accepts_focus_sample(&event));
+        assert!(!layout_only(&event));
+        wm.handle(event);
+        assert!(wm.ws.iter().any(|w| w.output == "QA-A" && w.focused));
+        assert_eq!(wm.focused_output(), "QA-A");
+        assert!(make(&wm, &mut last).is_none());
+        let duplicate = make(&wm, &mut None).unwrap();
+        assert!(!wm.accepts_focus_sample(&duplicate));
+        wm.handle(Raw::Ws(
+            workspaces
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_ws)
+                .collect(),
+        ));
+        assert_eq!(wm.focused_output(), "QA-B"); // обычное событие сразу побеждает
+        wm.follow_output_focus(&names[1..]);
+        assert!(!wm.accepts_focus_sample(&duplicate)); // образец с отключённого A
+    }
+
+    #[test]
+    fn focus_probe_dormant_on_one_screen_and_rejects_stale_unknown_or_asleep() {
+        let now = Instant::now();
+        let mut p = FocusPolicy::default();
+        let a = "QA-A".to_string();
+        let b = "QA-B".to_string();
+        let names = [a.clone(), b.clone()];
+        assert!(!p.update(std::slice::from_ref(&a), now));
+        assert!(!p.update(&[a.clone(), a.clone()], now));
+        assert!(p.snapshot(now).is_none());
+        assert!(p.update(&names, now));
+        let generation = p.snapshot(now).unwrap().0;
+        assert!(!p.update(&[b.clone(), a.clone()], now));
+        assert_eq!(
+            p.snapshot(now + Duration::from_secs(8)),
+            Some((generation, false))
+        );
+        assert!(p.accepts(generation, &a));
+        assert!(!p.accepts(generation, "QA-C"));
+        assert!(confirmed_output(
+            &json!([{"name":"QA-B","focused":true,"enabled":true,"powered":false}])
+        )
+        .is_none());
+        assert!(p.update(std::slice::from_ref(&a), now));
+        assert!(p.snapshot(now).is_none());
+        assert!(p.update(&names, now));
+        assert!(!p.accepts(generation, &a));
     }
 
     /// против живого umbriel (./nest.sh umbriel … с двумя окнами foot, одно — app-id «two»):
@@ -619,10 +1086,10 @@ mod tests {
             "UMBRIEL_SOCKET должен указывать на вложенный umbriel из nest.sh, а не на сеанс"
         );
         let (tx, rx) = mpsc::channel::<Raw>();
-        spawn_stream(move |r| {
+        let mut wm = Wm::default();
+        wm.watch(move |r| {
             let _ = tx.send(r);
         });
-        let mut wm = Wm::default();
         let pump = |wm: &mut Wm, ms: u64| {
             let end = std::time::Instant::now() + Duration::from_millis(ms);
             while let Ok(r) =

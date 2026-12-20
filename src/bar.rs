@@ -205,7 +205,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     } else {
         3
     };
-    let rec = if st.record_bar(out) { if st.record_pending() { 106 } else { 76 } } else { 0 };
+    let recording = st.record_bar_label();
+    let rec = recording
+        .as_deref()
+        .map_or(0, |label| crate::record::bar_button_width(ui, label));
     let rec_gap = |have| if rec > 0 && have { set.num("bar_gap") } else { 0 };
     let nat = tasks_width(st, out, i32::MAX);
     let tw = |g: usize, full: i32| if g == at { full } else { 0 };
@@ -275,7 +278,14 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         tw(2, tw_now),
     );
 
-    let right_start = right_modules - rec - rec_gap(right_modules < w - pad_r);
+    // Остановка доступна даже когда правые модули заняли больше ширины бара.
+    let rec_x = (w - pad_r - rec).max(0);
+    let right_edge = if rec == 0 {
+        w - pad_r
+    } else {
+        rec_x - rec_gap(right_modules < w - pad_r)
+    };
+    let right_start = right_modules - (w - pad_r - right_edge);
     // середина: между левыми и правыми модулями
     let x0 = if left_end > pad_l {
         left_end + mid
@@ -345,13 +355,13 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         st,
         out,
         &mut set.bar_right.iter().rev(),
-        w - pad_r,
+        right_edge,
         -1,
         true,
         tw(2, tw_now),
     );
-    if rec > 0 {
-        crate::record::stop_button(ui, R::new(right_start, 0, rec, H - 1), false, st.record_pending());
+    if let Some(label) = recording {
+        crate::record::stop_button(ui, R::new(rec_x, 0, rec.min(w - rec_x), H - 1), &label);
     }
     ui.cv.push_clip(R::new(x0, 0, (x1 - x0).max(0), H));
     row(ui, st, out, &mut set.bar_center.iter(), cx, 1, true, ctw);
@@ -382,7 +392,7 @@ pub(crate) fn row(
     let mut x = x0;
     let (mut pending, mut any) = (false, false);
     for m in list {
-        if st.set.bar_hidden.iter().any(|h| h == m) {
+        if st.set.bar_module_hidden(m) {
             continue;
         }
         if m == "sep" {
@@ -507,7 +517,7 @@ fn ov_k(st: &State, out: &str) -> (f32, bool) {
             }
         }
     });
-    let dur = if st.set.anim() {
+    let dur = if st.animations() {
         200.0 * st.set.anim_speed.max(0.1)
     } else {
         0.0
@@ -549,7 +559,7 @@ pub(crate) fn workspace_dots(
         (prev, cur, at) = (cur, active, std::time::Instant::now());
         animations.insert(out.to_owned(), (cur, prev, at));
     }
-    let dur = if st.set.anim() {
+    let dur = if st.animations() {
         180.0 * st.set.anim_speed.max(0.1)
     } else {
         0.0
@@ -614,6 +624,92 @@ pub(crate) fn workspace_dots(
         }
         ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
     }
+}
+
+const GPU_SEPARATOR: &str = " | ";
+
+struct GpuReadout {
+    cells: Vec<(String, i32)>,
+    separator: i32,
+    width: i32,
+    asleep: bool,
+}
+
+impl GpuReadout {
+    fn draw(&self, ui: &mut Ui, mut x: i32, col: C) {
+        if self.asleep {
+            ui.text_right(PX, R::new(x, 0, self.width, H - 1), "сон", col);
+            return;
+        }
+        for (i, (text, width)) in self.cells.iter().enumerate() {
+            if i != 0 {
+                ui.text_center(PX, R::new(x, 0, self.separator, H - 1), "|", col);
+                x += self.separator;
+            }
+            ui.text_right(PX, R::new(x, 0, *width, H - 1), text, col);
+            x += *width;
+        }
+    }
+}
+
+/// Фиксированные числовые ячейки: соседние модули и разделители не двигаются.
+/// Запас внутри каждой ячейки слева от числа, не пустым хвостом за видеокартой.
+fn gpu_readout(cfg: &Settings, s: &crate::sys::Sys, mut width: impl FnMut(&str) -> i32) -> GpuReadout {
+    let digit = ('0'..='9').map(|c| width(c.encode_utf8(&mut [0; 4]))).max().unwrap();
+    // Шрифты оболочки бывают пропорциональными: «100» может быть уже «88».
+    let pct = width("100%").max(2 * digit + width("%")).max(width("—%"));
+    let temp = ((3 * digit).max(width("-") + 2 * digit) + width("°C")).max(width("—°C"));
+    let digits = if s.gpu_vram_width_digits > 0 {
+        s.gpu_vram_width_digits
+    } else {
+        s.gpu_vram_total.or(s.gpu_vram_used).unwrap_or(9999).checked_ilog10().unwrap_or(0) + 1
+    };
+    let number = (digit * digits as i32).max(width("—"));
+    let used = s.gpu_vram_used;
+    let total = s.gpu_vram_total;
+    let (used_w, total_w) = (number + width("MiB"), 2 * number + width("/MiB"));
+    let percent_w = width("VRAM ") + pct;
+    let separator = width(GPU_SEPARATOR);
+    let sleep_w = width("сон");
+    let mut cells = Vec::with_capacity(3);
+    let mut add = |text: String, reserve: i32| {
+        let w = reserve.max(width(&text));
+        cells.push((text, w));
+    };
+    if cfg.gpu_show_load {
+        add(
+            if s.gpu_load_valid { format!("{:.0}%", s.gpu_load * 100.0) } else { "—%".into() },
+            pct,
+        );
+    }
+    if cfg.gpu_show_temp {
+        add(
+            if s.gpu_temp_valid { format!("{:.0}°C", s.gpu_temp) } else { "—°C".into() },
+            temp,
+        );
+    }
+    let mib = |n: Option<u64>| n.map_or_else(|| "—".into(), |n| n.to_string());
+    match cfg.gpu_vram.as_str() {
+        "used" => add(format!("{}MiB", mib(used)), used_w),
+        "total" => add(format!("{}/{}MiB", mib(used), mib(total)), total_w),
+        "percent" => add(
+            if let Some((u, t)) = used.zip(total).filter(|(_, t)| *t > 0) {
+                format!("VRAM {:.0}%", (100.0 * u as f64 / t as f64).clamp(0.0, 100.0))
+            } else {
+                "VRAM —%".into()
+            },
+            percent_w,
+        ),
+        _ => {}
+    }
+    let width = cells.iter().map(|(_, w)| w).sum::<i32>()
+        + (cells.len().saturating_sub(1) as i32) * separator;
+    let width = if let Some((_, first_width)) = cells.first_mut() {
+        let extra = (sleep_w - width).max(0);
+        *first_width += extra;
+        width + extra
+    } else { 0 };
+    GpuReadout { cells, separator, width, asleep: s.gpu_sleep }
 }
 
 /// модуль бара: рисует (или только меряет) с левого края x, возвращает ширину
@@ -839,12 +935,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             w
         }
         "bat" => {
-            // батарея ноутбука: нет батареи — модуля нет. Значок — клетками по 2 px, как все значки бара
-            let Some(bat) = st.sys.bat else { return 0 };
-            // от сети и не заряжается (полная или держит порог): по желанию модуля нет (#21)
-            if st.set.bat_hide_full && bat.plugged && !bat.charging {
-                return 0;
-            }
+            use crate::profiles::BarPower;
+            let bat = match crate::profiles::bar_mode(st.sys.bat, st.profiles.is_some(), st.set.bat_hide_full) {
+                BarPower::Hidden => return 0,
+                BarPower::Mains => return crate::profiles::bar_mains(ui, x, H, measure),
+                BarPower::Battery(bat) => bat,
+            };
             // время до разряда или до полного заряда, кратко: 4ч42м, 35м
             let txt = match bat.mins.filter(|_| st.set.bat_time) {
                 Some(m) if m >= 60 => crate::tf!("{}ч{}м", "{}h{}m", m / 60, m % 60),
@@ -955,10 +1051,11 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         }
         "cpu" | "ram" | "temp" | "gpu" | "disk" => {
             // видеокарту нечем спросить (нет amdgpu и nvidia-smi) — модуля нет
-            if m == "gpu" && !st.sys.has_gpu {
+            if m == "gpu" && (!st.sys.has_gpu || !st.set.gpu_metrics_enabled()) {
                 return 0;
             }
             let s = &st.sys;
+            let gpu = (m == "gpu").then(|| gpu_readout(&st.set, s, |v| ui.w(PX, v)));
             let (label, v, txt, hot) = match m {
                 "cpu" => (
                     "cpu",
@@ -972,13 +1069,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     format!("{}%", (s.mem * 100.0).round()),
                     s.mem > 0.85,
                 ),
-                // спящую дискретку ноутбука не будим (sys.rs): «сон» вместо цифр
-                "gpu" if s.gpu_sleep => ("gpu", 0.0, crate::i18n::tr("сон").to_string(), false),
                 "gpu" => (
                     "gpu",
                     s.gpu_load,
-                    format!("{}%", (s.gpu_load * 100.0).round()),
-                    s.gpu_load > 0.95 || s.gpu_temp > 85.0,
+                    String::new(),
+                    !s.gpu_sleep && ((s.gpu_load_valid && s.gpu_load > 0.95)
+                        || (s.gpu_temp_valid && s.gpu_temp > 85.0)),
                 ),
                 "disk" => (
                     "disk",
@@ -993,31 +1089,38 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     s.temp > 80.0,
                 ),
             };
-            let lw = ui.w(PX, label);
+            let gpu_icon = m == "gpu" && st.set.gpu_icon;
+            let lw = if gpu_icon { 14 } else { ui.w(PX, label) };
             // у диска истории нет: «график» — шкалой
-            let style = if m == "disk" && st.set.cpu_style == "graph" {
+            let style = if m == "gpu" {
+                st.set.gpu_bar_style()
+            } else if m == "disk" && st.set.cpu_style == "graph" {
                 "gauge"
             } else {
                 st.set.cpu_style.as_str()
             };
             let gw = if style == "number" { 0 } else { 48 };
-            // число — в слоте по двузначному: без хвоста пустоты до соседа
-            let nw = ui.w(PX, &txt).max(ui.w(PX, "88%"));
+            let nw = gpu.as_ref().map_or_else(|| ui.w(PX, &txt).max(ui.w(PX, "88%")), |v| v.width);
             let w = lw + 6 + gw + if gw > 0 { 6 } else { 0 } + nw;
             if measure {
                 return w;
             }
             let r = R::new(x, 0, w, H - 1);
             let hov = ui.hover(r);
-            ui.text_in(
-                PX,
-                R::new(x, 0, lw, H - 1),
-                label,
-                if hov { t.text_dim } else { t.text_faint },
-            );
+            if gpu_icon {
+                ui.cv.icon("dev_tv", x, cy - 7, 2, if hov { t.text } else { t.red });
+            } else {
+                ui.text_in(
+                    PX,
+                    R::new(x, 0, lw, H - 1),
+                    label,
+                    if hov { t.text_dim } else { t.text_faint },
+                );
+            }
             let gx = x + lw + 6;
             let col = if hot { t.ember } else { t.red };
-            if style == "graph" {
+            let can_draw = m != "gpu" || (s.gpu_load_valid && !s.gpu_sleep);
+            if style == "graph" && can_draw {
                 let src = match m {
                     "cpu" => "cpu",
                     "ram" => "ram",
@@ -1038,7 +1141,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     );
                 }
                 ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
-            } else if style == "gauge" {
+            } else if style == "gauge" && can_draw {
                 ui.cv.gauge(
                     R::new(gx, cy - 5, 48, 10),
                     6,
@@ -1049,12 +1152,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 );
             }
             let tx = gx + gw + if gw > 0 { 6 } else { 0 };
-            ui.text_in(
-                PX,
-                R::new(tx, 0, nw, H - 1),
-                &txt,
-                if hot { t.ember } else { t.text_dim },
-            );
+            let fg = if hot { t.ember } else { t.text_dim };
+            if let Some(gpu) = gpu {
+                gpu.draw(ui, tx, fg);
+            } else {
+                ui.text_in(PX, R::new(tx, 0, nw, H - 1), &txt, fg);
+            }
             ui.zone(r, Act::Popup("sys"), Cur::Pointer);
             w
         }
@@ -1723,7 +1826,8 @@ impl App {
     }
 
     pub fn bar_on(&self, out: &str) -> bool {
-        shown_on(&self.st.set.bar_outputs, &self.output_names(), out)
+        !self.st.flow_platform.hide_bar
+            && shown_on(&self.st.set.bar_outputs, &self.output_names(), out)
     }
 
     /// бары по barOutputs: лишние убрать, недостающие создать
@@ -1799,4 +1903,116 @@ struct BarPlace {
 /// экрана из списка нет (ноутбук без своего монитора) — тоже везде, иначе бара не осталось бы нигде
 pub fn shown_on(list: &[String], present: &[String], out: &str) -> bool {
     list.is_empty() || list.iter().any(|o| o == out) || !present.iter().any(|n| list.contains(n))
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_independent_style() {
+        let mut cfg: Settings = serde_json::from_str(r#"{"cpuStyle":"graph"}"#).unwrap();
+        assert!(cfg.gpu_metrics_enabled());
+        assert_eq!(cfg.gpu_bar_style(), "graph");
+        assert!(!cfg.gpu_show_temp);
+        assert_eq!(cfg.gpu_vram, "off");
+        cfg.gpu_style = "number".into();
+        assert_eq!(cfg.gpu_bar_style(), "number");
+        assert_eq!(cfg.cpu_style, "graph");
+        cfg.gpu_show_load = false;
+        cfg.gpu_style = "gauge".into();
+        assert!(!cfg.gpu_metrics_enabled());
+        assert_eq!(cfg.gpu_bar_style(), "number");
+    }
+
+    #[test]
+    fn gpu_readout_keeps_width_and_has_no_tail_for_digits_and_toggles() {
+        use crate::font::Fonts;
+        use crate::gfx::Canvas;
+        for family in ["Tiny5", "sans"] {
+            let mut fonts = Fonts::with(family);
+            for size in [12, 16, 20] {
+                fonts.set_ui_size(size);
+                for (load, temp, vram) in [
+                    (true, true, "total"), (true, false, "used"), (false, true, "off"),
+                    (false, false, "percent"), (true, false, "off"), (false, false, "total"),
+                ] {
+                    let mut cfg = Settings::default();
+                    cfg.gpu_show_load = load;
+                    cfg.gpu_show_temp = temp;
+                    cfg.gpu_vram = vram.into();
+                    for capacity in [512u64, 4096, 24576] {
+                        let mut sys = crate::sys::Sys::default();
+                        sys.gpu_vram_width_digits = capacity.ilog10() + 1;
+                        let mut expected = None;
+                        for (state, used, pct, deg) in [(0, 7, 0.0, 42.0), (0, 99, 0.88, 88.0),
+                            (0, capacity, 1.0, 105.0), (0, 123, 0.12, -9.0),
+                            (1, 0, 0.0, 0.0), (2, 0, 0.0, 0.0)] {
+                            sys.gpu_vram_total = (state == 0).then_some(capacity);
+                            sys.gpu_vram_used = (state == 0).then_some(used);
+                            sys.gpu_load_valid = state == 0;
+                            sys.gpu_temp_valid = state == 0;
+                            sys.gpu_sleep = state == 2;
+                            sys.gpu_load = pct;
+                            sys.gpu_temp = deg;
+                            let readout = gpu_readout(&cfg, &sys, |v| fonts.width(PX, v));
+                            assert_eq!(*expected.get_or_insert(readout.width), readout.width,
+                                "{family} {size} {vram} {state}");
+                            for (v, width) in &readout.cells { assert!(fonts.width(PX, v) <= *width); }
+                            assert_eq!(
+                                readout.cells.iter().map(|(_, w)| w).sum::<i32>()
+                                    + (readout.cells.len() - 1) as i32 * readout.separator,
+                                readout.width,
+                            );
+                            let x = 7;
+                            let ww = x + readout.width + 12;
+                            let mut pixels = vec![0x0u32; (ww * H) as usize];
+                            let mut icons = crate::icons::Icons::new("");
+                            let mut ui = Ui { cv: Canvas::new(&mut pixels, ww, H), f: &mut fonts, ic: &mut icons,
+                                t: crate::theme::Theme::new(0x779ebd, 0.0, 0.0, 0.0, 0.0, false),
+                                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr };
+                            readout.draw(&mut ui, x, C(0xffffffff));
+                            drop(ui);
+                            let end = pixels.chunks_exact(ww as usize)
+                                .filter_map(|line| line.iter().rposition(|&p| p != 0))
+                                .max().unwrap() as i32;
+                            assert!((x + readout.width - 2..x + readout.width).contains(&end),
+                                "{family} {size} {vram} state {state}: right ink {end}, end {}", x + readout.width);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn formatting_selected_and_missing_metrics() {
+        let gpu_text = |cfg: &Settings, s: &crate::sys::Sys| {
+            gpu_readout(cfg, s, |v| v.chars().count() as i32).cells.into_iter()
+                .map(|(text, _)| text).collect::<Vec<_>>().join(GPU_SEPARATOR)
+        };
+        let mut cfg = Settings::default();
+        let mut s = crate::sys::Sys::default();
+        s.gpu_load = 0.37;
+        s.gpu_temp = 54.0;
+        s.gpu_load_valid = true;
+        s.gpu_temp_valid = true;
+        s.gpu_vram_used = Some(2048);
+        s.gpu_vram_total = Some(8192);
+        assert_eq!(gpu_text(&cfg, &s), "37%");
+        cfg.gpu_show_temp = true;
+        cfg.gpu_vram = "used".into();
+        assert_eq!(gpu_text(&cfg, &s), "37% | 54°C | 2048MiB");
+        cfg.gpu_show_load = false;
+        cfg.gpu_vram = "total".into();
+        assert_eq!(gpu_text(&cfg, &s), "54°C | 2048/8192MiB");
+        cfg.gpu_vram = "percent".into();
+        assert_eq!(gpu_text(&cfg, &s), "54°C | VRAM 25%");
+        s.gpu_vram_total = None;
+        s.gpu_temp_valid = false;
+        assert_eq!(gpu_text(&cfg, &s), "—°C | VRAM —%");
+        cfg.gpu_show_temp = false;
+        cfg.gpu_vram = "off".into();
+        assert_eq!(gpu_text(&cfg, &s), "");
+    }
 }

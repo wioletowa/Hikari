@@ -9,13 +9,49 @@ use crate::ui::Act;
 impl App {
     /// клики внутри настроек; true — обработано
     pub fn settings_click(&mut self, a: &Act) -> bool {
+        if crate::screen_time_ui::settings_action(a) {
+            self.screen_time_settings_click(a);
+            return true;
+        }
+        let preview = self.notif_edit_capture(matches!(
+            a,
+            Act::SNotifPos(_) | Act::SNotifMode(_)
+                | Act::SNum("notif_offset" | "notif_offset_x", _)
+                | Act::SBool("dnd" | "cast_dnd" | "notif_hover_pause" | "notif_critical_stay" | "notif_images")
+        ));
         let s = &mut self.st.set;
         match a {
+            Act::SNotifPos(pos) => {
+                if s.notif_pos != *pos {
+                    s.notif_pos = (*pos).into();
+                }
+            }
+            Act::SNotifMode(mode) => {
+                if s.notif_mode == mode.id() {
+                    return true;
+                }
+                s.notif_mode = mode.id().into();
+                if !mode.full() && self.st.modal == Some(crate::app::Modal::Reply) {
+                    self.st.reply = Default::default();
+                    self.close_modal();
+                }
+                self.sync_notifs();
+                self.dirty(&SKind::Popup);
+            }
             Act::SSearchHit(id) => self.search_go(*id),
             Act::STab(id) => {
+                if *id != "phone" { self.st.phone = Default::default(); }
+                if *id != "notif" && self.st.notifs.has_test() {
+                    self.dismiss_notif_test();
+                }
+                if *id != "system" {
+                    self.st.screen_time.clear_pending = false;
+                }
+                self.st.notif_settings_focus = 0;
                 self.st.search_focus = None;
                 self.st.search_seek.set(false);
                 self.st.flash_off.set(None);
+                self.st.flow_ui.cancel_launch_review();
                 self.st.stab = id;
                 self.st.field_focus = None;
                 self.st.bar_ed.gear = None;
@@ -41,7 +77,7 @@ impl App {
                 self.st.field_focus = None;
                 self.game_sync();
             }
-            Act::SWallPick(i) => self.wall_pick(*i),
+            Act::SWallPick(i, job) => self.wall_pick(*i, *job),
             Act::SPreset(i) => {
                 s.palette = PRESETS[*i].id.into();
                 s.accent.clear();
@@ -52,13 +88,15 @@ impl App {
                 self.settings_changed();
             }
             Act::SNum(k, d) => {
+                let before = s.num(k);
                 s.step_num(k, *d);
+                if matches!(*k, "notif_offset" | "notif_offset_x") && before == s.num(k) {
+                    return true;
+                }
                 self.settings_changed();
-                // отступы уведомлений и OSD: поверхность создаётся заново на новом месте
-                match *k {
-                    "notif_offset" | "notif_offset_x" => self.renew_notif(SKind::Notifs),
-                    "osd_offset" => self.renew_notif(SKind::Osd),
-                    _ => {}
+                // Только OSD переякоривается. Уже видимые уведомления остаются в своей ленте.
+                if *k == "osd_offset" {
+                    self.renew_notif(SKind::Osd);
                 }
             }
             Act::SThemeApp(id) => {
@@ -171,6 +209,9 @@ impl App {
                     "clock_seconds" => s.clock_seconds = !s.clock_seconds,
                     "clock_12h" => s.clock_12h = !s.clock_12h,
                     "tray_pixel" => s.tray_pixel = !s.tray_pixel,
+                    "gpu_show_load" => s.gpu_show_load = !s.gpu_show_load,
+                    "gpu_show_temp" => s.gpu_show_temp = !s.gpu_show_temp,
+                    "gpu_icon" => s.gpu_icon = !s.gpu_icon,
                     "bat_hide_full" => s.bat_hide_full = !s.bat_hide_full,
                     "bat_time" => s.bat_time = !s.bat_time,
                     "jobs_notify" => s.jobs_notify = !s.jobs_notify,
@@ -184,8 +225,8 @@ impl App {
                     "backup_daily" => s.backup_daily = !s.backup_daily,
                     "cast_dnd" => s.cast_dnd = !s.cast_dnd,
                     "notif_hover_pause" => s.notif_hover_pause = !s.notif_hover_pause,
+                    "notif_images" => crate::notif::toggle_images(s),
                     "notif_critical_stay" => s.notif_critical_stay = !s.notif_critical_stay,
-                    "notif_app_timeout" => s.notif_app_timeout = !s.notif_app_timeout,
                     "dock" => s.dock = !s.dock,
                     "dock_bounce" => s.dock_bounce = !s.dock_bounce,
                     "dock_blur" => s.dock_blur = !s.dock_blur,
@@ -418,7 +459,8 @@ impl App {
             }
             Act::SModNew(m) => {
                 // клик в списке «добавить»: в конец своей колонки (без списка — в привычное место)
-                let m = m.to_string();
+                s.migrate_hidden_separators();
+                let m = crate::config::bar_module_kind(m).to_owned();
                 match self.st.bar_ed.add.take() {
                     Some(si) => s.side_mut(si).push(m),
                     None if m == "tasks" => s.bar_center.push(m),
@@ -434,14 +476,10 @@ impl App {
                 }
                 self.settings_changed();
             }
-            Act::SModHide(m) => {
-                match s.bar_hidden.iter().position(|x| x == m) {
-                    Some(i) => {
-                        s.bar_hidden.remove(i);
-                    }
-                    None => s.bar_hidden.push(m.clone()),
+            Act::SModHide(_) | Act::SBarSepToggle(..) => {
+                if crate::bartab::apply_bar_visibility(s, a) {
+                    self.settings_changed();
                 }
-                self.settings_changed();
             }
             Act::SModGear(m) => {
                 self.st.bar_ed.add = None;
@@ -466,10 +504,10 @@ impl App {
                 self.dirty_panels();
             }
             Act::SBarReset(si) => {
-                let d = crate::config::Settings::default();
-                *s.side_mut(*si) = [d.bar_left, d.bar_center, d.bar_right][*si].clone();
+                s.reset_bar_side(*si);
                 self.settings_changed();
             }
+            Act::WidgetGridPreset(preset) => self.widget_grid_preset(*preset),
             Act::SWidgetAdd(k) => {
                 // часы за объектом — одни: вторые не добавляются, выбираются первые (и включаются)
                 if *k == "wallclock" {
@@ -480,7 +518,7 @@ impl App {
                         return true;
                     }
                 }
-                let id = s.next_widget_id();
+                let id = self.st.widget_editor.next_widget_id(s);
                 let mut w = Widget::new(id, k);
                 if *k == "net" {
                     w.style = "line".into();
@@ -488,9 +526,7 @@ impl App {
                 if *k == "media" {
                     w.style = "bars".into();
                 }
-                s.widgets.push(w);
-                self.st.sel_widget = id;
-                self.settings_changed();
+                self.widget_place_new(w);
             }
             Act::SEdit => {
                 self.close_all();
@@ -536,6 +572,7 @@ impl App {
             }
             _ => return self.wall_click(a),
         }
+        self.notif_edit_finished(preview);
         self.dirty_panels();
         true
     }

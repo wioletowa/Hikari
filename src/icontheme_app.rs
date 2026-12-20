@@ -8,6 +8,9 @@ impl App {
     /// стиль значков из настроек → системная тема: собрать (стиль, акцент или светлость
     /// сменились) или вернуть ту, что была до неё («как в теме»)
     pub fn icons_sync(&mut self) {
+        if self.st.config_test.is_some() {
+            return;
+        }
         let s = &self.st.set;
         let cur = crate::icons::system_theme();
         if s.icon_style == "orig" {

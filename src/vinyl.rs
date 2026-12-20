@@ -16,8 +16,9 @@ const RPS: f64 = 6.0 / 60.0;
 /// доля радиуса под обложку
 const LABEL: f32 = 0.44;
 
-fn is_card(w: &Widget) -> bool {
-    w.on && w.kind == "media" && crate::widgets::media_look(w) == "card"
+fn is_card(st: &State, w: &Widget) -> bool {
+    (w.on || crate::flow_extras::vinyl_revealed(st, w))
+        && w.kind == "media" && crate::widgets::media_look(w) == "card"
 }
 
 /// виджетам музыки нужны частые кадры (tick.rs): шаг в мс и какие виджеты. Пластинка
@@ -31,7 +32,7 @@ pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
     let mut ids = vec![];
     let mut step = u64::MAX;
     for w in &st.set.widgets {
-        if !is_card(w) {
+        if !is_card(st, w) {
             continue;
         }
         if wave && w.progress != "flat" {
@@ -562,7 +563,20 @@ fn buttons(ui: &mut Ui, st: &State, r: R, c: C) {
     ui.t = saved;
 }
 
+pub(crate) fn compact_disc(ui:&mut Ui,st:&State,w:&Widget,r:R,c:C) {
+    paint_disc(ui,st,r,r,c,false,w.pixel_art);
+}
+
+pub(crate) fn compact_progress(ui:&mut Ui,st:&State,w:&Widget,r:R,c:C) {
+    let phase=T0.with(|t|t.elapsed().as_secs_f32());
+    progress(ui,st,r,c,or(&w.progress,"snake"),amp(st.media.playing()),phase*4.0);
+}
+
 pub fn card(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
+    if r.h<125 || r.w<246 {
+        crate::widgets::compact_media(ui,st,w,r,c);
+        return;
+    }
     if has_disc(w) {
         card_disc(ui, st, w, r, c);
         return;

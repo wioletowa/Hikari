@@ -70,8 +70,9 @@ pub fn spawn(tx: Sender<Msg>) -> mpsc::Sender<()> {
                     let _ = ack_rx.recv_timeout(WAIT);
                     // отпустить: logind продолжит засыпание
                     fd = None;
-                } else if fd.is_none() {
-                    fd = inhibit(&c);
+                } else {
+                    if tx.send(Msg::ResumeSleep).is_err() { return; }
+                    if fd.is_none() { fd = inhibit(&c); }
                 }
             }
             drop(fd);

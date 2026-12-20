@@ -134,7 +134,18 @@ impl App {
                 });
             }
         }
-        // окна знает только niri; у остальных компоновщиков — монитор в фокусе по состоянию шелла
+        // Umbriel отдаёт видимые окна и выходы через IPC. Не блокируем интерфейс
+        // и не запрашиваем геометрию для мгновенного снимка монитора.
+        #[cfg(all(feature = "umbriel", feature = "snap"))]
+        if niri.is_none() {
+            let focus = self.focus_out();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::SnapNiri(crate::wm::backend::snap_info(focus)));
+            });
+            self.capture(outs, None, Then::Overlay(mode));
+            return;
+        }
+        // У остальных компоновщиков — монитор в фокусе по состоянию шелла.
         if niri.is_none() && !crate::features::NIRI {
             niri = Some(crate::snapniri::Info {
                 wins: vec![],

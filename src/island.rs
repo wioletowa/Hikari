@@ -641,7 +641,7 @@ impl Holes {
 /// анимация ширины: показанная ширина и сборка краёв к ширине target
 fn width_build(st: &State, target: i32, ui: &mut Ui) -> (i32, Option<Build>) {
     let (from, to, at) = st.island.wid.get();
-    let dur = if st.set.anim() {
+    let dur = if st.animations() {
         280.0 * st.set.anim_speed.max(0.1)
     } else {
         0.0
@@ -715,7 +715,10 @@ fn content_w(ui: &mut Ui, st: &State, out: &str) -> i32 {
 
 /// ширина плашки свёрнутого (без ушек)
 pub fn collapsed_w(ui: &mut Ui, st: &State, out: &str) -> i32 {
-    ((content_w(ui, st, out) + 2 * SIDE_PAD).max(96) + 1) / 2 * 2
+    let stop = st.record_bar_label().as_deref().map_or(0, |label| {
+        crate::record::bar_button_width(ui, label) + 6
+    });
+    ((content_w(ui, st, out) + stop + 2 * SIDE_PAD).max(96) + 1) / 2 * 2
 }
 
 /// бар-островок шириной поверхности w; возвращает, где ловить мышь
@@ -769,7 +772,7 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
         // у островка снизу лежит в нижних пикселях)
         let sr = strip_r(shown);
         ui.cv.push_clip(R::new(sr.x + 2, sr.y, sr.w - 4, sr.h));
-        let sr = strip_r(target);
+        let sr = if st.record_bar_has_stop() { sr } else { strip_r(target) };
         ui.cv.oy += sr.y;
         content(ui, st, out, R::new(sr.x, 0, sr.w, H));
         ui.cv.oy -= sr.y;
@@ -782,6 +785,19 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
 /// полоса свёрнутого: живое событие или модули; щелчок по ним раскрывает островок (столы —
 /// переключаются как в баре)
 fn content(ui: &mut Ui, st: &State, out: &str, r: R) {
+    if let Some(label) = st.record_bar_label() {
+        let w = crate::record::bar_button_width(ui, &label).min((r.w - 8).max(0));
+        let x = r.right() - w - 4;
+        ui.cv.push_clip(R::new(r.x, r.y, (x - r.x - 4).max(0), r.h));
+        content_modules(ui, st, out, R::new(r.x, r.y, (x - r.x - 4).max(0), r.h));
+        ui.cv.pop_clip();
+        crate::record::stop_button(ui, R::new(x, r.y, w, r.h), &label);
+    } else {
+        content_modules(ui, st, out, r);
+    }
+}
+
+fn content_modules(ui: &mut Ui, st: &State, out: &str, r: R) {
     if let Some((l, _)) = &st.island.live {
         let n0 = ui.zones.len();
         let lw = live_w(ui, st, l);
@@ -1091,7 +1107,7 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let e = edge(&st.set);
     let (pw, ph) = panel_wh(st);
     let cx = (w - crate::bar::SHADE) / 2;
-    let dur = if st.set.anim() {
+    let dur = if st.animations() {
         340.0 * st.set.anim_speed.max(0.1)
     } else {
         0.0
@@ -1286,7 +1302,10 @@ fn strip(ui: &mut Ui, st: &State, out: &str, x0: i32, pw: i32, cx: i32) {
     let mid: Vec<String> = CENTER.iter().map(|s| s.to_string()).collect();
     // края: слоты от левого края и от шестерёнки; середина — по центру, но сдвигается, чтобы не
     // налезть на слоты; не хватает места — слоты обрезаются по своей половине
-    let (left0, right0) = (x0 + PAD + 4, x0 + pw - PAD - 26 - 10);
+    let (left0, gear) = (x0 + PAD + 4, x0 + pw - PAD - 26 - 10);
+    let stop = st.record_bar_label();
+    let sw = stop.as_deref().map_or(0, |label| crate::record::bar_button_width(ui, label));
+    let right0 = gear - sw - if sw > 0 { 4 } else { 0 };
     let lw = crate::bar::row(ui, st, out, &mut st.set.island_left.iter(), 0, 1, false, 0);
     let rw = crate::bar::row(ui, st, out, &mut st.set.island_right.iter(), 0, 1, false, 0);
     let cw = crate::bar::row(ui, st, out, &mut mid.iter(), 0, 1, false, 0);
@@ -1295,13 +1314,19 @@ fn strip(ui: &mut Ui, st: &State, out: &str, x0: i32, pw: i32, cx: i32) {
     let hi = right0 - rw - if rw > 0 { gap } else { 0 };
     let mx = (cx - cw / 2).clamp(lo, (hi - cw).max(lo));
     let n0 = ui.zones.len();
+    if sw > 0 {
+        ui.cv.push_clip(R::new(x0, 0, (right0 - x0).max(0), H));
+    }
     crate::bar::row(ui, st, out, &mut mid.iter(), mx, 1, true, 0);
+    if sw > 0 {
+        ui.cv.pop_clip();
+    }
     for z in ui.zones[n0..].iter_mut() {
         z.act = Act::Popup("island");
     }
     let n1 = ui.zones.len();
-    ui.cv
-        .push_clip(R::new(x0, 0, (mx - gap / 2 - x0).max(0), H));
+    let lclip = if sw > 0 { (mx - gap / 2).min(right0) } else { mx - gap / 2 };
+    ui.cv.push_clip(R::new(x0, 0, (lclip - x0).max(0), H));
     crate::bar::row(
         ui,
         st,
@@ -1329,7 +1354,7 @@ fn strip(ui: &mut Ui, st: &State, out: &str, x0: i32, pw: i32, cx: i32) {
     // всплывашки значков: уведомления — большим видом на всё место островка; трей — обычным
     // списком под стрелкой, островок остаётся; обои, Wallhaven, скрытые окна — своим окном
     // посередине под островком. Обрезанное не ловит мышь
-    let (lclip, rclip) = (mx - gap / 2, cr);
+    let rclip = cr;
     let tail: Vec<_> = ui
         .zones
         .drain(n1..)
@@ -1345,11 +1370,14 @@ fn strip(ui: &mut Ui, st: &State, out: &str, x0: i32, pw: i32, cx: i32) {
             a => a.clone(),
         };
     }
+    if let Some(label) = stop {
+        crate::record::stop_button(ui, R::new(gear - sw, 0, sw, H), &label);
+    }
 }
 
 /// сворачивание раскрытого кончилось
 pub fn closed(st: &State) -> bool {
-    let dur = if st.set.anim() {
+    let dur = if st.animations() {
         340.0 * 0.8 * st.set.anim_speed.max(0.1)
     } else {
         0.0
@@ -1431,7 +1459,7 @@ fn big_view(ui: &mut Ui, st: &State, kind: &str, b: R) {
                     t.text_faint,
                 );
                 // листается колесом (notif_skip — сколько карточек сверху пропущено)
-                let skip = st.island.notif_skip.min(n - 1);
+                let skip = st.island.notif_skip.min(st.notifs.history_rows().len().saturating_sub(1));
                 crate::popups::notif_cards(ui, st, body, body.y, skip, 0);
                 if skip > 0 {
                     ui.text_right(
@@ -2389,7 +2417,7 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
-fn notifs(ui: &mut Ui, st: &State, b: R) {
+pub(crate) fn notifs(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let list = &st.notifs.history;
     ui.cv.icon(
@@ -2414,10 +2442,26 @@ fn notifs(ui: &mut Ui, st: &State, b: R) {
         );
     }
     let hide = st.auto_quiet();
+    let mode = crate::notif::Mode::get(&st.set);
     let mut y = b.y + 26;
-    for n in list.iter().rev() {
+    for (n, count) in st.notifs.history_rows().into_iter().filter_map(|(n, k)| k.map(|k| (n, k))) {
         if y + 20 > b.bottom() {
             break;
+        }
+        if !mode.full() {
+            let mode = if hide { crate::notif::Mode::Minimal } else { mode };
+            let h = crate::notif::compact_h(n, mode);
+            if y + h > b.bottom() {
+                break;
+            }
+            let badge = (count > 1).then(|| format!("×{count}"));
+            let extra = badge.as_ref().map_or(0, |s| ui.w(PX, s) + 8);
+            crate::notif::draw_compact_insets(ui, n, mode, R::new(b.x, y, b.w, h), extra);
+            if let Some(badge) = badge {
+                ui.text_right(PX, R::new(b.x, y, b.w, 18), &badge, t.text_faint);
+            }
+            y += h + 4;
+            continue;
         }
         // «тихо само» (показ экрана): вместо текста звёздочки той же длины
         let (app, sum) = if hide {
@@ -2425,6 +2469,7 @@ fn notifs(ui: &mut Ui, st: &State, b: R) {
         } else {
             (n.app.clone(), n.summary.clone())
         };
+        let app = if count > 1 { format!("{app} ×{count}") } else { app };
         let aw = ui.text_in(PX, R::new(b.x, y, b.w / 3, 18), &app, t.text_faint);
         ui.text_in(
             PX,

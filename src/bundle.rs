@@ -35,6 +35,11 @@ fn is_look(k: &str) -> bool {
         "iconPixel",
         "iconTint",
         "cpuStyle",
+        "gpuStyle",
+        "gpuShowLoad",
+        "gpuShowTemp",
+        "gpuVram",
+        "gpuIcon",
         "tempStyle",
         "trayMode",
         "clockDate",
@@ -108,6 +113,10 @@ fn wall_entry(set: &Map<String, Value>) -> Option<Value> {
     Some(json!({ "name": path.file_name()?.to_string_lossy(), "data": b64(&data) }))
 }
 
+fn theme_look(set: &Map<String, Value>) -> Map<String, Value> {
+    set.iter().filter(|(k, _)| is_look(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 /// тема из текущих настроек: все ключи вида (и те, которых в файле ещё нет) и картинка обоев.
 /// Через текст, не to_value: f32 там становится f64 (0.78 → 0.7799999713897705)
 fn bundle() -> Value {
@@ -116,11 +125,7 @@ fn bundle() -> Value {
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
-    let s: Map<String, Value> = set
-        .iter()
-        .filter(|(k, _)| is_look(k))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let s = theme_look(&set);
     let mut b = json!({ "format": FORMAT, "version": 1, "kind": "theme", "hikari": env!("CARGO_PKG_VERSION"), "settings": s });
     if let Some(w) = wall_entry(&set) {
         b["wallpaper"] = w;
@@ -325,6 +330,16 @@ pub fn apply(name: &str) -> Result<(), String> {
     let b = load(&p)?;
     let _guard = crate::config::settings_lock().map_err(|e| e.to_string())?;
     let mut set = crate::config::current_object().map_err(|e| e.to_string())?;
+    // Имена мониторов и позиции по ID принадлежат только этой машине.
+    // Другая тема может использовать те же ID совсем для других виджетов.
+    if let Some(widgets) = b["settings"].get("widgets").filter(|w| w.is_array()) {
+        if set.get("widgets") != Some(widgets) {
+            if let Some(layout) = set.get_mut("widgetGrid").and_then(Value::as_object_mut) {
+                layout.remove("entries");
+                layout.remove("legacy");
+            }
+        }
+    }
     for (k, v) in b["settings"].as_object().into_iter().flatten() {
         if is_look(k) {
             set.insert(k.clone(), v.clone());
@@ -504,11 +519,32 @@ mod tests {
             super::is_look("barLeft") && super::is_look("light") && super::is_look("fontShell")
         );
         assert!(
-            !super::is_look("launcherCmd")
+            !super::is_look("widgetGrid")
+                && !super::is_look("launcherCmd")
                 && !super::is_look("dockPins")
                 && !super::is_look("wallDir")
                 && !super::is_look("wallpaper")
         );
         assert_eq!(super::theme_name(" ash/../dark: 2 "), "ashdark 2");
+    }
+}
+
+#[cfg(test)]
+mod separator_theme_tests {
+    use super::*;
+    #[test]
+    fn separator_theme_look_roundtrip_retains_visible_and_hidden_positions() {
+        use crate::config::Settings;
+        let mut s = Settings::default();
+        s.bar_right = ["cpu", "sep:hidden", "ram", "sep", "temp", "sep:hidden"]
+            .map(String::from).to_vec();
+        let raw: Map<String, Value> = serde_json::from_str(&s.to_json()).unwrap();
+        let looks = theme_look(&raw);
+        let mut merged: Map<String, Value> = serde_json::from_str(&Settings::default().to_json()).unwrap();
+        merged.extend(looks);
+        let mut restored = Settings::lenient(&Value::Object(merged).to_string());
+        restored.sanitize();
+        assert_eq!(restored.bar_right, s.bar_right);
+        assert!(!restored.bar_hidden.iter().any(|m| m == "sep"));
     }
 }

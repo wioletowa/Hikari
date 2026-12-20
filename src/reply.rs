@@ -22,6 +22,9 @@ pub struct Reply {
 }
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
+    if !crate::notif::Mode::get(&st.set).full() {
+        return;
+    }
     let t = ui.t;
     let r = &st.reply;
     let fr = R::new(0, 0, w - 8, h - 8);
@@ -73,6 +76,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
 impl App {
     /// «ответить» на карточке: окно ответа на это уведомление
     pub fn reply_open(&mut self, id: u32) {
+        if !crate::notif::Mode::get(&self.st.set).full() { return; }
         let (app, summary) = self
             .st
             .notifs
@@ -89,6 +93,7 @@ impl App {
     }
 
     pub fn reply_send(&mut self) {
+        if !crate::notif::Mode::get(&self.st.set).full() { return; }
         let text = self.st.reply.field.text.trim().to_string();
         if text.is_empty() {
             return;

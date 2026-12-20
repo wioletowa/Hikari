@@ -8,6 +8,8 @@ pub type Zone = hikari_px::ui::Zone<Act>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    Phone(crate::connect::Click),
+    Flow(crate::flow_ui::UiAct),
     /// глушит клики (фон панели)
     Block,
     /// кнопка оверлея скриншота (snap.rs): инструмент, цвет, толщина, действие
@@ -96,6 +98,7 @@ pub enum Act {
     IslSlotDel(usize, usize),
     // настройки
     STab(&'static str),
+    Config(&'static str),
     /// «новое»: ссылка журнала (адрес), прошлые релизы, ответ на «добавить модуль в бар?»
     NewsLink(&'static str),
     NewsOld,
@@ -111,8 +114,10 @@ pub enum Act {
     SSearchHit(usize),
     SPreset(usize),
     /// вкладка цвета: акцент — i-й цвет обоев
-    SWallPick(usize),
+    SWallPick(usize, u64),
     SBool(&'static str),
+    SNotifPos(&'static str),
+    SNotifMode(crate::notif::Mode),
     SDockShape(&'static str),
     SDockMark(Option<&'static str>),
     /// значение из списка плиткой, тем же путём, что и выпадающий список: (ключ, значение)
@@ -153,6 +158,7 @@ pub enum Act {
     /// вкладка «бар»: скрыть модуль в баре, его настройки, сбросить колонку, «добавить» в колонку,
     /// закрыть окошко
     SModHide(String),
+    SBarSepToggle(usize, usize),
     SModGear(String),
     SBarReset(usize),
     SBarAdd(usize),
@@ -176,6 +182,7 @@ pub enum Act {
     CtlWall,
     /// вкладка панели управления
     CtlTab(&'static str),
+    ScreenTimeRange(usize),
     /// вкладка погоды без города: открыть настройки на нём
     CtlWeatherSet,
     /// калькулятор: кнопка, строка истории (её ответ — в выражение), очистить историю, колесо над ней
@@ -269,6 +276,11 @@ pub enum Act {
     AppVol(u32),
     AppMute(u32),
     MediaPlay,
+    Photo(u32),
+    PhotoRemove(u32, String),
+    WidgetMusicPage(u32, u8),
+    WidgetMusicScroll(u32),
+    WidgetMusicToggle(u32, u8),
     /// пластинка на столе: щелчок — пауза, колесо — трек
     Vinyl,
     /// плагины (plugins.rs): модуль бара, виджет, вкладка
@@ -314,6 +326,11 @@ pub enum Act {
     BtManager,
     Dnd,
     NotifClear,
+    NotifClearApp(String),
+    NotifDismissStack(String),
+    NotifMuteApp(String),
+    NotifStackOpen(String),
+    NotifStackMenu(String),
     NotifDel(u32),
     NotifAct(u32, String),
     NotifClick(u32),
@@ -323,13 +340,18 @@ pub enum Act {
     MDrag,
     // виджеты
     WDrag(u32),
-    /// уголок часов за объектом: тянуть — размер
+    /// Середина стороны рамки: слева, сверху, справа, снизу.
     WResize(u32, u8),
     /// панель виджета: поле и значение (menu::MAct::Widget)
     WSet(u32, &'static str, &'static str),
+    WFontFocus,
+    WFont(u32, String),
+    GridSizeMenu(u32),
+    WidgetGridPreset(crate::widget_layout::Preset),
     WDel(u32),
     WMenu(u32),
     EditDone,
+    EditCancel,
     /// редактор виджетов: «＋» — список видов
     EditAdd,
     /// ручка панели редактора: тащить её по экрану
@@ -342,6 +364,7 @@ pub enum Act {
 
 impl Act {
     pub fn is_drag(&self) -> bool {
+        if let Act::Flow(a) = self { return a.is_drag(); }
         matches!(
             self,
             Act::SSlider(..)

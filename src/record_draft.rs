@@ -599,7 +599,9 @@ impl App {
             let date = hikari_px::time::local_tm((n.at / 1000) as i64);
             let time = hikari_px::time::hm(&date, true);
             self.on_notif(crate::dbus::Incoming {
+                sender: None,
                 id,
+                app_key: "internal:hikari-record".into(),
                 app: "hikari-record".into(),
                 icon: String::new(),
                 summary: crate::i18n::tr("найден черновик записи").into(),
@@ -648,10 +650,9 @@ impl App {
         self.st.record_draft_busy.remove(id);
         if matches!(result, Action::Open(_) | Action::Deleted) {
             self.st.record_drafts.remove(&note);
-            self.st.notifs.history.retain(|n| n.id != note);
-            self.st.notifs.popups.retain(|&id| id != note);
+            self.st.notifs.remove_many(&[note], true, false);
             self.sync_notifs();
-            self.dirty_where(|k| matches!(k, SKind::Notifs | SKind::Bar | SKind::Popup));
+            self.dirty_where(|k| matches!(k, SKind::Notifs(_) | SKind::Bar | SKind::Popup));
             self.record_find_drafts();
         }
         match result {

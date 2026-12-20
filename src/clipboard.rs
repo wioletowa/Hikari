@@ -791,7 +791,7 @@ fn draw_card(ui: &mut Ui, st: &State, e: &Entry, i: usize, r: R) {
     // приват режим: текст — звёздочками вместо букв, картинки — полем звёздочек их цветов,
     // пока на карточку не навели; открывается и закрывается пиксельным растворением
     let k = if c.private() && st.set.clip_blur_private {
-        reveal(c, e.id, hov, st.set.anim())
+        reveal(c, e.id, hov, st.animations())
     } else {
         1.0
     };

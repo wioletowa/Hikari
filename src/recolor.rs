@@ -226,7 +226,7 @@ pub(crate) fn cfg(rel: &str) -> PathBuf {
 
 /// перекрасить выбранные программы и отцепить остальные. Медленные вызовы (gsettings, pkill) —
 /// здесь же: зовётся из нити
-pub fn apply(p: &Pal, apps: &[String]) {
+pub fn apply(p: &Pal, apps: &[String], source: &str) -> bool {
     let on = |id: &str| apps.iter().any(|a| a == id);
     gtk(p, on("gtk"));
     qt(p, on("qt"));
@@ -242,8 +242,9 @@ pub fn apply(p: &Pal, apps: &[String]) {
     umbriel(p, on("umbriel"));
     #[cfg(feature = "hyprland")]
     crate::wm::set_borders(on("hyprland").then_some([p.accent.0, p.border.0]));
-    icons(p, on("icons") && crate::features::RECOLOR);
+    let changed = icons(p, on("icons") && crate::features::RECOLOR, source);
     crate::appthemes::apply(p, &on);
+    changed
 }
 
 fn gtk(p: &Pal, on: bool) {
@@ -823,18 +824,38 @@ fn umbriel(p: &Pal, on: bool) {
 
 // ── значки папок ────────────────────────────────────────────────────────────
 
-fn icon_theme() -> String {
-    let o = std::process::Command::new("gsettings")
+#[path = "folder_tint.rs"]
+mod folder_tint;
+
+fn icons(p: &Pal, on: bool, source: &str) -> bool {
+    // Во время установки hikari-icons gsettings на мгновение показывает hicolor.
+    // GTK-комплект и его исходник уже определены шеллом до запуска рабочего потока.
+    let gtk = crate::icons::system_theme();
+    let reported = std::process::Command::new("gsettings")
         .args(["get", "org.gnome.desktop.interface", "icon-theme"])
-        .output();
-    o.ok()
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .trim()
                 .trim_matches('\'')
                 .to_string()
-        })
-        .unwrap_or_default()
+        });
+    if let Some(cur) = reported.as_deref().filter(|s| s.starts_with("Papirus")) {
+        // Прямая тема Papirus: прежний обработчик. Не применяем его к обёрткам.
+        papirus(cur, p, on);
+        return true;
+    }
+    let active = match reported {
+        Some(cur) if !cur.is_empty() && !(cur == "hicolor" && crate::icontheme::ours(&gtk)) => cur,
+        _ => gtk,
+    };
+    let roots = [
+        hikari_px::paths::data_dir().join("icons"),
+        hikari_px::paths::home().join(".icons"),
+    ];
+    folder_tint::apply(&roots, &active, source, on, p)
 }
 
 fn user_icons(theme: &str) -> PathBuf {
@@ -843,66 +864,18 @@ fn user_icons(theme: &str) -> PathBuf {
         .join(theme)
 }
 
-/// программы перечитывают тему значков, только когда она сменилась: туда и обратно
-fn reload_icons(theme: &str) {
-    for t in ["hicolor", theme] {
-        let _ = std::process::Command::new("gsettings")
-            .args(["set", "org.gnome.desktop.interface", "icon-theme", t])
-            .output();
-    }
-}
-
-fn icons(p: &Pal, on: bool) {
-    if !crate::proc::which("gsettings") {
-        return;
-    }
-    let theme = icon_theme();
-    if theme.starts_with("Neuwaita") {
-        neuwaita(&theme, p, on);
-    } else if theme.starts_with("Papirus") {
-        papirus(&theme, p, on);
-    }
-}
-
-/// Neuwaita: у папки два листа — задний (path6) и передний (path8), их цвета и меняет её же
-/// change-color.sh. Задний — акцент, передний — он же почти до белого. Оригинал — рядом
-/// (.hikari), выключили — вернулся
-fn neuwaita(theme: &str, p: &Pal, on: bool) {
-    let f = user_icons(theme).join("scalable/places/folder.svg");
-    let keep = f.with_extension("svg.hikari");
-    if !on {
-        if keep.exists() && std::fs::copy(&keep, &f).is_ok() {
-            let _ = std::fs::remove_file(&keep);
-            reload_icons(theme);
-        }
-        return;
-    }
-    let Ok(t) = std::fs::read_to_string(&f) else {
-        return;
-    };
-    let back = h(p.accent);
-    let front = h(p.accent.lerp(crate::theme::WHITE, 0.68));
-    let Some(new) = set_fill(&t, "path6", &back).and_then(|t| set_fill(&t, "path8", &front)) else {
-        return;
-    };
-    if new == t {
-        return;
-    }
-    if !keep.exists() {
-        let _ = std::fs::copy(&f, &keep);
-    }
-    write(&f, &new);
-    reload_icons(theme);
-}
-
 /// цвет fill в style элемента с этим id (style идёт после id); элемента нет — None
 fn set_fill(svg: &str, id: &str, color: &str) -> Option<String> {
     let at = svg.find(&format!("id=\"{id}\""))?;
-    let rel = svg[at..].find("style=\"fill:#")?;
+    let tag = svg[at..].split_once('>')?.0;
+    let rel = tag.find("style=\"fill:#")?;
     let start = at + rel + "style=\"fill:#".len() - 1;
     let end = start + 7;
-    (svg.len() >= end && svg[start + 1..end].chars().all(|c| c.is_ascii_hexdigit()))
-        .then(|| format!("{}{}{}", &svg[..start], color, &svg[end..]))
+    (end <= at + tag.len()
+        && svg.as_bytes()[start + 1..end]
+            .iter()
+            .all(u8::is_ascii_hexdigit))
+    .then(|| format!("{}{}{}", &svg[..start], color, &svg[end..]))
 }
 
 /// цвета папок papirus-folders (как в шаблоне Noctalia)

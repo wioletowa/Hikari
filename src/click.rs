@@ -22,7 +22,84 @@ impl App {
     }
 
     pub fn on_click(&mut self, a: Act, button: u32, sid: u32, zone: R) {
+        if let Act::Phone(c) = a {
+            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) && self.st.stab == "phone" && !self.st.locked && self.st.config_test.is_none() { self.phone_click(c); }
+            return;
+        }
+        if let Act::Flow(a) = a {
+            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
+                self.flow_ui_click(a);
+            }
+            return;
+        }
+        if matches!(a, Act::Config(_)) {
+            if button == LMB
+                && matches!(
+                    self.surf_kind(sid),
+                    Some(SKind::Settings | SKind::ConfigTest)
+                )
+            {
+                self.config_ui_click(&a);
+            }
+            return;
+        }
+        if self.st.config_test.is_some() && matches!(a, Act::PowerDo(_) | Act::ISys(_)) {
+            self.config_end_test();
+        }
+        if self.st.config_test.is_some() {
+            if let Act::STab(
+                id @ ("config" | "color" | "look" | "anim" | "bar" | "dock" | "desktop"),
+            ) = a
+            {
+                self.st.flow_ui.cancel_launch_review();
+                self.st.stab = id;
+                self.st.field_focus = None;
+                self.dirty_panels();
+                return;
+            }
+            if !matches!(
+                &a,
+                Act::Settings
+                    | Act::Block
+                    | Act::CloseModal
+                    | Act::Power
+                    | Act::Ws(_)
+                    | Act::Task(_)
+                    | Act::DockItem(_)
+                    | Act::Popup("sys" | "sound" | "net" | "bt" | "media" | "cal")
+                    | Act::CalMonth(_)
+                    | Act::CalDay(_)
+            ) || button != LMB
+            {
+                return;
+            }
+        }
+        // Только явные зоны компактного плеера; смена страницы и жесты
+        // не проходят через общий MediaPlay и не пачкают весь интерфейс.
+        match a {
+            Act::Photo(id) | Act::PhotoRemove(id, _) if button == RMB => { self.photo_arm(id); return; },
+            Act::PhotoRemove(id, ref name) => { if button == LMB { self.photo_remove(id,name); } return; }
+            Act::Photo(_) => return,
+            Act::WidgetMusicPage(id, page) => {
+                if button == LMB
+                    && self.st.widget_music_pages.dots_visible(id, std::time::Instant::now())
+                {
+                    self.widget_music_page(sid, id, page);
+                }
+                return;
+            }
+            Act::WidgetMusicToggle(id, page) => {
+                if button == LMB { self.widget_music_toggle(sid, id, page); }
+                return;
+            }
+            Act::WidgetMusicScroll(_) => return,
+            _ => {}
+        }
         let kind = self.surf_kind(sid);
+        if matches!(a, Act::MediaPlay | Act::MediaPrev | Act::MediaNext)
+            && self.widget_media_rejects(sid, &a) {
+            return;
+        }
         // клик мимо всплывашки/меню
         if kind == Some(SKind::Catcher) {
             self.close_popup();
@@ -88,6 +165,9 @@ impl App {
             _ => {}
         }
         if self.plug_click(&a, button) {
+            return;
+        }
+        if crate::screen_time_ui::settings_action(&a) && button != LMB {
             return;
         }
         if self.upd_click(&a) || self.settings_click(&a) || self.island_click(&a) || self.wh_click(&a) {
@@ -173,6 +253,9 @@ impl App {
             Act::CtlTile(k) => self.control_tile(&k),
             Act::CtlSettings => self.control_settings(),
             Act::CtlTab(k) => self.switch_tab(k),
+            Act::ScreenTimeRange(i) => {
+                if button == LMB { self.screen_time_set_range(i); }
+            }
             Act::CalcKey(k) => self.calc_key(k),
             Act::CalcHist(i) => self.calc_hist(i),
             Act::CalcClear => self.st.calc.clear_history(),
@@ -327,12 +410,30 @@ impl App {
             Act::Menu(i) => self.menu_pick(i),
             Act::MenuBack => self.menu_pick(0),
             Act::MenuChip(i, j) => self.menu_chip(i, j),
+            Act::WSet(_, "_panel", cmd) => self.widget_panel_go(cmd),
+            Act::WFontFocus => {
+                if self.st.menu.as_ref().is_some_and(|m| m.nav.page == crate::wpanel::Page::Font) {
+                    self.st.field_focus = Some("w_font_search");
+                    self.dirty(&SKind::Menu);
+                }
+            }
+            Act::WFont(id, name) => {
+                if button == LMB { self.widget_font_pick(id, &name); }
+            }
             Act::WSet(id, key, val) => {
+                let picking_face=self.st.menu.as_ref().is_some_and(|m|match m.nav.page{
+                    crate::wpanel::Page::Faces(_) => key=="style",
+                    crate::wpanel::Page::Choice(_) => true,
+                    _=>false,
+                });
                 if matches!(key, "close" | "on" | "dup") {
                     self.close_menu();
                 }
                 if key != "close" {
                     self.menu_act(crate::menu::MAct::Widget(id, key, val.to_string()));
+                    if picking_face {
+                        if let Some(m)=self.st.menu.as_mut(){m.nav.page=crate::wpanel::Page::Look;m.nav.part=0;m.cur=None;}
+                    }
                     self.menu_refresh();
                 }
             }
@@ -455,29 +556,32 @@ impl App {
                 self.st.set.dnd = !self.st.set.dnd;
                 self.settings_changed();
             }
-            Act::NotifClear => {
-                for id in self
-                    .st
-                    .notifs
-                    .history
-                    .iter()
-                    .map(|n| n.id)
-                    .collect::<Vec<_>>()
-                {
-                    crate::dbus::notif_closed(id, 2);
+            Act::NotifStackOpen(key) if button == LMB => {
+                if matches!(kind, Some(SKind::Notifs(_))) {
+                    if !self.st.popup_is("cal") {
+                        let (out, ax, _) = self.anchor(sid, zone);
+                        self.open_popup("cal", &out, ax);
+                    }
+                    self.st.notifs.expanded.insert(key.clone());
+                    self.st.notif_scroll = crate::popups::notif_stack_offset(&self.st, &key);
+                } else if !self.st.notifs.expanded.remove(&key) {
+                    self.st.notifs.expanded.insert(key);
                 }
-                self.st.notifs.history.clear();
-                for id in self.st.notifs.popups.clone() {
-                    self.st.notifs.leave(id);
-                }
-                self.sync_notifs();
-                self.resize_popup();
             }
+            Act::NotifStackMenu(key) if button == LMB => {
+                let menu = &mut self.st.notifs.menu_app;
+                *menu = if menu.as_deref() == Some(key.as_str()) { None } else { Some(key) };
+            }
+            Act::NotifMuteApp(key) if button == LMB => self.notif_toggle_history_only(&key),
+            Act::NotifClearApp(key) if button == LMB => self.notif_clear(Some(&key)),
+            Act::NotifClear => self.notif_clear(None),
+            Act::NotifDismissStack(key) if button == LMB => self.notif_dismiss_stack(&key),
             Act::NotifDel(id) => {
                 self.st.notifs.remove(id, kind == Some(SKind::Popup));
                 crate::dbus::notif_closed(id, 2);
                 self.sync_notifs();
             }
+            Act::NotifAct(..) if !crate::notif::Mode::get(&self.st.set).full() => {},
             Act::NotifAct(id, key) if key == "inline-reply" => self.reply_open(id),
             Act::NotifAct(id, key) => {
                 // своё уведомление скриншота: открыть снимок или его папку
@@ -517,8 +621,10 @@ impl App {
                     self.open_widget_menu(id);
                 }
             }
-            Act::EditDone => self.set_editing(false),
-            Act::EditAdd => self.edit_add_menu(),
+            Act::EditDone => self.widget_editor_finish(),
+            Act::EditCancel => self.widget_editor_abandon(),
+            Act::EditAdd => self.widget_catalog(sid, zone),
+            Act::GridSizeMenu(id) => self.widget_size_menu(id, sid, zone),
             Act::LockField => {}
             _ => {}
         }
@@ -526,8 +632,16 @@ impl App {
     }
 
     pub fn on_wheel(&mut self, a: Act, d: i32) {
+        if self.st.config_test.is_some()
+            && !matches!(
+                a,
+                Act::SScroll | Act::SSideScroll | Act::Ws(_) | Act::CalMonth(_) | Act::Popup("cal")
+            )
+        {
+            return;
+        }
         let up = d < 0;
-        // режим расстановки: колесо над виджетом ничего не делает (размер — за углы)
+        // режим расстановки: колесо над виджетом ничего не делает (размер — за боковые ручки)
         if let Act::WDrag(_) | Act::WMenu(_) = a {
             return;
         }
@@ -540,7 +654,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|b| b.kind == "notifs" && !b.back)
         {
-            let n = self.st.notifs.history.len();
+            let n = self.st.notifs.history_rows().len();
             let s = &mut self.st.island.notif_skip;
             *s = if up {
                 s.saturating_sub(1)
@@ -552,6 +666,7 @@ impl App {
         }
         match a {
             Act::Popup("sound" | "media") | Act::VolSlider | Act::VolMute => {
+                self.st.flow_volume.manual_override();
                 audio::step_volume(if up { 1 } else { -1 })
             }
             Act::CtlBright | Act::CtlBrightH => self
@@ -592,7 +707,9 @@ impl App {
                 self.clip_scroll(up)
             }
             // уведомления в календаре: колесо над списком или карточкой
-            Act::NotifList | Act::NotifClick(_) | Act::NotifDel(_) if self.st.popup_is("cal") => {
+            Act::NotifList | Act::NotifClick(_) | Act::NotifDel(_)
+            | Act::NotifStackOpen(_) | Act::NotifStackMenu(_)
+            | Act::NotifMuteApp(_) | Act::NotifClearApp(_) if self.st.popup_is("cal") => {
                 let max = self.st.notif_scroll_max.get();
                 self.st.notif_scroll =
                     (self.st.notif_scroll.min(max) + if up { -40 } else { 40 }).clamp(0, max);

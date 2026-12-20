@@ -68,6 +68,7 @@ pub enum Modal {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SKind {
+    ConfigTest,
     Wall,
     Bar,
     Dim,
@@ -75,7 +76,9 @@ pub enum SKind {
     Modal,
     Popup,
     Menu,
-    Notifs,
+    Notifs(u32),
+    /// Автоматическая пробная карточка: отдельный слой ниже реальных уведомлений.
+    NotifSample,
     Osd,
     Widget(u32),
     /// окно настроек (xdg-shell, не слой)
@@ -112,8 +115,6 @@ pub enum SKind {
     Snap,
     /// Прозрачный слой живых пометок только на выбранном мониторе.
     Annotate,
-    /// автономная кнопка остановки записи за пределами захвата
-    RecordStop,
     /// Одноцветные полосы строго снаружи записываемой области, без ввода.
     RecordFrame(crate::record_frame::Paint),
 }
@@ -132,6 +133,9 @@ pub struct Surf {
     pub frame_pending: bool,
     pub anim: bool,
     pub zones: Vec<Zone>,
+    /// Рамка зоны перетаскивания в последнем отданном буфере, в координатах поверхности.
+    pub widget_painted: Option<(u32, R)>,
+    pub(crate) clock_ink: crate::widget_clock_contrast::Cache,
     pub closing: bool,
     pub born: Instant,
     pub viewport: Option<wp_viewport::WpViewport>,
@@ -146,6 +150,8 @@ pub struct Surf {
     pub input_set: Option<Vec<R>>,
     /// обои: буфер отдан и больше не нужен
     pub release_pool: bool,
+    /// Одноразовое проявление обоев в начале этого сеанса шелла (своё на каждом выходе).
+    pub wall_startup: crate::wall::StartupReveal,
     /// ещё ни разу не рисовалась: анимация появления считается от первого кадра
     pub fresh: bool,
     /// размытие фона через ext-background-effect: объект и отданный композитору регион
@@ -200,12 +206,18 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
+    Connect(std::sync::Weak<()>, crate::connect::Reply),
+    ConfigPicked {
+        save: bool,
+        path: Result<Option<std::path::PathBuf>, String>,
+    },
     Backups(Vec<crate::backups::Entry>, Result<String, String>, bool),
     Wm(wm::Raw),
     Ipc(String),
     Audio(audio::AudioState),
     Viz(Vec<f32>),
     Media(media::MediaState),
+    MediaWidgetControls(String, media::WidgetControls),
     /// живые плееры MPRIS (имена без «org.mpris.MediaPlayer2.»)
     Players(Vec<String>),
     /// умная пауза (smartpause.rs): работает, занята другим, нет шины
@@ -224,7 +236,9 @@ pub enum Msg {
     Pam(bool),
     /// яркость и лампочки клавиатуры (leds.rs)
     Leds(crate::leds::Leds, crate::leds::Changes),
-    Profiles(Option<crate::profiles::Profiles>, bool),
+    ProfilesRefresh,
+    Profiles(Option<crate::profiles::Profiles>, bool, bool),
+    BatteryHistory(u64, crate::battery_history::View),
     /// предел заряда записан: что теперь в файле, не вышло ли
     BatLimit(Option<u8>, bool),
     /// кто держит камеру (camera.rs)
@@ -238,8 +252,8 @@ pub enum Msg {
     Art(String, Option<(crate::gfx::Img, crate::gfx::Img, crate::gfx::Img)>),
     /// свои темы (themetab.rs): список, что сделано, применена ли тема (перечитать настройки)
     Themes(Vec<crate::bundle::Card>, String, bool),
-    /// обои готовы (wall.rs): номер задания, картинка, акцент из неё
-    Wall(u64, Option<crate::gfx::Img>, Vec<u32>),
+    /// обои готовы: номер задания, картинка, цвета и канонический путь
+    Wall(u64, Option<crate::gfx::Img>, Vec<u32>, Option<String>),
     /// вырезка объектов (cutout.rs): номер задания, маска и глубина с устройством; ход скачивания моделей
     Cut(
         u64,
@@ -269,6 +283,8 @@ pub enum Msg {
     Desk(std::path::PathBuf, Vec<crate::desk::Item>),
     DeskThumb(String, Option<crate::gfx::Img>),
     DeskDone(String),
+    PhotoImported(u32, u64, Vec<String>, usize),
+    PhotoPreview(u32, crate::widget_photo::PreviewKey, Option<crate::gfx::Img>),
     /// на стол бросили файлы из другого окна: пути, куда, перенос ли (dnd.rs)
     DeskDropped(Vec<std::path::PathBuf>, crate::dnd::DropAt, bool),
     /// переименовали снаружи: пары (было, стало) — место за новым именем
@@ -286,6 +302,7 @@ pub enum Msg {
     ),
     /// система собирается спать: запереть экран (sleep.rs)
     PrepareSleep,
+    ResumeSleep,
     Caffeine(u64, Option<zbus::zvariant::OwnedFd>),
     /// wtype не смог напечатать эмодзи — в буфер
     EmojiCopy(&'static str),
@@ -314,6 +331,7 @@ pub enum Msg {
         thumb: Option<crate::gfx::Img>,
     },
     SnapText(bool, Option<String>),
+    SnapQr(crate::snapqr::Update),
     SnapTranslation(crate::snaptranslate::Update),
     SnapCopied(std::sync::Arc<()>, bool),
     /// задачи (jobs.rs): что сейчас идёт — процессы и загрузки
@@ -328,6 +346,7 @@ pub struct Res {
     /// шрифты виджетов стола (fontWidgets; "" — как у шелла) и их семейство
     pub wfonts: Fonts,
     pub wfont: String,
+    pub widget_fonts: crate::widget_fonts::Cache,
     /// набор значков системы, из которого собраны icons
     pub iset: String,
 }
@@ -339,10 +358,25 @@ pub struct Popup {
 }
 
 pub struct State {
+    pub(crate) phone: crate::connect::Panel,
+    pub(crate) flow: crate::flow::Flow,
+    pub(crate) flow_ui: crate::flow_ui::Editor,
+    pub config_plan: Option<Box<crate::config_plan::ConfigPlan>>,
+    pub config_test: Option<Box<crate::config_test::TestSession>>,
+    pub config_message: String,
+    pub config_picker_busy: bool,
+    pub config_path: Field,
+    pub config_path_mode: Option<bool>,
     pub set: Settings,
     pub t: Theme,
     pub wm: Wm,
+    pub(crate) screen_time: crate::screen_time::ScreenTime,
     pub sys: Sys,
+    pub(crate) flow_platform: crate::flow_platform::Platform,
+    pub(crate) flow_power: crate::flow_power::PowerHolds,
+    pub(crate) flow_brightness: crate::flow_brightness::Brightness,
+    pub(crate) flow_volume: crate::flow_volume::VolumeControl,
+    pub(crate) flow_launch: crate::flow_launch::Gateway,
     pub apps: Vec<icons::App>,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
@@ -372,17 +406,15 @@ pub struct State {
     pub editing: bool,
     /// старые сетки EditGrid, удерживающие затемнение до первого кадра новой после restack
     pub stale_grids: Vec<u32>,
-    /// растягивание виджета за угол: его рамка (x, y, w, h) в начале
-    pub wresize_from: Option<(i32, i32, i32, i32)>,
+    /// Рамки видимого содержимого в логических координатах именно своего выхода.
+    pub widget_frames: HashMap<u32, (String, crate::gfx::R)>,
+    pub widget_grids: HashMap<String, crate::widget_layout::Grid>,
+    pub widget_edit_out: String,
+    pub widget_editor: crate::widget_editor::Editor,
     /// вид, который добавит «+» в редакторе
-    pub add_kind: &'static str,
+    pub widget_dock_stamp: Option<(String, String, i32)>,
     /// выбранный в календаре день (days_from_civil); None — не выбран
     pub cal_pick: Option<i64>,
-    /// виджет прилип к кресту посередине экрана: (по x, по y) — линия креста горит
-    pub snap_cross: (bool, bool),
-    /// куда виджет встанет после отпускания при перетаскивании (призрак на сетке);
-    /// сам виджет при этом едет за курсором без магнитов
-    pub snap_ghost: Option<crate::gfx::R>,
     /// расстановка закрыла окно настроек: вернуть его, когда закончат
     pub edit_reopen: bool,
     /// окно настроек открыто (бар подсвечивает шестерёнку)
@@ -406,6 +438,7 @@ pub struct State {
     pub fan: crate::fan::Fan,
     /// цвета текущих обоев по весу (wall::candidates): образцы во вкладке цвета
     pub wall_cands: Vec<u32>,
+    pub(crate) wall_cands_job: u64,
     /// поля ключа Wallhaven и его папки во вкладке «обои»
     pub wh_key_field: Field,
     pub wh_dir_field: Field,
@@ -417,6 +450,8 @@ pub struct State {
     /// показанный плеер (media_pick_sync), все живые и выбранный в шапке всплывашки (#24)
     pub media: media::MediaState,
     pub players: Vec<media::MediaState>,
+    pub photo: crate::widget_photo::Runtime,
+    pub widget_music_pages: crate::widget_music_pages::MusicPages,
     pub media_pick: String,
     /// умная пауза: что с ней сейчас (для настроек)
     pub spause: crate::smartpause::Run,
@@ -451,6 +486,7 @@ pub struct State {
     /// вкладка bluetooth: прокрутка колонок (мои, рядом) в строках и докуда можно (с прошлого кадра)
     pub bt_scroll: [i32; 2],
     /// уведомления в календаре: прокручено px, и сколько можно (из отрисовки)
+    pub notif_settings_focus: u8,
     pub notif_scroll: i32,
     pub notif_scroll_max: std::cell::Cell<i32>,
     pub bt_scroll_max: std::cell::Cell<[i32; 2]>,
@@ -473,6 +509,8 @@ pub struct State {
     pub bat_warn: u8,
     pub profiles: Option<crate::profiles::Profiles>,
     pub profiles_busy: bool,
+    pub profiles_refresh_pending: bool,
+    pub battery_history: crate::battery_history::State,
     /// предел заряда батареи, % (batlimit.rs); None — ноутбук его не умеет. Пишется — busy
     pub bat_limit: Option<u8>,
     pub bat_limit_busy: bool,
@@ -642,6 +680,7 @@ pub struct App {
     pub(crate) registry: RegistryState,
     pub(crate) seat: SeatState,
     pub outputs: OutputState,
+    pub output_removed: bool,
     pub(crate) compositor: CompositorState,
     pub(crate) layer_shell: LayerShell,
     /// обычные окна (настройки); нет xdg-shell — настройки не открываются
@@ -673,6 +712,9 @@ pub struct App {
     pub(crate) idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
     pub(crate) idle_notes: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
     pub(crate) idle_cfg: (u32, u32),
+    pub(crate) screen_time_idle: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub(crate) screen_time_probe: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub(crate) screen_time_minute: u64,
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
     pub(crate) enter_serial: u32,
@@ -683,10 +725,10 @@ pub struct App {
     pub press: Option<Press>,
     pub kb_surf: Option<u32>,
     pub mods: Modifiers,
-    /// драг виджета: путь курсора за последние ~120 мс (время, dx, dy) и виден ли призрак
-    pub wdrag_vel: Option<(std::collections::VecDeque<(Instant, f64, f64)>, bool)>,
     pub res: Res,
     pub st: State,
+    pub(crate) config_save_blocked: bool,
+    pub(crate) config_resume_revision: Option<Option<Vec<u8>>>,
     pub(crate) set_saved: Settings,
     pub(crate) save_failed: Option<Instant>,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
@@ -697,13 +739,17 @@ pub struct App {
     /// обои: ключ того, из чего собрана текущая картинка, и номер последнего задания
     pub wall_key: String,
     pub wall_job: u64,
+    pub(crate) wall_worker: Option<crate::wall_worker::Worker<crate::wall::Job>>,
     /// картинка последней запущенной подготовки обоев и та, что сейчас на экране: та же —
     /// значит, её только перекрасили (wall_ready не начинает смену заново)
     pub wall_job_path: std::path::PathBuf,
     pub wall_shown_path: std::path::PathBuf,
+    pub(crate) wall_palette: crate::wall::PaletteMemory,
     /// когда пришла последняя картинка обоев; идёт пересчёт отложенной (wall_need)
     pub wall_at: Instant,
     pub wall_reload: bool,
+    /// Начальное перечисление выходов Wayland; новые выходы потом не повторяют эффект.
+    pub(crate) wall_initialising: bool,
     pub quit: bool,
     /// выйти и запустить себя заново (тот же путь: после обновления — новый бинарь)
     pub restart: bool,
@@ -724,7 +770,7 @@ pub struct App {
     pub(crate) screencopy: Option<wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1>,
     pub(crate) snap_pending: Option<crate::snapcap::Pending>,
     pub(crate) annotate_hold: Option<std::time::Instant>,
-    pub(crate) snap_press: Option<(u32, &'static str)>,
+    pub(crate) snap_press: Option<(u32, &'static str, Option<crate::snapqr::Click>)>,
 }
 
 pub(crate) const LOCK_BASE: u32 = u32::MAX - 64;
@@ -734,6 +780,7 @@ impl State {
     /// демонстрации уведомления снова приходят сами
     pub fn quiet(&self) -> bool {
         self.set.dnd
+            || self.flow_platform.quiet
             || (self.set.game_dnd && (self.game.game || self.game.fullscreen))
             || (self.set.cast_dnd && self.wm.casting)
     }
@@ -741,14 +788,33 @@ impl State {
     /// тихо само (игра, окно на весь экран, демонстрация), а не «не беспокоить» руками: в истории
     /// текст уведомлений спрятан под спойлер
     pub fn auto_quiet(&self) -> bool {
-        self.quiet() && !self.set.dnd
+        self.flow_platform.quiet || (self.quiet() && !self.set.dnd)
     }
 }
 
 impl State {
+    pub(crate) fn runtime_settings(&self) -> &Settings {
+        self.config_test
+            .as_ref()
+            .map_or(&self.set, |t| &t.plan.base)
+    }
+
     pub fn new(set: Settings, wm: Wm) -> State {
+        Self::with_sys(set, wm, Sys::new())
+    }
+
+    pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
         hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&set.reveal), set.reveal_grain);
         State {
+            phone: Default::default(),
+            flow: crate::flow::Flow::load(crate::config::config_dir().join("hikari/flow-v1.json")),
+            flow_ui: Default::default(),
+            config_plan: None,
+            config_test: None,
+            config_message: String::new(),
+            config_picker_busy: false,
+            config_path: Default::default(),
+            config_path_mode: None,
             t: Theme::new(
                 set.accent_rgb(),
                 set.tint,
@@ -760,7 +826,13 @@ impl State {
             .with_accent2(set.accent2_rgb())
             .apply(),
             wm,
-            sys: Sys::new(),
+            screen_time: Default::default(),
+            sys,
+            flow_platform: Default::default(),
+            flow_power: crate::flow_power::PowerHolds::system(),
+            flow_brightness: crate::flow_brightness::Brightness::system(),
+            flow_volume: crate::flow_volume::VolumeControl::system(),
+            flow_launch: crate::flow_launch::Gateway::system(),
             apps: icons::load_apps(),
             modal: None,
             popup: None,
@@ -782,13 +854,14 @@ impl State {
             bar_ed: Default::default(),
             ctl_ed: Default::default(),
             sel_widget: 0,
-            wresize_from: None,
-            add_kind: "clock",
+            widget_frames: HashMap::new(),
+            widget_grids: HashMap::new(),
+            widget_edit_out: String::new(),
+            widget_editor: Default::default(),
+            widget_dock_stamp: None,
             editing: false,
             stale_grids: vec![],
             cal_pick: None,
-            snap_cross: (false, false),
-            snap_ghost: None,
             edit_reopen: false,
             settings_shown: false,
             walls_anchored: false,
@@ -804,12 +877,15 @@ impl State {
             wh: Default::default(),
             fan: Default::default(),
             wall_cands: vec![],
+            wall_cands_job: 0,
             wh_key_field: Field::default(),
             wh_dir_field: Field::default(),
             shot_path_field: Field::default(),
             tip: None,
             audio: audio::AudioState::default(),
             media: media::MediaState::default(),
+            photo: Default::default(),
+            widget_music_pages: Default::default(),
             players: Vec::new(),
             spause: Default::default(),
             media_pick: String::new(),
@@ -834,6 +910,7 @@ impl State {
             wifi_target: String::new(),
             bt_open: String::new(),
             bt_scroll: [0, 0],
+            notif_settings_focus: 0,
             notif_scroll: 0,
             notif_scroll_max: Default::default(),
             bt_scroll_max: Default::default(),
@@ -848,6 +925,8 @@ impl State {
             bat_warn: 0,
             profiles: None,
             profiles_busy: false,
+            profiles_refresh_pending: false,
+            battery_history: Default::default(),
             bat_limit: None,
             bat_limit_busy: false,
             tray: vec![],
@@ -986,7 +1065,7 @@ pub fn run() {
     let fx_mgr: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let inhibit_mgr = globals.bind(&qh, 1..=1, ()).ok();
-    let idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1> = globals.bind(&qh, 1..=1, ()).ok();
+    let idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1> = globals.bind(&qh, 1..=2, ()).ok();
     let frac_mgr: Option<frac_mgr::WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
 
     let mut set = Settings::load();
@@ -1022,7 +1101,10 @@ pub fn run() {
 
     let wm = Wm::new();
 
-    let st = State::new(set, wm);
+    let mut st = State::new(set, wm);
+    st.night.gamma_available = globals.contents().with_list(|list| {
+        list.iter().any(|g| g.interface == "zwlr_gamma_control_manager_v1" && g.version >= 1)
+    });
 
     let mut app = App {
         conn: conn.clone(),
@@ -1032,6 +1114,7 @@ pub fn run() {
         registry: RegistryState::new(&globals),
         seat: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
+        output_removed: false,
         compositor,
         layer_shell,
         xdg,
@@ -1056,6 +1139,9 @@ pub fn run() {
         idle_notes: vec![],
         inhibit_mgr,
         idle_cfg: (0, 0),
+        screen_time_idle: None,
+        screen_time_probe: None,
+        screen_time_minute: 0,
         pointer: None,
         keyboard: None,
         enter_serial: 0,
@@ -1065,16 +1151,18 @@ pub fn run() {
         press: None,
         kb_surf: None,
         mods: Modifiers::default(),
-        wdrag_vel: None,
         res: Res {
             fonts: Fonts::with(&set_font),
             wfonts: Fonts::with(&set_wfont),
             wfont: set_wfont,
+            widget_fonts: Default::default(),
             icons,
             font: set_font,
             iset,
         },
         st,
+        config_save_blocked: false,
+        config_resume_revision: None,
         set_saved,
         save_failed: None,
         set_mtime: std::fs::metadata(config::settings_path())
@@ -1086,10 +1174,13 @@ pub fn run() {
         palette_written: String::new(),
         wall_key: String::new(),
         wall_job: 0,
+        wall_worker: None,
         wall_job_path: Default::default(),
         wall_shown_path: Default::default(),
+        wall_palette: crate::wall::PaletteMemory::read(),
         wall_at: Instant::now(),
         wall_reload: false,
+        wall_initialising: true,
         quit: false,
         restart: false,
         restart_exe: None,
@@ -1108,12 +1199,15 @@ pub fn run() {
         annotate_hold: None,
     };
 
+    app.st.screen_time = crate::screen_time::ScreenTime::load(
+        crate::config::state_dir().join("screen-time.json"),
+    );
     app.res.fonts.set_ui_size(app.st.set.font_size);
     app.res.wfonts.set_ui_size(app.st.set.font_size);
     // нити: niri, IPC, D-Bus (уведомления, трей), звук, музыка
     {
         let tx = tx.clone();
-        wm::spawn_stream(move |v| {
+        app.st.wm.watch(move |v| {
             let _ = tx.send(Msg::Wm(v));
         });
     }
@@ -1128,6 +1222,7 @@ pub fn run() {
     // умная пауза: включена в настройках — нить сразу, не только после правки настроек
     app.smart_pause_sync();
     net::spawn_bt(tx.clone());
+    crate::profiles::spawn_watch(tx.clone());
     app.sleep_ack = Some(crate::sleep::spawn(tx.clone()));
     if crate::features::PRIVACY {
         app.hide_init();
@@ -1153,6 +1248,7 @@ pub fn run() {
     // мониторы, сиденье: первые события — сразу, до цикла
     let _ = queue.roundtrip(&mut app);
     let _ = queue.roundtrip(&mut app);
+    app.wall_initialising = false;
     WaylandSource::new(conn.clone(), queue)
         .insert(handle.clone())
         .expect("wayland source");
@@ -1181,12 +1277,18 @@ pub fn run() {
         if ev.dispatch(Some(wait), &mut app).is_err() {
             break;
         }
+        // SCTK удаляет wl_output из OutputState уже после output_destroyed. Только теперь
+        // можно сверить полный список выходов и отменить жест на отсоединённом мониторе.
+        if std::mem::take(&mut app.output_removed) {
+            app.ensure_output_surfaces();
+        }
         app.flush();
         // компоновщика больше нет (упал, вышел, разорвал связь за ошибку протокола): без него
         // шелл крутился вхолостую и рисовал в буферы, которые никто не вернёт, — пул рос до
         // гигабайт, и памяти не хватало всему сеансу. Сохранить настройки и выйти
         if let Some(why) = lost_wayland(&conn) {
             eprintln!("hikari: связь с компоновщиком потеряна ({why}), выхожу");
+            app.flow_finish_local_actions();
             let _ = app.save_now();
             std::process::exit(1);
         }
@@ -1218,7 +1320,11 @@ pub fn run() {
                 }
             }
         }
-        if (app.quit || app.restart) && app.save_now().is_err() {
+        if (app.quit || app.restart)
+            && !app.config_save_blocked
+            && app.save_now().is_err()
+            && !app.config_save_blocked
+        {
             app.quit = false;
             app.restart = false;
             record_wait = None;
@@ -1229,6 +1335,7 @@ pub fn run() {
             break;
         }
     }
+    app.flow_finish_local_actions();
     #[cfg(feature = "hyprland")]
     crate::wm::reset_borders();
     if app.restart {
@@ -1432,6 +1539,8 @@ impl App {
                 frame_pending: false,
                 anim: false,
                 zones: vec![],
+                widget_painted: None,
+                clock_ink: Default::default(),
                 closing: false,
                 born: Instant::now(),
                 viewport,
@@ -1441,6 +1550,7 @@ impl App {
                 input: None,
                 input_set: None,
                 release_pool: false,
+                wall_startup: Default::default(),
                 fresh: true,
                 fx: None,
                 blur_set: vec![],
@@ -1529,7 +1639,7 @@ impl App {
     }
     /// закрыть с анимацией (или сразу, если анимации выключены)
     pub fn close(&mut self, id: u32) {
-        let anim = self.st.set.anim() && self.st.set.anim_close;
+        let anim = self.st.animations() && self.st.set.anim_close;
         if let Some(s) = self.surfs.get_mut(&id) {
             let still =
                 s.anchor_side.starts_with("launcher") && !crate::launcher::view(&self.st).anim;
@@ -1567,6 +1677,8 @@ impl App {
 
     pub fn ensure_output_surfaces(&mut self) {
         let names = self.output_names();
+        #[cfg(feature = "umbriel")]
+        self.st.wm.follow_output_focus(&names);
         self.st
             .ws_anim
             .get_mut()
@@ -1621,6 +1733,9 @@ impl App {
                 // бы всю картинку
                 if let Some(s) = self.surfs.get_mut(&id) {
                     s.input = Some(vec![]);
+                    if self.wall_initialising {
+                        s.wall_startup = crate::wall::StartupReveal::Armed;
+                    }
                 }
                 // монитор появился: теперь известен его размер (обои режутся под него)
                 self.sync_wall();
@@ -1631,7 +1746,6 @@ impl App {
         self.sync_bar();
         self.sync_widgets();
         self.sync_snow();
-        self.sync_wallclock();
         self.sync_atmo();
         self.sync_desk();
         self.sync_dock();

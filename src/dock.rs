@@ -12,7 +12,7 @@ use crate::gfx::{BoxStyle, Canvas, C, R};
 use crate::theme::Theme;
 use crate::icons::{self, App as DApp};
 use crate::menu::{MAct, MItem, MenuState};
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::{Act, Cur, Ui, Zone};
 use crate::wm::Win;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use std::time::Instant;
@@ -259,7 +259,7 @@ fn fit_for(st: &State, list: &[Item], avail: i32) -> f32 {
 }
 
 /// толщина панели: значок и поля (dockPad) с обеих сторон
-fn thick(st: &State) -> i32 {
+pub(crate) fn thick(st: &State) -> i32 {
     icon_px(st) + 2 * st.set.dock_pad
 }
 
@@ -549,9 +549,44 @@ fn row_seq(
 }
 
 
-/// рисует док; возвращает область ввода (пока курсор над доком — с запасом на увеличение,
-/// чтобы растущий ряд не выталкивал курсор наружу)
-pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
+fn over_painted(zones: &[Zone], x: f64, y: f64) -> bool {
+    zones.iter().any(|z| z.r.contains(x, y))
+}
+
+/// Узкий переход между двумя уже поднятыми соседями. Не выходит за меньший
+/// из значков, за крайние плитки или внутрь обычных зон щелчка панели.
+fn raised_seam(side: &str, panel: R, a: R, b: R) -> Option<R> {
+    let vert = matches!(side, "left" | "right");
+    let (begin, end, mut lo, mut hi) = if vert {
+        (a.bottom(), b.y, a.x.max(b.x), a.right().min(b.right()))
+    } else {
+        (a.right(), b.x, a.y.max(b.y), a.bottom().min(b.bottom()))
+    };
+    match side {
+        "left" => lo = lo.max(panel.right()),
+        "right" => hi = hi.min(panel.x),
+        "top" => lo = lo.max(panel.bottom()),
+        _ => hi = hi.min(panel.y),
+    }
+    if end <= begin || hi <= lo {
+        return None;
+    }
+    Some(if vert {
+        R::new(lo, begin, hi - lo, end - begin)
+    } else {
+        R::new(begin, lo, end - begin, hi - lo)
+    })
+}
+
+/// Рисует док; возвращает, захвачен ли курсор для перетаскивания.
+pub fn draw(
+    ui: &mut Ui,
+    st: &State,
+    w: i32,
+    h: i32,
+    owner: bool,
+    painted: &[Zone],
+) -> bool {
     let t = ui.t;
     let vert = vertical(st);
     let list = &st.dock_items;
@@ -559,11 +594,11 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
     let c = cell(st);
     let sz = icon_px(st);
     let k = mag_k(st);
-    let anim = st.set.anim();
+    let anim = st.animations();
     let speed = st.set.anim_speed.max(0.1);
     let (room_along, room_across) = grow_room(st);
-    // область ввода с запасом: вдоль — на удлинение ряда, поперёк — на рост значков
-    let hit = {
+    // Только для протяжки: сохраняем щель и размер значка вне видимой панели.
+    let drag_hit = || {
         let (a, x) = (room_along / 2, room_across);
         match st.set.dock_side.as_str() {
             "top" => R::new(base.x - a, base.y, base.w + 2 * a, base.h + x),
@@ -695,10 +730,17 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
     let b0 = if vert { base.y as f32 } else { base.x as f32 };
     // курсор: вдоль ряда, отсчёт от начала ряда без увеличения (а не живого — иначе растущие
     // значки двигали бы точку отсчёта и раскачивали сами себя)
-    let ptr = ui
-        .ptr
-        .map(|(x, y)| (x as i32 - ui.cv.ox, y as i32 - ui.cv.oy))
-        .filter(|&(x, y)| hit.contains(x as f64, y as f64));
+    // Смотрим по областям последнего кадра в координатах поверхности: моментальный размер
+    // ещё не отрисован, а запас под увеличение/подписи вообще не должен ловить курсор.
+    let ptr = ui.ptr.and_then(|(x, y)| {
+        let local = (x - f64::from(ui.cv.ox), y - f64::from(ui.cv.oy));
+        let hit = if drag.is_some() {
+            drag_hit().contains(local.0, local.1)
+        } else {
+            over_painted(painted, x, y)
+        };
+        (owner && hit).then_some(local)
+    });
     let hovering = ptr.is_some() && st.menu.is_none() && k > 1.0;
     let mut mag = st.dock_mag.get();
     if owner && hovering != mag.on {
@@ -780,6 +822,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
     };
     let mut tip: Option<(usize, R, String)> = None;
     let mut x = 8.0f32;
+    let mut previous_icon = None;
     // кто под курсором: по живым местам
     for (i, tile) in seq.iter().enumerate() {
         if sep_before(i) {
@@ -797,10 +840,13 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
         };
         let mid = x + span / 2.0;
         x += span;
-        if let Tile::Gap(..) = tile {
+        let action = match tile {
+            Tile::Launcher => Act::DockLauncher,
+            Tile::Trash => Act::DockTrash,
+            Tile::App(j) => Act::DockItem(*j),
             // щель: пустое место, куда встанет перетаскиваемый значок
-            continue;
-        }
+            Tile::Gap(..) => continue,
+        };
         let id = match tile {
             Tile::App(j) => list[*j].id.as_str(),
             Tile::Gap(..) => "",
@@ -828,6 +874,14 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
             "right" => R::new(p.right() - base_off.round() as i32 + 4 - isz, a, isz, isz),
             _ => R::new(a, p.bottom() - base_off.round() as i32 - isz, isz, isz),
         };
+        // При медленном проходе Wayland не должен отправлять leave в щели
+        // между выросшими плитками. Переход не является кнопкой приложения.
+        if mag.on && drag.is_none() {
+            if let Some(seam) = previous_icon.and_then(|prev| raised_seam(side, p, prev, ic)) {
+                ui.zone(seam, Act::Block, Cur::Default);
+            }
+        }
+        previous_icon = Some(ic);
         // то же место в дробных px (для плавной отрисовки значка: без ступеней по целому пикселю)
         let af = mid - isz_f / 2.0;
         let icf: (f32, f32) = match side {
@@ -836,15 +890,13 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
             "right" => (p.right() as f32 - base_off + 4.0 - isz_f, af),
             _ => (af, p.bottom() as f32 - base_off - isz_f),
         };
-        // место дотягивается до поднятого значка: щелчок и наведение — и над панелью
-        let r = {
-            let (x0, y0) = (r.x.min(ic.x), r.y.min(ic.y));
-            let (x1, y1) = (r.right().max(ic.right()), r.bottom().max(ic.bottom()));
-            R::new(x0, y0, x1 - x0, y1 - y0)
-        };
-        let hov = ptr
-            .map(|(px, py)| r.contains(px as f64, py as f64))
-            .unwrap_or(false)
+        // Над панелью реагирует только сам поднятый значок. Общая рамка места и значка
+        // захватывала бы пустоты по бокам (или всю щель под подпрыгнувшим значком).
+        if r.inter(&ic) != ic {
+            ui.zone(ic, action.clone(), Cur::Pointer);
+        }
+        ui.zone(r, action, Cur::Pointer);
+        let hov = ptr.is_some_and(|(x, y)| r.contains(x, y) || ic.contains(x, y))
             && st.menu.is_none();
         match tile {
             Tile::Gap(..) => {}
@@ -862,7 +914,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
                         &BoxStyle::new(col, crate::theme::CLEAR).bevel(true),
                     );
                 }
-                ui.zone(r, Act::DockLauncher, Cur::Pointer);
                 if hov {
                     tip = Some((i, ic, crate::i18n::tr("программы").to_string()));
                 }
@@ -893,7 +944,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
                     ui.cv
                         .fill(R::new(ti.right() - kk, ti.y - kk, kk * 2, kk * 2), t.ember);
                 }
-                ui.zone(r, Act::DockTrash, Cur::Pointer);
                 if hov {
                     tip = Some((i, ic, crate::i18n::tr("корзина").to_string()));
                 }
@@ -968,7 +1018,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
                         vert,
                     );
                 }
-                ui.zone(r, Act::DockItem(*j), Cur::Pointer);
                 if hov && st.set.dock_labels {
                     let label = if it.wins.len() == 1 && !it.wins[0].title.is_empty() {
                         it.wins[0].title.clone()
@@ -1050,13 +1099,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, owner: bool) -> R {
     if anim && (!st.dock_bounce.is_empty() || st.dock_pop.is_some()) {
         ui.anim = true;
     }
-    if drag.is_some() {
-        R::new(0, 0, w, h)
-    } else if hovering || amount > 0.001 {
-        hit
-    } else {
-        p
-    }
+    drag.is_some()
 }
 
 /// значок, который тащат: поверхность во весь экран, курсор — у нижнего края значка (как в macOS)
@@ -1176,7 +1219,7 @@ pub(crate) fn panel_bg(
 /// сила фокуса программы 0..1 сейчас: смена фокуса — огонёк перетекает за 200 мс
 fn focus_k(st: &State, id: &str, focused: bool, owner: bool) -> f32 {
     let to = if focused { 1.0 } else { 0.0 };
-    if !st.set.anim() {
+    if !st.animations() {
         return to;
     }
     let mut m = st.dock_focus.borrow_mut();
@@ -1225,7 +1268,7 @@ fn urgent_hop(st: &State, id: &str, urgent: bool, owner: bool) -> f32 {
             n
         }
     };
-    if !st.set.dock_urgent_bounce || !st.set.anim() {
+    if !st.set.dock_urgent_bounce || !st.animations() {
         return 0.0;
     }
     let ms = (t.elapsed().as_secs_f32() * 1000.0 / st.set.anim_speed.max(0.1)) % 1400.0;
@@ -1385,8 +1428,10 @@ impl App {
         let out = self.focus_out();
         // под оверлеем скриншота док не убираем: оверлей его и так закрывает, а пересоздание после
         // снимка двигало окна (исключённая зона) и заново проявляло док
-        let on = self.st.set.dock && !self.st.locked && !out.is_empty();
+        let on = self.st.set.dock && !self.st.flow_platform.hide_dock
+            && !self.st.locked && !out.is_empty();
         if !on {
+            self.widget_dock_changed();
             self.dock_drag_reset();
             self.st.dock_items.clear();
             self.st.dock_focus.get_mut().clear();
@@ -1550,6 +1595,7 @@ impl App {
         } else if let Some(id) = dock {
             self.close(id);
         }
+        self.widget_dock_changed();
     }
 
     /// курсор у края / над доком / ушёл
@@ -1619,7 +1665,7 @@ impl App {
         }
         App::spawn(&argv);
         self.st.dock_bounce.retain(|b| b.0 != it.id);
-        if self.st.set.dock_bounce && self.st.set.anim() {
+        if self.st.set.dock_bounce && self.st.animations() {
             self.st
                 .dock_bounce
                 .push((it.id.clone(), Instant::now(), it.wins.len(), None));
@@ -1631,7 +1677,7 @@ impl App {
         let Some(it) = self.st.dock_items.get(i).cloned() else {
             return;
         };
-        if self.st.set.anim() {
+        if self.st.animations() {
             self.st.dock_pop = Some((it.id.clone(), Instant::now()));
         }
         match button {
@@ -1944,6 +1990,54 @@ mod mag_tests {
         assert!(!needs_edge(false, true, true, true));   // передали фокус панели
         assert!(!needs_edge(false, true, false, false)); // не перехватывать клики при уходе
         assert!(!needs_edge(true, false, true, false));  // пустой стол или «никогда»
+    }
+
+    #[test]
+    fn raised_seam_joins_neighbors_only_across_their_shared_height() {
+        let p = R::new(0, 100, 300, 30);
+        let a = R::new(10, 30, 94, 94);
+        let b = R::new(110, 50, 74, 74);
+        assert_eq!(raised_seam("bottom", p, a, b), Some(R::new(104, 50, 6, 50)));
+        // За пределами пересечения по высоте и в слоте панели ввод не перехватываем.
+        let z = raised_seam("bottom", p, a, b).unwrap();
+        for (x,y) in [(107.,49.), (107.,100.), (104.,28.), (185.,60.)] {
+            assert!(!z.contains(x,y));
+        }
+        assert!(z.contains(107.,72.));
+        assert_eq!(raised_seam("bottom", p, a, R::new(110, 103, 21, 21)), None);
+        assert_eq!(raised_seam("bottom", p, a, R::new(100, 50, 74, 74)), None);
+        assert_eq!(raised_seam("top", R::new(0,0,300,30),
+            R::new(10,6,94,94), R::new(110,6,74,74)), Some(R::new(104,30,6,50)));
+        let tr = |r: R| R::new(r.y, r.x, r.h, r.w);
+        assert_eq!(raised_seam("right", tr(p), tr(a), tr(b)), Some(tr(z)));
+        assert_eq!(raised_seam("left", tr(R::new(0,0,300,30)),
+            tr(R::new(10,6,94,94)), tr(R::new(110,6,74,74))),
+            Some(tr(R::new(104,30,6,50))));
+    }
+
+    #[test]
+    fn hover_only_hits_painted_panel_and_raised_icon_on_each_edge() {
+        let zone = |r| Zone {
+            r,
+            act: Act::Block,
+            cur: Cur::Default,
+        };
+        let examples = [
+            // панель, выступивший значок, цель на значке, пустота сбоку, пустота дальше
+            (R::new(40, 100, 120, 40), R::new(72, 64, 56, 64), (100., 80.), (67., 80.), (100., 63.)),
+            (R::new(40, 0, 120, 40), R::new(72, 12, 56, 64), (100., 61.), (67., 61.), (100., 76.)),
+            (R::new(0, 40, 40, 120), R::new(12, 72, 64, 56), (61., 100.), (61., 67.), (76., 100.)),
+            (R::new(100, 40, 40, 120), R::new(64, 72, 64, 56), (80., 100.), (80., 67.), (63., 100.)),
+        ];
+        for (panel, icon, target, gap, outside) in examples {
+            let painted = [zone(panel), zone(icon)];
+            assert!(over_painted(&painted, target.0, target.1));
+            assert!(over_painted(&painted, f64::from(panel.x + 1), f64::from(panel.y + 1)));
+            assert!(!over_painted(&painted, gap.0, gap.1));
+            assert!(!over_painted(&painted, outside.0, outside.1));
+            // Ловец у края — другая поверхность, раньше первого кадра дока зон нет.
+            assert!(!over_painted(&[], target.0, target.1));
+        }
     }
 
     #[test]

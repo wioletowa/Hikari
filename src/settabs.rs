@@ -92,13 +92,13 @@ pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
         Act::SWall("accent"),
     );
     y += 36;
-    // цвета обоев по весу: щелчок — этот акцент (и тот же номер на следующих обоях); справа — второй
+    // цвета обоев по весу: щелчок запоминает этот акцент для файла; справа — второй
     if !st.wall_cands.is_empty() {
         ui.text_in(PX, R::new(b.x, y, 150, 30), "цвета обоев", t.text_dim);
-        let pick = (s.wall_pick as usize).min(st.wall_cands.len() - 1);
+        let picked = parse_hex(&s.accent);
         for (i, c) in st.wall_cands.iter().enumerate() {
             let r = R::new(b.x + 150 + i as i32 * 44, y, 36, 30);
-            let sel = s.wall_accent && i == pick;
+            let sel = s.wall_accent && picked == Some(*c);
             let hov = ui.hover(r);
             let cc = C(0xff000000 | c);
             ui.cv.pxbox(
@@ -119,7 +119,7 @@ pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
                 ui.cv
                     .fill(R::new(r.x + 4, r.bottom() - 6, r.w - 8, 2), t.text_hi);
             }
-            ui.zone(r, Act::SWallPick(i), Cur::Pointer);
+            ui.zone(r, Act::SWallPick(i, st.wall_cands_job), Cur::Pointer);
         }
         let x2 = b.x + 150 + 5 * 44 + 20;
         ui.text_in(PX, R::new(x2, y, 80, 30), "второй", t.text_dim);
@@ -315,6 +315,24 @@ pub(crate) fn desk_widgets(ui: &mut Ui, st: &State, b: R) -> i32 {
         Act::SBool("widgets_shown"),
     );
     y += 50;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), "плотность сетки", t.text_hi);
+    let active = s.widget_grid.as_ref().map(|l| l.preset).unwrap_or_default();
+    let bw = ((b.w - 12) / 3).clamp(35, 110);
+    use crate::widget_layout::Preset;
+    for (i, p) in [Preset::Large, Preset::Medium, Preset::Dense].into_iter().enumerate() {
+        let (cols, rows) = p.dims();
+        ui.button(
+            R::new(b.x + (bw + 6) * i as i32, y + 24, bw, 28),
+            &format!("{cols}×{rows}"), "",
+            if active == p { Tone::Primary } else { Tone::Plain },
+            false, true, Act::WidgetGridPreset(p),
+        );
+    }
+    let preview_x = b.x + 3 * (bw + 6) + 10;
+    if b.right() - preview_x >= 90 {
+        crate::widget_editor::draw_miniature(ui, st, R::new(preview_x, y, b.right() - preview_x, 54));
+    }
+    y += 66;
     row(ui, y, "редактор виджетов", "добавлять, двигать, растягивать и настраивать");
     ui.button(
         R::new(b.right() - 180, y + 6, 180, 28),
@@ -654,6 +672,7 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
             act,
         );
     }
+    crate::screen_time_ui::draw_settings(ui, st, R::new(b.x, y + 46, b.w, (b.bottom() - y - 46).max(0)));
 }
 
 /// одно место на всё: ночной свет по солнцу и погода
@@ -862,7 +881,8 @@ pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
-    let mut y = title(ui, b.x, b.y, b.w, "когда показывать");
+    let settings = crate::notif_settings::draw(ui, st, b);
+    let mut y = title(ui, b.x, settings, b.w, "когда показывать");
     ui.toggle(
         R::new(lx, y, half, 26),
         "не беспокоить",
@@ -902,62 +922,24 @@ pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
         s.notif_critical_stay,
         Act::SBool("notif_critical_stay"),
     );
-    ui.toggle(
-        R::new(rx, y, half, 26),
-        "время от программы",
-        "",
-        s.notif_app_timeout,
-        Act::SBool("notif_app_timeout"),
-    );
     y += 36;
-    y = title(ui, b.x, y, b.w, "карточки");
+    y = title(ui, b.x, y, b.w, "история уведомлений");
     opt_btn(
         ui,
         R::new(lx, y, half, 26),
-        "на экране сразу",
-        &s.notif_max.to_string(),
-        Act::Drop("notif_max"),
-    );
-    opt_btn(
-        ui,
-        R::new(rx, y, half, 26),
         "в истории",
         &s.notif_history.to_string(),
         Act::Drop("notif_history"),
     );
-    y += 32;
-    opt_btn(
-        ui,
-        R::new(lx, y, half, 26),
-        "место",
-        crate::widgets::name_of(crate::notif::POS, &s.notif_pos),
-        Act::Drop("notif_pos"),
-    );
-    num_btn(
-        ui,
-        R::new(rx, y, half, 26),
-        "сверху / снизу",
-        s.num("notif_offset"),
-        "notif_offset",
-    );
-    y += 32;
-    if s.notif_pos != "top" && s.notif_pos != "bottom" {
-        num_btn(
-            ui,
-            R::new(rx, y, half, 26),
-            "от края экрана",
-            s.num("notif_offset_x"),
-            "notif_offset_x",
-        );
+    if !s.notif_history_only.is_empty() {
+        y = title(ui, b.x, y + 36, b.w, "только в истории");
+        for (key, name) in &s.notif_history_only {
+            ui.text_in(PX, R::new(lx, y + 4, half, 18), name, ui.t.text);
+            ui.button(R::new(rx, y, half, 26), "снова показывать", "bell",
+                Tone::Plain, false, true, Act::NotifMuteApp(key.clone()));
+            y += 32;
+        }
     }
-    y += 32;
-    ui.toggle(
-        R::new(lx, y, b.w, 26),
-        "картинки и значки программ",
-        "",
-        s.notif_images,
-        Act::SBool("notif_images"),
-    );
 }
 
 /// OSD: на что отвечает, где и сколько висит

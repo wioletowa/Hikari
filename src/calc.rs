@@ -468,7 +468,7 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
     let dur = 0.26 * st.set.anim_speed.max(0.1);
     let fly = c
         .fly
-        .filter(|_| st.set.anim() && !c.done && c.scroll == 0 && n > 0)
+        .filter(|_| st.animations() && !c.done && c.scroll == 0 && n > 0)
         .map(|at| (at.elapsed().as_secs_f32() / dur).min(1.0))
         .filter(|&k| k < 1.0);
     let k = fly.map(|k| 1.0 - (1.0 - k).powi(3));

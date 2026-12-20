@@ -4,7 +4,7 @@
 // панель инструментов (перо, рамка, стрелка, маркер, размытие трёх видов, номерки со стрелкой,
 // пипетка), палитра и меню «другие цвета». Enter — готово: в буфер и/или в папку, уведомление
 // шелла с миниатюрой. Режимы: область, окно (по раскладке niri), экран; снимок окна с рамкой
-// и тенью из конфига niri — winshot.rs; текст (tesseract) и QR (zbarimg) — в буфер.
+// и тенью из конфига niri — winshot.rs; текст (tesseract) — в буфер; QR (zbarimg) — под кодом в выделении.
 //
 //   hikari snap [area|window|screen] [--delay N]   (Print, Alt+Print, Ctrl+Print в конфиге niri)
 
@@ -17,7 +17,7 @@ use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
@@ -32,6 +32,26 @@ impl Mode {
     pub(crate) fn allows_recording(self, r: R, (w, h): (i32, i32)) -> bool {
         self == Self::Area || (self == Self::Screen && r == R::new(0, 0, w, h))
     }
+
+    fn requires_window_hit(self) -> bool {
+        crate::features::UMBRIEL && self == Self::Window
+    }
+
+    fn click_rect(self, window: Option<R>, full: R) -> Option<R> {
+        if self.requires_window_hit() {
+            return window.filter(|r| !r.empty());
+        }
+        match (self, window) {
+            (Self::Window, Some(rect)) => Some(rect),
+            // Геометрия Umbriel нужна режиму «окно», а обычную область не меняет.
+            (Self::Area, Some(rect)) if !crate::features::UMBRIEL => Some(rect),
+            _ => Some(full),
+        }
+    }
+}
+
+fn window_hint() -> &'static str {
+    crate::i18n::select("наведи курсор на видимое окно", "point at a visible window")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -98,7 +118,7 @@ pub(crate) enum Drag {
 
 pub struct Snap {
     pub outputs: HashMap<String, wayland_client::protocol::wl_output::WlOutput>,
-    pub imgs: HashMap<String, Rc<Img>>,
+    pub imgs: HashMap<String, Arc<Img>>,
     pub mode: Mode,
     pub sel: Option<(String, R)>,
     pub(crate) drag: Option<Drag>,
@@ -120,10 +140,9 @@ pub struct Snap {
     pub record_fps: u8,
     pub record_error: Option<&'static str>,
     pub hint: Option<(String, Instant)>,
-    /// есть tesseract / zbarimg: кнопки «текст» и «QR» в панели
     pub translation: Option<crate::snaptranslate::Panel>,
     pub ocr: bool,
-    pub qr: bool,
+    pub qr: Option<crate::snapqr::Session>,
     /// панель инструментов перетащена сюда (точки монитора выделения); None — под выделением
     pub bar: Option<(i32, i32)>,
     /// где панель нарисована в последнем кадре (snapdraw::toolbar) — от неё считается перетаскивание
@@ -131,6 +150,18 @@ pub struct Snap {
 }
 
 impl Snap {
+    pub(crate) fn read_selected_qr(&mut self, size: (i32, i32), tx: calloop::channel::Sender<Msg>) {
+        self.qr = None;
+        if self.mode == Mode::Screen || self.busy || self.flash.is_some()
+            || self.drag.is_some() || self.translation.is_some() {
+            return;
+        }
+        let Some((out, sel)) = &self.sel else { return };
+        if let Some(img) = self.imgs.get(out) {
+            self.qr = crate::snapqr::Session::start(out, *sel, size, img, tx);
+        }
+    }
+
     pub fn colors(t: &crate::theme::Theme) -> [C; 7] {
         [
             C::hex(0xe02424),
@@ -575,7 +606,7 @@ impl App {
         let outs: Vec<String> = imgs.keys().cloned().collect();
         let mut sn = Snap {
             outputs: outs.iter().filter_map(|s| Some((s.clone(), self.output_obj(s)?))).collect(),
-            imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(),
+            imgs: imgs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
             mode,
             sel: None,
             drag: None,
@@ -595,7 +626,7 @@ impl App {
             hint: None,
             translation: None,
             ocr: crate::proc::which("tesseract"),
-            qr: crate::proc::which("zbarimg"),
+            qr: None,
             bar: None,
             bar_rect: Default::default(),
         };
@@ -637,6 +668,7 @@ impl App {
     }
 
     pub fn snap_close(&mut self) {
+        self.snap_press = None;
         self.st.snap = None;
         for id in self.find(&SKind::Snap) {
             self.destroy(id);
@@ -740,19 +772,21 @@ impl App {
                 self.snap_cursor(shape);
             }
             PointerEventKind::Press { button, .. } if !took && button == 0x110 => {
-                self.snap_press = self.zone_at(id, x, y).and_then(|z| match z.act {
-                    Act::SnapBtn(b) => Some((id, b)),
-                    _ => None,
+                self.snap_press = self.zone_at(id, x, y).and_then(|z| {
+                    let Act::SnapBtn(b) = z.act else { return None };
+                    let qr_click = if b.starts_with("qr-") {
+                        let out = &self.surfs.get(&id)?.output;
+                        Some(self.st.snap.as_ref()?.qr.as_ref()?.click(out)?)
+                    } else { None };
+                    Some((id, b, qr_click))
                 });
             }
-            PointerEventKind::Release { .. } => {
-                if let Some((pid, b)) = self.snap_press.take() {
-                    if pid == id
-                        && self
-                            .zone_at(id, x, y)
-                            .is_some_and(|z| z.act == Act::SnapBtn(b))
-                    {
-                        self.snap_btn(b);
+            PointerEventKind::Release { button, .. } => {
+                if let Some((pid, b, qr_click)) = self.snap_press.take() {
+                    if pid == id && self.zone_at(id, x, y).is_some_and(|z| z.act == Act::SnapBtn(b)) {
+                        if let Some(click) = qr_click {
+                            if button == 0x110 { self.snap_qr_click(id, b, &click); }
+                        } else { self.snap_btn(b); }
                     }
                 }
             }
@@ -778,7 +812,7 @@ impl App {
     }
 
     /// перерисовать оверлей одного монитора
-    fn snap_dirty_out(&mut self, name: &str) {
+    pub(crate) fn snap_dirty_out(&mut self, name: &str) {
         for s in self
             .surfs
             .values_mut()
@@ -913,6 +947,12 @@ impl App {
         }
         let prev = sn.ptr.as_ref().map(|p| p.0.clone()).filter(|p| *p != out);
         sn.ptr = Some((out.clone(), xi, yi));
+        // Выделение на другом мониторе тоже потеряет прежнюю подпись.
+        let old_sel = (kind == 1 && button == 0x110 && !on_btn)
+            .then(|| sn.sel.as_ref().map(|(name, _)| name.clone())).flatten();
+        if let Some(name) = old_sel.filter(|name| name != &out) {
+            self.snap_dirty_out(&name);
+        }
         self.snap_dirty_out(&out);
         if let Some(p) = prev {
             self.snap_dirty_out(&p);
@@ -925,6 +965,7 @@ impl App {
             0 => {
                 let Some(d) = sn.drag else { return false };
                 match d {
+                    Drag::New(_, _) if sn.mode.requires_window_hit() => {}
                     Drag::New(x0, y0) => sn.sel = Some((out, norm(x0, y0, xi, yi))),
                     Drag::Move(dx, dy, r0) => {
                         let nx = (xi - dx).clamp(0, w - r0.w);
@@ -1008,10 +1049,12 @@ impl App {
                 }
                 if let Some(r) = sel {
                     if let Some(k) = handles(r).iter().position(|hr| hr.inset(-3).contains(x, y)) {
+                        sn.qr = None;
                         sn.drag = Some(Drag::Handle(k as u8, r));
                         return true;
                     }
                     if sn.tool == Tool::Select && r.contains(x, y) {
+                        sn.qr = None;
                         sn.drag = Some(Drag::Move(xi - r.x, yi - r.y, r));
                         return true;
                     }
@@ -1039,6 +1082,7 @@ impl App {
                         return true;
                     }
                 }
+                sn.qr = None;
                 // новое выделение; метки (в координатах экрана) остаются
                 match sn.mode {
                     Mode::Screen => sn.sel = Some((out.clone(), R::new(0, 0, w, h))),
@@ -1059,17 +1103,18 @@ impl App {
                 };
                 let picked = matches!(d, Drag::New(..));
                 if let Drag::New(x0, y0) = d {
-                    // щелчок без протяжки: окно под курсором (в любом режиме), иначе — экран
-                    if (x0 - xi).abs() < 4 && (y0 - yi).abs() < 4 {
+                    // В режиме окна Umbriel нет подмены целым экраном или произвольной областью.
+                    if sn.mode.requires_window_hit() || (x0 - xi).abs() < 4 && (y0 - yi).abs() < 4 {
                         let win = sn
                             .wins
                             .iter()
                             .find(|(o, r, _)| *o == out && r.contains(x, y))
                             .map(|(_, r, _)| r.inter(&R::new(0, 0, w, h)));
-                        sn.sel = match (sn.mode, win) {
-                            (Mode::Window, Some(r)) | (Mode::Area, Some(r)) => Some((out, r)),
-                            _ => Some((out, R::new(0, 0, w, h))),
-                        };
+                        sn.sel = sn.mode.click_rect(win, R::new(0, 0, w, h))
+                            .map(|r| (out, r));
+                        if sn.mode.requires_window_hit() && sn.sel.is_none() {
+                            sn.hint = Some((window_hint().to_owned(), Instant::now()));
+                        }
                     }
                 }
                 if let Drag::Draw = d {
@@ -1090,6 +1135,8 @@ impl App {
                 // мгновенный режим: выделил (протянул или щёлкнул по окну) — снимок готов
                 if picked && sn.sel.is_some() && self.st.set.shot_confirm == "instant" {
                     self.snap_done();
+                } else if matches!(d, Drag::New(..) | Drag::Handle(..) | Drag::Move(..)) {
+                    sn.read_selected_qr((w, h), self.tx.clone());
                 }
                 true
             }
@@ -1113,6 +1160,25 @@ impl App {
             let i = sizes.iter().position(|&s| s == sn.size).unwrap_or(1) as i32;
             sn.size = sizes[(i - d).clamp(0, 2) as usize];
             self.dirty(&SKind::Snap);
+        }
+    }
+
+    fn snap_qr_click(&mut self, sid: u32, action: &str, click: &crate::snapqr::Click) {
+        let Some(out) = self.surfs.get(&sid).filter(|s| s.kind == SKind::Snap)
+            .map(|s| s.output.clone()) else { return };
+        let Some(qr) = self.st.snap.as_mut()
+            .filter(|s| !s.busy && !s.menu && s.flash.is_none() && s.drag.is_none() && s.translation.is_none())
+            .and_then(|s| s.qr.as_mut()) else { return };
+        if !qr.is_current(&out, click) { return }
+        if let Some(url) = qr.action(&out, action) {
+            self.snap_close();
+            std::thread::spawn(move || {
+                if !crate::snapqr::open_web_with("xdg-open".as_ref(), &url) {
+                    eprintln!("hikari: не удалось открыть QR-ссылку");
+                }
+            });
+        } else {
+            self.snap_dirty_out(&out);
         }
     }
 
@@ -1186,6 +1252,8 @@ impl App {
                 "translate" if sn.ocr && !sn.busy && sn.sel.is_some() => {
                     sn.menu = false; sn.translation = Some(Default::default()); self.run_translation();
                 }
+                "qr" if !crate::proc::which("zbarimg") =>
+                    self.snap_hint(crate::i18n::select("для QR нужен zbarimg", "QR scanning needs zbarimg")),
                 "ocr" | "qr" => self.snap_read(a == "qr"),
                 "close" => self.snap_close(),
                 _ => {}
@@ -1208,13 +1276,17 @@ impl App {
             return;
         }
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
-        let ptr_w = self
+        let qr_size = if matches!(e.keysym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down) {
+            self.st.snap.as_ref().and_then(|s| s.sel.as_ref()).map(|(out, _)| self.snap_out_size(out))
+        } else { None };
+
+        let (ptr_w, ptr_h) = self
             .st
             .snap
             .as_ref()
             .and_then(|s| s.ptr.as_ref())
-            .map(|p| self.snap_out_size(&p.0).0)
-            .unwrap_or(1);
+            .map(|p| self.snap_out_size(&p.0))
+            .unwrap_or((1, 1));
         let Some(sn) = &mut self.st.snap else { return };
         // снимок уже сделан (вспышка) или ждёт диалога: второй пробел, enter или автоповтор
         // клавиши не делают второй снимок (#13)
@@ -1250,6 +1322,18 @@ impl App {
                         .get(&out)
                         .map(|i| R::new(0, 0, i.w, i.h))
                         .unwrap_or_default();
+                    if sn.mode.requires_window_hit() {
+                        let Some(r) = win.map(|r| r.inter(&R::new(0, 0, ptr_w, ptr_h)))
+                            .filter(|r| !r.empty())
+                        else {
+                            self.snap_hint(window_hint());
+                            self.dirty(&SKind::Snap);
+                            return;
+                        };
+                        sn.sel = Some((out, r));
+                        self.snap_done();
+                        return;
+                    }
                     sn.sel = Some((
                         out,
                         if sn.mode == Mode::Window {
@@ -1279,14 +1363,20 @@ impl App {
                         r.y += dy;
                     }
                 }
+                if let Some(size) = qr_size { sn.read_selected_qr(size, self.tx.clone()); }
             }
             Keysym::Tab => {
+                sn.qr = None;
                 sn.mode = match sn.mode {
                     Mode::Area => Mode::Window,
                     Mode::Window => Mode::Screen,
                     Mode::Screen => Mode::Area,
                 };
                 let m = sn.mode;
+                if m.requires_window_hit() {
+                    sn.sel = None;
+                    sn.drag = None;
+                }
                 self.snap_hint(match m {
                     Mode::Area => "область",
                     Mode::Window => "окно",
@@ -1347,6 +1437,11 @@ impl App {
                     // f — весь монитор под курсором
                     sn.mode = Mode::Screen;
                 } else if raw == 17 {
+                    if sn.mode != Mode::Window && Mode::Window.requires_window_hit() {
+                        sn.sel = None;
+                        sn.drag = None;
+                        sn.qr = None;
+                    }
                     sn.mode = Mode::Window;
                 }
             }
@@ -1361,13 +1456,20 @@ impl App {
         let img = sn.imgs.get(&out)?.clone();
         // снимок — в физических пикселях, выделение — в точках экрана; масштаб бывает дробным
         // (1.25, 1.5): целая часть отношения вырезала бы не тот кусок
-        let (ow, _) = self.snap_out_size(&out);
+        let (ow, oh) = self.snap_out_size(&out);
         let k = img.w as f32 / ow.max(1) as f32;
+        // На дробном масштабе логические ширина и высота округлены независимо.
+        let ky = if sn.mode.requires_window_hit() {
+            img.h as f32 / oh.max(1) as f32
+        } else {
+            k
+        };
         let px = |v: i32| (v as f32 * k).round() as i32;
-        let (x0, y0) = (px(r.x).clamp(0, img.w), px(r.y).clamp(0, img.h));
+        let py = |v: i32| (v as f32 * ky).round() as i32;
+        let (x0, y0) = (px(r.x).clamp(0, img.w), py(r.y).clamp(0, img.h));
         let (x1, y1) = (
             px(r.right()).clamp(0, img.w),
-            px(r.bottom()).clamp(0, img.h),
+            py(r.bottom()).clamp(0, img.h),
         );
         let (w, h) = (x1 - x0, y1 - y0);
         if w <= 0 || h <= 0 {
@@ -1385,7 +1487,7 @@ impl App {
                     &img,
                     (r.x, r.y),
                     k,
-                    k,
+                    ky,
                     self.st.t.on_accent,
                 );
             }
@@ -1439,7 +1541,7 @@ impl App {
                 return;
             }
             let out = std::process::Command::new("zbarimg")
-                .args(["--raw", "-q"])
+                .args(["--raw", "--nodbus", "-q", "-Sdisable", "-Sqrcode.enable"])
                 .arg(&tmp)
                 .output();
             let _ = std::fs::remove_dir_all(&dir);
@@ -1463,7 +1565,8 @@ impl App {
         };
         match text {
             Some(t) => {
-                let short: String = t.chars().take(160).collect();
+                // В QR может быть пароль; содержимое не должно попасть в историю уведомлений.
+                let short: String = if qr { String::new() } else { t.chars().take(160).collect() };
                 self.toast_note(
                     &crate::tf!("{} — в буфере", "{}: copied", crate::i18n::tr(title)),
                     &short,
@@ -1590,7 +1693,9 @@ impl App {
             self.st.shot_files.insert(id, p);
         }
         let n = crate::dbus::Incoming {
+            sender: None,
             id,
+            app_key: "internal:hikari-screenshot".into(),
             app: "hikari-screenshot".into(),
             icon: String::new(),
             summary: summary.into(),
@@ -1732,7 +1837,7 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
         s.shot_notify,
         Act::SBool("shot_notify"),
     );
-    // нет tesseract/zbarimg — строкой ниже, без них часть кнопок не появится
+    // Объясняем, какие функции недоступны без внешних программ.
     let mut miss = Vec::new();
     if !crate::proc::which("tesseract") {
         miss.push(select(
@@ -1742,8 +1847,8 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
     }
     if !crate::proc::which("zbarimg") {
         miss.push(select(
-            "нет zbarimg: кнопки QR не будет",
-            "no zbarimg: no QR button",
+            "нет zbarimg: автоматическое чтение QR недоступно",
+            "no zbarimg: automatic QR scanning unavailable",
         ));
     }
     if !miss.is_empty() {
@@ -1756,4 +1861,22 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
         );
     }
     crate::record_opts::tab(ui, st, R::new(b.x, y + if miss.is_empty() { 55 } else { 82 }, b.w, 0));
+}
+
+
+#[cfg(all(test, feature = "umbriel"))]
+mod umbriel_window_tests {
+    use super::*;
+
+    #[test]
+    fn click_outside_window_never_selects_monitor_in_window_mode() {
+        let full = R::new(0, 0, 853, 480);
+        let win = R::new(35, 40, 390, 350);
+        assert_eq!(Mode::Window.click_rect(None, full), None);
+        assert_eq!(Mode::Window.click_rect(Some(win), full), Some(win));
+        assert_eq!(Mode::Window.click_rect(Some(R::default()), full), None);
+        assert_eq!(Mode::Area.click_rect(None, full), Some(full));
+        assert_eq!(Mode::Area.click_rect(Some(win), full), Some(full));
+        assert_eq!(Mode::Screen.click_rect(Some(win), full), Some(full));
+    }
 }

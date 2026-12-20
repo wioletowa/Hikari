@@ -10,6 +10,7 @@ pub(super) struct Preview {
     size: (u32, u32),
     runs: Vec<Run>,
     layout: RefCell<Option<Layout>>,
+    extra: Option<R>,
 }
 struct Run {
     bounds: R,
@@ -25,6 +26,8 @@ struct Line {
     face: Face,
     text: String,
     abbreviated: bool,
+    run: usize,
+    paint_blur: bool,
 }
 pub(super) fn needs_shaping(s: &str) -> bool {
     use unicode_bidi::{bidi_class, BidiClass::{AL, R}};
@@ -92,6 +95,7 @@ impl Line {
 struct Layout {
     size: (i32, i32),
     lines: Vec<Line>,
+    overflow: bool,
 }
 /// Widen just the right edge of a last line inside a short, visually uniform stretch of
 /// the frozen image. Stop before OCR ink (including a link/badge) or the first pixel at
@@ -128,6 +132,39 @@ fn clear_right(img: &image::RgbaImage, r: R, guards: &[R]) -> i32 {
     (end - edge - 2).max(0)
 }
 
+/// Продолжение только под однострочной подписью: полный размер строки, тот же цвет
+/// фона, зазор от соседних OCR-блоков/неподвижной рамки. Без размытия в этой области.
+fn clear_under(img: &image::RgbaImage, r: R, guards: &[R]) -> Option<R> {
+    let extra = R::new(r.x, r.bottom() + 2, r.w, r.h);
+    if extra.bottom() + 2 > img.height() as i32
+        || extra.right() > img.width() as i32
+        || !(24..=512).contains(&extra.w)
+        || !(10..=64).contains(&extra.h)
+    {
+        return None;
+    }
+    let test = R::new(extra.x, r.bottom(), extra.w, extra.h + 4);
+    if guards.iter().any(|g| !g.inter(&test).empty()) {
+        return None;
+    }
+    let bg = img.get_pixel(extra.x as u32, r.bottom() as u32);
+    let uniform = |x: i32, y: i32| {
+        let p = img.get_pixel(x as u32, y as u32);
+        p[3] == 255 && (0..3).all(|c| p[c].abs_diff(bg[c]) <= 10)
+    };
+    // Сравниваем и левое поле исходной рамки, чтобы не принять чужой однотонный чип за место.
+    if bg[3] != 255
+        || ![r.y, r.y + r.h / 2, r.bottom() - 1]
+            .into_iter()
+            .all(|y| uniform(r.x, y))
+    {
+        return None;
+    }
+    (test.y..test.bottom())
+        .all(|y| (test.x..test.right()).all(|x| uniform(x, y)))
+        .then_some(extra)
+}
+
 impl Preview {
     pub fn with_scale(img: &image::RgbaImage, spans: &[R], guards: &[R], k: f64) -> Self {
         let size = img.dimensions();
@@ -141,7 +178,7 @@ impl Preview {
             .filter(|r| !r.empty())
             .collect();
         let last = bounds.len().saturating_sub(1);
-        let runs = bounds
+        let runs: Vec<_> = bounds
             .into_iter()
             .enumerate()
             .map(|(i, r)| {
@@ -176,9 +213,20 @@ impl Preview {
                 }
             })
             .collect();
+        let extra = (runs.len() == 1)
+            .then(|| {
+                let r = &runs[0];
+                clear_under(
+                    img,
+                    R::new(r.bounds.x, r.bounds.y, r.bounds.w + r.spare, r.bounds.h),
+                    guards,
+                )
+            })
+            .flatten();
         Self {
             size,
             runs,
+            extra,
             layout: RefCell::default(),
         }
     }
@@ -186,31 +234,51 @@ impl Preview {
         self.layout.take();
     }
     fn lines(&self, f: &mut Fonts, size: (i32, i32), text: &str) -> Layout {
-        let rects: Vec<(R, R)> = self
+        let tight = self.fit_lines(f, size, text, false);
+        if tight.overflow && self.extra.is_some() {
+            let folded = self.fit_lines(f, size, text, true);
+            if !folded.overflow {
+                return folded;
+            }
+        }
+        tight
+    }
+    fn fit_lines(&self, f: &mut Fonts, size: (i32, i32), text: &str, folded: bool) -> Layout {
+        let map =
+            |v: i32, from: u32, to: i32| (v as f64 * to as f64 / from.max(1) as f64).round() as i32;
+        let project = |r: R| {
+            let x = map(r.x, self.size.0, size.0);
+            let y = map(r.y, self.size.1, size.1);
+            R::new(
+                x,
+                y,
+                map(r.right(), self.size.0, size.0) - x,
+                map(r.bottom(), self.size.1, size.1) - y,
+            )
+        };
+        let mut rects: Vec<_> = self
             .runs
             .iter()
-            .map(|r| {
-                let map = |v: i32, from: u32, to: i32| {
-                    (v as f64 * to as f64 / from.max(1) as f64).round() as i32
-                };
-                let q = r.bounds;
-                let x = map(q.x, self.size.0, size.0);
-                let y = map(q.y, self.size.1, size.1);
-                let blur = R::new(
-                    x,
-                    y,
-                    map(q.right(), self.size.0, size.0) - x,
-                    map(q.bottom(), self.size.1, size.1) - y,
-                );
-                let text = R::new(
-                    x,
-                    y,
-                    map(q.right() + r.spare, self.size.0, size.0) - x,
-                    blur.h,
-                );
-                (blur, text)
+            .enumerate()
+            .map(|(i, r)| {
+                let bounds = project(r.bounds);
+                (
+                    bounds,
+                    project(R::new(
+                        r.bounds.x,
+                        r.bounds.y,
+                        r.bounds.w + r.spare,
+                        r.bounds.h,
+                    )),
+                    i,
+                    true,
+                )
             })
             .collect();
+        if let Some(extra) = self.extra.filter(|_| folded) {
+            let r = project(extra);
+            rects.push((r, r, 0, false));
+        }
         let separate: Vec<_> = text
             .lines()
             .map(str::trim)
@@ -219,7 +287,7 @@ impl Preview {
         if rects.len() > 1 && separate.len() == rects.len() {
             for factor in [1.0, 0.87, 0.73] {
                 let mut lines = Vec::with_capacity(rects.len());
-                for (&(blur, bounds), &s) in rects.iter().zip(&separate) {
+                for (&(blur, bounds, run, paint_blur), &s) in rects.iter().zip(&separate) {
                     let face =
                         font::px((bounds.h as f32 * 0.92 * factor).round().clamp(10., 44.) as u16);
                     if f.width(face, s) > bounds.w - 4 {
@@ -232,10 +300,16 @@ impl Preview {
                         bounds,
                         text: s.into(),
                         abbreviated: false,
+                        run,
+                        paint_blur,
                     });
                 }
                 if lines.len() == rects.len() {
-                    return Layout { size, lines };
+                    return Layout {
+                        size,
+                        lines,
+                        overflow: false,
+                    };
                 }
             }
         }
@@ -246,7 +320,7 @@ impl Preview {
         for scale in [1.0, 0.87, 0.73] {
             let mut rest = text.as_str();
             let mut lines = Vec::with_capacity(rects.len());
-            for &(blur, r) in &rects {
+            for &(blur, r, run, paint_blur) in &rects {
                 let face = font::px((r.h as f32 * 0.92 * scale).round().clamp(10., 44.) as u16);
                 let mut end = 0;
                 let mut last_gap = None;
@@ -274,11 +348,17 @@ impl Preview {
                     face,
                     text: rest[..end].trim().into(),
                     abbreviated: false,
+                    run,
+                    paint_blur,
                 });
                 rest = rest[end..].trim_start();
             }
             let overflow = !rest.is_empty();
-            let mut result = Layout { size, lines };
+            let mut result = Layout {
+                size,
+                lines,
+                overflow,
+            };
             if !overflow {
                 return result;
             }
@@ -311,14 +391,14 @@ impl Preview {
         text: &str,
         section: usize,
         rows: Option<&mut Vec<selection::Row>>,
-    ) {
+    ) -> bool {
         let size = (sel.w, sel.h);
         let mut cache = self.layout.borrow_mut();
         if cache.as_ref().is_none_or(|v| v.size != size) {
             *cache = Some(self.lines(ui.f, size, text));
         }
         let Some(layout) = cache.as_ref() else {
-            return;
+            return false;
         };
         let dest_for = |b: R| R::new(sel.x + b.x + 2, sel.y + b.y, (b.w - 4).max(1), b.h);
         if let Some(rows) = rows {
@@ -332,7 +412,7 @@ impl Preview {
                     &line.text
                 };
                 let dest = dest_for(line.bounds);
-                let row = if let Some(s) = line.shape(dest, self.runs[i].fg) {
+                let row = if let Some(s) = line.shape(dest, self.runs[line.run].fg) {
                     selection::Row::shaped(section,i,visible,dest,&s.cells)
                 } else {
                     selection::Row::translated(section,i,visible,dest,line.face,ui.f)
@@ -344,8 +424,9 @@ impl Preview {
         }
         {
             ui.cv.push_clip(sel);
-            for (r, line) in self.runs.iter().zip(&layout.lines) {
-                if line.text.is_empty() {
+            for line in &layout.lines {
+                let r = &self.runs[line.run];
+                if line.text.is_empty() || !line.paint_blur {
                     continue;
                 }
                 let b = line.blur;
@@ -356,7 +437,8 @@ impl Preview {
                     ui.cv.image_scaled(&r.image, dest, 1.);
                 }
             }
-            for (r, line) in self.runs.iter().zip(&layout.lines) {
+            for line in &layout.lines {
+                let r = &self.runs[line.run];
                 if line.text.is_empty() {
                     continue;
                 }
@@ -387,6 +469,7 @@ impl Preview {
             }
             ui.cv.pop_clip();
         }
+        layout.overflow
     }
 }
 
@@ -428,6 +511,52 @@ mod tests {
         assert_ne!(v.runs[0].spare, 0);
         // Pixel layer still exactly the OCR box + a fixed two-pixel margin.
         assert_eq!(v.runs[0].image.w, r.w + 4);
+    }
+
+    #[test]
+    fn wraps_one_short_chip_only_in_verified_empty_space_at_both_scales() {
+        for k in [1.0, 1.25] {
+            let px = |n: i32| (n as f64 * k).round() as i32;
+            let source = image::RgbaImage::from_pixel(
+                px(200) as u32,
+                px(90) as u32,
+                image::Rgba([31, 32, 33, 255]),
+            );
+            let span = R::new(px(17), px(18), px(87), px(15));
+            let neighbor = R::new(px(112), px(18), px(30), px(36));
+            let goal = "Подарочные подписки";
+            let v = Preview::with_scale(&source, &[span], &[neighbor], 1.);
+            let mut f = Fonts::new();
+            assert!(v.fit_lines(&mut f, (200, 90), goal, false).overflow);
+            let got = v.lines(&mut f, (200, 90), goal);
+            assert!(!got.overflow);
+            assert_eq!(
+                got.lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                goal
+            );
+            assert!(!got.lines[1].paint_blur);
+            assert!(got.lines[1].bounds.right() <= 112);
+            let below = R::new(px(20), px(39), px(30), px(12));
+            let v = Preview::with_scale(&source, &[span], &[neighbor, below], 1.);
+            let got = v.lines(&mut f, (200, 90), goal);
+            assert!(got.overflow);
+            assert_eq!(got.lines.len(), 1);
+        }
+    }
+
+    #[test]
+    fn overflow_flag_does_not_confuse_original_ellipsis_with_clipping() {
+        let clear = image::RgbaImage::from_pixel(120, 60, image::Rgba([42, 42, 42, 255]));
+        let p = Preview::with_scale(&clear, &[R::new(8, 10, 90, 16)], &[], 1.);
+        let mut f = Fonts::new();
+        let got = p.lines(&mut f, (120, 60), "Далее…");
+        assert!(!got.overflow);
+        assert_eq!(got.lines[0].text, "Далее…");
+        assert!(!got.lines[0].abbreviated);
     }
 
     #[test]

@@ -569,12 +569,32 @@ fn read(
             prepare(img, up).save(&p).ok().map(|_| (up, p))
         })
         .collect();
+    // На цветном сглаженном RTL-шрифте монохромная подготовка может убрать части строки.
+    // Один из УЖЕ имеющихся проходов используем для цветного оригинала с такими же полями.
+    // Остальные варианты и выбор по качеству сохраняются; лишних процессов Tesseract нет.
+    let native = if n <= 1_000_000 && matches!(pack, Some("ara" | "heb" | "fas")) && live() {
+        let path = dir.join("native-rtl.png");
+        let mut canvas = image::RgbaImage::from_pixel(
+            img.width() + 2 * PAD,
+            img.height() + 2 * PAD,
+            image::Rgba([255; 4]),
+        );
+        image::imageops::overlay(&mut canvas, img, PAD.into(), PAD.into());
+        canvas.save(&path).ok().map(|_| path)
+    } else {
+        None
+    };
     let mut tries: Vec<(usize, u8, u32, &Path, &str, Vec<Word>)> = std::thread::scope(|s| {
         let hs: Vec<_> = pngs
             .iter()
             .flat_map(|(up, p)| ["3", "6"].into_iter().map(move |psm| (*up, p, psm)))
             .map(|(up, p, psm)| {
                 let both = &both;
+                let p = if up == 1 && psm == "6" {
+                    native.as_ref().unwrap_or(p)
+                } else {
+                    p
+                };
                 s.spawn(move || {
                     let ws = run(p, &dir.join(format!("b{up}-{psm}")), both, psm, live);
                     // при равенстве — psm 6 (не теряет строк из одной «}»), но не там, где psm 3
@@ -612,6 +632,61 @@ fn read(
     (merge(&base, &eng, &rus), block, up)
 }
 
+/// Усреднение уверенности по всей строке ненадёжно в смешанной строке:
+/// длинное имя/термин на одном языке не должно менять правильно прочитанные слова другого.
+/// Два независимых близких слова подтверждают исходный алфавит, но не диктуют язык всего ряда.
+fn nearby_script(line: &[Word], i: usize, dom: Option<Script>) -> Option<Script> {
+    let w = &line[i];
+    let Some(own) = [Script::Lat, Script::Cyr]
+        .into_iter()
+        .find(|&k| clean(&w.text, k))
+    else {
+        return dom;
+    };
+    let neighborhood = &line[i.saturating_sub(2)..(i + 3).min(line.len())];
+    let support = |k| {
+        neighborhood
+            .iter()
+            .filter(|v| {
+                !std::ptr::eq(*v, w)
+                    && v.conf >= 70.0
+                    && count(&v.text, k) >= 2
+                    && clean(&v.text, k)
+            })
+            .count()
+    };
+    let other = if own == Script::Cyr {
+        Script::Lat
+    } else {
+        Script::Cyr
+    };
+    if w.conf >= 70.0 && support(own) >= 2 && support(own) > support(other) {
+        return Some(own);
+    }
+    // «cHoBa» посреди кириллицы: меняем лишь при характерной каше регистра
+    // между ДВУМЯ соседями-кириллицами и при наличии независимого чтения на русском.
+    if own == Script::Lat
+        && i > 0
+        && i + 1 < line.len()
+        && ambiguous(&w.text, own)
+        && w.text
+            .chars()
+            .skip(1)
+            .filter(|c| c.is_ascii_uppercase())
+            .count()
+            >= 2
+        && w.text
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_lowercase())
+        && [&line[i - 1], &line[i + 1]]
+            .into_iter()
+            .all(|n| n.conf >= 70.0 && count(&n.text, other) >= 2 && clean(&n.text, other))
+    {
+        return Some(other);
+    }
+    dom
+}
 /// по строкам общего прогона: язык строки — чей прогон увереннее на её словах; слова, похожие на
 /// ошибку чужого алфавита, — из прогона этого языка
 fn merge(base: &[Word], eng: &[Word], rus: &[Word]) -> Vec<(Word, String)> {
@@ -656,8 +731,8 @@ fn merge(base: &[Word], eng: &[Word], rus: &[Word]) -> Vec<(Word, String)> {
         } else {
             None
         };
-        for w in line {
-            let t = match dom {
+        for (i, w) in line.iter().enumerate() {
+            let t = match nearby_script(line, i, dom) {
                 Some(d) => {
                     let alt = near(w, if d == Script::Cyr { rus } else { eng })
                         .into_iter()
@@ -779,6 +854,31 @@ mod tests {
         assert_eq!(merge(&base, &eng, &rus)[1].1, "/home/user");
     }
 
+    #[test]
+    fn mixed_line_does_not_overwrite_well_supported_words_or_names() {
+        let row: Vec<_> = ["RiverCat:", "На", "карте", "виден", "мост."]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| w(1, i as i32 * 180, 91., t))
+            .collect();
+        assert_eq!(nearby_script(&row, 1, Some(Script::Lat)), Some(Script::Cyr));
+        assert_eq!(nearby_script(&row, 2, Some(Script::Lat)), Some(Script::Cyr));
+        let row: Vec<_> = ["Проверь", "Rust", "tools", "today"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| w(1, i as i32 * 180, 91., t))
+            .collect();
+        assert_eq!(nearby_script(&row, 1, Some(Script::Cyr)), Some(Script::Lat));
+        let row: Vec<_> = ["Камера", "cHoBa", "работает"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| w(1, i as i32 * 180, 91., t))
+            .collect();
+        assert_eq!(nearby_script(&row, 1, None), Some(Script::Cyr));
+        let mut technical = row;
+        technical[1] = w(1, 180, 92., "eMMC");
+        assert_eq!(nearby_script(&technical, 1, None), None);
+    }
     #[test]
     fn tsv_and_layout() {
         let tsv = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n\

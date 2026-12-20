@@ -68,9 +68,11 @@ fn emit_to<B: serde::Serialize + zbus::zvariant::DynamicType>(id: u32, name: &st
 // ── уведомления ─────────────────────────────────────────────────────────────
 pub struct Incoming {
     pub id: u32,
+    pub app_key: String,
     pub app: String,
     pub icon: String,
     pub summary: String,
+    pub sender: Option<(String, Option<Img>)>,
     pub body: String,
     pub actions: Vec<(String, String)>,
     pub urgency: u8,
@@ -156,6 +158,22 @@ fn image_data(v: &Value) -> Option<Img> {
     Some(crate::icons::fit(img, 48))
 }
 
+fn notification_sender(hints: &HashMap<String, OwnedValue>) -> Option<(String, Option<Img>)> {
+    // У freedesktop нет обязательного имени отправителя. Не принимаем summary за имя
+    // и не выдаём произвольное image-data (вложение) за аватар.
+    hints.get("sender-name").and_then(|v| match &**v {
+        Value::Str(name) => {
+            let name = strip_markup(head(name.as_str(), 1024));
+            let name = name.trim();
+            (!name.is_empty()).then(|| (
+                cap(name.to_string(), 128),
+                hints.get("sender-avatar-data").and_then(|value| image_data(value)),
+            ))
+        }
+        _ => None,
+    })
+}
+
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Notif {
     #[allow(clippy::too_many_arguments)]
@@ -179,6 +197,17 @@ impl Notif {
         } else {
             self.next.fetch_add(1, Ordering::SeqCst)
         };
+        let desktop = hints.get("desktop-entry").and_then(|v| match &**v {
+            Value::Str(name) => {
+                let name = name.as_str().trim_end_matches(".desktop");
+                (!name.is_empty() && name.len() <= 255 && name.bytes().all(|c|
+                    c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_')
+                )).then_some(name)
+            }
+            _ => None,
+        });
+        let app = cap(app_name.to_string(), 128);
+        let app_key = crate::notif::app_key(desktop, &app, &from, id);
         if let Ok(mut v) = SENDERS.lock() {
             v.retain(|(i, _)| *i != id);
             v.push((id, from));
@@ -208,6 +237,13 @@ impl Notif {
                 }
             }
         }
+        let sender = notification_sender(&hints);
+        let explicit_icon = app_icon.trim().trim_start_matches("file://");
+        let icon = if explicit_icon.is_empty() || explicit_icon.contains("://") {
+            desktop.unwrap_or_default()
+        } else {
+            explicit_icon
+        };
         let acts: Vec<(String, String)> = actions
             .chunks(2)
             .filter(|c| c.len() == 2)
@@ -216,8 +252,10 @@ impl Notif {
             .collect();
         let _ = self.tx.send(Msg::Notif(Incoming {
             id,
-            app: cap(app_name.to_string(), 128),
-            icon: cap(app_icon.trim_start_matches("file://").to_string(), 1024),
+            app_key,
+            app,
+            icon: cap(icon.to_string(), 1024),
+            sender,
             summary: cap(strip_markup(head(summary, MAX_SUMMARY * 4)), MAX_SUMMARY),
             body: cap(strip_markup(head(body, MAX_BODY * 4)), MAX_BODY),
             actions: acts,
@@ -957,4 +995,24 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod notification_hint_tests {
+    use super::*;
+    use zbus::zvariant::Str;
+    #[test]
+    fn only_explicit_sender_metadata_is_used() {
+        let mut hints = HashMap::from([
+            ("summary".into(), OwnedValue::from(Str::from("Title is not an identity"))),
+            ("image-data".into(), OwnedValue::from(Str::from("Not an avatar"))),
+        ]);
+        assert!(notification_sender(&hints).is_none());
+        hints.insert("sender-name".into(), OwnedValue::from(Str::from("  Alicia  ")));
+        let (name, image) = notification_sender(&hints).unwrap();
+        assert_eq!(name, "Alicia");
+        assert!(image.is_none());
+        hints.insert("sender-name".into(), OwnedValue::from(Str::from(" <b> </b> ")));
+        assert!(notification_sender(&hints).is_none());
+    }
 }

@@ -89,6 +89,8 @@ pub struct Fonts {
     cache: HashMap<(Face, char, u16), Option<Glyph>>,
     adv_cache: HashMap<(Face, char), i32>,
     pub ellipsis: &'static str,
+    /// У каждого семейства виджета свой кэш; ограничиваем суммарный размер крупных растров.
+    widget_bytes: Option<usize>,
 }
 
 /// найденное fc-match за время жизни процесса: смена шрифта (ползунок «пиксельности» ходит
@@ -186,6 +188,16 @@ impl Fonts {
 
     /// свой основной шрифт (семейство fontconfig); "" или Tiny5 — пиксельный по умолчанию
     pub fn with(family: &str) -> Fonts {
+        Self::build(family, false).expect("у шрифта интерфейса всегда есть запасные")
+    }
+
+    /// Шрифт отдельного виджета. Если семейство исчезло, вызывающая сторона
+    /// возвращает исходный шрифт виджета, а не случайную подстановку fontconfig.
+    pub fn for_widget(family: &str) -> Option<Fonts> {
+        Self::build(family, true)
+    }
+
+    fn build(family: &str, widget: bool) -> Option<Fonts> {
         let family = family.trim();
         let mut srcs: Vec<Src> = vec![];
         let add =
@@ -223,6 +235,9 @@ impl Fonts {
                 &mut srcs,
             )
         };
+        if widget && custom.is_none() && !family.eq_ignore_ascii_case("tiny5") {
+            return None;
+        }
         let tiny = add("Tiny5", Some("tiny5"), true, &mut srcs);
         if let (Some(c), Some(t)) = (custom, tiny) {
             if !srcs[c].pixel {
@@ -262,13 +277,14 @@ impl Fonts {
             cache: HashMap::new(),
             adv_cache: HashMap::new(),
             ellipsis: "…",
+            widget_bytes: widget.then_some(0),
         };
         if let Some(&first) = f.chain_px.first() {
             if f.srcs[first].font.glyph_id('…').0 == 0 {
                 f.ellipsis = "..";
             }
         }
-        f
+        Some(f)
     }
 
     fn chain(&self, k: Kind) -> &[usize] {
@@ -298,6 +314,9 @@ impl Fonts {
         if size != self.ui_size {
             self.ui_size = size;
             self.cache.retain(|(face, _, _), _| *face != PX);
+            if let Some(bytes) = &mut self.widget_bytes {
+                *bytes = self.cache.values().map(|g| Self::glyph_bytes(g.as_ref())).sum();
+            }
             self.adv_cache.retain(|(face, _), _| *face != PX);
         }
     }
@@ -344,7 +363,7 @@ impl Fonts {
         }
         // Ограничиваем и кеш измерений: поиск и длинные тексты могут измерить
         // намного больше символов, чем дойдёт до растеризации.
-        if self.adv_cache.len() >= 12000 {
+        if self.adv_cache.len() >= if self.widget_bytes.is_some() { 2048 } else { 12000 } {
             self.adv_cache.clear();
         }
         // невидимые части эмодзи: выбор вида (FE0F), склейка (200D), оттенки кожи — без места
@@ -370,12 +389,23 @@ impl Fonts {
         self.glyph_at(face, ch, 120)
     }
 
+    fn glyph_bytes(g: Option<&Glyph>) -> usize {
+        128 + g.map_or(0, |g| g.cov.capacity() + g.rgba.capacity() * 4)
+    }
+
     // Масштаб в единицах wp_fractional_scale. Шаг пера остаётся логическим.
     pub(crate) fn glyph_at(&mut self, face: Face, ch: char, scale: u16) -> Option<&Glyph> {
         let key = (face, ch, scale);
         if !self.cache.contains_key(&key) {
             let g = self.raster(face, ch, scale as f32 / 120.0);
-            if self.cache.len() >= 6000 {
+            if let Some(bytes) = &mut self.widget_bytes {
+                let added = Self::glyph_bytes(g.as_ref());
+                if *bytes + added > 2 * 1024 * 1024 {
+                    self.cache.clear();
+                    *bytes = 0;
+                }
+                *bytes += added; // Один особенно крупный глиф всё равно нужен вызывающему.
+            } else if self.cache.len() >= 6000 {
                 // Не вытеснять только что запрошенный глиф до возврата его вызывающему.
                 self.cache
                     .retain(|k, _| (k.1 as u32) < 0x500 && k.0 == PX && k.2 == 120);

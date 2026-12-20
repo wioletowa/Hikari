@@ -266,6 +266,11 @@ fn help_msg(y: &Sty) {
             "show the touchpad state in the OSD",
         ),
         (
+            "config-test-end",
+            "завершить тест конфигурации",
+            "end configuration test (queued)",
+        ),
+        (
             "reload | restart | quit",
             "перечитать настройки / перезапуск / выход",
             "reload settings / restart / quit",
@@ -290,7 +295,7 @@ pub fn msg_ok(cmd: &str) -> bool {
         "touchpad" => matches!(cmd.trim(), "touchpad on" | "touchpad off"),
         "hide" => crate::features::PRIVACY && one(&mut w),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
-        | "walls" | "calculator" | "caffeine" => one(&mut w),
+        | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),
         // лаунчер; проверка без клавиатуры: launcher query ТЕКСТ, launcher key down|up|enter|shift-enter|esc
         "launcher" => match w.next() {
             None => true,

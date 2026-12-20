@@ -45,6 +45,8 @@ pub struct Dnd {
     )>,
     /// предложение над столом (своё или чужое)
     offer: Option<DragOffer>,
+    /// Отдельно от предложения столу: позднее завершение копии на стол не должно забрать фото.
+    photo_offer: Option<DragOffer>,
     /// наш буфер: источник и что в нём
     clip: Option<(CopyPasteSource, Clip)>,
 }
@@ -398,6 +400,18 @@ impl DataDeviceHandler for App {
             return;
         };
         let files = offer.with_mime_types(|m| m.iter().any(|t| t == URIS));
+        // Стопка принимает только копию: не папка и не клетка рабочего стола.
+        self.dnd.photo_offer=None;
+        if let Some(id) = self.photo_drop_surface(s) {
+            if files && self.photo_drop_capacity(id) > 0 && !self.st.photo.importing {
+                offer.accept_mime_type(offer.serial, Some(URIS.into()));
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                self.dnd.photo_offer = Some(offer);
+            } else {
+                offer.accept_mime_type(offer.serial, None);
+            }
+            return;
+        }
         if !self.dnd_over_desk(s) || self.st.editing || !files {
             offer.accept_mime_type(offer.serial, None);
             return;
@@ -415,6 +429,7 @@ impl DataDeviceHandler for App {
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        self.dnd.photo_offer=None;
         if self.dnd.offer.as_ref().is_some_and(|o| !o.dropped) {
             self.dnd.offer = None;
         }
@@ -429,7 +444,7 @@ impl DataDeviceHandler for App {
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
-        if self.dnd.offer.is_some() {
+        if self.dnd.offer.as_ref().is_some_and(|o| self.dnd_over_desk(&o.surface)) {
             self.desk_drag_over(x as i32, y as i32);
         }
     }
@@ -440,8 +455,25 @@ impl DataDeviceHandler for App {
         let Some(offer) = dev.data::<DataDeviceData>().and_then(|d| d.drag_offer()) else {
             return;
         };
-        if self.dnd.offer.is_none() {
+        if self.dnd.photo_offer.take().as_ref()==Some(&offer) {
+            let Some(id)=self.photo_drop_surface(&offer.surface) else {offer.destroy(); return;};
+            let cap = self.photo_drop_capacity(id);
+            if cap == 0 || self.st.photo.importing || (offer.inner().version()>=3 && offer.selected_action!=DndAction::Copy) {
+                offer.destroy(); return;
+            }
+            if self.dnd.src.is_some() {
+                let paths = self.dnd.paths.iter().take(cap).cloned().collect();
+                self.photo_import_paths(id, paths);
+                offer.finish(); offer.destroy();
+            } else if let Ok(pipe) = offer.receive(URIS.into()) {
+                self.photo_import_pipe(id, pipe, offer);
+            } else { offer.destroy(); }
             return;
+        }
+        if self.dnd.offer.as_ref()!=Some(&offer) {return;}
+        // Не превращать поздний drop в перенос значка на стол, если виджет уже убрали.
+        if !self.dnd_over_desk(&offer.surface) {
+            offer.destroy(); self.dnd.offer = None; return;
         }
         // свои значки: перестановка, перенос в папку, открыть ярлыком
         if self.dnd.src.is_some() {

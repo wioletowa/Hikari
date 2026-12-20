@@ -3,7 +3,7 @@
 // колонки; второй раздел — вид бара: форма, отступы, плитки панели управления.
 
 use crate::app::{App, State};
-use crate::config::ALL_MODULES;
+use crate::config::{bar_module_kind, Settings, ALL_MODULES};
 use crate::font::PX;
 use crate::gfx::{BoxStyle, R};
 use crate::settings::*;
@@ -42,6 +42,7 @@ pub struct BDrag {
 }
 
 pub(crate) fn mod_name(m: &str) -> &str {
+    let m = bar_module_kind(m);
     ALL_MODULES
         .iter()
         .find(|x| x.0 == m)
@@ -81,7 +82,7 @@ pub(crate) fn chip_frame(ui: &mut Ui, r: R, lifted: bool) {
 pub(crate) fn chip(ui: &mut Ui, r: R, m: &str, lifted: bool) {
     chip_frame(ui, r, lifted);
     let t = ui.t;
-    if m == "sep" {
+    if bar_module_kind(m) == "sep" {
         ui.cv.sep(r.x + 20, r.cy(), t.text_dim);
     } else {
         ui.text_in(
@@ -110,6 +111,20 @@ pub const JOBS_COLOR: &[(&str, &str)] = &[
     ("accent", "акцент"),
     ("accent2", "второй акцент"),
     ("text", "как текст"),
+];
+
+pub const GPU_STYLES: &[(&str, &str)] = &[
+    ("inherit", "как у процессора"),
+    ("gauge", "шкала"),
+    ("graph", "график"),
+    ("number", "число"),
+];
+
+pub const GPU_VRAM: &[(&str, &str)] = &[
+    ("off", "выкл"),
+    ("used", "занято (MiB)"),
+    ("total", "занято / всего (MiB)"),
+    ("percent", "процент"),
 ];
 
 /// есть ли у модуля свои настройки (шестерёнка)
@@ -182,7 +197,7 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
             ui.cv
                 .fill(R::new(r.x, r.bottom() - 2, r.w, 2), if drop_here { t.ember } else { t.red });
         }
-        let shown = list.iter().filter(|m| !s.bar_hidden.iter().any(|h| h == *m)).count();
+        let shown = list.iter().filter(|m| !s.bar_module_hidden(m)).count();
         let count = format!("{}/{}", shown, list.len());
         let name = crate::i18n::tr(side_name(si));
         let nw = ui.f.width(PX, name);
@@ -270,7 +285,8 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
 /// строка модуля: ручка (тащить), имя, шестерёнка, глаз (скрыть в баре), ×
 fn module_row(ui: &mut Ui, st: &State, r: R, si: usize, i: usize, m: &str, live: bool) {
     let t = ui.t;
-    let hidden = st.set.bar_hidden.iter().any(|x| x == m);
+    let hidden = st.set.bar_module_hidden(m);
+    let m = bar_module_kind(m);
     let hov = ui.hover(r);
     ui.cv.pxbox(
         r,
@@ -295,7 +311,7 @@ fn module_row(ui: &mut Ui, st: &State, r: R, si: usize, i: usize, m: &str, live:
         ui.text_in(
             PX,
             R::new(r.x + 22, r.y, name_w - 8, r.h),
-            mod_name(m),
+            if m == "bat" && st.sys.bat.is_none() && st.profiles.is_some() { "питание" } else { mod_name(m) },
             if hidden { t.text_faint } else { t.text },
         );
     }
@@ -316,7 +332,7 @@ fn module_row(ui: &mut Ui, st: &State, r: R, si: usize, i: usize, m: &str, live:
     ui.ghost(
         R::new(bx, r.y + 4, 20, 22),
         if hidden { "eye_off" } else { "eye" },
-        Act::SModHide(m.to_string()),
+        if m == "sep" { Act::SBarSepToggle(si, i) } else { Act::SModHide(m.to_string()) },
     );
     bx -= 22;
     if has_opts(m) {
@@ -325,6 +341,27 @@ fn module_row(ui: &mut Ui, st: &State, r: R, si: usize, i: usize, m: &str, live:
             "gear",
             Act::SModGear(m.to_string()),
         );
+    }
+}
+
+fn module_sample_dst(slot: R, img_w: i32, img_h: i32) -> R {
+    let w = slot.w.max(1).min(img_w);
+    let h = (img_h * w / img_w).max(1);
+    R::new(slot.x, slot.cy() - h / 2, w, h)
+}
+
+pub(crate) fn apply_bar_visibility(s: &mut Settings, a: &Act) -> bool {
+    match a {
+        Act::SBarSepToggle(side, slot) => s.toggle_bar_separator(*side, *slot),
+        Act::SModHide(m) if bar_module_kind(m) != "sep" => {
+            if let Some(i) = s.bar_hidden.iter().position(|x| x == m) {
+                s.bar_hidden.remove(i);
+            } else {
+                s.bar_hidden.push(m.clone());
+            }
+            true
+        }
+        _ => false,
     }
 }
 
@@ -339,6 +376,14 @@ fn module_sample(ui: &mut Ui, st: &State, r: R, m: &str, hidden: bool) {
         ui.text_in(PX, r, "скрыт", t.text_faint);
         return;
     }
+    if m == "gpu" && !st.set.gpu_metrics_enabled() {
+        ui.text_in(PX, r, "выкл", t.text_faint);
+        return;
+    }
+    if m == "gpu" && !st.sys.has_gpu {
+        ui.text_in(PX, r, "нет датчиков GPU", t.text_faint);
+        return;
+    }
     if m == "sep" {
         ui.cv.sep(r.x + 4, r.cy(), t.text_dim);
         return;
@@ -347,10 +392,17 @@ fn module_sample(ui: &mut Ui, st: &State, r: R, m: &str, hidden: bool) {
     let out = st.wm.focused_output();
     let one = [m.to_string()];
     let h = crate::app::BAR_H;
-    let mut px = vec![0u32; (r.w.max(1) * h) as usize];
+    // Широкая строка GPU сначала рисуется целиком, иначе справа пропадут последние цифры.
+    // Остальные образцы, как раньше, рисуются в пределах своей колонки.
+    let canvas_w = if m == "gpu" {
+        r.w.max(crate::bar::module(ui, st, &out, m, 0, true))
+    } else {
+        r.w
+    };
+    let mut px = vec![0u32; (canvas_w * h) as usize];
     let w = {
         let mut sub = Ui {
-            cv: crate::gfx::Canvas::new(&mut px, r.w.max(1), h),
+            cv: crate::gfx::Canvas::new(&mut px, canvas_w, h),
             f: &mut *ui.f,
             ic: &mut *ui.ic,
             t,
@@ -372,10 +424,9 @@ fn module_sample(ui: &mut Ui, st: &State, r: R, m: &str, hidden: bool) {
         ui.text_in(PX, r, "по событию", t.text_faint);
         return;
     }
-    let img = crate::gfx::Img { w: r.w.max(1), h, px };
+    let img = crate::gfx::Img { w: canvas_w, h, px };
     ui.cv.push_clip(r);
-    ui.cv
-        .image_scaled(&img, R::new(r.x, r.cy() - h / 2, r.w.max(1), h), 1.0);
+    ui.cv.image_scaled(&img, module_sample_dst(r, canvas_w, h), 1.0);
     ui.cv.pop_clip();
 }
 
@@ -523,7 +574,26 @@ fn gear_body(ui: &mut Ui, st: &State, d: R, m: &str) -> i32 {
             tog(ui, &mut y, "дата", s.clock_date, "clock_date");
             tog(ui, &mut y, "12 часов (AM/PM)", s.clock_12h, "clock_12h");
         }
-        "cpu" | "ram" | "gpu" | "disk" => opt(
+        "gpu" => {
+            opt(
+                ui,
+                &mut y,
+                "вид",
+                pick(GPU_STYLES, &s.gpu_style),
+                Act::Drop("gpu_style"),
+            );
+            tog(ui, &mut y, "загрузка GPU", s.gpu_show_load, "gpu_show_load");
+            tog(ui, &mut y, "температура", s.gpu_show_temp, "gpu_show_temp");
+            opt(
+                ui,
+                &mut y,
+                "видеопамять",
+                pick(GPU_VRAM, &s.gpu_vram),
+                Act::Drop("gpu_vram"),
+            );
+            tog(ui, &mut y, "значок вместо подписи", s.gpu_icon, "gpu_icon");
+        }
+        "cpu" | "ram" | "disk" => opt(
             ui,
             &mut y,
             "вид",
@@ -1105,22 +1175,102 @@ impl App {
         let Some(d) = self.st.bar_ed.drag.take() else {
             return;
         };
-        if let Some((ts, ti)) = d.target {
-            let s = &mut self.st.set;
-            if let Some((fs, fi)) = d.from {
-                let l = s.side_mut(fs);
-                if fi < l.len() {
-                    l.remove(fi);
-                }
-            }
+        if let Some(target) = d.target {
             let open = self.st.bar_ed.zone;
             let s = &mut self.st.set;
-            let l = s.side_mut(ts);
-            // на вкладку другой зоны — в её конец
-            let ti = if ts != open { l.len() } else { ti.min(l.len()) };
-            l.insert(ti, d.name);
-            self.settings_changed();
+            if d.from.is_none() {
+                s.migrate_hidden_separators();
+            }
+            if s.place_bar_module(d.from, d.name, target, open) {
+                self.settings_changed();
+            }
         }
         self.dirty_panels();
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_preview_scales_instead_of_cropping() {
+        let slot = R::new(4, 3, 240, 32);
+        assert_eq!(module_sample_dst(slot, 240, 32), slot);
+        let small = module_sample_dst(slot, 320, 32);
+        assert_eq!((small.x, small.w, small.cy()), (slot.x, slot.w, slot.cy()));
+        assert_eq!(small.h, 24);
+    }
+}
+
+#[cfg(test)]
+mod separator_canvas_tests {
+    use super::*;
+    use crate::{gfx::Canvas, wm::Wm};
+
+    #[test]
+    fn separator_canvas_click_hides_only_one_and_bar_order_is_unchanged() {
+        let mut settings = Settings::default();
+        settings.bar_island = false;
+        settings.bar_sep = "line".into();
+        settings.bar_sep_color = "accent".into();
+        settings.bar_right = ["cpu", "sep", "ram", "sep", "temp", "sep", "clock", "sep", "settings"]
+            .map(String::from).to_vec();
+        let mut st = State::with_sys(settings, Wm::default(), crate::sys::Sys::default());
+        let (w, h) = (600, 351);
+        let mut px = vec![0xff171917; (w * h) as usize];
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("");
+        let row_rect = |i| R::new(12, 66 + i as i32 * 31, w - 24, 28);
+        let ui_font = &mut fonts;
+        let ui_icons = &mut icons;
+        let mut ui = Ui { cv: Canvas::new(&mut px, w, h), f: ui_font, ic: ui_icons, t: st.t,
+            zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr };
+        for (i, id) in st.set.bar_right.iter().enumerate() {
+            module_row(&mut ui, &st, row_rect(i), 2, i, id, true);
+        }
+        let sep_zones: Vec<_> = ui.zones.iter().filter_map(|z| match z.act {
+            Act::SBarSepToggle(2, i) => Some(i), _ => None,
+        }).collect();
+        assert_eq!(sep_zones, [1, 3, 5, 7]);
+        let click_row = row_rect(3);
+        let (x, y) = (click_row.right() - 34, click_row.cy());
+        let click = ui.zones.iter().rev().find(|z| z.r.contains(x as f64, y as f64)).unwrap().act.clone();
+        let width_before = crate::bar::row(&mut ui, &st, "", &mut st.set.bar_right.iter(), 0, 1, false, 0);
+        let width_before_rtl = -crate::bar::row(&mut ui, &st, "", &mut st.set.bar_right.iter().rev(), 0, -1, false, 0);
+        assert_eq!(width_before, width_before_rtl);
+        assert_eq!(click, Act::SBarSepToggle(2, 3));
+        assert!(apply_bar_visibility(&mut st.set, &click));
+        assert_eq!(st.set.bar_right.iter().filter(|id| st.set.bar_module_hidden(id)).count(), 1);
+        assert_eq!(st.set.bar_right, ["cpu", "sep", "ram", "sep:hidden", "temp", "sep", "clock", "sep", "settings"]);
+        assert!(!st.set.bar_hidden.contains(&"sep".to_string()));
+        let mut after_modules = st.set.bar_right.iter();
+        let width_after = crate::bar::row(&mut ui, &st, "", &mut after_modules, 0, 1, false, 0);
+        let width_after_rtl = -crate::bar::row(&mut ui, &st, "", &mut st.set.bar_right.iter().rev(), 0, -1, false, 0);
+        let sep_delta = st.set.num("bar_sep_w") + st.set.num("bar_gap");
+        assert_eq!(width_before - width_after, sep_delta);
+        assert_eq!(width_after, width_after_rtl);
+        let mut unrelated = st.set.clone();
+        assert!(apply_bar_visibility(&mut unrelated, &Act::SModHide("cpu".into())));
+        assert!(unrelated.bar_module_hidden("cpu"));
+        assert_eq!(unrelated.bar_right, st.set.bar_right);
+        drop(ui);
+
+        px.fill(0xff171917);
+        let mut ui = Ui { cv: Canvas::new(&mut px, w, h), f: &mut fonts, ic: &mut icons, t: st.t,
+            zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr };
+        ui.cv.fill(R::new(0, 0, w, 32), st.t.panel);
+        ui.cv.fill(R::new(0, 31, w, 1), st.t.border);
+        crate::bar::row(&mut ui, &st, "", &mut st.set.bar_right.iter().rev(), w - 12, -1, true, 0);
+        crate::settings::title(&mut ui, 12, 38, w - 24, "модули бара");
+        for (i, id) in st.set.bar_right.iter().enumerate() {
+            module_row(&mut ui, &st, row_rect(i), 2, i, id, true);
+        }
+        drop(ui);
+        if let Some(path) = std::env::var_os("HIKARI_SEPARATOR_QA_PNG") {
+            let img = image::RgbImage::from_raw(w as u32, h as u32, px.iter()
+                .flat_map(|p| [(*p >> 16) as u8, (*p >> 8) as u8, *p as u8]).collect()).unwrap();
+            img.save(std::path::PathBuf::from(path)).unwrap();
+        }
     }
 }

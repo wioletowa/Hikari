@@ -28,6 +28,7 @@ pub const KINDS: &[&str] = &[
     "clock",
     "hidden",
     "jobs",
+    crate::screen_time_ui::KIND,
 ];
 
 impl State {
@@ -96,9 +97,14 @@ fn base_size(kind: &str, st: &State) -> (i32, i32) {
                 .clamp(1, 12) as i32
                 * 32,
         ),
+        "bat" if st.sys.bat.is_none() => (340, 96),
         "bat" => (
             340,
-            84 + if st.profiles.is_some() && st.sys.bat.is_some() {
+            84 + if st.sys.bat.is_some() {
+                crate::battery_history::HEIGHT
+            } else {
+                0
+            } + if st.profiles.is_some() && st.sys.bat.is_some() {
                 40
             } else {
                 0
@@ -142,6 +148,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "net" => net(ui, st, body),
         "bt" => bt(ui, st, body),
         "sys" => sys(ui, st, body),
+        crate::screen_time_ui::KIND => crate::screen_time_ui::draw(ui, st, body),
         "bat" => battery(ui, st, body),
         "tray" => tray(ui, st, body),
         "control" => crate::control::draw(ui, st, body),
@@ -282,7 +289,8 @@ pub(crate) fn cal(ui: &mut Ui, st: &State, b: R) {
     }
     // не влезают — листаются колесом, полоса прокрутки справа
     let view = nr.bottom() - y;
-    let full: i32 = st.notifs.history.iter().map(|n| card_h(n) + 6).sum::<i32>() - 6;
+    let full: i32 = st.notifs.history_rows().into_iter()
+        .map(|(n, count)| notif_row_h(st, n, count) + 6).sum::<i32>() - 6;
     let max = (full - view).max(0);
     st.notif_scroll_max.set(max);
     let off = st.notif_scroll.min(max);
@@ -296,10 +304,67 @@ pub(crate) fn cal(ui: &mut Ui, st: &State, b: R) {
     notif_cards(ui, st, lr, y, 0, off);
 }
 
-/// высота карточки уведомления: с текстом под заголовком — выше
-fn card_h(n: &crate::notif::Note) -> i32 {
+fn notif_actions(n: &crate::notif::Note) -> impl Iterator<Item = &(String, String)> {
+    n.actions.iter().filter(|(k, _)| k != "default")
+}
+
+fn notif_action_h(n: &crate::notif::Note, visible: bool) -> i32 {
+    if visible { notif_actions(n).count().div_ceil(2) as i32 * 29 } else { 0 }
+}
+
+/// Скрытый режим никогда не считает размер по телу, вложению или действиям.
+fn card_h(st: &State, n: &crate::notif::Note, mode: crate::notif::Mode) -> i32 {
+    if !mode.full() {
+        return crate::notif::compact_h(n, mode) + 10;
+    }
     let base = if n.body.is_empty() { 52 } else { 70 };
-    base + if n.app == "hikari-record" && n.actions.iter().any(|(k, _)| k == "record-recover") { 29 } else { 0 }
+    let base = base + if n.sender.is_some() { 20 } else { 0 };
+    base + notif_action_h(n, !st.auto_quiet())
+}
+
+fn notif_row_h(st: &State, n: &crate::notif::Note, count: Option<usize>) -> i32 {
+    let details = count.is_some() && st.notifs.menu_app.as_deref() == Some(n.app_key.as_str());
+    card_h(st, n, crate::notif::Mode::get(&st.set)) + if details { 29 } else { 0 }
+}
+
+pub(crate) fn notif_stack_offset(st: &State, app_key: &str) -> i32 {
+    st.notifs.history_rows().into_iter().take_while(|(n, _)| n.app_key != app_key)
+        .map(|(n, count)| notif_row_h(st, n, count) + 6).sum()
+}
+
+fn notif_header_controls(ui: &mut Ui, st: &State, r: R, count: Option<usize>,
+    mode: crate::notif::Mode, note: &crate::notif::Note) -> i32
+{
+    let mut right = r.right() - if mode.full() { 26 } else { 8 };
+    if let Some(count) = count {
+        let muted = st.set.notif_history_only.contains_key(&note.app_key);
+        ui.button(R::new(right - 22, r.y + 4, 20, 18), "",
+            if muted { "bellx" } else { "dots" }, Tone::Ghost, muted, true,
+            Act::NotifStackMenu(note.app_key.clone()));
+        right -= 22;
+        if count > 1 {
+            let expanded = st.notifs.expanded.contains(&note.app_key);
+            let label = format!("×{count}");
+            let bw = ui.w(PX, &label) + 35;
+            ui.button(R::new(right - bw - 2, r.y + 4, bw, 18), &label,
+                if expanded { "up" } else { "down" }, Tone::Ghost, false, true,
+                Act::NotifStackOpen(note.app_key.clone()));
+            right -= bw + 2;
+        }
+    }
+    right
+}
+
+fn notif_menu(ui: &mut Ui, st: &State, r: R, note: &crate::notif::Note) {
+    let muted = st.set.notif_history_only.contains_key(&note.app_key);
+    let half = (r.w - 6) / 2;
+    ui.button(R::new(r.x, r.bottom() + 2, half, 25),
+        if muted { "снова показывать" } else { "только в истории" },
+        if muted { "bell" } else { "bellx" }, Tone::Plain, false,
+        crate::notif::can_mute(&note.app_key), Act::NotifMuteApp(note.app_key.clone()));
+    ui.button(R::new(r.x + half + 6, r.bottom() + 2, r.w - half - 6, 25),
+        "очистить стопку", "trash", Tone::Plain, false, true,
+        Act::NotifClearApp(note.app_key.clone()));
 }
 
 /// история уведомлений карточками от y до низа nr, сдвинутая вверх на off px: щелчок — действие,
@@ -309,70 +374,81 @@ pub(crate) fn notif_cards(ui: &mut Ui, st: &State, nr: R, top: i32, skip: usize,
     let t = ui.t;
     ui.cv.push_clip(R::new(nr.x, top, nr.w, nr.bottom() - top));
     let hide = st.auto_quiet();
+    let mode = crate::notif::Mode::get(&st.set);
     let mut y = top - off;
-    for note in st.notifs.history.iter().skip(skip) {
+    for (note, count) in st.notifs.history_rows().into_iter().skip(skip) {
         if y > nr.bottom() {
             break;
         }
-        let ch = card_h(note);
+        let ch = card_h(st, note, mode);
+        let row_h = notif_row_h(st, note, count);
         // ушедшие вверх не рисовать
-        if y + ch < top {
-            y += ch + 6;
+        if y + row_h < top {
+            y += row_h + 6;
             continue;
         }
-        let r = R::new(nr.x, y, nr.w, ch);
+        let indent = if count.is_some() { 0 } else { 13 };
+        let r = R::new(nr.x + indent, y, nr.w - indent, ch);
         let hov = ui.hover(r);
         ui.cv.pxbox(
             r,
             &BoxStyle::new(
                 if hov { t.surface_hi } else { t.surface },
-                if note.critical { t.ember } else { t.border },
+                if mode.full() && note.critical { t.ember } else { t.border },
             ),
         );
         ui.zone(r, Act::NotifClick(note.id), Cur::Pointer);
-        let mut x = r.x + 8;
-        if !note.icon.is_empty() {
-            let icon = note.icon.clone();
-            ui.app_icon(&icon, x, r.y + 6, 16, 1.0);
-            x += 22;
+        let right = notif_header_controls(ui, st, r, count, mode, note);
+        if !mode.full() {
+            let body = R::new(r.x + 8, r.y + 5, r.w - 16, ch - 10);
+            crate::notif::draw_compact_insets(ui, note, mode, body, (body.right() - right).max(0));
+            // Авто-тихий режим скрывает и явное имя отправителя так же, как обычный текст.
+            if hide && ch > 28 {
+                spoiler(ui, st, R::new(body.x, body.y + 19, body.w, 19), note.id, hov);
+            }
+            if row_h > ch { notif_menu(ui, st, r, note); }
+            y += row_h + 6;
+            continue;
         }
-        let app = if note.app.is_empty() {
-            "система".to_string()
-        } else {
-            note.app.to_lowercase()
-        };
-        let aw = ui.text_in(PX, R::new(x, r.y + 4, r.w / 2, 18), &app, t.red);
-        ui.text_in(
-            PX,
-            R::new(x + aw + 8, r.y + 4, 60, 18),
-            &note.time,
-            t.text_faint,
-        );
+        crate::notif::draw_app_icon(ui, &note.app, &note.icon, r.x + 8, r.y + 6);
+        let x = r.x + 30;
+        let app = if note.app.is_empty() { "система" } else { note.app.as_str() };
+        let tw = ui.w(PX, &note.time);
+        let aw = ui.text_in(PX, R::new(x, r.y + 4, (right - x - tw - 8).max(0), 18), app, t.red);
+        if right >= x + aw + 8 + tw {
+            ui.text_in(PX, R::new(x + aw + 8, r.y + 4, tw, 18), &note.time, t.text_faint);
+        }
         ui.ghost(
             R::new(r.right() - 24, r.y + 4, 20, 18),
             "close",
             Act::NotifDel(note.id),
         );
+        let mut y_text = r.y + 26;
+        if let Some((name, avatar)) = &note.sender {
+            crate::notif::draw_sender(ui, name, avatar.as_deref(), R::new(r.x + 8, y_text, r.w - 16, 18));
+            y_text += 20;
+        }
         ui.text_in(
             PX,
-            R::new(r.x + 8, r.y + 26, r.w - 16, 18),
+            R::new(r.x + 8, y_text, r.w - 16, 18),
             &note.summary,
             t.text,
         );
         if !note.body.is_empty() {
             ui.text_in(
                 PX,
-                R::new(r.x + 8, r.y + 46, r.w - 16, 18),
+                R::new(r.x + 8, y_text + 20, r.w - 16, 18),
                 &note.body.replace('\n', " "),
                 t.text_dim,
             );
         }
-        if st.record_drafts.contains_key(&note.id) && r.bottom() - 28 >= top && r.bottom() <= nr.bottom() {
+        if !hide {
+            let y = r.bottom() - notif_action_h(note, true);
             let w = (r.w - 24) / 2;
-            for (i, (key, label)) in note.actions.iter().filter(|(k, _)| matches!(k.as_str(), "record-recover"|"record-delete")).enumerate() {
-                ui.button(R::new(r.x + 8 + (w + 8) * i as i32, r.bottom()-28, w, 24),
-                    label, "", Tone::Plain, false, !st.record_drafts.get(&note.id).is_some_and(|id| st.record_draft_busy.contains(id)),
-                    Act::NotifAct(note.id, key.to_owned()));
+            let busy = st.record_drafts.get(&note.id).is_some_and(|id| st.record_draft_busy.contains(id));
+            for (i, (key, label)) in notif_actions(note).enumerate() {
+                ui.button(R::new(r.x + 8 + (w + 8) * (i % 2) as i32, y + (i / 2) as i32 * 29, w, 24),
+                    label, "", Tone::Plain, false, !busy, Act::NotifAct(note.id, key.clone()));
             }
         }
         // тихо само: текст под пиксельным шумом, наведение его рассыпает, уход — собирает
@@ -380,7 +456,8 @@ pub(crate) fn notif_cards(ui: &mut Ui, st: &State, nr: R, top: i32, skip: usize,
             let tr = R::new(r.x + 6, r.y + 24, r.w - 12, ch - 28);
             spoiler(ui, st, tr, note.id, hov);
         }
-        y += ch + 6;
+        if row_h > ch { notif_menu(ui, st, r, note); }
+        y += row_h + 6;
     }
     ui.cv.pop_clip();
 }
@@ -1551,11 +1628,21 @@ fn bt_row(ui: &mut Ui, st: &State, d: &crate::net::BtDev, r: R, open: bool) {
     }
 }
 
+pub(crate) fn mains_profiles(ui: &mut Ui, b: R, profiles: &crate::profiles::Profiles, busy: bool) {
+    let y = head(ui, b, "power_plug", "питание", "");
+    profiles.draw(ui, R::new(b.x, y, b.w, 28), busy);
+}
+
 // ── батарея ─────────────────────────────────────────────────────────────────
 fn battery(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
+    let Some(bat) = st.sys.bat else {
+        if let Some(profiles) = &st.profiles {
+            mains_profiles(ui, b, profiles, st.profiles_busy);
+        }
+        return;
+    };
     let y = head(ui, b, "bolt", "батарея", "");
-    let Some(bat) = st.sys.bat else { return };
     let col = if bat.charging || bat.plugged {
         t.ok
     } else if bat.pct <= 15 {
@@ -1608,7 +1695,7 @@ fn battery(ui: &mut Ui, st: &State, b: R) {
     if let Some(lim) = st.bat_limit {
         // подпись строкой выше: рядом с кнопками ни она, ни «100%» не влезали
         ui.text_in(PX, R::new(b.x, y, b.w, 20), "предел заряда", t.text_dim);
-        let y = y + 22;
+        y += 22;
         let n = crate::batlimit::STEPS.len() as i32;
         let bw = (b.w - 6 * (n - 1)) / n;
         for (i, v) in crate::batlimit::STEPS.iter().enumerate() {
@@ -1622,7 +1709,10 @@ fn battery(ui: &mut Ui, st: &State, b: R) {
                 Act::BatLimit(*v),
             );
         }
+        // Подпись и кнопки сохраняют свой порядок; график ниже.
+        y = y + 36;
     }
+    crate::battery_history::draw(ui, R::new(b.x, y, b.w, crate::battery_history::HEIGHT), &st.battery_history);
 }
 
 // ── система ─────────────────────────────────────────────────────────────────
