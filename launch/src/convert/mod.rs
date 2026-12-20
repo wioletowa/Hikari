@@ -110,11 +110,14 @@ impl Convert {
 
     /// Starts a background fetch when the rates are older than the refresh interval
     /// (and the last failed attempt was over five minutes ago).
-    fn ensure_fresh(&self) {
+    fn ensure_fresh(&self, from: &str, targets: &[String]) {
         let Some(refresh) = self.refresh else { return };
         let stale = {
             let r = self.shared.rates.lock().unwrap();
-            r.fetched == 0 || r.age() > refresh
+            r.fetched == 0
+                || r.age() > refresh
+                || !r.per_eur.contains_key(from)
+                || targets.iter().any(|c| !r.per_eur.contains_key(c))
         };
         let recent_try = self
             .shared
@@ -212,7 +215,6 @@ impl Convert {
     }
 
     fn currency_rows(&self, amount: f64, from: &str, to: &[Thing]) -> Vec<Item> {
-        self.ensure_fresh();
         let targets: Vec<String> = if to.is_empty() {
             self.home
                 .iter()
@@ -230,6 +232,7 @@ impl Convert {
                 })
                 .collect()
         };
+        self.ensure_fresh(from, &targets);
         let rates = self.shared.rates.lock().unwrap();
         let fetching = self.shared.fetching.load(Ordering::SeqCst);
         targets
@@ -243,15 +246,11 @@ impl Convert {
                     } else {
                         (v.abs().log10().floor() as usize + 1) + 2
                     };
-                    let src = rates.source(from, to).map_or("", |s| s.name());
+                    let provenance = rates.attribution(from, to, self.russian);
                     Item::new(
                         format!("convert:{from}:{to}"),
                         format!("{} {}", self.fmt(v, precision), currency::sign(to)),
-                        format!(
-                            "{} {from} → {to} · {src}, {}",
-                            self.fmt(amount, 10),
-                            currency::local_time(rates.fetched)
-                        ),
+                        format!("{} {from} → {to} · {provenance}", self.fmt(amount, 10)),
                         Icon::Glyph(currency::sign(to)),
                         Action::Copy(format_number(v, precision, false, false)),
                     )
@@ -362,11 +361,38 @@ mod tests {
         assert_eq!(titles("500 рублей"), ["5,56 $", "5,05 €"]);
         let row = conv().answer("100 usd в rub").pop().unwrap();
         assert!(
-            row.subtitle.starts_with("100 USD → RUB · ЦБ РФ, "),
+            row.subtitle.starts_with("100 USD → RUB · ЕЦБ + ЦБ РФ, "),
             "{}",
             row.subtitle
         );
         assert_eq!(row.action, Action::Copy("9000".into()));
+    }
+
+    #[test]
+    fn launcher_forms_with_mirror_timeout() {
+        let r = currency::fetch_with(&Rates::default(), 1_797_724_800, |url| {
+            let json = if url.contains("/v1/latest") {
+                r#"{"date":"2026-12-18","base":"EUR","rates":{"USD":1.25}}"#
+            } else if url.ends_with("/UAH?providers=NBU") {
+                r#"{"date":"2026-12-19","base":"EUR","quote":"UAH","rate":50}"#
+            } else if url.ends_with("/RUB?providers=CBR") {
+                r#"{"date":"2026-12-18","base":"EUR","quote":"RUB","rate":100}"#
+            } else {
+                return Err("timeout".into());
+            };
+            Ok(json.into())
+        })
+        .unwrap();
+        let mut c = conv();
+        c.home = ["UAH", "USD", "EUR", "RUB"].map(str::to_owned).to_vec();
+        *c.shared.rates.lock().unwrap() = r;
+        let rows = c.answer("100 usd");
+        let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["4000 ₴", "80 €", "8000 ₽"]);
+        assert_eq!(rows[0].subtitle, "100 USD → UAH · ЕЦБ + НБУ, 2026-12-18");
+        assert_eq!(rows[2].subtitle, "100 USD → RUB · ЕЦБ + ЦБ РФ, 2026-12-18");
+        let row = c.answer("100 usd to uah").pop().unwrap();
+        assert_eq!(row.action, Action::Copy("4000".into()));
     }
 
     #[test]

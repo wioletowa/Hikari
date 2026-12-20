@@ -135,42 +135,69 @@ pub enum Source {
     Ecb,
     Cbr,
     CoinGecko,
+    Nbu,
 }
 
 impl Source {
-    pub fn name(self) -> &'static str {
-        match self {
-            Source::Ecb => "ЕЦБ",
-            Source::Cbr => "ЦБ РФ",
-            Source::CoinGecko => "CoinGecko",
+    pub fn name(self, russian: bool) -> &'static str {
+        match (self, russian) {
+            (Self::Ecb, true) => "ЕЦБ",
+            (Self::Ecb, false) => "ECB",
+            (Self::Cbr, true) => "ЦБ РФ",
+            (Self::Cbr, false) => "CBR",
+            (Self::Nbu, true) => "НБУ",
+            (Self::Nbu, false) => "NBU",
+            (Self::CoinGecko, _) => "CoinGecko",
         }
     }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Rates {
-    /// Units of the currency per 1 EUR, and where that number came from.
     pub per_eur: HashMap<String, (f64, Source)>,
-    /// Unix seconds of the last successful fetch.
+    /// Момент получения хотя бы одной актуальной котировки, для интервала опроса.
     pub fetched: u64,
+    /// Дата котировки каждой валюты; у старого кэша она неизвестна.
+    #[serde(default)]
+    pub as_of: HashMap<String, u64>,
+}
+
+fn valid(v: f64) -> bool {
+    v.is_finite() && v > 0.0
 }
 
 impl Rates {
     pub fn convert(&self, amount: f64, from: &str, to: &str) -> Option<f64> {
         let (a, _) = self.per_eur.get(from)?;
         let (b, _) = self.per_eur.get(to)?;
-        Some(amount / a * b)
+        let v = amount / a * b;
+        (valid(*a) && valid(*b) && v.is_finite()).then_some(v)
     }
 
-    /// The least official source involved: CoinGecko over the Bank of Russia over the ECB.
-    pub fn source(&self, from: &str, to: &str) -> Option<Source> {
-        let s = |c: &str| self.per_eur.get(c).map(|(_, s)| *s);
-        let rank = |s: Source| match s {
-            Source::Ecb => 0,
-            Source::Cbr => 1,
-            Source::CoinGecko => 2,
-        };
-        [s(from)?, s(to)?].into_iter().max_by_key(|s| rank(*s))
+    /// EUR — общая база (ровно 1); у кросс-курса могут быть два источника.
+    pub fn attribution(&self, from: &str, to: &str, russian: bool) -> String {
+        let mut sources = Vec::new();
+        let mut as_of = Some(u64::MAX);
+        for code in [from, to].into_iter().filter(|c| *c != "EUR") {
+            if let Some((_, source)) = self.per_eur.get(code) {
+                let name = source.name(russian);
+                if !sources.contains(&name) {
+                    sources.push(name);
+                }
+            }
+            as_of = as_of.zip(self.as_of.get(code)).map(|(a, b)| a.min(*b));
+        }
+        let date = as_of
+            .filter(|d| *d != u64::MAX)
+            .and_then(utc_date)
+            .unwrap_or_else(|| {
+                if russian {
+                    "дата неизвестна".into()
+                } else {
+                    "date unknown".into()
+                }
+            });
+        format!("{}, {date}", sources.join(" + "))
     }
 
     pub fn age(&self) -> Duration {
@@ -213,108 +240,231 @@ pub fn save_cache(r: &Rates) {
     }
 }
 
-/// Fetches all sources; a failing one is skipped, keeping `old` values for its currencies.
+const ECB: &str = "https://api.frankfurter.dev/v1/latest?base=EUR";
+const CBR: &str = "https://www.cbr-xml-daily.ru/daily_json.js";
+const UAH: &str = "https://api.frankfurter.dev/v2/rate/EUR/UAH?providers=NBU";
+const RUB: &str = "https://api.frankfurter.dev/v2/rate/EUR/RUB?providers=CBR";
+const DAY: u64 = 86400;
+
+fn utc_date(at: u64) -> Option<String> {
+    let at = libc::time_t::try_from(at).ok()?;
+    // SAFETY: gmtime_r writes only to our tm.
+    let mut t: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::gmtime_r(&at, &mut t) }.is_null() {
+        return None;
+    }
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        t.tm_year + 1900,
+        t.tm_mon + 1,
+        t.tm_mday
+    ))
+}
+
+/// Проверяем дату источника, а не день загрузки: например, у ЦБ возможны длинные каникулы.
+fn published(date: &str, now: u64) -> Option<u64> {
+    let fields = date.as_bytes();
+    if fields.len() != 10
+        || fields[4] != b'-'
+        || fields[7] != b'-'
+        || !fields
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    // SAFETY: timegm only normalizes this local tm; reject invalid dates via round-trip.
+    let mut t: libc::tm = unsafe { std::mem::zeroed() };
+    t.tm_year = date[..4].parse::<i32>().ok()? - 1900;
+    t.tm_mon = date[5..7].parse::<i32>().ok()? - 1;
+    t.tm_mday = date[8..].parse().ok()?;
+    let at = u64::try_from(unsafe { libc::timegm(&mut t) }).ok()?;
+    (utc_date(at).as_deref() == Some(date)
+        && at / DAY <= now / DAY + 1
+        && (now / DAY).saturating_sub(at / DAY) <= 14)
+        .then_some(at)
+}
+
+#[derive(Deserialize)]
+struct Ecb {
+    base: String,
+    date: String,
+    rates: HashMap<String, f64>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CbrValute {
+    nominal: f64,
+    value: f64,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Cbr {
+    date: String,
+    valute: HashMap<String, CbrValute>,
+}
+#[derive(Deserialize)]
+struct Quote {
+    base: String,
+    quote: String,
+    rate: f64,
+    date: String,
+}
+
 pub fn fetch(old: &Rates) -> Result<Rates, String> {
-    let agent = crate::http::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .new_agent();
-    let mut per_eur: HashMap<String, (f64, Source)> = old.per_eur.clone();
+    let agent = |secs| {
+        crate::http::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(secs)))
+            .build()
+            .new_agent()
+    };
+    let (main, fallback) = (agent(8), agent(4));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    fetch_with(old, now, |url| {
+        let agent = if matches!(url, RUB | UAH) {
+            &fallback
+        } else {
+            &main
+        };
+        agent
+            .get(url)
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string())
+            .map_err(|e| e.to_string())
+    })
+}
+
+pub(super) fn fetch_with(
+    old: &Rates,
+    now: u64,
+    get: impl Fn(&str) -> Result<String, String>,
+) -> Result<Rates, String> {
+    let mut next = old.clone();
+    let mut updated = std::collections::HashSet::new();
     let mut errors = Vec::new();
-    let mut any = false;
-
-    #[derive(Deserialize)]
-    struct Ecb {
-        rates: HashMap<String, f64>,
-    }
-    match agent
-        .get("https://api.frankfurter.dev/v1/latest?base=EUR")
-        .call()
-        .and_then(|mut r| r.body_mut().read_json::<Ecb>())
-    {
-        Ok(ecb) => {
-            any = true;
-            per_eur.insert("EUR".into(), (1.0, Source::Ecb));
-            for (code, v) in ecb.rates {
-                per_eur.insert(code, (v, Source::Ecb));
+    fn read<T: serde::de::DeserializeOwned>(
+        body: Result<String, String>,
+        errors: &mut Vec<String>,
+        name: &str,
+    ) -> Option<T> {
+        match body.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+            Ok(x) => Some(x),
+            Err(e) => {
+                errors.push(format!("{name}: {e}"));
+                None
             }
         }
-        Err(e) => errors.push(format!("ECB: {e}")),
     }
-
-    #[derive(Deserialize)]
-    struct CbrValute {
-        #[serde(rename = "Nominal")]
-        nominal: f64,
-        #[serde(rename = "Value")]
-        value: f64,
-    }
-    #[derive(Deserialize)]
-    struct Cbr {
-        #[serde(rename = "Valute")]
-        valute: HashMap<String, CbrValute>,
-    }
-    match agent
-        .get("https://www.cbr-xml-daily.ru/daily_json.js")
-        .call()
-        .and_then(|mut r| r.body_mut().read_json::<Cbr>())
+    let store = |rates: &mut Rates,
+                 updated: &mut std::collections::HashSet<String>,
+                 code: &str,
+                 value: f64,
+                 src: Source,
+                 date: u64| {
+        if code.len() != 3
+            || !code.bytes().all(|b| b.is_ascii_uppercase())
+            || !valid(value)
+            || rates.as_of.get(code).is_some_and(|d| *d > date)
+        {
+            return;
+        }
+        rates.per_eur.insert(code.into(), (value, src));
+        rates.as_of.insert(code.into(), date);
+        updated.insert(code.to_owned());
+    };
+    if let Some(ecb) = read::<Ecb>(get(ECB), &mut errors, "ECB")
+        && ecb.base == "EUR"
+        && let Some(date) = published(&ecb.date, now)
     {
-        Ok(cbr) => {
-            // RUB per unit of each currency; through EUR that gives RUB per EUR and the
-            // currencies the ECB does not publish (KZT, UAH, BYN, GEL, AMD, …).
-            let rub_per = |code: &str| cbr.valute.get(code).map(|v| v.value / v.nominal);
-            if let Some(rub_per_eur) = rub_per("EUR") {
-                any = true;
-                per_eur.insert("RUB".into(), (rub_per_eur, Source::Cbr));
-                for code in cbr.valute.keys() {
-                    // The ECB's own numbers win; the Bank of Russia fills the gaps.
-                    if matches!(per_eur.get(code.as_str()), Some((_, Source::Ecb))) {
-                        continue;
-                    }
-                    if let Some(r) = rub_per(code) {
-                        per_eur.insert(code.clone(), (rub_per_eur / r, Source::Cbr));
-                    }
-                }
+        for (code, v) in ecb.rates {
+            if code != "EUR" {
+                store(&mut next, &mut updated, &code, v, Source::Ecb, date);
             }
         }
-        Err(e) => errors.push(format!("CBR: {e}")),
     }
-
-    let ids: Vec<&str> = CRYPTO.iter().map(|(_, id)| *id).collect();
-    let url = format!(
-        "https://api.coingecko.com/api/v3/simple/price?ids={}&vs_currencies=eur",
-        ids.join(",")
-    );
-    match agent.get(&url).call().and_then(|mut r| {
-        r.body_mut()
-            .read_json::<HashMap<String, HashMap<String, f64>>>()
-    }) {
-        Ok(prices) => {
-            for (code, id) in CRYPTO {
-                if let Some(eur) = prices
-                    .get(*id)
-                    .and_then(|p| p.get("eur"))
-                    .filter(|v| **v > 0.0)
+    if let Some(cbr) = read::<Cbr>(get(CBR), &mut errors, "CBR")
+        && let Some(date) = cbr.date.split('T').next().and_then(|d| published(d, now))
+    {
+        let rub_per = |c: &CbrValute| {
+            (valid(c.value) && valid(c.nominal))
+                .then(|| c.value / c.nominal)
+                .filter(|v| valid(*v))
+        };
+        if let Some(eur) = cbr.valute.get("EUR").and_then(rub_per) {
+            store(&mut next, &mut updated, "RUB", eur, Source::Cbr, date);
+            for (code, c) in &cbr.valute {
+                if code == "EUR"
+                    || code == "RUB"
+                    || matches!(next.per_eur.get(code), Some((_, Source::Ecb)))
                 {
-                    any = true;
-                    per_eur.insert((*code).into(), (1.0 / eur, Source::CoinGecko));
+                    continue;
+                }
+                if let Some(r) = rub_per(c) {
+                    store(&mut next, &mut updated, code, eur / r, Source::Cbr, date);
                 }
             }
         }
-        Err(e) => errors.push(format!("CoinGecko: {e}")),
     }
-
-    if !any {
-        return Err(errors.join("; "));
+    // ECB не публикует эти валюты. Обходим недоступное зеркало только для пропущенных пар.
+    for (code, url, source) in [("UAH", UAH, Source::Nbu), ("RUB", RUB, Source::Cbr)] {
+        if !updated.contains(code)
+            && let Some(q) = read::<Quote>(get(url), &mut errors, code)
+            && q.base == "EUR"
+            && q.quote == code
+            && let Some(date) = published(&q.date, now)
+        {
+            store(&mut next, &mut updated, code, q.rate, source, date);
+        }
+    }
+    let ids = CRYPTO
+        .iter()
+        .map(|(_, id)| *id)
+        .collect::<Vec<_>>()
+        .join(",");
+    let url = format!("https://api.coingecko.com/api/v3/simple/price?ids={ids}&vs_currencies=eur");
+    if let Some(prices) =
+        read::<HashMap<String, HashMap<String, f64>>>(get(&url), &mut errors, "CoinGecko")
+    {
+        for (code, id) in CRYPTO {
+            if let Some(v) = prices
+                .get(*id)
+                .and_then(|p| p.get("eur"))
+                .filter(|v| valid(**v))
+            {
+                store(
+                    &mut next,
+                    &mut updated,
+                    code,
+                    1.0 / v,
+                    Source::CoinGecko,
+                    now,
+                );
+            }
+        }
+    }
+    if updated.is_empty() {
+        return Err(if errors.is_empty() {
+            "нет актуальных курсов".into()
+        } else {
+            errors.join("; ")
+        });
     }
     if !errors.is_empty() {
         log::warn!("some rate sources failed: {}", errors.join("; "));
     }
-    let fetched = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    Ok(Rates { per_eur, fetched })
+    // Сама база не является источником котировки: EUR→EUR всегда 1, даже без ECB.
+    let src = next
+        .per_eur
+        .get("EUR")
+        .map(|(_, s)| *s)
+        .unwrap_or(Source::Ecb);
+    next.per_eur.insert("EUR".into(), (1.0, src));
+    next.fetched = now;
+    Ok(next)
 }
 
 /// "21.11 12:00" in local time.
@@ -380,8 +530,88 @@ mod tests {
             println!("1 EUR = {v} {code} ({s:?})");
         }
         let usd_rub = r.convert(1.0, "USD", "RUB").unwrap();
-        println!("1 USD = {usd_rub} RUB, source {:?}", r.source("USD", "RUB"));
+        println!(
+            "1 USD = {usd_rub} RUB, source {:?}",
+            r.attribution("USD", "RUB", true)
+        );
         assert!(usd_rub > 30.0 && usd_rub < 300.0);
+    }
+
+    const NOW: u64 = 1_797_724_800;
+    const ECB_DATA: &str = r#"{"date":"2026-12-18","base":"EUR","rates":{"USD":1.25}}"#;
+    const MIRROR: &str = r#"{"Date":"2026-12-19T11:30:00+03:00","Valute":{"EUR":{"Value":100,"Nominal":1},"UAH":{"Value":20,"Nominal":10},"USD":{"Value":80,"Nominal":1}}}"#;
+    const GOOD: &str = r#"{"date":"2026-12-18","base":"EUR","quote":"UAH","rate":48}"#;
+    fn fixtures(r: &Rates, data: &[(&str, &str)]) -> Result<Rates, String> {
+        fetch_with(r, NOW, |u| {
+            data.iter()
+                .find(|(k, _)| *k == u)
+                .map(|(_, v)| v.to_string())
+                .ok_or_else(|| "timeout".into())
+        })
+    }
+    #[test]
+    fn primary_values_win_and_no_fallback_is_requested() {
+        let r = fetch_with(&Rates::default(), NOW, |url| match url {
+            ECB => Ok(ECB_DATA.into()),
+            CBR => Ok(MIRROR.into()),
+            UAH | RUB => panic!("unnecessary fallback"),
+            _ => Err("timeout".into()),
+        })
+        .unwrap();
+        assert_eq!(r.per_eur["UAH"], (50., Source::Cbr));
+        assert_eq!(r.per_eur["RUB"], (100., Source::Cbr));
+        assert_eq!(r.per_eur["USD"], (1.25, Source::Ecb));
+    }
+    #[test]
+    fn missing_primary_value_does_not_skip_other_currency() {
+        let cbr = MIRROR.replace(r#""Value":20,"Nominal":10"#, r#""Value":20,"Nominal":0"#);
+        let r = fixtures(&Rates::default(), &[(CBR, &cbr), (UAH, GOOD)]).unwrap();
+        assert_eq!(r.per_eur["RUB"], (100., Source::Cbr));
+        assert_eq!(r.per_eur["UAH"], (48., Source::Nbu));
+        assert_eq!(r.convert(1., "EUR", "UAH"), Some(48.));
+    }
+    #[test]
+    fn reject_stale_misdirected_invalid_and_empty_without_losing_cache() {
+        let old = fixtures(&Rates::default(), &[(ECB, ECB_DATA), (CBR, MIRROR)]).unwrap();
+        for bad in [
+            GOOD.replace("UAH", "RUB"),
+            GOOD.replace("EUR", "GBP"),
+            GOOD.replace("2026-12-18", "2022-03-01"),
+            GOOD.replace("2026-12-18", "2026-99-99"),
+            GOOD.replace("2026-12-18", "2027-01-01"),
+            GOOD.replace(":48", ":0"),
+            GOOD.replace(":48", ":-3"),
+            GOOD.to_owned(),
+        ] {
+            let r = fixtures(&old, &[(ECB, ECB_DATA), (UAH, &bad)]).unwrap();
+            assert_eq!(r.per_eur["UAH"], old.per_eur["UAH"]);
+            assert_eq!(r.as_of["UAH"], old.as_of["UAH"]);
+            assert!(fixtures(&old, &[(UAH, &bad)]).is_err());
+        }
+        let missing = fixtures(&Rates::default(), &[(ECB, ECB_DATA)]).unwrap();
+        assert_eq!(missing.convert(1., "USD", "UAH"), None);
+        assert!(fixtures(&old, &[]).is_err());
+        assert!(
+            fixtures(
+                &old,
+                &[(ECB, r#"{"date":"2026-12-18","base":"EUR","rates":{}}"#)]
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn old_cache_migrates_without_fabricating_quote_dates() {
+        let old: Rates =
+            serde_json::from_str(r#"{"per_eur":{"RUB":[81,"Cbr"]},"fetched":1000}"#).unwrap();
+        let r = fixtures(&old, &[(ECB, ECB_DATA)]).unwrap();
+        assert_eq!(r.fetched, NOW);
+        assert_eq!(
+            r.attribution("USD", "RUB", false),
+            "ECB + CBR, date unknown"
+        );
+        let round: Rates = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(r.as_of, round.as_of);
+        assert_eq!(r.per_eur, round.per_eur);
     }
 
     #[test]
@@ -392,8 +622,11 @@ mod tests {
         r.per_eur.insert("RUB".into(), (99.0, Source::Cbr));
         assert!((r.convert(110.0, "USD", "EUR").unwrap() - 100.0).abs() < 1e-9);
         assert!((r.convert(1.0, "USD", "RUB").unwrap() - 90.0).abs() < 1e-9);
-        assert_eq!(r.source("USD", "EUR"), Some(Source::Ecb));
-        assert_eq!(r.source("USD", "RUB"), Some(Source::Cbr));
+        assert!(r.attribution("USD", "EUR", true).starts_with("ЕЦБ, "));
+        assert!(
+            r.attribution("USD", "RUB", true)
+                .starts_with("ЕЦБ + ЦБ РФ, ")
+        );
         assert!(r.convert(1.0, "USD", "XXX").is_none());
     }
 }

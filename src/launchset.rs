@@ -772,8 +772,8 @@ fn rates(ui: &mut Ui, st: &State, b: R) {
         crate::tf!("не загрузились: {}", "failed: {}", e)
     } else if let Some(at) = l.rates_at {
         crate::tf!(
-            "от {} · ЕЦБ, ЦБ РФ, CoinGecko",
-            "as of {} · ECB, Bank of Russia, CoinGecko",
+            "последняя загрузка: {}",
+            "last fetched: {}",
             currency::local_time(at)
         )
     } else {
