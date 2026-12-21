@@ -111,6 +111,13 @@ pub(crate) fn unavailable(st: &State, action: &Action) -> Option<&'static str> {
 
 pub(crate) fn trigger_unavailable(st: &State, trigger: &Trigger) -> Option<&'static str> {
     match trigger {
+        Trigger::Event(crate::flow_when::Event::FullscreenOn | crate::flow_when::Event::FullscreenOff) =>
+            Some(crate::i18n::select("Компоновщик не передаёт точное событие полноэкранного режима", "The compositor does not report exact fullscreen events")),
+        Trigger::Event(crate::flow_when::Event::BeforeSunset(_) | crate::flow_when::Event::AfterSunrise(_))
+            if crate::flow_trigger_schedule::solar_location_key(st).is_none() => Some(crate::i18n::select(
+                "Укажи координаты в «Ночной свет» или выбери город погоды",
+                "Set coordinates in Night Light or choose a weather location",
+            )),
         Trigger::Game if !crate::features::NIRI => Some(crate::i18n::select(
             "Наблюдение за окнами выбранных игр пока доступно только в niri",
             "Watching windows of selected games is currently available only on niri",
@@ -200,6 +207,7 @@ pub(crate) fn snapshot(st: &State) -> Snapshot {
         sunset: (located && st.config_test.is_none()).then_some(elevation <= -0.83),
         headphones: headphones(&st.bt),
         sharing: sharing(st.flow_recording(), st.wm.cast_known, st.wm.casting),
+        event: None,
     }
 }
 
@@ -266,14 +274,38 @@ impl App {
         }
     }
 
+    pub(crate) fn flow_run_manual(&mut self, id: u32) -> bool {
+        if self.st.locked || self.st.screen_time.suspended || self.st.config_test.is_some()
+            || !self.st.flow.rules.iter().any(|r| r.id == id && r.enabled
+                && matches!(crate::flow::Flow::rule_event(r), Some(crate::flow_when::Event::Manual)))
+        { return false; }
+        let revision = self.st.flow.revision(id);
+        self.st.flow.events.manual(id, revision, std::time::Instant::now());
+        self.flow_refresh();
+        true
+    }
+
     pub(crate) fn flow_refresh(&mut self) {
         self.st.flow_launch.poll();
         self.st.flow_power.set_suspended(self.st.locked);
+        self.flow_when_sources_sync();
         if self.st.flow.rules.iter().all(|rule| !rule.enabled)
             && self.st.flow_platform == Platform::default()
         {
+            self.st.flow.events.advance(&[], std::time::Instant::now(), false, false);
             return;
         }
+        let event_facts: Vec<_> = self.st.flow.rules.iter().filter(|r| r.enabled).filter_map(|r| {
+            let e = crate::flow::Flow::rule_event(r)?;
+            let raw = crate::flow_trigger_schedule::observe(&self.st, e)
+                .or_else(|| crate::flow_when_sources::observe(&self.st, e));
+            Some((r.id, self.st.flow.revision(r.id), e.clone(), raw))
+        }).collect();
+        let can_defer = self.st.locked && self.st.config_test.is_none();
+        let blocked = self.st.locked || self.st.screen_time.suspended || self.st.config_test.is_some();
+        let geo = crate::flow_trigger_schedule::solar_location_key(&self.st);
+        self.st.flow.events.solar_location(&event_facts, geo);
+        self.st.flow.events.advance(&event_facts, std::time::Instant::now(), blocked, can_defer);
         let facts = snapshot(&self.st);
         let levels = self.st.flow.spotify_levels(&facts);
         let unapproved: BTreeSet<_> = levels
@@ -303,7 +335,7 @@ impl App {
             if unapproved.contains(&key.rule) {
                 continue;
             }
-            let unknown = self.st.locked || preview || unusable.contains(&key.rule);
+            let unknown = self.st.locked || self.st.screen_time.suspended || preview || unusable.contains(&key.rule);
             self.st
                 .flow_launch
                 .update(key, if unknown { None } else { level }, now);

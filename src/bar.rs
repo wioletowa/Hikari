@@ -720,6 +720,15 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         return crate::plugins::bar_module(ui, st, m, x, H, measure);
     }
     match m {
+        "flow" => {
+            if !measure {
+                let r = R::new(x, 0, 24, H - 1);
+                let color = if ui.hover(r) { t.red } else { t.text };
+                ui.cv.icon("faders", x + 5, cy - 7, 2, color);
+                ui.zone(r, Act::OpenFlow, Cur::Pointer);
+            }
+            24
+        }
         // своя команда лаунчера (launcherCmd): не задана — модуля нет
         "launcher" => {
             if st.set.launcher_cmd.trim().is_empty() && !crate::features::LAUNCHER {

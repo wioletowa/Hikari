@@ -12,7 +12,7 @@ impl App {
             && matches!(
                 &m,
                 Msg::Backups(..)
-                    | Msg::Themes(..)
+                    | Msg::Templates(..)
                     | Msg::Wall(..)
                     | Msg::WhApplied(..)
                     | Msg::Cut(..)
@@ -30,7 +30,6 @@ impl App {
             self.config_end_test();
         }
         match m {
-            Msg::Connect(visit, r) => self.phone_result(visit, r),
             Msg::ConfigPicked { save, path } => self.config_picked(save, path),
             Msg::Backups(entries, result, reload) => {
                 self.st.backups = entries;
@@ -161,14 +160,20 @@ impl App {
                     _ => false,
                 });
             }
-            Msg::Media(m) => self.media_got(m),
+            Msg::Media(m) => {
+                if !self.st.locked && !self.st.screen_time.suspended && self.st.config_test.is_none() {
+                    let old = self.st.players.iter().find(|p| p.inst == m.inst);
+                    self.st.flow_when_facts.media(old, &m);
+                }
+                self.media_got(m);
+            },
             Msg::MediaWidgetControls(inst, caps) => self.media_widget_controls(&inst, caps),
             Msg::Players(l) => self.media_players(l),
             Msg::SmartPause(r) => {
                 self.st.spause = r;
                 self.dirty(&SKind::Settings);
             }
-            Msg::Themes(l, note, applied) => self.themes_listed(l, note, applied),
+            Msg::Templates(r) => self.templates_done(r),
             Msg::Art(url, img) => {
                 let (px, hd, big) =
                     img.map_or((None, None, None), |(a, b, c)| (Some(a), Some(b), Some(c)));
@@ -181,7 +186,16 @@ impl App {
                 self.st.art.insert(url, px.map(std::rc::Rc::new));
                 self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_) | SKind::OvMedia));
             }
-            Msg::Notif(n) => self.on_notif(n),
+            Msg::Notif(n) => {
+                if !self.st.locked && !self.st.screen_time.suspended && self.st.config_test.is_none()
+                    && self.st.notifs.get(n.id).is_none()
+                {
+                    if !n.app_key.starts_with("internal:") {
+                        self.st.flow_when_facts.notification(&n.app);
+                    }
+                }
+                self.on_notif(n);
+            },
             Msg::NotifClose(id) => {
                 self.st.notifs.remove(id, false);
                 self.sync_notifs();
@@ -307,10 +321,13 @@ impl App {
             Msg::EmojiCopy(ch) => self.emoji_copied(ch),
             Msg::PrepareSleep => {
                 self.st.screen_time.suspended = true;
+                #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+                self.connect_discovery_reset();
                 self.screen_time_reset_input();
                 self.prepare_sleep();
             }
             Msg::ResumeSleep => {
+                self.st.flow_when_facts.wake();
                 self.st.screen_time.suspended = false;
                 self.screen_time_reset_input();
             }

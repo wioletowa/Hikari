@@ -272,6 +272,8 @@ impl App {
         // Ending a settings preview refreshes Flow. Announce real lock intent first
         // so that refresh cannot arm a launch or restore a pending device write.
         self.st.locked = true;
+        #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+        self.connect_discovery_reset();
         self.st.flow_power.set_suspended(true);
         self.flow_suspend_local_actions(true);
         self.config_end_test();

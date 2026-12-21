@@ -40,6 +40,8 @@ pub(crate) enum UiAct {
     Template(usize),
     Open(u32),
     Back,
+    KeepEditing,
+    Discard,
     Save,
     Enable,
     ReviewSpotify(u32),
@@ -56,7 +58,9 @@ pub(crate) enum UiAct {
     AddAction,
     RemoveNode,
     OpenPicker,
+    PickGroup(u8),
     Pick(usize),
+    RunManual(u32),
     Step(i32),
     FocusTitle,
     FocusValue,
@@ -78,7 +82,7 @@ impl UiAct {
     pub(crate) fn requires_local_consent(self) -> bool {
         matches!(
             self,
-            Self::ReviewSpotify(_) | Self::GrantSpotify(_) | Self::EnableLocal
+            Self::ReviewSpotify(_) | Self::GrantSpotify(_) | Self::EnableLocal | Self::RunManual(_)
         )
     }
 
@@ -115,16 +119,19 @@ struct Drag {
 #[derive(Default)]
 pub(crate) struct Editor {
     draft: Option<Rule>,
+    baseline: Option<Rule>,
     selected: Option<u32>,
     link: Option<(u32, Port)>,
     drag: Option<Drag>,
     graph: Cell<Option<Graph>>,
+    scroll_reflow: Cell<bool>,
     title: Field,
     value: Field,
     path: Field,
     transfer: Option<Transfer>,
     launch_review: Option<(LaunchReview, Instant)>,
     picker: bool,
+    pick_group: u8,
     dirty: bool,
     confirm_discard: bool,
     confirm_remove: bool,
@@ -165,6 +172,10 @@ impl Graph {
 }
 
 impl Editor {
+    pub(crate) fn take_scroll_reflow(&self) -> bool {
+        self.scroll_reflow.replace(false)
+    }
+
     pub(crate) fn linking(&self) -> bool {
         self.link.is_some()
     }
@@ -173,16 +184,17 @@ impl Editor {
         self.launch_review = None;
     }
 
-    fn begin(&mut self, r: Rule, changed: bool) {
+    fn begin(&mut self, r: Rule) {
         self.cancel_launch_review();
         self.title.set(&r.name);
         self.selected = r.nodes.first().map(|n| n.id);
+        self.baseline = Some(r.clone());
         self.draft = Some(r);
         self.link = None;
         self.drag = None;
         self.transfer = None;
         self.picker = false;
-        self.dirty = changed;
+        self.dirty = false;
         self.confirm_discard = false;
         self.confirm_remove = false;
         self.preview = Preview::Closed;
@@ -194,6 +206,7 @@ impl Editor {
     fn home(&mut self) {
         self.cancel_launch_review();
         self.draft = None;
+        self.baseline = None;
         self.selected = None;
         self.link = None;
         self.drag = None;
@@ -206,15 +219,60 @@ impl Editor {
         self.confirm_remove = false;
     }
 
+    /// Открытие заготовки само по себе не меняет сценарий.
+    fn back(&mut self) {
+        if self.dirty {
+            self.confirm_discard = true;
+            self.confirm_remove = false;
+            self.drag = None;
+            self.link = None;
+            self.picker = false;
+        } else {
+            self.home();
+        }
+    }
+
+    /// Между вкладками держим реальные правки в памяти, но не пустой просмотр.
+    pub(crate) fn leave_page(&mut self) {
+        if self.dirty {
+            self.cancel_launch_review();
+            self.confirm_discard = false;
+            self.confirm_remove = false;
+            self.link = None;
+            self.drag = None;
+            self.transfer = None;
+            self.picker = false;
+            self.preview = Preview::Closed;
+        } else {
+            self.home();
+        }
+    }
+
+    fn set_enabled_state(&mut self, enabled: bool) {
+        if let Some(r) = &mut self.draft { r.enabled = enabled; }
+        if let Some(r) = &mut self.baseline { r.enabled = enabled; }
+    }
+
     fn revision(&self) -> Option<Rule> {
         let mut r = self.draft.clone()?;
-        r.name = self.title.text.trim().chars().take(80).collect();
+        // Импортированные имена могут быть длиннее лимита набора. Простой
+        // просмотр и сохранение другой правки не должны менять такое имя.
+        if self.title.text.trim() != r.name.trim() {
+            r.name = self.title.text.trim().to_owned();
+        }
         Some(r)
     }
 
     fn changed(&mut self) {
         self.cancel_launch_review();
-        self.dirty = true;
+        // Сравниваем только сохраняемые данные, а не фокус, выделение или каретку.
+        self.dirty = match (&self.draft, &self.baseline) {
+            (Some(d), Some(b)) => {
+                self.title.text.trim() != b.name.trim()
+                    || d.nodes != b.nodes || d.edges != b.edges
+            }
+            _ => false,
+        };
         self.status = None;
         self.confirm_discard = false;
         self.confirm_remove = false;
@@ -243,6 +301,7 @@ impl Editor {
     fn refresh_value(&mut self) {
         let v = match self.node().map(|n| &n.kind) {
             Some(Kind::Do(Action::NightWallpaper(s) | Action::Theme(s))) => s.clone(),
+            Some(Kind::When(Trigger::Event(e))) => e.field().map(|(value, _)| value.to_owned()).unwrap_or_default(),
             _ => String::new(),
         };
         self.value.set(&v);
@@ -254,11 +313,33 @@ impl Editor {
             .as_ref()
             .is_some_and(|r| r.nodes.iter().any(|n| n.id == id))
         {
+            self.preview = Preview::Closed;
             if self.selected != Some(id) {
                 self.picker = false;
                 self.selected = Some(id);
                 self.refresh_value();
             }
+        }
+    }
+
+    /// Каталог содержит начальные значения, а не значения открытого правила.
+    fn pick_choice(&mut self, index: usize) {
+        if !self.picker {
+            return;
+        }
+        let Some(current) = self.node().map(|n| &n.kind) else { return };
+        let Some(candidate) = choices(current).into_iter().nth(index) else { return };
+        if (matches!(current, Kind::When(_)) && when_group(&candidate) != self.pick_group)
+            || picker_unsupported(&candidate)
+        {
+            return;
+        }
+        let same = same_choice(current, &candidate);
+        self.picker = false;
+        if !same {
+            self.node_mut().unwrap().kind = candidate;
+            self.refresh_value();
+            self.changed();
         }
     }
 
@@ -390,12 +471,12 @@ impl Editor {
         let Some(n) = self.node_mut() else {
             return;
         };
-        if let Kind::Do(Action::NightWallpaper(v) | Action::Theme(v)) = &mut n.kind {
-            if *v != s {
-                *v = s;
-                self.changed();
-            }
-        }
+        let changed = match &mut n.kind {
+            Kind::Do(Action::NightWallpaper(v) | Action::Theme(v)) if *v != s => { *v = s; true }
+            Kind::When(Trigger::Event(e)) => e.set_field(s),
+            _ => false,
+        };
+        if changed { self.changed(); }
     }
 }
 
@@ -478,6 +559,7 @@ fn choices(k: &Kind) -> Vec<Kind> {
             Trigger::Sharing,
         ]
         .into_iter()
+        .chain(crate::flow_when::catalog().into_iter().map(Trigger::Event))
         .map(Kind::When)
         .collect(),
         Kind::If(_) => [Condition::Unplugged, Condition::OnBatteryBelow(20)]
@@ -508,9 +590,39 @@ fn choices(k: &Kind) -> Vec<Kind> {
     }
 }
 
+/// Совпадение пункта каталога без сравнения введённого параметра.
+fn same_choice(a: &Kind, b: &Kind) -> bool {
+    use std::mem::discriminant as tag;
+    match (a, b) {
+        (Kind::When(Trigger::Event(a)), Kind::When(Trigger::Event(b))) => tag(a) == tag(b),
+        (Kind::When(a), Kind::When(b)) => tag(a) == tag(b),
+        (Kind::If(a), Kind::If(b)) => tag(a) == tag(b),
+        (Kind::Do(a), Kind::Do(b)) => tag(a) == tag(b),
+        _ => false,
+    }
+}
+
+// Это не временная потеря датчика: сейчас Flow не получает точных fullscreen-переходов.
+fn picker_unsupported(k: &Kind) -> bool {
+    matches!(k, Kind::When(Trigger::Event(
+        crate::flow_when::Event::FullscreenOn | crate::flow_when::Event::FullscreenOff
+    )))
+}
+
+fn when_group(k: &Kind) -> u8 {
+    match k {
+        Kind::When(Trigger::Event(e)) => e.group(),
+        Kind::When(Trigger::Game) => 1,
+        Kind::When(Trigger::LowBattery(_) | Trigger::Headphones) => 3,
+        Kind::When(Trigger::Sharing) => 4,
+        Kind::When(Trigger::Sunset) => 5,
+        _ => 0,
+    }
+}
+
 fn amount(k: &mut Kind) -> Option<(&mut u8, u8)> {
     match k {
-        Kind::When(Trigger::LowBattery(v)) | Kind::If(Condition::OnBatteryBelow(v)) => Some((v, 1)),
+        Kind::When(Trigger::LowBattery(v) | Trigger::Event(crate::flow_when::Event::ChargeAbove(v))) | Kind::If(Condition::OnBatteryBelow(v)) => Some((v, 1)),
         Kind::Do(Action::Brightness(v)) => Some((v, crate::flow_brightness::MIN_PERCENT)),
         Kind::Do(Action::Volume(v)) => Some((v, 0)),
         _ => None,
@@ -524,6 +636,9 @@ fn describe(k: &Kind) -> String {
         Kind::When(Trigger::Sunset) => l("После заката", "After sunset").into(),
         Kind::When(Trigger::Headphones) => l("Подключены наушники", "Headphones connected").into(),
         Kind::When(Trigger::Sharing) => l("Идёт демонстрация", "Screen is shared").into(),
+        Kind::When(Trigger::Event(crate::flow_when::Event::ChargeAbove(v))) =>
+            crate::tf!("Заряд достиг {}%", "Battery reached {}%", v),
+        Kind::When(Trigger::Event(e)) => e.title().into(),
         Kind::If(Condition::Unplugged) => l("Без питания от сети", "Unplugged").into(),
         Kind::If(Condition::OnBatteryBelow(v)) => {
             crate::tf!("Заряд ниже {}%", "Battery below {}%", v)
@@ -731,6 +846,12 @@ fn export_new(p: &std::path::Path, text: &str) -> std::io::Result<()> {
 
 fn template(i: usize) -> Rule {
     let mut r = Flow::template(i);
+    // Только начальное имя новой заготовки. Имена сохранённых правил не переводим.
+    if crate::i18n::en() {
+        if let Some(name) = ["Gaming mode", "Battery saver", "Evening", "Music", "Screen sharing"].get(i) {
+            r.name = (*name).into();
+        }
+    }
     if i < 5 {
         let coords = [
             (15, 35),
@@ -787,9 +908,7 @@ fn toggle_rule(st: &mut State, from_local_consent: bool) -> bool {
     };
     let updated = result.is_ok();
     if let Some(saved) = st.flow.rules.iter().find(|saved| saved.id == r.id) {
-        if let Some(draft) = st.flow_ui.draft.as_mut() {
-            draft.enabled = saved.enabled;
-        }
+        st.flow_ui.set_enabled_state(saved.enabled);
     }
     st.flow_ui.status = Some(outcome(
         result,
@@ -806,6 +925,20 @@ impl App {
     /// Вызывается только подтверждённым отпусканием кнопки на поверхности настроек.
     pub(crate) fn flow_ui_local_click(&mut self, action: UiAct) {
         if self.st.stab != "flow" || self.st.config_test.is_some() || self.st.locked {
+            return;
+        }
+        if self.st.flow_ui.confirm_discard { return; }
+        if let UiAct::RunManual(id) = action {
+            if self.st.flow_ui.dirty || self.st.flow_ui.launch_review.is_some()
+                || self.st.flow_ui.transfer.is_some() || self.st.flow_ui.preview != Preview::Closed
+                || self.st.flow_ui.draft.as_ref().map(|r| r.id) != Some(id)
+            {
+                return;
+            }
+            if self.flow_run_manual(id) {
+                self.st.flow_ui.status = Some((false, l("Сценарий запущен", "Rule started").into()));
+            }
+            self.dirty(&SKind::Settings);
             return;
         }
         let s = &mut self.st;
@@ -897,6 +1030,9 @@ impl App {
         }
         use UiAct::*;
         let s = &mut self.st;
+        if s.flow_ui.confirm_discard && !matches!(a, KeepEditing | Discard | Save) {
+            return;
+        }
         let mut refresh = false;
         if matches!(
             a,
@@ -906,39 +1042,42 @@ impl App {
         }
 
         match a {
-            New if s.flow_ui.draft.is_none() => s.flow_ui.begin(blank(), true),
-            Template(i) if i < 5 && s.flow_ui.draft.is_none() => s.flow_ui.begin(template(i), true),
+            New if s.flow_ui.draft.is_none() => s.flow_ui.begin(blank()),
+            Template(i) if i < 5 && s.flow_ui.draft.is_none() => s.flow_ui.begin(template(i)),
             Open(id) if s.flow_ui.draft.is_none() => {
                 if let Some(r) = s.flow.rules.iter().find(|r| r.id == id).cloned() {
-                    s.flow_ui.begin(r, false);
+                    s.flow_ui.begin(r);
                 }
             }
-            Back => {
-                if s.flow_ui.dirty && !s.flow_ui.confirm_discard {
-                    s.flow_ui.confirm_discard = true;
-                    s.flow_ui.status = Some((
-                        true,
-                        l(
-                            "Изменения не сохранены. Нажми «Сбросить правки» ещё раз.",
-                            "Unsaved changes. Click “Discard edits” again to leave.",
-                        )
-                        .into(),
-                    ));
-                } else {
-                    s.flow_ui.home();
-                    s.field_focus = None;
-                    s.sscroll = (0, "flow");
-                }
+            Back if s.flow_ui.draft.is_some() => {
+                s.flow_ui.back();
+                s.field_focus = None;
+                s.sscroll = (0, "flow");
+            }
+            KeepEditing if s.flow_ui.confirm_discard => {
+                s.flow_ui.confirm_discard = false;
+            }
+            Discard if s.flow_ui.confirm_discard => {
+                s.flow_ui.home();
+                s.field_focus = None;
+                s.sscroll = (0, "flow");
             }
             FocusTitle => s.field_focus = Some(TITLE),
             FocusValue => s.field_focus = Some(VALUE),
             FocusPath => s.field_focus = Some(PATH),
             Save => {
+                let leave_after_save = s.flow_ui.confirm_discard;
+                s.flow_ui.confirm_discard = false;
                 if let Some(r) = s.flow_ui.revision() {
                     let previous = s.flow.rules.iter().find(|saved| saved.id == r.id);
                     let retry = s.flow.needs_disable_retry(r.id);
                     if previous == Some(&r) && !retry {
                         s.flow_ui.dirty = false;
+                        if leave_after_save {
+                            s.flow_ui.home();
+                            s.field_focus = None;
+                            s.sscroll = (0, "flow");
+                        }
                         s.flow_ui.status = Some((false, l("Нет изменений", "No changes").into()));
                         self.dirty(&SKind::Settings);
                         return;
@@ -964,10 +1103,14 @@ impl App {
                             refresh = true;
                             if let Some(saved) = s.flow.rules.iter().find(|x| x.id == id).cloned() {
                                 let selected = s.flow_ui.selected;
-                                s.flow_ui.begin(saved, false);
+                                s.flow_ui.begin(saved);
                                 if let Some(id) = selected {
                                     s.flow_ui.select(id);
                                 }
+                            }
+                            if leave_after_save {
+                                s.flow_ui.home();
+                                s.sscroll = (0, "flow");
                             }
                             s.flow_ui.status = Some((
                                 false,
@@ -1009,9 +1152,7 @@ impl App {
                         }
                         Err(e) => {
                             if let Some(saved) = s.flow.rules.iter().find(|r| r.id == id) {
-                                if let Some(draft) = s.flow_ui.draft.as_mut() {
-                                    draft.enabled = saved.enabled;
-                                }
+                                s.flow_ui.set_enabled_state(saved.enabled);
                             }
                             s.flow_ui.status = Some((true, e));
                         }
@@ -1040,30 +1181,25 @@ impl App {
                 s.field_focus = None;
             }
             Disconnect => s.flow_ui.unplug_output(),
-            AddCondition => s.flow_ui.add(Kind::If(Condition::Unplugged)),
-            AddAction => s.flow_ui.add(Kind::Do(Action::Quiet)),
+            AddCondition | AddAction => {
+                s.field_focus = None;
+                s.flow_ui.add(if a == AddCondition {
+                    Kind::If(Condition::Unplugged)
+                } else {
+                    Kind::Do(Action::Quiet)
+                });
+            }
             RemoveNode => {
                 s.flow_ui.remove_node();
                 s.field_focus = None;
             }
             OpenPicker => {
                 s.flow_ui.picker = !s.flow_ui.picker;
+                s.flow_ui.pick_group = s.flow_ui.node().map_or(0, |n| when_group(&n.kind));
                 s.field_focus = None;
             }
-            Pick(i) => {
-                let k = s
-                    .flow_ui
-                    .node()
-                    .and_then(|n| choices(&n.kind).into_iter().nth(i));
-                if let Some(k) = k {
-                    if let Some(n) = s.flow_ui.node_mut() {
-                        n.kind = k;
-                    }
-                    s.flow_ui.picker = false;
-                    s.flow_ui.refresh_value();
-                    s.flow_ui.changed();
-                }
-            }
+            PickGroup(i) if i < 6 && s.flow_ui.picker => s.flow_ui.pick_group = i,
+            Pick(i) => s.flow_ui.pick_choice(i),
             Step(d) => {
                 if let Some(n) = s.flow_ui.node_mut() {
                     if let Some((v, min)) = amount(&mut n.kind) {
@@ -1087,6 +1223,8 @@ impl App {
                 }
             }
             RunPreview => {
+                s.field_focus = None;
+                s.flow_ui.link = None;
                 if s.flow_ui.preview == Preview::Closed {
                     s.flow_ui.preview = Preview::Open;
                     s.flow_ui.picker = false;
@@ -1109,6 +1247,7 @@ impl App {
                     2 => Some(&mut s.flow_ui.snapshot.sunset),
                     3 => Some(&mut s.flow_ui.snapshot.headphones),
                     4 => Some(&mut s.flow_ui.snapshot.sharing),
+                    5 => Some(&mut s.flow_ui.snapshot.event),
                     _ => None,
                 };
                 if let Some(f) = f {
@@ -1173,7 +1312,7 @@ impl App {
                     match result {
                         Ok(Some(id)) => {
                             if let Some(r) = s.flow.rules.iter().find(|r| r.id == id).cloned() {
-                                s.flow_ui.begin(r, false);
+                                s.flow_ui.begin(r);
                             }
                             s.flow_ui.status = Some((
                                 false,
@@ -1203,6 +1342,7 @@ impl App {
             }
             _ => {}
         }
+        s.flow_ui.scroll_reflow.set(true);
         if refresh {
             self.flow_refresh();
         }
@@ -1213,7 +1353,7 @@ impl App {
         if self.st.stab != "flow" || self.st.config_test.is_some() || self.st.locked {
             return;
         }
-        if self.st.flow_ui.launch_review.is_some() {
+        if self.st.flow_ui.launch_review.is_some() || self.st.flow_ui.confirm_discard {
             return;
         }
         match a {
@@ -1229,6 +1369,7 @@ impl App {
             return;
         }
         self.st.flow_ui.drag = None;
+        if self.st.flow_ui.confirm_discard { return; }
         if let UiAct::Output(..) = a {
             match to {
                 Some(UiAct::Input(id) | UiAct::Node(id)) => self.st.flow_ui.connect(id),
@@ -1247,6 +1388,26 @@ impl App {
                 self.flow_ui_click(UiAct::CancelSpotify);
             }
             // Ни Enter, ни Ctrl+S ничего не разрешают, пока открыт просмотр.
+            return true;
+        }
+        // Поле поиска настроек не должно отправлять стрелки и Delete на холст.
+        if self.st.field_focus.is_some_and(|f| !matches!(f, TITLE | VALUE | PATH)) {
+            return false;
+        }
+        if self.st.flow_ui.confirm_discard {
+            if e.keysym == Keysym::Escape {
+                self.flow_ui_click(UiAct::KeepEditing);
+            }
+            return true;
+        }
+        if self.st.flow_ui.transfer.is_some() && e.keysym == Keysym::Escape {
+            self.flow_ui_click(UiAct::CancelPath);
+            return true;
+        }
+        if self.st.flow_ui.draft.is_some() && self.st.flow_ui.transfer.is_none()
+            && self.mods.ctrl && crate::keys::latin_letter(e) == Some('S')
+        {
+            self.flow_ui_click(UiAct::Save);
             return true;
         }
         if let Some(f @ (TITLE | VALUE | PATH)) = self.st.field_focus {
@@ -1271,7 +1432,8 @@ impl App {
                         VALUE => &mut self.st.flow_ui.value,
                         _ => &mut self.st.flow_ui.path,
                     };
-                    if App::edit_field(field, e, &self.mods) {
+                    let before = field.text.clone();
+                    if App::edit_field(field, e, &self.mods) && field.text != before {
                         let len = match f {
                             TITLE => 80,
                             VALUE => 512,
@@ -1296,10 +1458,7 @@ impl App {
         if self.st.flow_ui.draft.is_none() {
             return false;
         }
-        if self.mods.ctrl && crate::keys::latin_letter(e) == Some('S') {
-            self.flow_ui_click(UiAct::Save);
-            return true;
-        }
+        if self.st.flow_ui.transfer.is_some() { return false; }
         let d = match e.keysym {
             Keysym::Left => Some((-12, 0)),
             Keysym::Right => Some((12, 0)),
@@ -1315,7 +1474,12 @@ impl App {
                 Keysym::Escape if self.st.flow_ui.link.is_some() || self.st.flow_ui.picker => {
                     self.st.flow_ui.link = None;
                     self.st.flow_ui.picker = false;
+                    self.st.flow_ui.scroll_reflow.set(true);
                 }
+                Keysym::Escape if self.st.flow_ui.preview != Preview::Closed => {
+                    self.flow_ui_click(UiAct::ClosePreview);
+                }
+                Keysym::Escape => self.flow_ui_click(UiAct::Back),
                 Keysym::Delete if self.st.flow_ui.selected.is_some() => {
                     self.st.flow_ui.remove_node()
                 }

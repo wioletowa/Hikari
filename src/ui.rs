@@ -8,7 +8,11 @@ pub type Zone = hikari_px::ui::Zone<Act>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    Phone(crate::connect::Click),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    Connect(crate::connect_ui::Action),
+    OpenFlow,
+    FlowBarRun(u32),
+    FlowBarSettings,
     Flow(crate::flow_ui::UiAct),
     /// глушит клики (фон панели)
     Block,
@@ -247,9 +251,9 @@ pub enum Act {
     Privacy(&'static str),
     ReplySend,
     SModDel(usize, usize),
-    /// свои темы: применить, удалить (themetab.rs)
-    STheme(usize),
-    SThemeDel(usize),
+    /// свой шаблон программ: ✕ — спросить, «да» — в корзину (tmpltab.rs)
+    STmplDel(usize),
+    STmplTrash(usize),
     SWidgetAdd(&'static str),
     SEdit,
     SField(&'static str),

@@ -632,6 +632,23 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, u8> for App {
     }
 }
 
+impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, crate::flow_when_sources::IdleWatch> for App {
+    fn event(
+        app: &mut Self,
+        obj: &ext_idle_notification_v1::ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        watch: &crate::flow_when_sources::IdleWatch,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => app.flow_when_idle_signal(obj, *watch, true),
+            ext_idle_notification_v1::Event::Resumed => app.flow_when_idle_signal(obj, *watch, false),
+            _ => {}
+        }
+    }
+}
+
 delegate_compositor!(App);
 delegate_output!(App);
 delegate_shm!(App);

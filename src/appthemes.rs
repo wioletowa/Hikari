@@ -1185,6 +1185,116 @@ fn expand(path: &str) -> PathBuf {
     }
 }
 
+/// шапка шаблона: output и reload из строк «#!», остальное — тело
+fn header(src: &str) -> (Option<String>, Option<String>, String) {
+    let (mut output, mut reload) = (None, None);
+    let mut body = String::new();
+    for l in src.lines() {
+        if let Some(hd) = l.strip_prefix("#!") {
+            if let Some((k, v)) = hd.split_once(':') {
+                match k.trim() {
+                    "output" if !v.trim().is_empty() => output = Some(v.trim().to_string()),
+                    "reload" if !v.trim().is_empty() => reload = Some(v.trim().to_string()),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        body += l;
+        body += "\n";
+    }
+    (output, reload, body)
+}
+
+/// файлы папки шаблонов по имени (их же пишет templates)
+fn template_files() -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(templates_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|f| f.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+/// шаблон для списка в настройках: имя файла и куда он пишет (None — нет «#! output»,
+/// Some("") — файл не текст)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tmpl {
+    pub name: String,
+    pub output: Option<String>,
+}
+
+/// шаблоны из папки для настроек (не больше 64; файл больше 64 КБ — как не текст)
+pub fn template_list() -> Vec<Tmpl> {
+    template_files()
+        .into_iter()
+        .take(64)
+        .filter_map(|f| {
+            let name = f.file_name()?.to_str()?.to_string();
+            let small = std::fs::metadata(&f).is_ok_and(|m| m.len() <= 64 << 10);
+            let output = match std::fs::read_to_string(&f) {
+                Ok(src) if small => header(&src).0,
+                _ => Some(String::new()),
+            };
+            Some(Tmpl { name, output })
+        })
+        .collect()
+}
+
+/// отпечаток папки шаблонов: имена, размеры, время правки — список перечитывается, когда он сменился
+pub fn templates_stamp() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in template_files().iter().take(64) {
+        f.hash(&mut h);
+        if let Ok(m) = std::fs::metadata(f) {
+            m.len().hash(&mut h);
+            m.modified().ok().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// шаблон — в корзину (его выход уберёт следующая перекраска)
+pub fn template_trash(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+        return Err(crate::tf!("не то имя шаблона", "bad template name"));
+    }
+    let f = templates_dir().join(name);
+    if !f.is_file() {
+        return Err(crate::tf!("шаблона уже нет", "the template is gone"));
+    }
+    crate::fileops::trash(&[f])
+}
+
+/// копия файла в папку шаблонов под свободным именем (name, name-2.ext…); ответ — имя копии
+pub fn template_add(src: &Path) -> Result<String, String> {
+    let small = std::fs::metadata(src).is_ok_and(|m| m.is_file() && m.len() <= 64 << 10);
+    let text = std::fs::read_to_string(src).ok().filter(|_| small).ok_or_else(|| {
+        crate::tf!("нужен текстовый файл до 64 КБ", "a text file up to 64 KB is required")
+    })?;
+    let file = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.starts_with('.'))
+        .unwrap_or("template.tmpl");
+    let dir = templates_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let (stem, ext) = match file.rsplit_once('.') {
+        Some((a, b)) if !a.is_empty() => (a, format!(".{b}")),
+        _ => (file, String::new()),
+    };
+    let name = (1..100)
+        .map(|i| if i == 1 { file.to_string() } else { format!("{stem}-{i}{ext}") })
+        .find(|n| !dir.join(n).exists())
+        .ok_or_else(|| crate::tf!("нет свободного имени", "no free name"))?;
+    std::fs::write(dir.join(&name), text).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
 fn templates(p: &Pal, on: bool) {
     let log = templates_log();
     let old: Vec<PathBuf> = std::fs::read_to_string(&log)
@@ -1198,35 +1308,12 @@ fn templates(p: &Pal, on: bool) {
         if !dir.is_dir() {
             put_new(&dir.join("example.tmpl"), EXAMPLE);
         }
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|f| f.is_file())
-            .collect();
-        files.sort();
-        for f in files {
+        for f in template_files() {
             let Ok(src) = std::fs::read_to_string(&f) else {
                 continue;
             };
-            let (mut output, mut reload) = (None, None);
-            let mut body = String::new();
-            for l in src.lines() {
-                if let Some(hd) = l.strip_prefix("#!") {
-                    if let Some((k, v)) = hd.split_once(':') {
-                        match k.trim() {
-                            "output" if !v.trim().is_empty() => output = Some(expand(v)),
-                            "reload" if !v.trim().is_empty() => reload = Some(v.trim().to_string()),
-                            _ => {}
-                        }
-                    }
-                    continue;
-                }
-                body += l;
-                body += "\n";
-            }
-            let Some(out) = output else {
+            let (output, reload, body) = header(&src);
+            let Some(out) = output.map(|o| expand(&o)) else {
                 continue;
             };
             put_new(&out, &render(&body, p));

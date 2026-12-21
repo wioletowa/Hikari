@@ -206,7 +206,6 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
-    Connect(std::sync::Weak<()>, crate::connect::Reply),
     ConfigPicked {
         save: bool,
         path: Result<Option<std::path::PathBuf>, String>,
@@ -250,8 +249,8 @@ pub enum Msg {
     /// обложка: пикселизованная и гладкая (для плашки в обзоре)
     /// обложка: пиксельная, гладкая маленькая (обзор), гладкая крупная (виджет)
     Art(String, Option<(crate::gfx::Img, crate::gfx::Img, crate::gfx::Img)>),
-    /// свои темы (themetab.rs): список, что сделано, применена ли тема (перечитать настройки)
-    Themes(Vec<crate::bundle::Card>, String, bool),
+    /// свои шаблоны программ: добавлен или в корзине (tmpltab.rs); Ok("") — ничего не выбрали
+    Templates(Result<String, String>),
     /// обои готовы: номер задания, картинка, цвета и канонический путь
     Wall(u64, Option<crate::gfx::Img>, Vec<u32>, Option<String>),
     /// вырезка объектов (cutout.rs): номер задания, маска и глубина с устройством; ход скачивания моделей
@@ -358,8 +357,10 @@ pub struct Popup {
 }
 
 pub struct State {
-    pub(crate) phone: crate::connect::Panel,
     pub(crate) flow: crate::flow::Flow,
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    pub(crate) connect_discovery: crate::connect_ui::Session,
+    pub(crate) flow_when_facts: crate::flow_when_sources::Facts,
     pub(crate) flow_ui: crate::flow_ui::Editor,
     pub config_plan: Option<Box<crate::config_plan::ConfigPlan>>,
     pub config_test: Option<Box<crate::config_test::TestSession>>,
@@ -460,11 +461,13 @@ pub struct State {
     pub art_hd: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
     /// гладкие крупные (ART_BIG) — для карточки музыки с выключенной пикселизацией
     pub art_big: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
-    /// вкладка «цвет»: страница «темы», свои темы и последнее действие с ними (themetab.rs)
-    /// раздел вкладки «цвет»: 0 — палитра, 1 — свои темы, 2 — программы (#17)
+    /// раздел вкладки «цвет»: 0 — палитра, 1 — программы (#17)
     pub color_page: u8,
-    pub themes: Vec<crate::bundle::Card>,
-    pub theme_note: String,
+    /// свои шаблоны программ (tmpltab.rs): список, отпечаток папки, заметка, о каком спросили «в корзину?»
+    pub templates: Vec<crate::appthemes::Tmpl>,
+    pub tmpl_stamp: u64,
+    pub tmpl_note: String,
+    pub tmpl_ask: Option<String>,
     pub viz: Vec<f32>,
     /// когда эквалайзеры плеера перерисованы последний раз: спектр идёт 60 fps, им хватит 30
     pub viz_at: Instant,
@@ -711,6 +714,8 @@ pub struct App {
     pub(crate) inhibit_mgr: Option<crate::caffeine::Manager>,
     pub(crate) idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
     pub(crate) idle_notes: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub(crate) flow_when_idles: std::collections::BTreeMap<u32, ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub(crate) flow_when_idle_seat: Option<wayland_client::protocol::wl_seat::WlSeat>,
     pub(crate) idle_cfg: (u32, u32),
     pub(crate) screen_time_idle: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
     pub(crate) screen_time_probe: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
@@ -806,8 +811,10 @@ impl State {
     pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
         hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&set.reveal), set.reveal_grain);
         State {
-            phone: Default::default(),
             flow: crate::flow::Flow::load(crate::config::config_dir().join("hikari/flow-v1.json")),
+            #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+            connect_discovery: Default::default(),
+            flow_when_facts: Default::default(),
             flow_ui: Default::default(),
             config_plan: None,
             config_test: None,
@@ -893,8 +900,10 @@ impl State {
             art_hd: HashMap::new(),
             art_big: HashMap::new(),
             color_page: 0,
-            themes: vec![],
-            theme_note: String::new(),
+            templates: vec![],
+            tmpl_stamp: 0,
+            tmpl_note: String::new(),
+            tmpl_ask: None,
             viz: vec![],
             viz_at: Instant::now(),
             seek: None,
@@ -1026,6 +1035,7 @@ impl State {
 }
 
 pub fn run() {
+    let inherited_shell = std::env::var_os("HIKARI_RESTARTED").is_some();
     crate::proc::note_inherited();
     // из TTY или по ssh: понятная строка вместо паники
     let Ok(conn) = Connection::connect_to_env() else {
@@ -1102,6 +1112,7 @@ pub fn run() {
     let wm = Wm::new();
 
     let mut st = State::new(set, wm);
+    if inherited_shell { st.flow.events.suppress_start(); }
     st.night.gamma_available = globals.contents().with_list(|list| {
         list.iter().any(|g| g.interface == "zwlr_gamma_control_manager_v1" && g.version >= 1)
     });
@@ -1137,6 +1148,8 @@ pub fn run() {
         lock_surfs: vec![],
         idle,
         idle_notes: vec![],
+        flow_when_idles: Default::default(),
+        flow_when_idle_seat: None,
         inhibit_mgr,
         idle_cfg: (0, 0),
         screen_time_idle: None,

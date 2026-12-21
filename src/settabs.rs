@@ -11,12 +11,11 @@ use crate::ui::{Act, Cur, Tone, Ui};
 pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let s = &st.set;
-    // три раздела: палитра, свои темы (#8), программы в цветах палитры (#17)
+    // два раздела: палитра и программы в цветах палитры (#17)
     // кнопки разделов справа налево, каждая по своей надписи (по-английски она короче)
     let mut x = b.right();
     for (i, (name, icon, act)) in [
         ("палитра", "drop", "color_page_pal"),
-        ("темы", "grid", "color_page_themes"),
         ("программы", "term", "color_page_apps"),
     ]
     .into_iter()
@@ -38,8 +37,7 @@ pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
     }
     let tw = x - b.x - 6;
     match st.color_page {
-        1 => return crate::themetab::tab(ui, st, b, tw),
-        2 => return app_themes(ui, st, b, tw),
+        1 => return app_themes(ui, st, b, tw),
         _ => {}
     }
     let mut y = title(
@@ -294,6 +292,9 @@ fn app_themes(ui: &mut Ui, st: &State, b: R, tw: i32) {
         y += 46;
     }
     ui.wrap(PX, R::new(b.x, y, b.w, 60), "файл цветов — hikari-colors.* рядом с конфигом и строка подключения; где строкой нельзя — тема Hikari, её выбирают в самой программе. Выключил — наши файлы и строки уходят", t.text_faint, 3);
+    if s.theme_apps.iter().any(|a| a == "templates") {
+        crate::tmpltab::section(ui, st, b, y + 70);
+    }
 }
 
 /// раздел «виджеты» вкладки «рабочий стол»: строка — подпись с пояснением слева, управление

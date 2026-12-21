@@ -721,6 +721,7 @@ pub(crate) fn bar_module_kind(id: &str) -> &str {
 }
 
 pub const ALL_MODULES: &[(&str, &str)] = &[
+    ("flow", "автоматизация"),
     ("launcher", "лаунчер"),
     ("workspaces", "столы"),
     ("tasks", "окна"),
@@ -1171,6 +1172,7 @@ impl Settings {
         self.glass = self.glass.clamp(0.15, 1.0);
         // Старый общий «глаз» превращаем в локальное состояние уже существующих разделителей.
         self.migrate_hidden_separators();
+        self.bar_hidden.retain(|m| m != "phone");
         // модули, которых больше нет (лаунчер, «стол», профиль, погода, скрипты)
         for l in [
             &mut self.bar_left,
@@ -1704,6 +1706,30 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::Settings;
+
+    #[test]
+    fn legacy_phone_module_no_longer_occupies_any_bar_or_island_slot() {
+        let v = serde_json::json!({
+            "barV": 1,
+            "barLeft": ["phone", "workspaces"],
+            "barCenter": ["flow", "phone", "clock"],
+            "barRight": ["phone", "bt"],
+            "barHidden": ["phone", "cpu"],
+            "islandMods": ["phone", "bt", "clock"],
+            "islandLeft": ["phone", "walls"],
+            "islandRight": ["kb", "phone"]
+        });
+        let s = Settings::parse_disk(v.as_object().unwrap().clone());
+        assert_eq!(s.bar_left, ["workspaces"]);
+        assert_eq!(s.bar_center, ["flow", "clock"]);
+        assert_eq!(s.bar_right, ["bt"]);
+        assert_eq!(s.bar_hidden, ["cpu"]);
+        assert_eq!(s.island_mods, ["bt", "clock"]);
+        assert_eq!(s.island_left, ["walls"]);
+        assert_eq!(s.island_right, ["kb"]);
+        assert!(crate::settings::find("phone").is_none());
+        assert!(crate::settings::find("flow").is_some());
+    }
 
     #[test]
     fn deleted_widget_cannot_reclaim_an_archived_or_still_mapped_id() {

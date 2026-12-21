@@ -190,6 +190,11 @@ fn help_msg(y: &Sty) {
             "power menu / lock",
         ),
         (
+            "flow-run ID",
+            "запустить включённый ручной сценарий Flow",
+            "run an enabled manual Flow rule",
+        ),
+        (
             "hide",
             if crate::features::UMBRIEL {
                 "скрыть окно в фокусе из трансляции"
@@ -293,6 +298,7 @@ pub fn msg_ok(cmd: &str) -> bool {
     let one = |w: &mut std::str::SplitWhitespace| w.next().is_none();
     match head {
         "touchpad" => matches!(cmd.trim(), "touchpad on" | "touchpad off"),
+        "flow-run" => crate::ipc::flow_manual_id(cmd.trim()).is_some(),
         "hide" => crate::features::PRIVACY && one(&mut w),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
         | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),

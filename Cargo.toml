@@ -22,6 +22,7 @@ zeroize = "1"
 rustix = { version = "1", features = ["fs"] }
 hikari-px = { path = "px" }
 hikari-launch = { path = "launch" }
+hikari-connect-core = { path = "connect-core", optional = true }
 smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
@@ -62,6 +63,8 @@ weather = ["dep:ort"]
 launcher = []
 clipboard = []
 snap = []
+# Предпросмотр Connect: приём объявлений после ручного выбора сети, вне full.
+connect-preview = ["dep:hikari-connect-core", "hikari-connect-core/linux-lan"]
 # переезд со старого имени yami-lite: install.sh включает сам, пока есть следы (или --rename)
 rename = []
 # fan (вентилятор ThinkPad) в full не входит — только отдельно, --fan
@@ -73,7 +76,7 @@ umbriel = []
 labwc = []
 
 [workspace]
-members = ["px", "launch", "connect-daemon"]
+members = ["px", "launch", "connect-core"]
 default-members = ["."]
 
 [profile.release]

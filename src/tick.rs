@@ -99,6 +99,8 @@ impl App {
         self.config_tick();
         reap_inherited();
         self.screen_time_tick(Instant::now());
+        #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+        self.connect_discovery_tick();
         // скриншот: вспышка догорела, курсор ушёл из горячего угла — закрыть оверлей
         self.snap_tick();
         self.annotate_expire(Instant::now());
@@ -306,6 +308,7 @@ impl App {
                 }
             }
             self.check_settings_file();
+            self.templates_tick();
             // ночной свет упал сам — значок в баре гаснет
             let n = self.st.night.running();
             if n != self.st.night.on {

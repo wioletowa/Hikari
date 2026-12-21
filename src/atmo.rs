@@ -299,7 +299,7 @@ pub fn animated(st: &State) -> bool {
 // ── солнце ──────────────────────────────────────────────────────────────────
 
 /// откуда место: из погоды, иначе из ночного света
-fn place(st: &State) -> Option<(f64, f64)> {
+pub(crate) fn place(st: &State) -> Option<(f64, f64)> {
     if st.weather.at > 0 && (st.weather.lat != 0.0 || st.weather.lon != 0.0) {
         return Some((st.weather.lat, st.weather.lon));
     }

@@ -40,7 +40,10 @@ impl App {
             }
             Act::SSearchHit(id) => self.search_go(*id),
             Act::STab(id) => {
-                if *id != "phone" { self.st.phone = Default::default(); }
+                #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+                if *id != "connect" && self.st.stab == "connect" {
+                    self.connect_discovery_reset();
+                }
                 if *id != "notif" && self.st.notifs.has_test() {
                     self.dismiss_notif_test();
                 }
@@ -107,6 +110,9 @@ impl App {
                     None => s.theme_apps.push(id.to_string()),
                 }
                 self.settings_changed();
+                if *id == "templates" {
+                    self.templates_refresh(true);
+                }
                 return true;
             }
             Act::SCtlDrag(from, k) => {
@@ -317,18 +323,16 @@ impl App {
                         self.show_osd(k);
                     }
                 }
-                "color_page_pal" | "color_page_themes" | "color_page_apps" => {
-                    self.st.color_page = match *k {
-                        "color_page_themes" => 1,
-                        "color_page_apps" => 2,
-                        _ => 0,
-                    };
+                "color_page_pal" | "color_page_apps" => {
+                    self.st.color_page = u8::from(*k == "color_page_apps");
                     if self.st.color_page == 1 {
-                        self.theme_do("list", 0);
+                        self.templates_refresh(true);
                     }
                     self.dirty_panels();
                 }
-                "theme_save" => self.theme_do("save", 0),
+                "tmpl_open" => self.template_open_dir(),
+                "tmpl_add" => self.template_add(),
+                "tmpl_keep" => self.template_ask(None),
                 "hex_apply" => self.apply_hex(),
                 "theme_dark" | "theme_light" => {
                     s.light = *k == "theme_light";
@@ -448,8 +452,8 @@ impl App {
                 }
                 _ => {}
             },
-            Act::STheme(i) => self.theme_do("apply", *i),
-            Act::SThemeDel(i) => self.theme_do("remove", *i),
+            Act::STmplDel(i) => self.template_ask(Some(*i)),
+            Act::STmplTrash(i) => self.template_trash(*i),
             Act::SModDel(si, i) => {
                 let l = s.side_mut(*si);
                 if *i < l.len() {

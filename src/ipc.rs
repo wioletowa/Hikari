@@ -123,6 +123,15 @@ fn ipc_allowed_during_config_conflict(cmd: &str) -> bool {
     ) || cmd.starts_with("launcher query ")
 }
 
+/// Идентификатор сохранённого правила, не имя, путь или команда.
+pub(crate) fn flow_manual_id(cmd: &str) -> Option<u32> {
+    let id = cmd.strip_prefix("flow-run ")?;
+    if id.is_empty() || id.len() > 10 || id.starts_with('0') || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    id.parse().ok()
+}
+
 impl crate::app::App {
     // ── команды (IPC) ───────────────────────────────────────────────────────
     pub fn ipc(&mut self, cmd: &str) {
@@ -266,6 +275,13 @@ impl crate::app::App {
                 }
                 _ => {}
             },
+            c if c.starts_with("flow-run ") => {
+                if !self.st.locked && !self.st.screen_time.suspended && self.st.config_test.is_none() {
+                    if let Some(id) = flow_manual_id(c) {
+                        let _ = self.flow_run_manual(id);
+                    }
+                }
+            }
             c if c.starts_with("settings ") => self.open_settings_tab(c[9..].trim()),
             c if c.starts_with("popup ") => {
                 let kind = crate::popups::KINDS
@@ -326,6 +342,14 @@ impl crate::app::App {
         }
         self.ptr = Some((sid, lx, ly));
         if let Some(z) = self.zone_at(sid, lx, ly) {
+            // Для Flow используем явный идентификатор через flow-run, а не попадание в координаты.
+            #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+            if matches!(&z.act, crate::ui::Act::Connect(_)) {
+                return;
+            }
+            if matches!(&z.act, crate::ui::Act::FlowBarRun(_)) {
+                return;
+            }
             self.on_click(z.act.clone(), button, sid, z.r);
         }
     }
@@ -336,8 +360,11 @@ impl crate::app::App {
             return;
         };
         self.st.flow_ui.cancel_launch_review();
-        if t != "phone" { self.st.phone = Default::default(); }
         self.st.stab = t;
+        #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+        if t != "connect" && self.st.stab == "connect" {
+            self.connect_discovery_reset();
+        }
         if !self.st.settings_shown {
             self.open_settings();
         } else {
@@ -349,7 +376,20 @@ impl crate::app::App {
 
 #[cfg(test)]
 mod tests {
-    use super::ipc_allowed_during_config_conflict;
+    use super::{flow_manual_id, ipc_allowed_during_config_conflict};
+
+    #[test]
+    fn manual_flow_ipc_accepts_only_positive_canonical_ids() {
+        assert_eq!(flow_manual_id("flow-run 1"), Some(1));
+        assert_eq!(flow_manual_id("flow-run 4294967295"), Some(u32::MAX));
+        for cmd in [
+            "flow-run", "flow-run ", "flow-run 0", "flow-run 01", "flow-run -1",
+            "flow-run +1", "flow-run 4294967296", "flow-run 1 2", "flow-run  1",
+            "flow-run 1\nquit", "flow-run spotify", "flow-run ١", "flow-run 1; true",
+        ] {
+            assert_eq!(flow_manual_id(cmd), None, "{cmd:?}");
+        }
+    }
 
     #[test]
     fn launcher_still_routes_ipc_while_settings_saves_are_blocked() {
@@ -381,6 +421,7 @@ mod tests {
             "launcher center",
             "launcher key shift-enter",
             "launcher unknown",
+            "flow-run 42",
         ] {
             assert!(!ipc_allowed_during_config_conflict(cmd), "{cmd}");
         }

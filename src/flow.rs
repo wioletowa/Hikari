@@ -21,6 +21,7 @@ pub(crate) enum Trigger {
     Sunset,
     Headphones,
     Sharing,
+    Event(crate::flow_when::Event),
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,14 +101,19 @@ pub(crate) struct Snapshot {
     pub sunset: Option<bool>,
     pub headphones: Option<bool>,
     pub sharing: Option<bool>,
+    pub event: Option<bool>,
 }
 
-fn text_ok(s: &str, max: usize) -> bool {
+pub(crate) fn text_ok(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(|c| c.is_control() ||
         matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}'))
 }
 
 impl Rule {
+    fn is_event(&self) -> bool {
+        self.nodes.iter().any(|n| matches!(&n.kind, Kind::When(Trigger::Event(_))))
+    }
+
     fn external_denial(&self) -> Option<&'static str> {
         self.nodes.iter().find_map(|n| match &n.kind {
             Kind::Do(a) => crate::flow_external::blocked_reason(a).map(|why| why.message()),
@@ -142,6 +148,7 @@ impl Rule {
                     if matches!(t, Trigger::LowBattery(0 | 101..=255)) {
                         return Err("порог заряда: 1–100%".into());
                     }
+                    if let Trigger::Event(e) = t { e.validate()?; }
                 }
                 Kind::If(Condition::OnBatteryBelow(0 | 101..=255)) => {
                     return Err("порог заряда: 1–100%".into())
@@ -173,6 +180,12 @@ impl Rule {
         let Some(start) = trigger else {
             return Err("нет начального блока «Когда»".into());
         };
+        if Self::is_event(self) && self.nodes.iter().any(|n| n.kind == Kind::Do(Action::StartSpotify)) {
+            return Err(crate::i18n::select(
+                "Одноразовые события не запускают внешние программы",
+                "One-shot events do not launch external programs",
+            ).into());
+        }
         if actions == 0 {
             return Err("добавь хотя бы одно действие".into());
         }
@@ -242,6 +255,7 @@ impl Rule {
                         Trigger::Sunset => s.sunset,
                         Trigger::Headphones => s.headphones,
                         Trigger::Sharing => s.sharing,
+                        Trigger::Event(_) => s.event,
                     }?;
                     if !yes {
                         return Some(vec![]);
@@ -332,6 +346,7 @@ pub(crate) struct Flow {
     revisions: BTreeMap<u32, u64>,
     pub error: Option<String>,
     previous: BTreeMap<u32, (u64, Vec<Action>)>,
+    pub(crate) events: crate::flow_when::Edges,
     baseline: Db,
     unsaved_off: BTreeSet<u32>,
 }
@@ -391,6 +406,7 @@ impl Flow {
             revisions: db.revisions,
             error,
             previous: BTreeMap::new(),
+            events: Default::default(),
             baseline,
             unsaved_off: BTreeSet::new(),
         }
@@ -481,6 +497,7 @@ impl Flow {
         );
         self.save(db)?;
         self.previous.remove(&rule.id);
+        self.events.remove(rule.id);
         Ok(rule.id)
     }
     pub(crate) fn remove(&mut self, id: u32) -> Result<(), String> {
@@ -496,6 +513,7 @@ impl Flow {
             ));
         }
         self.previous.remove(&id);
+        self.events.remove(id);
         Ok(())
     }
     fn disable_locally(&mut self, id: u32) {
@@ -503,6 +521,7 @@ impl Flow {
             r.enabled = false;
         }
         self.previous.remove(&id);
+        self.events.remove(id);
         self.unsaved_off.insert(id);
     }
     pub(crate) fn set_enabled(&mut self, id: u32, on: bool) -> Result<(), String> {
@@ -536,6 +555,7 @@ impl Flow {
         if !on {
             self.previous.remove(&id);
         }
+        self.events.remove(id);
         Ok(())
     }
     pub(crate) fn export(&self, id: u32) -> Result<String, String> {
@@ -573,6 +593,21 @@ impl Flow {
     }
     /// One-shot edges are not inferred from held privacy levels. Preserve unknown telemetry as
     /// unknown, and distinguish two visually identical launch nodes on different branches.
+    pub(crate) fn rule_event(rule: &Rule) -> Option<&crate::flow_when::Event> {
+        rule.nodes.iter().find_map(|node| match &node.kind {
+            Kind::When(Trigger::Event(event)) => Some(event),
+            _ => None,
+        })
+    }
+
+    fn rule_facts(&self, rule: &Rule, facts: &Snapshot) -> Snapshot {
+        let mut own = facts.clone();
+        if Self::rule_event(rule).is_some() {
+            own.event = Some(self.events.level(rule.id, self.revision(rule.id), std::time::Instant::now()));
+        }
+        own
+    }
+
     pub(crate) fn spotify_levels(
         &self,
         facts: &Snapshot,
@@ -589,7 +624,7 @@ impl Flow {
             let plan = rule
                 .external_denial()
                 .is_none()
-                .then(|| rule.plan_nodes(facts))
+                .then(|| rule.plan_nodes(&self.rule_facts(rule, facts)))
                 .flatten();
             for n in rule
                 .nodes
@@ -620,12 +655,15 @@ impl Flow {
             .filter(|r| r.enabled && r.external_denial().is_none())
         {
             let rev = self.revision(r.id);
+            let facts = self.rule_facts(r, s);
             let held = self.previous.entry(r.id).or_insert((rev, vec![]));
             if rev != held.0 {
                 *held = (rev, vec![]);
             }
-            if let Some(plan) = r.plan(s) {
+            if let Some(plan) = r.plan(&facts) {
                 held.1 = plan;
+            } else if Self::rule_event(r).is_some() {
+                held.1.clear();
             }
             out.extend(held.1.iter().cloned().map(|a| (r.id, a)));
         }

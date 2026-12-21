@@ -22,8 +22,34 @@ impl App {
     }
 
     pub fn on_click(&mut self, a: Act, button: u32, sid: u32, zone: R) {
-        if let Act::Phone(c) = a {
-            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) && self.st.stab == "phone" && !self.st.locked && self.st.config_test.is_none() { self.phone_click(c); }
+        #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+        if let Act::Connect(action) = a {
+            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
+                self.connect_discovery_click(action);
+            }
+            return;
+        }
+        if matches!(a, Act::OpenFlow | Act::FlowBarRun(_) | Act::FlowBarSettings) {
+            if button != LMB || self.st.locked || self.st.screen_time.suspended || self.st.config_test.is_some() {
+                return;
+            }
+            let surface = self.surf_kind(sid);
+            match a {
+                Act::OpenFlow if surface == Some(SKind::Bar) => {
+                    let (out, x, _) = self.anchor(sid, zone);
+                    self.open_popup("flow", &out, x);
+                }
+                Act::FlowBarRun(id) if surface == Some(SKind::Popup) && self.st.popup_is("flow") => {
+                    if self.flow_run_manual(id) {
+                        self.close_popup();
+                    }
+                }
+                Act::FlowBarSettings if surface == Some(SKind::Popup) && self.st.popup_is("flow") => {
+                    self.close_popup();
+                    self.open_settings_tab("flow");
+                }
+                _ => {}
+            }
             return;
         }
         if let Act::Flow(a) = a {

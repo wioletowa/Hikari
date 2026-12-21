@@ -44,40 +44,46 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
 }
 
 const PAIRS: &[(&str, &str)] = &[
+    ("копировать путь", "copy path"),
+    #[cfg(feature = "connect-preview")]
     ("телефон", "Phone"),
-    ("Служба Hikari Connect не запущена.", "The Hikari Connect service is not running."),
-    ("Служба не ответила или не поддерживает этот запрос.", "The service did not respond or does not support this request."),
-    ("Телефон или запрос изменился. Обнови список.", "The device or request changed. Refresh the list."),
-    ("Файл изменился или недоступен. Выбери его заново.", "File changed or unavailable. Choose it again."),
-    ("Служба отклонила запрос. Обнови список и проверь телефон.", "Request rejected. Refresh the list and check the phone."),
-    ("Запрос на звонок передан службе.", "Ring request handed to the service."),
-    ("Подтверждение передано. Обнови список после сопряжения.", "Confirmation sent. Refresh after pairing."),
-    ("Файл передан службе для отправки.", "File queued with the service for transfer."),
-    ("Выбрать файл для телефона", "Choose a file for the phone"),
-    ("Нужен zenity или kdialog для выбора файла.", "File selection requires Zenity or KDialog."),
-    ("Устройств пока нет.", "No devices yet."),
-    ("Список обновлён.", "Device list refreshed."),
-    ("Открой KDE Connect на телефоне. На компьютере отдельно запусти hikari-connect run.", "Open KDE Connect on the phone and run hikari-connect run on this computer."),
-    ("Обновить список", "Refresh list"),
-    ("Подожди…", "Working…"),
+    #[cfg(feature = "connect-preview")]
+    ("Подключение недоступно в этой сборке", "Connection is unavailable in this build"),
+    #[cfg(feature = "connect-preview")]
+    ("Поиск устройств и сопряжение ещё не подключены.", "Device discovery and pairing are not wired up yet."),
+    #[cfg(feature = "connect-preview")]
+    ("Эта вкладка не обращается к сети и не показывает неподтверждённые устройства.", "This page does not access the network or show unverified devices."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Порт UDP 1716 занят другой службой.", "UDP port 1716 is in use by another service."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Система запретила поиск на этом интерфейсе.", "The system denied discovery on this interface."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Интерфейс недоступен. Обновите список сетей.", "Interface unavailable. Refresh the network list."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Нет подходящих локальных сетей IPv4.", "No suitable local IPv4 networks."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Поиск остановлен.", "Discovery stopped."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Время поиска истекло.", "Discovery timed out."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Предпросмотр: Hikari слушает объявления KDE Connect. Телефон пока не видит этот ПК, сопряжение ещё недоступно.", "Preview: Hikari listens for KDE Connect announcements. Your phone cannot see this PC yet; pairing is not available."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Остановить поиск", "Stop discovery"),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Откройте KDE Connect на телефоне и обновите список устройств.", "Open KDE Connect on your phone and refresh the device list."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Обнаруженные устройства · не сопряжены", "Discovered devices · not paired"),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Начать поиск", "Start discovery"),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Выбрать сеть вручную", "Choose network manually"),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Обновить список сетей", "Refresh network list"),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Нет однозначной локальной сети. Выберите сеть вручную.", "No unambiguous local network. Choose one manually."),
+    #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+    ("Начать поиск в выбранной сети", "Start discovery on selected network"),
     ("Устройства", "Devices"),
-    ("Нажми «Обновить список». Чтобы создать пару, отправь запрос из приложения на телефоне.", "Refresh to list devices. To pair, send a request from the app on your phone."),
-    ("Не в сети", "Offline"),
-    ("Сопряжён", "Paired"),
-    ("Запрос пары", "Pairing request"),
-    ("Не сопряжён", "Not paired"),
-    ("Выбранный телефон", "Selected phone"),
-    ("Телефон не в сети. Обнови список, когда он подключится.", "Phone is offline. Refresh once it reconnects."),
-    ("Код на телефоне", "Code on the phone"),
-    ("Код совпадает · создать пару", "Codes match · pair"),
-    ("Запроси сопряжение в KDE Connect на телефоне, затем обнови список.", "Request pairing from KDE Connect on your phone, then refresh."),
-    (" · заряжается", " · charging"),
-    ("нет данных", "unavailable"),
-    ("Заряд", "Battery"),
-    ("Подтверди отправку файла", "Confirm file transfer"),
-    ("Отправить файл", "Send file"),
-    ("Найти телефон", "Ring phone"),
-    ("Выбрать файл…", "Choose file…"),
     ("автоматизация", "Automation"),
     ("оформление слева", "Left-side artwork"),
     ("полоса прогресса", "Progress bar"),
@@ -937,11 +943,14 @@ const PAIRS: &[(&str, &str)] = &[
     ("от края", "from the edge"),
     ("палитра", "palette"),
     ("темы", "themes"),
-    ("свои темы — щелчок применяет", "your themes: a click applies one"),
-    ("пока пусто — сохрани текущий вид кнопкой ниже", "empty so far: keep the current look with the button below"),
-    ("сохранить текущий вид", "keep the current look"),
-    ("поделиться своей: hikari theme export ФАЙЛ", "share yours: hikari theme export FILE"),
-    ("поставить чужую: hikari theme import ФАЙЛ или ССЫЛКА", "apply someone's: hikari theme import FILE or LINK"),
+    ("Шаблон — текстовый файл в ~/.config/hikari/templates. Первая строка — куда записать: «#! output: ~/.config/программа/colors.conf». Дальше текст конфига, где вместо цветов {{accent}}, {{bg}}, {{text}}, {{color0}}…{{color15}} ({{accent.hex}} — без #, {{accent.rgb}} — r, g, b). Hikari перепишет файл при смене палитры — подключи его в программе.", "A template is a text file in ~/.config/hikari/templates. The first line says where to write: “#! output: ~/.config/app/colors.conf”. Then the config text with {{accent}}, {{bg}}, {{text}}, {{color0}}…{{color15}} in place of colors ({{accent.hex}} — no #, {{accent.rgb}} — r, g, b). Hikari rewrites the file when the palette changes — include it in the app."),
+    ("добавить файл…", "add a file…"),
+    ("пока пусто — добавь файл или положи его в папку", "empty for now — add a file or drop it into the folder"),
+    ("в корзину?", "move to trash?"),
+    ("да", "yes"),
+    ("не текст или больше 64 КБ — не пишется", "not text or over 64 KB — not written"),
+    ("нет строки «#! output: путь» — не пишется", "no “#! output: path” line — not written"),
+    ("шаблон для Hikari", "template for Hikari"),
     ("всплывашка музыки", "music popup"),
     // окна
     ("ширина", "width"),

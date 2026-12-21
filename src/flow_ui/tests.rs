@@ -5,7 +5,7 @@ use crate::{config::Settings, gfx::Canvas, icons::Icons};
 fn branches_reconnect_independently_and_reject_cycles() {
     let mut r = blank();
     let mut e = Editor::default();
-    e.begin(r.clone(), true);
+    e.begin(r.clone());
     e.add(Kind::If(Condition::Unplugged));
     e.add(Kind::Do(Action::Quiet));
     e.add(Kind::Do(Action::HideDock));
@@ -33,9 +33,205 @@ fn branches_reconnect_independently_and_reject_cycles() {
 }
 
 #[test]
+fn unchanged_drafts_including_every_template_leave_in_one_step() {
+    let mut existing = template(0);
+    existing.id = 42;
+    for rule in (0..5).map(template).chain([blank(), existing]) {
+        let mut editor = Editor::default();
+        editor.begin(rule.clone());
+        assert_eq!(editor.revision().as_ref(), Some(&rule));
+        assert!(!editor.dirty);
+        // Выбор, смена группы и возврат каретки не меняют данные.
+        editor.select(rule.nodes.last().unwrap().id);
+        editor.changed();
+        assert!(!editor.dirty);
+        editor.back();
+        assert!(editor.draft.is_none());
+        assert!(!editor.confirm_discard);
+    }
+}
+
+#[test]
+fn leave_page_retains_only_actual_edits_and_reverting_clears_dirty() {
+    let mut e = Editor::default();
+    let mut rule = template(2);
+    rule.id = 27;
+    rule.name = format!("  {}  ", "x".repeat(90));
+    e.begin(rule.clone());
+    e.leave_page();
+    assert!(e.draft.is_none());
+
+    e.begin(rule.clone());
+    let p = rule.nodes[0].clone();
+    e.place(p.id, p.x + 5, p.y);
+    assert!(e.dirty);
+    // В т. ч. при сохранении другой правки имя не обрезается.
+    assert_eq!(e.revision().unwrap().name, rule.name);
+    e.title.set("Оставить черновик");
+    e.changed();
+    e.back();
+    assert!(e.confirm_discard);
+    e.leave_page();
+    assert!(!e.confirm_discard);
+    assert_eq!(e.revision().unwrap().name, "Оставить черновик");
+    e.title.set(&rule.name);
+    e.changed();
+    assert!(e.dirty);
+    e.place(p.id, p.x, p.y);
+    assert!(!e.dirty);
+    assert_eq!(e.revision().unwrap(), rule);
+    e.back();
+    assert!(e.draft.is_none());
+}
+
+#[test]
+fn confirmation_only_offers_stay_save_and_discard_even_in_small_settings() {
+    let mut st = fixture(false);
+    st.flow_ui.title.set("Changed");
+    st.flow_ui.changed();
+    st.flow_ui.back();
+    for size in [(600, 360), (800, 600)] {
+        let (_, zones) = native(&st, size);
+        let zone = |a| zones.iter().find(|z| z.act == act(a)).map(|z| z.r);
+        let keep = zone(UiAct::KeepEditing).unwrap();
+        let save = zone(UiAct::Save).unwrap();
+        let discard = zone(UiAct::Discard).unwrap();
+        assert!(keep.bottom() <= save.y && save.bottom() <= discard.y);
+        assert!(keep.y >= 0 && discard.bottom() <= size.1);
+        assert!(zone(UiAct::Back).is_none());
+        assert!(zone(UiAct::FocusTitle).is_none());
+        assert!(zone(UiAct::AddAction).is_none());
+    }
+}
+
+#[test]
+fn reselecting_a_catalogue_item_preserves_configured_values_and_is_not_an_edit() {
+    use crate::flow_when::Event;
+    for k in [
+        Kind::When(Trigger::Event(Event::Schedule("21:35 67".into()))),
+        Kind::When(Trigger::Event(Event::AppOpened("example.Editor".into()))),
+        Kind::When(Trigger::Event(Event::ChargeAbove(74))),
+        Kind::When(Trigger::LowBattery(17)), Kind::If(Condition::OnBatteryBelow(27)),
+        Kind::Do(Action::Volume(71)), Kind::Do(Action::Theme("dusk".into())),
+    ] {
+        let mut r = blank();
+        r.nodes[0].kind = k.clone();
+        let mut e = Editor::default();
+        e.begin(r);
+        e.picker = true;
+        e.pick_group = when_group(&k);
+        let i = choices(&k).iter().position(|choice| same_choice(choice, &k)).unwrap();
+        e.pick_choice(i);
+        assert_eq!(&e.node().unwrap().kind, &k);
+        assert!(!e.dirty && !e.picker);
+    }
+}
+
+#[test]
+fn picker_validates_visible_group_and_never_switches_to_unavailable_fullscreen() {
+    use crate::flow_when::Event;
+    let mut e = Editor::default();
+    e.begin(blank());
+    let list = choices(&e.node().unwrap().kind);
+    let full = list.iter().position(|k| k == &Kind::When(Trigger::Event(Event::FullscreenOn))).unwrap();
+    let focus = list.iter().position(|k| k == &Kind::When(Trigger::Event(Event::AppFocused(String::new())))).unwrap();
+    e.picker = true;
+    e.pick_group = 0;
+    e.pick_choice(focus);
+    assert!(!e.dirty && e.picker);
+    e.pick_group = 1;
+    e.pick_choice(full);
+    assert!(!e.dirty && e.picker);
+    e.pick_choice(focus);
+    assert!(e.dirty && !e.picker);
+    assert_eq!(&e.node().unwrap().kind, &list[focus]);
+}
+
+#[test]
+fn selecting_a_block_reopens_its_inspector_from_simulation() {
+    let mut st = fixture(true);
+    let current = st.flow_ui.selected.unwrap();
+    st.flow_ui.select(current);
+    assert!(st.flow_ui.preview == Preview::Closed);
+    assert!(native(&st, (900, 675)).1.iter().any(|z| z.act == act(UiAct::OpenPicker)));
+}
+
+#[test]
+fn native_scrolled_picker_has_separate_hit_zones_and_reflows_when_closed() {
+    use crate::flow_when::Event;
+    for (w, h) in [(640, 430), (1030, 575)] {
+        let mut st = fixture(false);
+        let e = &mut st.flow_ui;
+        e.select(1);
+        e.picker = true;
+        e.pick_group = 1;
+        let list = choices(&e.node().unwrap().kind);
+        let app = list.iter().position(|k| k == &Kind::When(Trigger::Event(Event::AppOpened(String::new())))).unwrap();
+        let full = list.iter().position(|k| k == &Kind::When(Trigger::Event(Event::FullscreenOn))).unwrap();
+        // Стартуем с большого сдвига, как после смены размера окна или закрытия длинного списка.
+        st.sscroll = (1600, "flow");
+        st.flow_ui.scroll_reflow.set(true);
+        let (_, zones) = native(&st, (w,h));
+        assert!(crate::settings::scroll_of(&st) < 1600);
+        let mut opts = zones.iter().filter(|z| matches!(z.act, Act::Flow(UiAct::Pick(_))));
+        let app_zone = opts.clone().find(|z| z.act == act(UiAct::Pick(app))).unwrap();
+        assert!(app_zone.r.x >= 0 && app_zone.r.right() <= w && app_zone.r.bottom() <= h);
+        assert!(!opts.clone().any(|z| z.act == act(UiAct::Pick(full))));
+        while let Some(z) = opts.next() {
+            for next in opts.clone() {
+                let both = z.r.inter(&next.r);
+                assert!(both.w == 0 || both.h == 0);
+            }
+        }
+        let old_scroll = crate::settings::scroll_of(&st);
+        st.flow_ui.pick_choice(app);
+        st.flow_ui.scroll_reflow.set(true);
+        let (_, zones) = native(&st, (w,h));
+        assert!(crate::settings::scroll_of(&st) < old_scroll);
+        assert!(zones.iter().any(|z| z.act == act(UiAct::FocusValue)));
+    }
+}
+
+#[test]
+fn all_when_categories_share_the_event_columns_at_each_width() {
+    // Полноценная вкладка настроек, включая боковую панель и весь редактор.
+    let mut st = fixture(false);
+    st.flow_ui.select(1);
+    st.flow_ui.picker = true;
+    let mut f = crate::font::Fonts::new();
+    let widest = choices(&st.flow_ui.node().unwrap().kind)
+        .iter()
+        .map(|k| f.width(crate::font::PX, &describe(k)))
+        .max()
+        .unwrap();
+    // 233 px занимает боковая панель с полями. Между ячейками зазор 6 px.
+    let min_for = |n| 233 + (widest + 18) * n - 6;
+    for (width, expected) in [(min_for(2) - 1, 1), (min_for(2), 2),
+                              (min_for(3) - 1, 2), (min_for(3), 3)] {
+        let mut reference = Vec::new();
+        for group in 0..6 {
+            st.flow_ui.pick_group = group;
+            let (_, zones) = native(&st, (width, 1180));
+            let bounds = |z: &crate::ui::Zone| (z.r.x, z.r.w);
+            let cats: Vec<_> = zones.iter().filter(|z| matches!(z.act, Act::Flow(UiAct::PickGroup(_)))).collect();
+            let events: Vec<_> = zones.iter().filter(|z| matches!(z.act, Act::Flow(UiAct::Pick(_)))).collect();
+            assert_eq!(cats.len(), 6);
+            let columns: Vec<_> = cats.iter().filter(|z| z.r.y == cats[0].r.y)
+                .map(|z| bounds(z)).collect();
+            assert_eq!(columns.len(), expected, "window width {width}, group {group}");
+            assert!(cats.last().unwrap().r.bottom() + 10 <= events[0].r.y);
+            for (i, z) in events.iter().enumerate() {
+                assert_eq!(bounds(z), columns[i % expected], "event {i}, group {group}");
+            }
+            if group == 0 { reference = columns; } else { assert_eq!(columns, reference); }
+        }
+    }
+}
+
+#[test]
 fn drag_is_absolute_preserves_edges_and_clamps_to_graph() {
     let mut e = Editor::default();
-    e.begin(template(1), false);
+    e.begin(template(1));
     e.graph.set(Some(Graph {
         area: R::new(230, 150, 470, 220),
     }));
@@ -81,7 +277,7 @@ fn export_cannot_overwrite_existing_file_or_follow_link() {
 fn fixture(preview: bool) -> State {
     let mut st = State::with_sys(Settings::default(), Default::default(), Default::default());
     st.stab = "flow";
-    st.flow_ui.begin(template(1), true);
+    st.flow_ui.begin(template(1));
     st.flow_ui.selected = Some(2);
     if preview {
         st.flow_ui.snapshot.battery = Some(16);
@@ -130,6 +326,8 @@ fn settings_draw_exposes_both_branch_ports_and_real_inspector() {
     let has = |a: UiAct| zones.iter().any(|z| z.act == act(a));
     assert!(has(UiAct::Output(cond, Port::Yes)));
     assert!(has(UiAct::Output(cond, Port::No)));
+    let port_zone = |p| zones.iter().find(|z| z.act == act(UiAct::Output(cond, p))).unwrap().r;
+    assert!(port_zone(Port::Yes).bottom() <= port_zone(Port::No).y);
     assert!(has(UiAct::Input(cond)));
     assert!(has(UiAct::OpenPicker));
     assert!(has(UiAct::RunPreview));

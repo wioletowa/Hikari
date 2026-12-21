@@ -89,6 +89,7 @@ fn base_size(kind: &str, st: &State) -> (i32, i32) {
             )
         }
         "jobs" => crate::jobs::popup_size(st),
+        "flow" => (380, 274),
         "tray" => (
             300,
             66 + tray_items(st)
@@ -159,6 +160,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "fan" => crate::fan::draw(ui, st, body),
         "hidden" => crate::hide::draw(ui, st, body),
         "jobs" => crate::jobs::draw(ui, st, body),
+        "flow" => flow_quick(ui, st, body),
         _ => {}
     }
     crate::dropdown::draw(ui, st, &crate::app::SKind::Popup, w, h);
@@ -1972,4 +1974,69 @@ impl App {
         crate::net::wifi_connect(n, pass, self.tx.clone(), self.st.net.clone());
         self.resize_popup();
     }
+}
+
+// Не исполняем ничего при отрисовке: список только для выбора ручного правила.
+const FLOW_BAR_ROWS: usize = 5;
+
+fn flow_bar_rules(st: &State) -> impl Iterator<Item = &crate::flow::Rule> {
+    st.flow.rules.iter().filter(|rule| {
+        rule.enabled
+            && matches!(crate::flow::Flow::rule_event(rule), Some(crate::flow_when::Event::Manual))
+    })
+}
+
+fn flow_quick(ui: &mut Ui, st: &State, b: R) {
+    if st.locked || st.screen_time.suspended || st.config_test.is_some() {
+        return;
+    }
+    let tr = crate::i18n::select;
+    let t = ui.t;
+    let total = flow_bar_rules(st).count();
+    ui.text_in(
+        PX,
+        R::new(b.x, b.y, b.w, 24),
+        tr("Ручной запуск Flow", "Run Flow manually"),
+        t.text_hi,
+    );
+    if total == 0 {
+        ui.wrap(
+            PX,
+            R::new(b.x, b.y + 42, b.w, 54),
+            tr("Нет включённых ручных сценариев.", "No enabled manual rules."),
+            t.text_dim,
+            2,
+        );
+    }
+    for (i, rule) in flow_bar_rules(st).take(FLOW_BAR_ROWS).enumerate() {
+        let y = b.y + 32 + i as i32 * 33;
+        let x = b.right() - 112;
+        ui.cv.text_in(ui.f, PX, R::new(b.x, y, x - b.x - 8, 29), &rule.name, t.text);
+        ui.button(
+            R::new(x, y, 112, 29),
+            tr("Запустить", "Run"),
+            "play",
+            Tone::Plain,
+            false,
+            true,
+            Act::FlowBarRun(rule.id),
+        );
+    }
+    if total > FLOW_BAR_ROWS {
+        ui.text_in(
+            PX,
+            R::new(b.x, b.y + 199, b.w, 18),
+            &crate::tf!("Ещё сценариев: {}", "More rules: {}", total - FLOW_BAR_ROWS),
+            t.text_dim,
+        );
+    }
+    ui.button(
+        R::new(b.x, b.bottom() - 27, b.w, 28),
+        tr("Настройки Flow", "Flow settings"),
+        "gear",
+        Tone::Plain,
+        false,
+        true,
+        Act::FlowBarSettings,
+    );
 }

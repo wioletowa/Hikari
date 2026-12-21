@@ -71,6 +71,10 @@ pub(crate) fn tab(ui: &mut Ui, st: &State, b: R) {
         return;
     }
     if let Some(r) = &s.draft {
+        if s.confirm_discard {
+            discard_page(ui, b, y);
+            return;
+        }
         editor(ui, st, b, y, r);
         return;
     }
@@ -476,13 +480,22 @@ fn icon_button_width(ui: &mut Ui, label: &str) -> i32 {
     ui.f.width(PX, (ui.tr)(label)) + 34
 }
 
+fn discard_page(ui: &mut Ui, b: R, mut y: i32) {
+    y = section(ui, b, y, l("Несохранённые изменения", "Unsaved changes"));
+    y = note(ui, b, y, l("Сохранить правки перед выходом к списку правил?", "Save your edits before returning to the rules list?"), ui.t.text);
+    for (label, icon, action, primary) in [
+        (l("Продолжить редактирование", "Keep editing"), "left", UiAct::KeepEditing, false),
+        (l("Сохранить и выйти", "Save and leave"), "save", UiAct::Save, true),
+        (l("Выйти без сохранения", "Leave without saving"), "close", UiAct::Discard, false),
+    ] {
+        button(ui, R::new(b.x, y + 3, b.w, 29), label, icon, action, primary, true);
+        y += 35;
+    }
+}
+
 fn editor(ui: &mut Ui, st: &State, b: R, mut y: i32, r: &Rule) {
     let e = &st.flow_ui;
-    let back = if e.confirm_discard {
-        l("Сбросить правки", "Discard edits")
-    } else {
-        l("Правила", "Rules")
-    };
+    let back = l("Правила", "Rules");
     let save = l("Сохранить", "Save");
     let left = icon_button_width(ui, back);
     let right = icon_button_width(ui, save);
@@ -767,6 +780,24 @@ fn section(ui: &mut Ui, b: R, y: i32, label: &str) -> i32 {
     y + 29
 }
 
+// Для узкого окна сначала сокращаем число колонок. Если даже одна колонка мала,
+// обрезаем подпись внутри кнопки, а не поверх соседней зоны.
+fn picker_columns(width: i32, widest: i32, limit: i32) -> i32 {
+    ((width + 6) / (widest + 18).max(1)).clamp(1, limit)
+}
+
+fn picker_cell(b: R, y: i32, i: i32, cols: i32) -> R {
+    let col = i % cols;
+    let x = col * (b.w + 6) / cols;
+    let right = (col + 1) * (b.w + 6) / cols - 6;
+    R::new(b.x + x, y + i / cols * 28, (right - x).max(1), 24)
+}
+
+fn picker_button(ui: &mut Ui, r: R, label: &str, a: UiAct, selected: bool, enabled: bool) {
+    let label = ui.f.elide(PX, label, (r.w - 12).max(0));
+    button(ui, r, &label, "", a, selected && enabled, enabled);
+}
+
 fn inspector(ui: &mut Ui, st: &State, b: R, mut y: i32, n: &Node) -> i32 {
     let e = &st.flow_ui;
     let key = match kind_type(&n.kind) {
@@ -800,22 +831,81 @@ fn inspector(ui: &mut Ui, st: &State, b: R, mut y: i32, n: &Node) -> i32 {
     }
     y += 36;
     if e.picker {
-        let cw = (b.w - 7) / 2;
-        for (i, k) in choices(&n.kind).into_iter().enumerate() {
-            let x = b.x + (i as i32 % 2) * (cw + 7);
-            let yy = y + (i as i32 / 2) * 28;
-            button(
-                ui,
-                R::new(x, yy, cw, 24),
-                &describe(&k),
-                "",
-                UiAct::Pick(i),
-                k == n.kind,
-                true,
-            );
+        let event_picker = matches!(n.kind, Kind::When(_));
+        let catalog: Vec<_> = choices(&n.kind).into_iter().enumerate()
+            .map(|(i, k)| {
+                let selected = same_choice(&k, &n.kind);
+                let label = describe(if selected { &n.kind } else { &k });
+                (i, label, selected, !picker_unsupported(&k), when_group(&k))
+            }).collect();
+        let names = [
+            l("Система", "System"),
+            l("Окна", "Windows"),
+            l("Рабочий стол", "Desktop"),
+            l("Устройства", "Devices"),
+            l("Медиа", "Media"),
+            l("Время", "Time"),
+        ];
+        // Сетка обеих секций общая: смена категории не двигает границы колонок.
+        let mut widest = catalog.iter().map(|(_, label, ..)| ui.w(PX, label)).max().unwrap_or(0);
+        if event_picker {
+            widest = widest.max(names.iter().map(|name| ui.w(PX, name)).max().unwrap_or(0));
         }
-        y += ((choices(&n.kind).len() as i32 + 1) / 2) * 28;
+        let cols = picker_columns(b.w, widest, if event_picker { 3 } else { 2 });
+        if event_picker {
+            for (i, name) in names.into_iter().enumerate() {
+                picker_button(ui, picker_cell(b, y, i as i32, cols), name,
+                    UiAct::PickGroup(i as u8), e.pick_group == i as u8, true);
+            }
+            y += ((names.len() as i32 + cols - 1) / cols) * 28 + 2;
+            ui.cv.fill(R::new(b.x, y, b.w, 1), ui.t.border.fade(0.55));
+            y += 8;
+        }
+        let options: Vec<_> = catalog.iter()
+            .filter(|(_, _, _, _, group)| !event_picker || *group == e.pick_group)
+            .collect();
+        for (row, (i, label, selected, enabled, _)) in options.iter().enumerate() {
+            picker_button(ui, picker_cell(b, y, row as i32, cols), label,
+                UiAct::Pick(*i), *selected, *enabled);
+        }
+        y += ((options.len() as i32 + cols - 1) / cols) * 28;
+        if options.iter().any(|o| !o.3) {
+            y = note(ui, b, y, l("Полноэкранный режим недоступен: Flow не получает точное событие от композитора.",
+                "Fullscreen is unavailable: Flow does not receive an exact transition from the compositor."), ui.t.text_dim);
+        }
     } else {
+        if let Kind::When(trigger) = &n.kind {
+            if let Some(reason) = crate::flow_platform::trigger_unavailable(st, trigger) {
+                y = note(ui, b, y, reason, ui.t.warn);
+            }
+        }
+        if let Kind::When(Trigger::Event(event)) = &n.kind {
+            if let Some((_, placeholder)) = event.field() {
+                ui.field(R::new(b.x, y, b.w, 27), &e.value, placeholder,
+                    st.field_focus == Some(VALUE), false, act(UiAct::FocusValue));
+                y += 32;
+            }
+            y = note(ui, b, y, l(
+                "Срабатывает один раз на событие. Временные действия действуют 10 секунд.",
+                "Fires once per event. Temporary actions last 10 seconds.",
+            ), ui.t.text_dim);
+            if matches!(event, crate::flow_when::Event::Locked | crate::flow_when::Event::Woke) {
+                y = note(ui, b, y, l("Если экран заблокирован, сработает после разблокировки.",
+                    "While locked, the event is deferred until unlock."), ui.t.text_dim);
+            }
+            if matches!(event, crate::flow_when::Event::Timer(_)) {
+                y = note(ui, b, y, l("Отсчёт начинается заново после блокировки или сна.",
+                    "The countdown restarts after lock or sleep."), ui.t.text_dim);
+            }
+            if matches!(event, crate::flow_when::Event::Manual) {
+                if let Some(rule) = e.draft.as_ref().filter(|r| r.enabled && r.id != 0 && !e.dirty) {
+                    button(ui, R::new(b.x, y, b.w.min(240), 26), l("Запустить сейчас", "Run now"),
+                        "play", UiAct::RunManual(rule.id), false, true);
+                    y += 31;
+                    y = note(ui, b, y, &format!("hikari msg flow-run {}", rule.id), ui.t.text_dim);
+                }
+            }
+        }
         if amount(&mut n.kind.clone()).is_some() {
             text(ui, R::new(b.x, y, b.w - 98, 23), &change, ui.t.text_dim);
             button(
@@ -913,8 +1003,7 @@ fn inspector(ui: &mut Ui, st: &State, b: R, mut y: i32, n: &Node) -> i32 {
             crate::flow_platform::unavailable(st, a)
         };
         if let Some(why) = why {
-            text(ui, R::new(b.x, y, b.w, 22), why, ui.t.warn);
-            y += 25;
+            y = note(ui, b, y, why, ui.t.warn);
         }
     }
     y
@@ -980,6 +1069,16 @@ fn preview(ui: &mut Ui, st: &State, b: R, mut y: i32) -> i32 {
         );
     }
     y += 60;
+    if e.draft.as_ref().and_then(Flow::rule_event).is_some() {
+        let title = match e.snapshot.event {
+            Some(true) => l("Событие: произошло", "Event: occurred"),
+            Some(false) => l("Событие: не произошло", "Event: did not occur"),
+            None => l("Событие: ?", "Event: ?"),
+        };
+        button(ui, R::new(b.x, y, b.w.min(240), 24), title, "",
+            UiAct::ToggleSense(5), e.snapshot.event == Some(true), true);
+        y += 31;
+    }
     button(
         ui,
         R::new(b.x, y, 118, 26),
@@ -1074,9 +1173,23 @@ fn wire(ui: &mut Ui, p: (i32, i32), q: (i32, i32), a: R, c: C) {
     }
 }
 
-fn draw_port(ui: &mut Ui, p: (i32, i32), c: C, active: bool, action: UiAct) {
+fn port_tap(r: R, port_kind: Option<Port>) -> R {
+    let (x, y) = port_kind.map_or((r.x, r.cy()), |p| port(r, p));
+    let mut tap = R::new(x - 8, y - 8, 17, 17);
+    let split = (port(r, Port::Yes).1 + port(r, Port::No).1 + 1) / 2;
+    match port_kind {
+        Some(Port::Yes) => tap.h = tap.h.min((split - y + 8).max(1)),
+        Some(Port::No) if tap.y < split => {
+            tap.h -= split - tap.y;
+            tap.y = split;
+        }
+        _ => {}
+    }
+    tap
+}
+
+fn draw_port(ui: &mut Ui, p: (i32, i32), tap: R, c: C, active: bool, action: UiAct) {
     let (x, y) = p;
-    let tap = R::new(x - 8, y - 8, 17, 17);
     let hot = ui.hover(tap);
     let n = if hot || active { 9 } else { 7 };
     ui.cv.fill(R::new(x - n / 2, y - n / 2, n, n), ui.t.code_bg);
@@ -1180,6 +1293,7 @@ fn graph(ui: &mut Ui, st: &State, a: R, r: &Rule) {
             draw_port(
                 ui,
                 (r.x, r.cy()),
+                port_tap(r, None),
                 ui.t.text_dim,
                 e.link.is_some(),
                 UiAct::Input(n.id),
@@ -1202,6 +1316,7 @@ fn graph(ui: &mut Ui, st: &State, a: R, r: &Rule) {
             draw_port(
                 ui,
                 pos,
+                port_tap(r, Some(p)),
                 c,
                 e.link == Some((n.id, p)),
                 UiAct::Output(n.id, p),

@@ -71,7 +71,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "внешний вид",
         &[
-            tab("color", "тема и цвет", "drop", tab_color, "палитра, акцент, свой цвет, темы, светлая тема, тёмная тема, оттенки, насыщенность фона, плотность панелей, без прозрачности, прозрачность, размытие, программы в цветах палитры, Ghostty, Hyprland, рамки окон, палитра из обоев"),
+            tab("color", "тема и цвет", "drop", tab_color, "палитра, акцент, свой цвет, светлая тема, тёмная тема, оттенки, насыщенность фона, плотность панелей, без прозрачности, прозрачность, размытие, программы в цветах палитры, свои шаблоны, Ghostty, Hyprland, рамки окон, палитра из обоев"),
             tab("look", "шрифты и значки", "eye", tab_look, "шрифт шелла, размер шрифта, пиксельные значки, значки в цвет палитры, стиль значков, плитки, стекло, кольцо, курсор, размер курсора"),
             tab("anim", "анимации", "reboot", tab_anim, "анимации, анимация закрытия, скорость анимаций, появление, размер клеток, размытие под панелями, строки развёртки"),
         ],
@@ -87,7 +87,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "панели",
         &[
-            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, автоскрытие, поверх полноэкранного"),
+            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, автоскрытие, поверх полноэкранного"),
             tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
             tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
             tab("ovm", "плеер в обзоре", "play", tab_ovm, "плеер в обзоре, обложка, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
@@ -110,8 +110,9 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         &[
             tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы, экранное время, screen time, учёт, приватность"),
             tab("place", "место и погода", "snow", tab_place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
-            tab("phone", "телефон", "phone", crate::connect::tab, "телефон, phone, android, kde connect, hikari-connect, передача файлов, найти телефон"),
             tab("bt", "bluetooth", "bt", crate::bttab::tab, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
+            #[cfg(feature = "connect-preview")]
+            tab("connect", "телефон", "phone", crate::connect_ui::tab, "Hikari Connect, KDE Connect, Android, phone, телефон, сопряжение"),
             tab("media", "звук и плееры", "speaker", tab_media, "обложки из сети, умная пауза, плееры, микшер, музыка"),
             tab("games", "игры", "play", crate::games::tab, "игры, не беспокоить в играх, steam, gamescope, app-id"),
             tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, файл настроек, перечитать"),
@@ -378,7 +379,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let seek = st.search_seek.replace(false);
     let news_seek = st.flash_seek.replace(false);
     // Пробный проход без рисования только по выбранной вкладке, один раз на переход.
-    if !tb.own_scroll && ((seek && focus.is_some()) || (news_seek && flash.is_some())) {
+    // После сворачивания палитры прежний сдвиг иногда указывает за конец Flow.
+    // Меряем изменившуюся страницу только один раз, до рисования и регистрации зон.
+    let reflow = st.stab == "flow" && st.flow_ui.take_scroll_reflow() && scroll_of(st) > 0;
+    if !tb.own_scroll && ((seek && focus.is_some()) || (news_seek && flash.is_some()) || reflow) {
         let (n0, bl) = (ui.zones.len(), ui.cv.blur.len());
         let anim = ui.anim;
         ui.cv.probe = true;
@@ -389,14 +393,16 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ui.cv.probe = false;
         let full = if ui.cv.reach == i32::MIN { body.h } else { (ui.cv.reach + 12 - body.y).max(body.h) };
         let zones = &ui.zones[n0..];
-        let r = if seek { focus.and_then(|(_, e)| e.rect(zones)) } else {
+        let r = if seek { focus.and_then(|(_, e)| e.rect(zones)) } else if news_seek && flash.is_some() {
             zones.iter().find(|z| crate::news::act_key(&z.act) == flash).map(|z| z.r)
-        };
+        } else { None };
         ui.zones.truncate(n0);
         ui.cv.blur.truncate(bl);
         ui.anim = anim;
         if let Some(r) = r {
             st.flash_off.set(Some((r.y - ui.cv.oy - body.y - body.h / 3).clamp(0, full - body.h)));
+        } else if reflow && scroll_of(st) > full - body.h {
+            st.flash_off.set(Some(full - body.h));
         }
     }
     let off = if tb.own_scroll { 0 } else { scroll_of(st) };
@@ -511,12 +517,13 @@ impl App {
     }
 
     pub fn close_settings(&mut self) {
-        self.st.flow_ui.cancel_launch_review();
+        #[cfg(all(feature = "connect-preview", target_os = "linux"))]
+        self.connect_discovery_reset();
+        self.st.flow_ui.leave_page();
         self.dismiss_notif_test();
         for id in self.find(&SKind::Settings) {
             self.destroy(id);
         }
-        self.st.phone = Default::default();
         self.st.settings_shown = false;
         self.st.screen_time.clear_pending = false;
         self.st.search_focus = None;
@@ -679,8 +686,9 @@ pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
 
 
 impl App {
-    /// при открытии вкладки: свои темы читаются с диска
+    /// при открытии вкладки: что ей нужно, читается с диска
     pub fn tab_probe(&mut self) {
+        if self.st.stab != "flow" { self.st.flow_ui.leave_page(); }
         if self.st.stab == "config" && self.st.set_search.text.is_empty() {
             // Ensure Configuration is visible when opened through the preview
             // overlay or selected by keyboard; do not reset scrolling on draws.
@@ -705,9 +713,6 @@ impl App {
         }
         if self.st.stab == "games" {
             self.st.game_field.set(&self.st.set.game_apps);
-        }
-        if self.st.stab == "color" && self.st.color_page == 1 {
-            self.theme_do("list", 0);
         }
     }
 
