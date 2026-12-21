@@ -312,6 +312,8 @@ pub enum Msg {
     IconsRecolored,
     /// прицелом niri выбрали окно: app-id (hide.rs)
     HidePicked(String),
+    /// прицелом выбрали окно PiP: app-id и заголовок (pip.rs)
+    PipPicked(String, String),
     /// буфер обмена (clipwatch.rs): скопировали, опустел, нить умерла
     Clip(crate::clipwatch::Event),
     /// превью для карточек буфера: номер открытия, ключ, картинка; файл: путь, что о нём, миниатюра

@@ -69,6 +69,7 @@ mod flow_volume;
 mod flow_launch;
 mod games;
 mod hide;
+mod pip;
 mod i18n;
 mod icontheme;
 mod icontheme_app;

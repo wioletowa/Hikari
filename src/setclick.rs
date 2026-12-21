@@ -268,6 +268,7 @@ impl App {
                     "agent_tray" => s.agent_tray = !s.agent_tray,
                     "media_art_net" => s.media_art_net = !s.media_art_net,
                     "smart_pause" => s.smart_pause = !s.smart_pause,
+                    "pip_follow" => s.pip_follow = !s.pip_follow,
                     "clip_blur" => s.clip_blur = !s.clip_blur,
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,
@@ -308,7 +309,9 @@ impl App {
             Act::SCycle(k) if k.starts_with("cut_") => {
                 self.cut_click(k);
             }
+            Act::SPipForget(i) => self.pip_forget(*i),
             Act::SCycle(k) => match *k {
+                "pip_pick" => self.pip_pick(),
                 "clip_clear" => self.clip_clear_click(),
                 "bak_make" => self.bak_make(),
                 "bak_keep" => {

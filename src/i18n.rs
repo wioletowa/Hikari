@@ -904,6 +904,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("уведомлений в истории", "notifications in history"),
     ("только в истории", "history only"),
     ("снова показывать", "show popups again"),
+    ("картинка в картинке", "picture-in-picture"),
+    ("на всех рабочих столах", "on all workspaces"),
+    ("едет за тобой по столам", "follows you across workspaces"),
+    ("поймать окно", "catch a window"),
+    ("забыть", "forget"),
+    ("картинка в картинке на всех столах", "picture-in-picture on all workspaces"),
     ("очистить стопку", "clear stack"),
     ("команды", "commands"),
     // ── даты ──

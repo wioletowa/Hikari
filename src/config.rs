@@ -211,6 +211,14 @@ impl Widget {
     }
 }
 
+/// своё окно «картинка в картинке», пойманное прицелом (pip.rs)
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PipWin {
+    pub app_id: String,
+    pub title: String,
+}
+
 /// плитка раскрытого островка: что, где и сколько клеток занимает
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -670,6 +678,10 @@ pub struct Settings {
     pub smart_pause: bool,
     /// через сколько секунд после паузы продолжить прошлого (короткие паузы — не повод)
     pub smart_pause_delay: f32,
+    /// PiP на всех столах (pip.rs): окно «картинка в картинке» переезжает на стол в фокусе
+    pub pip_follow: bool,
+    /// свои окна PiP, пойманные прицелом: app-id и заголовок
+    pub pip_windows: Vec<PipWin>,
     /// эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или "off" (#13)
     pub media_viz: String,
     /// свои имена звуковых устройств: имя PipeWire (`pactl list sinks`) → как показывать
@@ -1071,6 +1083,8 @@ impl Default for Settings {
             media_art_net: true,
             smart_pause: false,
             smart_pause_delay: 0.6,
+            pip_follow: false,
+            pip_windows: vec![],
             media_viz: "bars".into(),
             audio_names: Default::default(),
             clip_pos: "center".into(),

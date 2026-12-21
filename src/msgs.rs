@@ -23,6 +23,7 @@ impl App {
                     | Msg::DeskPlaced(..)
                     | Msg::DeskPasted(..)
                     | Msg::HidePicked(..)
+                    | Msg::PipPicked(..)
                     | Msg::PhotoImported(..)
                     | Msg::PrepareSleep
             )
@@ -68,6 +69,8 @@ impl App {
                     self.dismiss_notif_test();
                 }
                 self.island_ws(ws_before);
+                // стол сменился: окна «картинка в картинке» — за ним
+                self.pip_follow(ws_before);
                 self.tuck_sync();
                 // фокус мог уйти на другой монитор: полоса у края — за ним
                 self.peek_sync();
@@ -333,6 +336,7 @@ impl App {
                 self.screen_time_reset_input();
             }
             Msg::HidePicked(app) => self.hide_toggle(app),
+            Msg::PipPicked(app, title) => self.pip_picked(app, title),
             Msg::IconsRecolored => {
                 self.res.icons.drop_cache();
                 self.dirty_all();

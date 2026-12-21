@@ -162,6 +162,8 @@ pub enum Act {
     /// вкладка «бар»: скрыть модуль в баре, его настройки, сбросить колонку, «добавить» в колонку,
     /// закрыть окошко
     SModHide(String),
+    /// забыть своё окно PiP (номер в pip_windows)
+    SPipForget(usize),
     SBarSepToggle(usize, usize),
     SModGear(String),
     SBarReset(usize),

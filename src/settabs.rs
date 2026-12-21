@@ -781,6 +781,46 @@ pub(crate) fn tab_media(ui: &mut Ui, st: &State, b: R) {
         true,
         Act::Pavu,
     );
+    pip(ui, st, R::new(b.x, y + 44, b.w, 0), half);
+}
+
+/// картинка в картинке (pip.rs): переключатель, «поймать окно» и свои пойманные окна
+fn pip(ui: &mut Ui, st: &State, b: R, half: i32) {
+    let s = &st.set;
+    let (lx, rx) = (b.x, b.x + half + 20);
+    let mut y = title(ui, b.x, b.y, b.w, "картинка в картинке");
+    ui.toggle(
+        R::new(lx, y, half, 40),
+        "на всех рабочих столах",
+        "едет за тобой по столам",
+        s.pip_follow,
+        Act::SBool("pip_follow"),
+    );
+    if !s.pip_follow {
+        return;
+    }
+    // браузеры ловятся по заголовку сами; прицел — для остальных окон
+    ui.button(
+        R::new(rx, y + 6, half, 28),
+        "поймать окно",
+        "window",
+        Tone::Plain,
+        false,
+        true,
+        Act::SCycle("pip_pick"),
+    );
+    y += 48;
+    for (i, p) in s.pip_windows.iter().enumerate() {
+        let name = match (p.app_id.is_empty(), p.title.is_empty()) {
+            (false, false) => format!("{} — {}", p.app_id, p.title),
+            (true, _) => p.title.clone(),
+            (_, true) => p.app_id.clone(),
+        };
+        ui.text_in(PX, R::new(lx, y + 4, half, 18), &name, ui.t.text);
+        ui.button(R::new(rx, y, half, 26), "забыть", "trash",
+            Tone::Plain, false, true, Act::SPipForget(i));
+        y += 32;
+    }
 }
 
 /// язык, фоновые службы и файл настроек

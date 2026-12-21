@@ -166,6 +166,7 @@ entries! {
         "media_art_net" => "обложки из сети" ; "download album art",
         "smart_pause" => "умная пауза" ; "smart pause",
         "smart_pause_delay" => "задержка умной паузы" ; "smart pause delay",
+        "pip_follow" => "картинка в картинке на всех столах" ; "picture-in-picture on all workspaces",
     }
     "ovm"/"" {
         "ovm" => "показывать плеер в обзоре" ; "show overview player",
