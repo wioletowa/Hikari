@@ -344,20 +344,7 @@ pub(crate) fn desk_widgets(ui: &mut Ui, st: &State, b: R) -> i32 {
         true,
         Act::SEdit,
     );
-    y += 50;
-    row(
-        ui,
-        y,
-        "в тон обоям",
-        "без подложки — тёмный текст на светлом",
-    );
-    ui.toggle(
-        R::new(b.right() - 44, y + 8, 44, 24),
-        "",
-        "",
-        s.widget_contrast,
-        Act::SBool("widget_contrast"),
-    );
+    // «в тон обоям» — у каждого виджета в его панели (wpanel.rs); общего переключателя нет
     y += 50;
     y += crate::fonttab::row(ui, st, R::new(b.x, y, b.w, 26), "font_widgets", "шрифт виджетов") + 8;
     let n = s.widgets.len();
@@ -1321,7 +1308,7 @@ pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
         ("окон", st.wm.wins.len().to_string()),
         ("уведомлений в истории", st.notifs.history.len().to_string()),
         ("настройки", "~/.config/hikari/settings.json".to_string()),
-        ("команды", "hikari msg power|settings|lock|…".to_string()),
+        ("команды", "hikari help".to_string()),
     ];
     for (k, v) in rows {
         ui.text_in(PX, R::new(b.x, y, 200, 22), k, t.text_faint);

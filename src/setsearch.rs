@@ -494,7 +494,6 @@ mod tests {
         let has_zone = |act| ui.zones.iter().any(|z| z.act == act);
         assert!(has_zone(Act::SEdit));
         assert!(has_zone(Act::SBool("widgets_shown")));
-        assert!(has_zone(Act::SBool("widget_contrast")));
         for act in [
             Act::SBool("desk"),
             Act::SBool("desk_hidden"),

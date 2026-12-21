@@ -580,9 +580,6 @@ fn choices(k: &Kind) -> Vec<Kind> {
             Action::StartSpotify,
             Action::ShowVinyl,
             Action::NightLight,
-            Action::KeyboardLight,
-            Action::NightWallpaper(String::new()),
-            Action::Theme(String::new()),
         ]
         .into_iter()
         .map(Kind::Do)

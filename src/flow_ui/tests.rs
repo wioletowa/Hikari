@@ -112,7 +112,7 @@ fn reselecting_a_catalogue_item_preserves_configured_values_and_is_not_an_edit()
         Kind::When(Trigger::Event(Event::AppOpened("example.Editor".into()))),
         Kind::When(Trigger::Event(Event::ChargeAbove(74))),
         Kind::When(Trigger::LowBattery(17)), Kind::If(Condition::OnBatteryBelow(27)),
-        Kind::Do(Action::Volume(71)), Kind::Do(Action::Theme("dusk".into())),
+        Kind::Do(Action::Volume(71)), Kind::Do(Action::Brightness(55)),
     ] {
         let mut r = blank();
         r.nodes[0].kind = k.clone();
