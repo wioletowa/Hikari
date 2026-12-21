@@ -63,6 +63,8 @@ pub struct Walls {
     pub dirs: usize,
     /// выбираем папку обоев (кнопка «эта папка» в шапке), а не картинку
     pub dir_mode: bool,
+    /// Из настроек — выбранный выход, иначе общие обои.
+    pub target: String,
     pub thumbs: HashMap<usize, Option<Rc<Img>>>,
     /// клетка под клавиатурой
     pub cur: usize,
@@ -231,10 +233,15 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let fr = R::new(0, 0, w - 6, h - 6);
     ui.frame(fr, false);
     // путь папки — в шапке, как есть (не переводится)
+    let title = if wl.target.is_empty() {
+        crate::i18n::tr("обои").to_string()
+    } else {
+        crate::tf!("обои · {}", "wallpaper · {}", wl.target)
+    };
     ui.header(
         R::new(1, 1, fr.w - 2, 30),
         "image",
-        "обои",
+        &title,
         &hikari_px::paths::pretty(&wl.dir),
     );
     ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::WallsBack);
@@ -318,7 +325,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ROWS as i32 * (TH + GAP) - GAP,
     );
     ui.zone(grid, Act::WallsScroll, Cur::Default);
-    let own = crate::wall::own(&st.set);
+    let own = crate::wall::source_on(&st.set, &wl.target);
     let mut hovered = None;
     for i in window(wl.top, wl.tiles.len(), 0) {
         let Some(r) = tile_rect(i, wl.top) else {
@@ -483,10 +490,18 @@ impl App {
         }
         let gen = self.st.walls.gen + 1;
         let shown = go.clone().unwrap_or_default();
+        let target = if go.is_some() {
+            self.st.walls.target.clone()
+        } else if back {
+            self.st.wall_edit_out.clone()
+        } else {
+            String::new()
+        };
         self.st.walls = Walls {
             gen,
             back,
             dir_mode,
+            target,
             dir: shown,
             ..Default::default()
         };
@@ -498,7 +513,7 @@ impl App {
             self.st.set.wall_dir.clone()
         };
         let (cur, tx, newest) = (
-            crate::wall::own(&self.st.set),
+            crate::wall::source_on(&self.st.set, &self.st.walls.target),
             self.tx.clone(),
             self.st.set.walls_sort != "name",
         );
@@ -534,7 +549,7 @@ impl App {
             .chain(dirs)
             .chain(files)
             .collect();
-        let own = crate::wall::own(&self.st.set);
+        let own = crate::wall::source_on(&self.st.set, &self.st.walls.target);
         let cur = own
             .and_then(|p| {
                 tiles
@@ -563,6 +578,7 @@ impl App {
             tx.send(Msg::WallThumb(gen, i, img)).is_ok()
         });
         let (back, dir_mode) = (self.st.walls.back, self.st.walls.dir_mode);
+        let target = self.st.walls.target.clone();
         let t = &self.st.t;
         let pal = crate::wall::generate(t.bg, t.red, t.border, t.light);
         let small = image::imageops::resize(
@@ -579,6 +595,7 @@ impl App {
             tiles,
             dirs: nd,
             dir_mode,
+            target,
             cur,
             top,
             back,
@@ -676,7 +693,8 @@ impl App {
 
     /// поставить обои отсюда (пусто — пиксельные)
     fn walls_set(&mut self, p: &str) {
-        self.set_wall(p);
+        let out = self.st.walls.target.clone();
+        self.set_wall_for(&out, p);
     }
 
     /// клетка выбрана: пиксельные (0), папка — войти в неё, картинка — поставить обоями

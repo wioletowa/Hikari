@@ -270,7 +270,9 @@ impl App {
                     "record_remember" => s.record_settings.remember_monitor = !s.record_settings.remember_monitor,
                     "clip_blur_private" => s.clip_blur_private = !s.clip_blur_private,
                     k => {
-                        crate::fxset::toggle(s, k);
+                        if k.contains('.') {
+                            crate::fxset::toggle(s.fx_for_mut(&self.st.fx_edit_out), k);
+                        }
                     }
                 }
                 self.settings_changed();
@@ -286,9 +288,12 @@ impl App {
             Act::SCycle(k @ ("fxprev_compare" | "fxprev_pause" | "fxprev_view" | "fxprev_more")) => {
                 self.fxprev_toggle(&k[7..]);
             }
+            Act::SCycle("fx_inherit") => {
+                self.inherit_fx();
+            }
             Act::SCycle("fx_hex_apply") => {
                 let (id, text) = (self.st.fx_tab, self.st.fx_hex.text.clone());
-                if crate::fxset::apply_hex(&mut self.st.set, id, &text) {
+                if crate::fxset::apply_hex(self.st.set.fx_for_mut(&self.st.fx_edit_out), id, &text) {
                     self.st.field_focus = None;
                     self.st.fx_hex.wipe();
                     self.settings_changed();
@@ -371,7 +376,8 @@ impl App {
                 }
                 "wall_apply" => {
                     let p = self.st.wall_field.text.clone();
-                    self.set_wall(&p);
+                    let out = self.st.wall_edit_out.clone();
+                    self.set_wall_for(&out, &p);
                 }
                 "weather_apply" => {
                     self.st.set.weather_city =
@@ -562,12 +568,11 @@ impl App {
                     self.st.game_field.set(&p);
                 }
                 if *k == "fx_hex" && self.st.fx_hex.text.is_empty() {
-                    let p = crate::fxset::color(&self.st.set, self.st.fx_tab).clone();
+                    let p = crate::fxset::color(self.st.set.fx_for(&self.st.fx_edit_out), self.st.fx_tab).clone();
                     self.st.fx_hex.set(&p);
                 }
                 if *k == "wall" && self.st.wall_field.text.is_empty() {
-                    let p = self.st.set.wallpaper.clone();
-                    self.st.wall_field.set(&p);
+                    self.wall_field_sync();
                 }
             }
             _ => return self.wall_click(a),

@@ -100,6 +100,89 @@ impl Precip {
     }
 }
 
+/// Общий набор параметров погоды, который можно переопределить на каждом выходе.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Effects {
+    pub snow_mode: String,
+    pub snow_fps: u32,
+    pub fx_snow: Precip,
+    pub fx_rain: Precip,
+    pub fx_storm: Precip,
+    pub fx_leaves: Precip,
+    pub fx_sakura: Precip,
+    pub fx_fog: crate::atmo::Fog,
+    pub fx_light: crate::atmo::Light,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            snow_mode: "off".into(),
+            snow_fps: 30,
+            fx_snow: Precip::default(),
+            fx_rain: Precip::rain(),
+            fx_storm: Precip::storm(),
+            fx_leaves: Precip::default(),
+            fx_sakura: Precip::default(),
+            fx_fog: Default::default(),
+            fx_light: Default::default(),
+        }
+    }
+}
+
+impl Effects {
+    pub fn clamp(&mut self) {
+        match self.snow_mode.as_str() {
+            "winter" => self.snow_mode = "season".into(),
+            "always" => self.snow_mode = "snow".into(),
+            _ => {}
+        }
+        if !crate::snow::MODES.iter().any(|m| m.0 == self.snow_mode) {
+            self.snow_mode = "off".into();
+        }
+        if ![0, 15, 30, 60].contains(&self.snow_fps) {
+            self.snow_fps = 30;
+        }
+        for p in [
+            &mut self.fx_snow, &mut self.fx_rain, &mut self.fx_storm,
+            &mut self.fx_leaves, &mut self.fx_sakura,
+        ] {
+            p.clamp();
+        }
+        crate::atmo::clamp(self);
+    }
+}
+
+/// Параметры для одного кадра: настоящий экран или отдельное превью.
+pub struct View<'a> {
+    pub state: &'a State,
+    pub cfg: &'a Effects,
+    pub force: Option<&'static str>,
+}
+
+impl<'a> View<'a> {
+    pub fn new(st: &'a State, out: &str) -> Self {
+        Self { state: st, cfg: st.set.fx_for(out), force: None }
+    }
+
+    pub fn edit(st: &'a State) -> Self {
+        Self::new(st, &st.fx_edit_out)
+    }
+
+    pub fn preview(st: &'a State) -> Self {
+        Self { force: crate::fxprev::force(st.fx_tab), ..Self::edit(st) }
+    }
+}
+
+impl std::ops::Deref for View<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        self.state
+    }
+}
+
 /// ключи одного вида
 pub struct Keys {
     pub id: &'static str,
@@ -156,7 +239,7 @@ pub fn keys(id: &str) -> &'static Keys {
 }
 
 /// настройки вида по имени (snow | rain | storm | leaves | sakura)
-pub fn get<'a>(s: &'a Settings, id: &str) -> &'a Precip {
+pub fn get<'a>(s: &'a Effects, id: &str) -> &'a Precip {
     match id {
         "rain" => &s.fx_rain,
         "storm" => &s.fx_storm,
@@ -166,7 +249,7 @@ pub fn get<'a>(s: &'a Settings, id: &str) -> &'a Precip {
     }
 }
 
-fn get_mut<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut Precip> {
+fn get_mut<'a>(s: &'a mut Effects, id: &str) -> Option<&'a mut Precip> {
     Some(match id {
         "snow" => &mut s.fx_snow,
         "rain" => &mut s.fx_rain,
@@ -178,7 +261,7 @@ fn get_mut<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut Precip> {
 }
 
 /// ползунок: true — ключ наш
-pub fn set_f32(s: &mut Settings, key: &str, v: f32) -> bool {
+pub fn set_f32(s: &mut Effects, key: &str, v: f32) -> bool {
     if crate::atmo::set_f32(s, key, v) {
         return true;
     }
@@ -203,11 +286,14 @@ pub fn set_f32(s: &mut Settings, key: &str, v: f32) -> bool {
     true
 }
 
-pub fn get_f32(s: &Settings, key: &str) -> Option<f32> {
+pub fn get_f32(s: &Effects, key: &str) -> Option<f32> {
     if let Some(v) = crate::atmo::get_f32(s, key) {
         return Some(v);
     }
     let (id, f) = key.split_once('.')?;
+    if !KEYS.iter().any(|k| k.id == id) {
+        return None;
+    }
     let p = get(s, id);
     Some(match f {
         "density" => p.density,
@@ -223,7 +309,7 @@ pub fn get_f32(s: &Settings, key: &str) -> Option<f32> {
 }
 
 /// переключатель: true — ключ наш
-pub fn toggle(s: &mut Settings, key: &str) -> bool {
+pub fn toggle(s: &mut Effects, key: &str) -> bool {
     if crate::atmo::toggle(s, key) {
         return true;
     }
@@ -263,7 +349,7 @@ pub fn color_opts(id: &str) -> Vec<(String, String)> {
 }
 
 /// выбор из списка цвета: «свой hex» оставляет прежний hex (или белый) — дальше его правят в поле
-pub fn set_color(s: &mut Settings, key: &str, v: &str) -> bool {
+pub fn set_color(s: &mut Effects, key: &str, v: &str) -> bool {
     let Some(id) = key.strip_suffix(".color") else {
         return false;
     };
@@ -279,7 +365,7 @@ pub fn set_color(s: &mut Settings, key: &str, v: &str) -> bool {
 }
 
 /// hex из поля — в цвет вида; false — не цвет
-pub fn apply_hex(s: &mut Settings, id: &str, text: &str) -> bool {
+pub fn apply_hex(s: &mut Effects, id: &str, text: &str) -> bool {
     let mut h = text.trim().to_string();
     if !h.starts_with('#') {
         h.insert(0, '#');
@@ -295,11 +381,11 @@ pub fn apply_hex(s: &mut Settings, id: &str, text: &str) -> bool {
 }
 
 /// цвет вида: погоды или тумана
-pub fn color<'a>(s: &'a Settings, id: &str) -> &'a String {
+pub fn color<'a>(s: &'a Effects, id: &str) -> &'a String {
     crate::atmo::color(s, id).unwrap_or_else(|| &get(s, id).color)
 }
 
-fn color_mut<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut String> {
+fn color_mut<'a>(s: &'a mut Effects, id: &str) -> Option<&'a mut String> {
     if id == "fog" {
         return crate::atmo::color_mut(s, id);
     }
@@ -318,7 +404,7 @@ fn color_key(id: &str) -> &'static str {
 pub fn color_row(ui: &mut Ui, st: &State, b: R, id: &str) -> i32 {
     use crate::settings::opt_btn;
     let half = (b.w - 20) / 2;
-    let c = color(&st.set, id);
+    let c = color(st.set.fx_for(&st.fx_edit_out), id);
     let opts = color_opts(id);
     let cur = if c.starts_with('#') {
         "custom"
@@ -371,7 +457,7 @@ pub fn migrate(s: &mut Settings) {
     if s.fx_v >= 1 {
         return;
     }
-    let p = &mut s.fx_snow;
+    let p = &mut s.fx.fx_snow;
     p.density = s.snow_density;
     p.speed = s.snow_speed;
     p.color = if s.snow_color == "accent" {
@@ -384,10 +470,10 @@ pub fn migrate(s: &mut Settings) {
     p.behind = s.snow_behind;
     p.caps = s.snow_caps_obj;
     for p in [
-        &mut s.fx_rain,
-        &mut s.fx_storm,
-        &mut s.fx_leaves,
-        &mut s.fx_sakura,
+        &mut s.fx.fx_rain,
+        &mut s.fx.fx_storm,
+        &mut s.fx.fx_leaves,
+        &mut s.fx.fx_sakura,
     ] {
         p.behind = s.snow_behind;
         p.over = s.snow_over;
@@ -400,7 +486,7 @@ pub fn migrate(s: &mut Settings) {
 /// подвкладка вида id; возвращает низ
 pub fn tab(ui: &mut Ui, st: &State, b: R, id: &'static str) -> i32 {
     use crate::settings::opt_btn;
-    let s = &st.set;
+    let s = st.set.fx_for(&st.fx_edit_out);
     let p = get(s, id);
     let k = keys(id);
     let half = (b.w - 20) / 2;
@@ -444,7 +530,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, id: &'static str) -> i32 {
     if id == "snow" {
         let name = crate::snow::SKINS
             .iter()
-            .find(|x| x.0 == s.snow_skin)
+            .find(|x| x.0 == st.set.snow_skin)
             .map(|x| x.1)
             .unwrap_or(crate::snow::SKINS[0].1);
         opt_btn(
@@ -602,7 +688,7 @@ mod tests {
         assert_eq!(s.fx_v, 0);
         s.sanitize();
         assert_eq!(s.fx_v, 2);
-        let p = &s.fx_snow;
+        let p = &s.fx.fx_snow;
         assert_eq!(
             (
                 p.density,
@@ -616,15 +702,37 @@ mod tests {
             (0.8, 1.5, "accent", true, false, false, false)
         );
         // и остальным погодам — прежние «за объектами» и слой
-        assert!(s.fx_rain.over && !s.fx_rain.behind);
+        assert!(s.fx.fx_rain.over && !s.fx.fx_rain.behind);
         // уже перенесённое не трогается, старые поля в файл не пишутся
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("snowDensity") && json.contains("\"fxV\":2"));
     }
 
     #[test]
+    fn output_effects_roundtrip() {
+        let mut s: Settings = serde_json::from_str(r#"{"fxV":2,"snowMode":"snow","snowFps":30}"#).unwrap();
+        assert_eq!(s.fx_for("DP-1").snow_mode, "snow");
+        s.fx_for_mut("HDMI-A-1").snow_mode = "rain".into();
+        s.fx_for_mut("HDMI-A-1").snow_fps = 15;
+        s.fx_for_mut("HDMI-A-1").fx_fog.mode = "always".into();
+        assert!(super::set_f32(s.fx_for_mut("HDMI-A-1"), "rain.density", 0.37));
+        assert_eq!(s.fx_for("HDMI-A-1").fx_rain.density, 0.37);
+        assert_eq!(s.fx_for("DP-1").fx_rain.density, 0.6);
+        assert_eq!(s.fx_for("DP-1").snow_mode, "snow");
+        assert_eq!(s.fx_for("DP-1").fx_fog.mode, "off");
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["snowMode"], "snow");
+        assert_eq!(value["fxOutputs"]["HDMI-A-1"]["snowMode"], "rain");
+        let mut again: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(again.fx_for("HDMI-A-1").snow_fps, 15);
+        assert_eq!(again.fx_for("HDMI-A-1").fx_fog.mode, "always");
+        again.fx_outputs.remove("HDMI-A-1");
+        assert_eq!(again.fx_for("HDMI-A-1"), again.fx_for("DP-1"));
+    }
+
+    #[test]
     fn keys_round_trip() {
-        let mut s = Settings::default();
+        let mut s = super::Effects::default();
         assert!(super::set_f32(&mut s, super::keys("rain").density, 0.73));
         assert_eq!(super::get_f32(&s, "rain.density"), Some(0.73));
         assert!(super::toggle(&mut s, super::keys("leaves").caps));

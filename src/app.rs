@@ -254,6 +254,8 @@ pub enum Msg {
     Themes(Vec<crate::bundle::Card>, String, bool),
     /// обои готовы: номер задания, картинка, цвета и канонический путь
     Wall(u64, Option<crate::gfx::Img>, Vec<u32>, Option<String>),
+    /// Обои отдельного выхода: имя, номер задания, картинка.
+    WallExtra(String, u64, Option<crate::gfx::Img>),
     /// вырезка объектов (cutout.rs): номер задания, маска и глубина с устройством; ход скачивания моделей
     Cut(
         u64,
@@ -529,6 +531,13 @@ pub struct State {
     pub cal_month: i32,
     pub blink: bool,
     pub wall: Option<std::rc::Rc<crate::gfx::Img>>,
+    pub wall_main_out: String,
+    /// Подключённые выходы и выбранный только для редактирования (не настройка).
+    pub wall_output_names: Vec<String>,
+    pub wall_edit_out: String,
+    pub fx_edit_out: String,
+    pub wall_preview_stamp: u64,
+    pub wall_extra: HashMap<String, crate::wall::ExtraWall>,
     /// в wall лежит уменьшенная копия (wall_park): полная уже у niri
     pub wall_parked: bool,
     pub wall_stamp: u64,
@@ -642,9 +651,8 @@ pub struct State {
     /// подвкладка «эффектов обоев» и поле своего hex-цвета погоды
     pub fx_tab: &'static str,
     pub fx_hex: Field,
-    /// превью эффекта в настройках (fxprev.rs) и подмена «что идёт» на время его кадра
+    /// превью эффекта в настройках (fxprev.rs)
     pub fxprev: crate::fxprev::Prev,
-    pub fx_force: std::cell::Cell<Option<&'static str>>,
     pub atmo: crate::atmo::Atmo,
     pub wallobj: crate::wallobj::WallObj,
     /// поверхности, что ждут первого кадра своей замены (смена слоя часов, перестановка слоёв)
@@ -740,6 +748,7 @@ pub struct App {
     pub wall_key: String,
     pub wall_job: u64,
     pub(crate) wall_worker: Option<crate::wall_worker::Worker<crate::wall::Job>>,
+    pub wall_extra_job: u64,
     /// картинка последней запущенной подготовки обоев и та, что сейчас на экране: та же —
     /// значит, её только перекрасили (wall_ready не начинает смену заново)
     pub wall_job_path: std::path::PathBuf,
@@ -941,6 +950,12 @@ impl State {
             cal_month: 0,
             blink: true,
             wall: None,
+            wall_main_out: String::new(),
+            wall_output_names: vec![],
+            wall_edit_out: String::new(),
+            fx_edit_out: String::new(),
+            wall_preview_stamp: 0,
+            wall_extra: HashMap::new(),
             wall_parked: false,
             wall_stamp: 0,
             wall_prev: None,
@@ -1014,7 +1029,6 @@ impl State {
             fx_tab: "general",
             fx_hex: Field::default(),
             fxprev: Default::default(),
-            fx_force: Default::default(),
             atmo: Default::default(),
             wallobj: Default::default(),
             holds: Vec::new(),
@@ -1175,6 +1189,7 @@ pub fn run() {
         wall_key: String::new(),
         wall_job: 0,
         wall_worker: None,
+        wall_extra_job: 0,
         wall_job_path: Default::default(),
         wall_shown_path: Default::default(),
         wall_palette: crate::wall::PaletteMemory::read(),
@@ -1679,6 +1694,24 @@ impl App {
         let names = self.output_names();
         #[cfg(feature = "umbriel")]
         self.st.wm.follow_output_focus(&names);
+        let mut sorted = names.clone();
+        sorted.sort();
+        if self.st.wall_output_names != sorted {
+            self.st.wall_output_names = sorted;
+            self.dirty(&SKind::Settings);
+        }
+        // Не удаляем сохранённые переопределения при отключении монитора.
+        if !self.st.wall_edit_out.is_empty() && !names.contains(&self.st.wall_edit_out) {
+            self.st.wall_edit_out.clear();
+            self.st.field_focus = None;
+            self.wall_field_sync();
+        }
+        if !self.st.fx_edit_out.is_empty() && !names.contains(&self.st.fx_edit_out) {
+            self.st.fx_edit_out.clear();
+            self.st.fx_hex.wipe();
+            self.st.field_focus = None;
+            self.fxprev_changed();
+        }
         self.st
             .ws_anim
             .get_mut()
@@ -1737,10 +1770,11 @@ impl App {
                         s.wall_startup = crate::wall::StartupReveal::Armed;
                     }
                 }
-                // монитор появился: теперь известен его размер (обои режутся под него)
-                self.sync_wall();
             }
         }
+        // Пересчитать также при отключении монитора или смене разрешения.
+        self.sync_wall();
+        self.fxprev_changed();
         self.sync_bar_outputs();
         // монитор сменил размер: ширина бара в процентах — от новой
         self.sync_bar();

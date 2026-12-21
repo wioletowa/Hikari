@@ -136,18 +136,32 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             list(&[("top", "сверху"), ("bottom", "снизу")]),
             s.bar_pos.clone(),
         ),
+        "wall_target" | "wall_primary" => {
+            let target = key == "wall_target";
+            let mut opts = vec![(String::new(), crate::i18n::tr(if target { "общие обои" } else { "авто" }).into())];
+            opts.extend(st.wall_output_names.iter().map(|out| (out.clone(), out.clone())));
+            if !target && !s.wall_primary.is_empty() && !st.wall_output_names.contains(&s.wall_primary) {
+                opts.push((s.wall_primary.clone(), crate::tf!("{} (отключён)", "{} (disconnected)", s.wall_primary)));
+            }
+            (opts, if target { st.wall_edit_out.clone() } else { s.wall_primary.clone() })
+        }
+        "fx_target" => {
+            let mut opts = vec![(String::new(), crate::i18n::tr("общие эффекты").into())];
+            opts.extend(st.wall_output_names.iter().map(|out| (out.clone(), out.clone())));
+            (opts, st.fx_edit_out.clone())
+        }
         "wall_fit" => (list(crate::wall::FITS), s.wall_fit.clone()),
         "wall_tone" => (list(crate::wall::TONES), s.wall_tone.clone()),
         "wall_fade" => (list(crate::wall::FADES), s.wall_fade.clone()),
-        "snow_mode" => (list(crate::snow::MODES), s.snow_mode.clone()),
+        "snow_mode" => (list(crate::snow::MODES), s.fx_for(&st.fx_edit_out).snow_mode.clone()),
         k if k.starts_with("launcher.") => crate::launchset::drop_spec(st, k)?,
         k if k.ends_with(".mode") => {
-            let (l, v) = crate::atmo::mode_opts(s, &k[..k.len() - 5])?;
+            let (l, v) = crate::atmo::mode_opts(s.fx_for(&st.fx_edit_out), &k[..k.len() - 5])?;
             (list(l), v)
         }
         k if k.ends_with(".color") => {
             let id = &k[..k.len() - 6];
-            let c = crate::fxset::color(s, id);
+            let c = crate::fxset::color(s.fx_for(&st.fx_edit_out), id);
             (
                 crate::fxset::color_opts(id),
                 if c.starts_with('#') {
@@ -165,7 +179,7 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             s.cut_tier.clone(),
         ),
         "snow_skin" => (list(crate::snow::SKINS), s.snow_skin.clone()),
-        "snow_fps" => (list(crate::snow::FPS), s.snow_fps.to_string()),
+        "snow_fps" => (list(crate::snow::FPS), s.fx_for(&st.fx_edit_out).snow_fps.to_string()),
         "cursor_theme" => {
             let cur = if s.cursor_theme.is_empty() {
                 crate::cursor::current().0
@@ -378,6 +392,14 @@ impl App {
             return;
         };
         let preview = self.notif_edit_capture(matches!(key, "notif_max" | "notif_history"));
+        if key == "wall_target" {
+            self.set_wall_target(v);
+            return;
+        }
+        if key == "fx_target" {
+            self.set_fx_target(v);
+            return;
+        }
         let s = &mut self.st.set;
         let num = v.parse::<u32>().unwrap_or(0);
         match key {
@@ -404,20 +426,25 @@ impl App {
             "dock_label_style" => s.dock_label_style = v,
             "bar_center_align" => s.bar_center_align = v,
             "bar_pos" => s.bar_pos = v,
+            "wall_primary" => {
+                if v.is_empty() || self.st.wall_output_names.contains(&v) || v == s.wall_primary {
+                    s.wall_primary = v;
+                }
+            }
             "wall_fit" => s.wall_fit = v,
             "wall_tone" => s.wall_tone = v,
             "wall_fade" => s.wall_fade = v,
-            "snow_mode" => s.snow_mode = v,
+            "snow_mode" => s.fx_for_mut(&self.st.fx_edit_out).snow_mode = v,
             k if k.starts_with("launcher.") => crate::launchset::drop_pick(s, k, &v),
             k if k.ends_with(".color") => {
-                crate::fxset::set_color(s, k, &v);
+                crate::fxset::set_color(s.fx_for_mut(&self.st.fx_edit_out), k, &v);
             }
             k if k.ends_with(".mode") => {
-                crate::atmo::set_mode(s, k, &v);
+                crate::atmo::set_mode(s.fx_for_mut(&self.st.fx_edit_out), k, &v);
             }
             "cut_tier" => s.cut_tier = v,
             "snow_skin" => s.snow_skin = v,
-            "snow_fps" => s.snow_fps = num,
+            "snow_fps" => s.fx_for_mut(&self.st.fx_edit_out).snow_fps = num,
             "cursor_theme" => s.cursor_theme = v,
             "ws_style" => s.ws_style = v,
             "cpu_style" => s.cpu_style = v,

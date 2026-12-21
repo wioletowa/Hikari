@@ -13,7 +13,8 @@
 // Вид — скин (SKINS): пока пиксельный снег, дальше — узорные снежинки, дождь, листопад, по погоде.
 // Настройки — во вкладке «стол».
 
-use crate::app::{App, SKind, State};
+use crate::app::{App, SKind};
+use crate::fxset::View;
 use crate::gfx::{C, R};
 use calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
@@ -78,15 +79,15 @@ pub fn kind_id(k: Kind, storm: bool) -> &'static str {
 }
 
 /// настройки того, что идёт сейчас (ничего не идёт — снега)
-pub fn prefs(st: &State) -> &crate::fxset::Precip {
+pub fn prefs<'a>(st: &View<'a>) -> &'a crate::fxset::Precip {
     crate::fxset::get(
-        &st.set,
+        st.cfg,
         kind(st).map(|(k, s)| kind_id(k, s)).unwrap_or("snow"),
     )
 }
 
 /// свой цвет из настроек вида: None — цвет вида по умолчанию
-fn custom_color(st: &State) -> Option<C> {
+fn custom_color(st: &View<'_>) -> Option<C> {
     let c = &prefs(st).color;
     if c == "accent" {
         Some(st.t.red)
@@ -96,11 +97,11 @@ fn custom_color(st: &State) -> Option<C> {
 }
 
 /// что идёт сейчас по режиму: вид и гроза ли (молнии); None — ничего
-pub fn kind(st: &State) -> Option<(Kind, bool)> {
+pub fn kind(st: &View<'_>) -> Option<(Kind, bool)> {
     // превью в настройках показывает свою подвкладку, что бы ни шло на столе
-    let mode = match st.fx_force.get() {
+    let mode = match st.force {
         Some(id) => id,
-        None => st.set.snow_mode.as_str(),
+        None => st.cfg.snow_mode.as_str(),
     };
     match mode {
         "snow" => Some((Kind::Snow, false)),
@@ -342,8 +343,8 @@ fn object_cap(occ: &[u8], cols: i32, h: i32, hmul: f32) -> Option<Cap> {
 
 impl Field {
     /// карта заслона под нынешние обои, маску и размер; пересчёт — только когда что-то сменилось
-    fn sync_occ(&mut self, st: &State) {
-        let on = st.cut.data.is_some();
+    fn sync_occ(&mut self, st: &View<'_>, shared: bool) {
+        let on = shared && st.cut.data.is_some();
         let hmul = prefs(st).height;
         let key = (
             st.cut.job,
@@ -460,15 +461,21 @@ pub struct Snow {
     /// курсор: монитор, место, когда; скорость (сглаженная)
     ptr: Option<(String, f32, f32, Instant)>,
     pv: (f32, f32),
-    /// гроза: сколько идёт вспышка (None — нет) и через сколько следующая, с
-    flash: Option<f32>,
-    next_flash: f32,
+    /// гроза и частота кадров — отдельно для каждого выхода
+    lightning: HashMap<String, Lightning>,
+    frames: HashMap<String, Instant>,
     /// площадь для числа снежинок не меньше этой (превью)
     min_area: f32,
     /// с каких пор стол под поверхностью закрыт окнами (по поверхностям)
     hid: HashMap<u32, Instant>,
     /// прозрачная точка вместо буферов (snow_free)
     dots: HashMap<u32, Buffer>,
+}
+
+#[derive(Default)]
+struct Lightning {
+    flash: Option<f32>,
+    next: f32,
 }
 
 /// стол закрыт дольше — два полноэкранных буфера отдаются, на их месте прозрачная точка
@@ -490,6 +497,31 @@ impl Snow {
     pub fn drop_bufs(&mut self) {
         self.bufs.clear();
         self.dots.clear();
+    }
+
+    fn update_flash(&mut self, out: &str, st: &View<'_>, dt: f32) {
+        if !kind(st).is_some_and(|k| k.1) {
+            self.lightning.remove(out);
+            return;
+        }
+        let mut l = self.lightning.remove(out).unwrap_or_default();
+        match l.flash {
+            Some(t) if t + dt > 0.7 => l.flash = None,
+            Some(t) => l.flash = Some(t + dt),
+            None => {
+                l.next -= dt;
+                if l.next <= 0.0 {
+                    l.flash = Some(0.0);
+                    l.next = (6.0 + self.rnd() * 14.0) / prefs(st).flash_rate.max(0.1);
+                }
+            }
+        }
+        self.lightning.insert(out.to_string(), l);
+    }
+
+    fn flash(&self, out: &str, st: &View<'_>) -> f32 {
+        self.lightning.get(out).and_then(|l| l.flash)
+            .map(flash_k).unwrap_or(0.0) * prefs(st).flash_bright
     }
 
     fn rnd(&mut self) -> f32 {
@@ -551,7 +583,7 @@ impl Snow {
 }
 
 /// идёт ли снег по настройке и времени года
-pub fn on(st: &State) -> bool {
+pub fn on(st: &View<'_>) -> bool {
     if !crate::features::WEATHER || st.flow_platform.pause_wallpaper {
         return false;
     }
@@ -563,7 +595,7 @@ fn wind(t: f32) -> f32 {
     24.0 * ((t * 0.05).sin() * 0.6 + (t * 0.13 + 1.3).sin() * 0.3 + (t * 0.37 + 2.1).sin() * 0.15)
 }
 
-fn colors(st: &State) -> C {
+fn colors(st: &View<'_>) -> C {
     custom_color(st).unwrap_or(C::hex(0xf2f6ff))
 }
 
@@ -571,11 +603,22 @@ impl App {
     /// поверхности снега: по одной на монитор, пока он идёт; слой — по «над значками». Под значками
     /// снег должен быть создан раньше стола, над ними — позже виджетов: иначе пересоздаётся
     pub fn sync_snow(&mut self) {
-        if !on(&self.st) {
-            for id in self.find(&SKind::Snow) {
+        let outputs: Vec<_> = self.output_names().into_iter()
+            .filter(|out| on(&View::new(&self.st, out))).collect();
+        for id in self.find(&SKind::Snow) {
+            if !outputs.contains(&self.surfs[&id].output) {
                 self.destroy(id);
             }
+        }
+        self.st.snow.fields.retain(|out, _| outputs.contains(out));
+        self.st.snow.frames.retain(|out, _| outputs.contains(out));
+        self.st.snow.lightning.retain(|out, _| outputs.contains(out));
+        self.st.snow.bufs.retain(|id, _| self.surfs.contains_key(id));
+        self.st.snow.dots.retain(|id, _| self.surfs.contains_key(id));
+        self.st.snow.hid.retain(|id, _| self.surfs.contains_key(id));
+        if outputs.is_empty() {
             self.st.snow.fields.clear();
+            self.st.snow.at = None;
             self.st.snow.bufs.clear();
             self.st.snow.dots.clear();
             self.st.snow.hid.clear();
@@ -584,10 +627,10 @@ impl App {
             }
             return;
         }
-        let over = prefs(&self.st).over;
-        let side = if over { "over" } else { "under" };
         let mut desk_redo = false;
-        for out in self.output_names() {
+        for out in outputs {
+            let over = prefs(&View::new(&self.st, &out)).over;
+            let side = if over { "over" } else { "under" };
             let have = self.find_on(&SKind::Snow, &out);
             let stale = have.is_some_and(|id| {
                 let s = &self.surfs[&id];
@@ -669,14 +712,15 @@ impl App {
         }
     }
 
-    /// кадров в секунду по настройке; «как у монитора» — самый быстрый из них
-    fn snow_fps(&self) -> u32 {
-        match self.st.set.snow_fps {
+    /// кадров в секунду по настройке выбранного выхода
+    fn snow_fps(&self, out: &str) -> u32 {
+        match self.st.set.fx_for(out).snow_fps {
             0 => {
                 let hz = self
                     .outputs
                     .outputs()
                     .filter_map(|o| self.outputs.info(&o))
+                    .filter(|i| i.name.as_deref() == Some(out))
                     .filter_map(|i| i.modes.iter().find(|m| m.current).map(|m| m.refresh_rate))
                     .max()
                     .unwrap_or(60_000);
@@ -783,7 +827,7 @@ impl App {
 
     /// кадр снега: шаг на всех мониторах, где стол виден, и отрисовка. Возвращает, когда следующий
     fn snow_frame(&mut self) -> Duration {
-        if !on(&self.st) {
+        if self.find(&SKind::Snow).is_empty() {
             return Duration::from_secs(1);
         }
         let now = Instant::now();
@@ -829,6 +873,7 @@ impl App {
         let ids: Vec<u32> = self.find(&SKind::Snow);
         let mut active = false;
         let mut resync = false;
+        let mut next = Duration::from_secs(1);
         for id in ids {
             let Some(s) = self.surfs.get(&id) else {
                 continue;
@@ -837,6 +882,11 @@ impl App {
                 continue;
             }
             let (out, w, h) = (s.output.clone(), s.w, s.h);
+            let fx = View::new(&self.st, &out);
+            if !on(&fx) {
+                resync = true;
+                continue;
+            }
             if s.anchor_side == "over"
                 && self.surfs.iter().any(|(i, x)| {
                     *i > id && x.output == out && matches!(x.kind, SKind::Widget(_)) && !x.closing
@@ -845,10 +895,11 @@ impl App {
                 resync = true;
             }
             // вид осадков сменился (сезон, погода), а с ним и слой: над значками или под ними
-            if (s.anchor_side == "over") != prefs(&self.st).over {
+            if (s.anchor_side == "over") != prefs(&fx).over {
                 resync = true;
             }
             if self.snow_covered(&out, w, h) {
+                sn.frames.remove(&out);
                 let since = *sn.hid.entry(id).or_insert(now);
                 if now.duration_since(since) >= HIDE_FREE && sn.bufs.contains_key(&id) {
                     self.snow_free(&mut sn, id);
@@ -857,33 +908,27 @@ impl App {
             }
             sn.hid.remove(&id);
             active = true;
+            let interval = Duration::from_micros(1_000_000 / self.snow_fps(&out) as u64);
+            let elapsed = sn.frames.get(&out).map(|at| now.duration_since(*at));
+            if let Some(wait) = elapsed.and_then(|t| interval.checked_sub(t)) {
+                if wait > Duration::from_micros(500) {
+                    next = next.min(wait);
+                    continue;
+                }
+            }
+            next = next.min(interval);
+            let dt = elapsed.map_or(0.0, |t| t.as_secs_f32()).min(0.1);
+            sn.frames.insert(out.clone(), now);
             // без сугробов садиться не на что
             let obst = self.snow_obstacles(&out);
             let c = cur.as_ref().filter(|c| c.0 == out).map(|c| c.1);
             let ledge = self.snow_ledge(&out, w, h);
-            step(&mut sn, &self.st, &out, w, h, ledge, dt, &obst, c);
+            step(&mut sn, &fx, &out, w, h, ledge, dt, &obst, c);
             if let Some(f) = sn.fields.get_mut(&out) {
-                f.sync_occ(&self.st);
+                f.sync_occ(&fx, crate::wall::shared_image(&self.st, &out));
             }
+            sn.update_flash(&out, &fx, dt);
             self.snow_draw(&mut sn, id);
-        }
-        // гроза: молния раз в 6–20 с
-        let storm = kind(&self.st).is_some_and(|k| k.1);
-        if storm && active {
-            match sn.flash {
-                Some(t) if t + dt > 0.7 => sn.flash = None,
-                Some(t) => sn.flash = Some(t + dt),
-                None => {
-                    sn.next_flash -= dt;
-                    if sn.next_flash <= 0.0 {
-                        sn.flash = Some(0.0);
-                        sn.next_flash =
-                            (6.0 + sn.rnd() * 14.0) / prefs(&self.st).flash_rate.max(0.1);
-                    }
-                }
-            }
-        } else {
-            sn.flash = None;
         }
         if active {
             sn.t += dt;
@@ -897,7 +942,7 @@ impl App {
         }
         let _ = self.conn.flush();
         if active {
-            Duration::from_micros(1_000_000 / self.snow_fps() as u64)
+            next.saturating_sub(now.elapsed()).max(Duration::from_millis(1))
         } else {
             Duration::from_millis(400)
         }
@@ -941,6 +986,8 @@ impl App {
         };
         let scale = if s.viewport.is_some() { s.scale } else { 1.0 };
         let (pw, ph) = crate::gfx::phys(s.w, s.h, scale);
+        let fx = View::new(&self.st, &s.output);
+        let flash = sn.flash(&s.output, &fx);
         let bufs = sn.bufs.entry(id).or_insert(Bufs {
             size: (0, 0),
             list: vec![],
@@ -977,8 +1024,7 @@ impl App {
             fill(px, pw, ph, r, 0);
         }
         let mut painted = vec![];
-        let flash = sn.flash.map(flash_k).unwrap_or(0.0) * prefs(&self.st).flash_bright;
-        render(f, &self.st, px, pw, ph, scale as f32, flash, &mut painted);
+        render(f, &fx, px, pw, ph, scale as f32, flash, &mut painted);
         let surf = s.layer.wl_surface().clone();
         // мелких клеток — сотни за кадр, и композитор тратит на каждую отдельный проход;
         // крупными плитками выходит в десятки раз меньше прямоугольников при той же картинке
@@ -1000,38 +1046,24 @@ impl App {
 
 /// превью в настройках (fxprev.rs): свой снегопад размером с кадр, тем же шагом и той же
 /// отрисовкой, что на столе. px — w×h, ARGB с умноженной альфой, стирается здесь же
-pub fn preview(sn: &mut Snow, st: &State, w: i32, h: i32, dt: f32, px: &mut [u32]) {
+pub fn preview(sn: &mut Snow, st: &View<'_>, w: i32, h: i32, dt: f32, px: &mut [u32], shared: bool) {
     px.fill(0);
     if kind(st).is_none() || w <= 0 || h <= 0 {
         sn.fields.clear();
-        sn.flash = None;
+        sn.lightning.clear();
         return;
     }
     sn.min_area = 1920.0 * 1080.0 * 0.3;
     step(sn, st, "preview", w, h, None, dt, &[], None);
     if let Some(f) = sn.fields.get_mut("preview") {
-        f.sync_occ(st);
+        f.sync_occ(st, shared);
     }
-    if kind(st).is_some_and(|k| k.1) {
-        match sn.flash {
-            Some(t) if t + dt > 0.7 => sn.flash = None,
-            Some(t) => sn.flash = Some(t + dt),
-            None => {
-                sn.next_flash -= dt;
-                if sn.next_flash <= 0.0 {
-                    sn.flash = Some(0.0);
-                    sn.next_flash = (6.0 + sn.rnd() * 14.0) / prefs(st).flash_rate.max(0.1);
-                }
-            }
-        }
-    } else {
-        sn.flash = None;
-    }
+    sn.update_flash("preview", st, dt);
     sn.t += dt;
     let Some(f) = sn.fields.get("preview") else {
         return;
     };
-    let flash = sn.flash.map(flash_k).unwrap_or(0.0) * prefs(st).flash_bright;
+    let flash = sn.flash("preview", st);
     let mut painted = vec![];
     render(f, st, px, w, h, 1.0, flash, &mut painted);
 }
@@ -1040,7 +1072,7 @@ pub fn preview(sn: &mut Snow, st: &State, w: i32, h: i32, dt: f32, px: &mut [u32
 #[allow(clippy::too_many_arguments)]
 fn step(
     sn: &mut Snow,
-    st: &State,
+    st: &View<'_>,
     out: &str,
     w: i32,
     h: i32,
@@ -1629,7 +1661,7 @@ fn blend(px: &mut [u32], pw: i32, r: R, c: u32) {
 #[allow(clippy::too_many_arguments)]
 fn render(
     f: &Field,
-    st: &State,
+    st: &View<'_>,
     px: &mut [u32],
     pw: i32,
     ph: i32,

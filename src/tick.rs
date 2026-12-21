@@ -188,11 +188,18 @@ impl App {
             self.weather_tick();
             self.timer_tick();
             // зима пришла или ушла (снег «зимой»)
-            if crate::snow::on(&self.st) == self.find(&SKind::Snow).is_empty() {
+            let outs = self.output_names();
+            if outs.iter().any(|out| {
+                crate::snow::on(&crate::fxset::View::new(&self.st, out))
+                    != self.find_on(&SKind::Snow, out).is_some()
+            }) {
                 self.sync_snow();
             }
             // погода сменилась: туман или свет появились или ушли
-            if crate::atmo::on(&self.st) == self.find(&SKind::Atmo).is_empty() {
+            if outs.iter().any(|out| {
+                crate::atmo::on(&crate::fxset::View::new(&self.st, out))
+                    != self.find_on(&SKind::Atmo, out).is_some()
+            }) {
                 self.sync_atmo();
             }
             self.notes_sync();
@@ -319,7 +326,8 @@ impl App {
                 self.dirty(&SKind::Popup);
             }
             // кадр обоев — по таймеру, не дожидаясь ответа niri на прошлый
-            for s in self.surfs.values_mut().filter(|s| s.kind == SKind::Wall) {
+            let extra = &self.st.wall_extra;
+            for s in self.surfs.values_mut().filter(|s| s.kind == SKind::Wall && !extra.contains_key(&s.output)) {
                 s.dirty = true;
                 s.frame_pending = false;
             }

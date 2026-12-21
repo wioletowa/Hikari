@@ -261,7 +261,6 @@ pub struct Settings {
     pub scanlines: bool,
     /// снегопад на столе (snow.rs): когда (off | winter | always), скин, плотность 0.1–1,
     /// скорость 0.3–2, цвет (white | accent), над значками и виджетами, кадров в секунду (0 — как у монитора)
-    pub snow_mode: String,
     pub snow_skin: String,
     #[serde(skip_serializing)]
     pub snow_density: f32,
@@ -274,7 +273,6 @@ pub struct Settings {
     /// сугроб и шапки: без них снег проходит насквозь и уходит за низ экрана
     #[serde(skip_serializing)]
     pub snow_pile: bool,
-    pub snow_fps: u32,
     /// снег прячется за объектами обоев (маска и глубина из cutout.rs)
     #[serde(skip_serializing)]
     pub snow_behind: bool,
@@ -283,14 +281,10 @@ pub struct Settings {
     pub snow_caps_obj: bool,
     /// настройки каждой погоды (fxset.rs); прежние общие снежные поля выше — только прочитать
     /// при переходе (fx_v)
-    pub fx_snow: crate::fxset::Precip,
-    pub fx_rain: crate::fxset::Precip,
-    pub fx_storm: crate::fxset::Precip,
-    pub fx_leaves: crate::fxset::Precip,
-    pub fx_sakura: crate::fxset::Precip,
-    /// туман и свет (atmo.rs)
-    pub fx_fog: crate::atmo::Fog,
-    pub fx_light: crate::atmo::Light,
+    #[serde(flatten)]
+    pub fx: crate::fxset::Effects,
+    /// Отдельные настройки эффектов по имени выхода Wayland.
+    pub fx_outputs: std::collections::BTreeMap<String, crate::fxset::Effects>,
     /// нет в файле (старый) — 0, переходы будут; 1 — погоды по подвкладкам, 2 — часы-виджет
     #[serde(default)]
     pub fx_v: u32,
@@ -332,6 +326,10 @@ pub struct Settings {
     pub icon_theme_prev: String,
     /// свои обои (путь); пусто — пиксельные обои из палитры
     pub wallpaper: String,
+    /// Монитор для палитры из обоев, часов и маски; пусто — автоматически.
+    pub wall_primary: String,
+    /// Свои обои по имени выхода Wayland: нет ключа — общие, пустой путь — из палитры.
+    pub wall_outputs: std::collections::BTreeMap<String, String>,
     /// папка выбора обоев (walls.rs); пусто — ~/Pictures/Wallpapers, папка текущих обоев или ~/Pictures
     pub wall_dir: String,
     /// где выбор обоев был открыт в последний раз: туда он и открывается (и после «из палитры»)
@@ -802,7 +800,6 @@ impl Default for Settings {
             reveal_grain: 1,
             anim_close: true,
             scanlines: false,
-            snow_mode: "off".into(),
             snow_skin: "pixel".into(),
             snow_density: 0.5,
             snow_speed: 1.0,
@@ -811,13 +808,8 @@ impl Default for Settings {
             snow_pile: true,
             snow_behind: true,
             snow_caps_obj: true,
-            fx_snow: Default::default(),
-            fx_rain: crate::fxset::Precip::rain(),
-            fx_storm: crate::fxset::Precip::storm(),
-            fx_leaves: Default::default(),
-            fx_sakura: Default::default(),
-            fx_fog: Default::default(),
-            fx_light: Default::default(),
+            fx: Default::default(),
+            fx_outputs: Default::default(),
             // новые настройки — без перехода; прочитанные без fxV (старый файл) — с ним
             fx_v: 2,
             widgets_v: 1,
@@ -833,12 +825,13 @@ impl Default for Settings {
             cut_tier: "normal".into(),
             cut_edge: 0.0,
             cut_soft: 0.0,
-            snow_fps: 30,
             icon_pixel: true,
             icon_tint: false,
             icon_style: "orig".into(),
             icon_theme_prev: String::new(),
             wallpaper: String::new(),
+            wall_primary: String::new(),
+            wall_outputs: Default::default(),
             wall_dir: String::new(),
             wall_last_dir: String::new(),
             walls_sort: "new".into(),
@@ -1098,6 +1091,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn fx_for(&self, out: &str) -> &crate::fxset::Effects {
+        self.fx_outputs.get(out).unwrap_or(&self.fx)
+    }
+
+    pub fn fx_for_mut(&mut self, out: &str) -> &mut crate::fxset::Effects {
+        if out.is_empty() {
+            &mut self.fx
+        } else {
+            let common = &self.fx;
+            self.fx_outputs.entry(out.to_string()).or_insert_with(|| common.clone())
+        }
+    }
+
     pub fn load() -> Settings {
         Self::read().unwrap_or_else(|e| {
             eprintln!("hikari: {}: {e}", settings_path().display());
@@ -1167,6 +1173,12 @@ impl Settings {
         self.bar_outputs.retain(|o| !o.is_empty());
         self.bar_outputs.dedup();
         self.bar_outputs.truncate(16);
+        if !self.wall_primary.is_empty() && !crate::wall::valid_output(&self.wall_primary) {
+            self.wall_primary.clear();
+        }
+        self.wall_outputs.retain(|out, path| {
+            crate::wall::valid_output(out) && !path.contains('\0')
+        });
         // как у ползунка: ниже 0.15 панели почти невидимы, а тень и размытие под ними — «битые рамки» (#8)
         self.glass = self.glass.clamp(0.15, 1.0);
         // Старый общий «глаз» превращаем в локальное состояние уже существующих разделителей.
@@ -1239,27 +1251,13 @@ impl Settings {
             w.tile_clock.sanitize();
         }
         crate::widget_layout::retain_current(self);
-        crate::atmo::clamp(self);
-        for p in [
-            &mut self.fx_snow,
-            &mut self.fx_rain,
-            &mut self.fx_storm,
-            &mut self.fx_leaves,
-            &mut self.fx_sakura,
-        ] {
-            p.clamp();
-        }
+        self.fx.clamp();
+        self.fx_outputs.retain(|out, fx| {
+            fx.clamp();
+            crate::wall::valid_output(out)
+        });
         if !crate::cutout::TIERS.iter().any(|t| t.id == self.cut_tier) {
             self.cut_tier = "normal".into();
-        }
-        // прежние режимы снега: «зимой» — теперь «по сезону», «всегда» — просто снег
-        match self.snow_mode.as_str() {
-            "winter" => self.snow_mode = "season".into(),
-            "always" => self.snow_mode = "snow".into(),
-            _ => {}
-        }
-        if !crate::snow::MODES.iter().any(|m| m.0 == self.snow_mode) {
-            self.snow_mode = "off".into();
         }
         if !crate::snow::SKINS.iter().any(|m| m.0 == self.snow_skin) {
             self.snow_skin = "pixel".into();
@@ -1274,9 +1272,6 @@ impl Settings {
             self.ovm_width = "m".into();
         }
         self.ovm_gap = self.ovm_gap.clamp(0, 120);
-        if ![0, 15, 30, 60].contains(&self.snow_fps) {
-            self.snow_fps = 30;
-        }
         self.snow_density = self.snow_density.clamp(0.1, 1.0);
         self.snow_speed = self.snow_speed.clamp(0.3, 2.0);
         if self.ws_style != "dots" {

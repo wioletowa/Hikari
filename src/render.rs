@@ -137,11 +137,23 @@ impl App {
             .map(|(i, _)| *i)
             .collect();
         // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
-        if self.st.wall_parked && ids.iter().any(|i| self.surfs[i].kind == SKind::Wall) {
+        if self.st.wall_parked && ids.iter().any(|i| {
+            let s = &self.surfs[i];
+            s.kind == SKind::Wall && crate::wall::shared_image(&self.st, &s.output)
+        }) {
             self.wall_need();
-            ids.retain(|i| self.surfs[i].kind != SKind::Wall);
+            ids.retain(|i| {
+                let s = &self.surfs[i];
+                s.kind != SKind::Wall || !crate::wall::shared_image(&self.st, &s.output)
+            });
         }
         for id in ids {
+            let out = self.surfs.get(&id)
+                .filter(|s| s.kind == SKind::Wall)
+                .map(|s| s.output.clone());
+            if out.as_deref().is_some_and(|out| self.wall_extra_need(out)) {
+                continue;
+            }
             self.draw(id);
         }
         // Новый буфер виджета мог только что изменить геометрию: ручки идут
@@ -398,7 +410,7 @@ impl App {
                         ui.cv.image_scaled(img, R::new(0, -rise, img.w, img.h), 1.0);
                     }
                 }
-                SKind::Wall => crate::wall::draw(&mut ui, st, w, h, &mut s.wall_startup),
+                SKind::Wall => crate::wall::draw(&mut ui, st, &s.output, w, h, &mut s.wall_startup),
                 SKind::WallClock =>
                     crate::wallclock::draw_with_clock_contrast(&mut ui, st, w, h, clock_ink.as_ref()),
                 // Копию участка обоев над часами не показываем раньше самого изображения.
