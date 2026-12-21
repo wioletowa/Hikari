@@ -9,6 +9,11 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.0 — 2026-12-21
+
+### Бар · Bar
+- ru: Бар встаёт и к левому или правому краю — столбцом: модули сверху, посередине и снизу, часы часами над минутами, вместо подписей значки, нагрузка — столбиками. Плоский, парящий, капсула и раздельный работают и сбоку (раздельный — по всей высоте), а всплывашки, меню, док, OSD, уведомления и виджеты не заходят на бар ни с какого края. Край выбирается щелчком по карте экрана в настройках бара. Идея и часть кода — из yami (спасибо Trendorin) | en: The bar also goes to the left or right edge as a column: modules at the top, middle and bottom, the clock as hours over minutes, icons instead of labels, load as small bars. Flat, floating, capsule and split work on a side too (split spans the full height), and popups, menus, the dock, OSD, notifications and widgets keep clear of the bar at any edge. Pick the edge with a click on the screen map in bar settings. Idea and part of the code come from yami (thanks to Trendorin)
+
 ## 1.5.7 — 2026-12-20
 
 ### Umbriel

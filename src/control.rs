@@ -540,8 +540,8 @@ fn pick_row(ui: &mut Ui, r: R, label: &str, on: bool, act: Act) {
 
 impl App {
     /// ПКМ по пустому месту бара: открыть панель (открыта — закрыть)
-    pub fn toggle_control(&mut self, out: &str, x: i32) {
-        self.open_popup("control", out, x);
+    pub fn toggle_control(&mut self, out: &str, at: (i32, i32)) {
+        self.open_popup("control", out, at);
     }
 
     /// ползунок громкости: на экране сразу, системе — следом

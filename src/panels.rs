@@ -166,7 +166,9 @@ impl App {
     }
 
     // ── всплывашки бара ─────────────────────────────────────────────────────
-    pub fn open_popup(&mut self, kind: &'static str, out: &str, ax: i32) {
+    /// всплывашка бара; at — точка на мониторе у модуля, который её открыл (x — середина у верхнего и
+    /// нижнего бара, y — у бокового)
+    pub fn open_popup(&mut self, kind: &'static str, out: &str, at: (i32, i32)) {
         if kind == "bat" && self.st.sys.bat.is_none() && self.st.profiles.is_none() {
             return;
         }
@@ -242,20 +244,18 @@ impl App {
             self.dirty(&SKind::Bar);
             return;
         }
-        let x = (ax - w / 2).clamp(6, (ow - w - 6).max(6));
+        self.popup_at = at;
         let (layer, kb) = self.popup_layer(kind);
         self.mk_catcher_on(out, layer);
-        // видимый верх — на 6 px ниже бара (где бы он ни был); содержимое всплывашки внутри
+        // видимый край — в 6 px от бара (где бы он ни был); содержимое всплывашки внутри
         // поверхности опущено на высоту подъёма (12), поэтому сама поверхность — выше.
         // Бар снизу — всплывашка над ним: низ содержимого и есть низ поверхности
         let low = self.bar_reserve_bottom(out);
+        let (x, y) = self.bar_beside(out, at, w, h, 6);
         let (anchor, margin) = if low > 0 {
             (Anchor::BOTTOM | Anchor::LEFT, (0, 0, low + 6, x))
         } else {
-            (
-                Anchor::TOP | Anchor::LEFT,
-                ((self.bar_bottom(out) + 6 - 12).max(0), 0, 0, x),
-            )
+            (Anchor::TOP | Anchor::LEFT, ((y - 12).max(0), 0, 0, x))
         };
         let id = self.mk(
             SKind::Popup,
@@ -268,13 +268,10 @@ impl App {
             -1,
             kb,
         );
-        if low > 0 {
-            // верх поверхности на мониторе: от него меню трея во всплывашке ищет свою строку
-            let (_, oh) = self.output_size(out);
-            if let Some(s) = self.surfs.get_mut(&id) {
-                s.margin = (x, oh - low - 6 - h - 12);
-                s.applied = s.margin;
-            }
+        // верх поверхности на мониторе: от него меню трея во всплывашке ищет свою строку
+        if let Some(s) = self.surfs.get_mut(&id) {
+            s.margin = (x, y - 12);
+            s.applied = s.margin;
         }
     }
 
@@ -356,9 +353,24 @@ impl App {
         let (w, h) = popups::size(p.kind, &self.st);
         // у всплывашек сверху запас на всплытие (12 px); раскрытый островок не всплывает
         let h = h + if p.kind == "island" { 0 } else { 12 };
-        for s in self.surfs.values_mut() {
+        // у бокового бара всплывашка прибита к верху: выросшая встаёт заново напротив модуля
+        let side = p.kind != "island" && crate::bar::vert(&self.st.set);
+        let at = self.popup_at;
+        let place = |app: &Self, out: &str| app.bar_beside(out, at, w, h - 12, 6);
+        let places: Vec<(u32, (i32, i32))> = self
+            .surfs
+            .iter()
+            .filter(|(_, s)| side && s.kind == SKind::Popup && !s.closing)
+            .map(|(id, s)| (*id, place(self, &s.output)))
+            .collect();
+        for (id, s) in self.surfs.iter_mut() {
             if s.kind == SKind::Popup && !s.closing && (s.w != w || s.h != h) {
                 s.layer.set_size(w as u32, h as u32);
+                if let Some((_, (x, y))) = places.iter().find(|p| p.0 == *id) {
+                    s.layer.set_margin(y - 12, 0, 0, *x);
+                    s.margin = (*x, y - 12);
+                    s.applied = s.margin;
+                }
                 s.layer.commit();
             }
         }
@@ -447,12 +459,14 @@ impl App {
         self.close_menu();
         let out = m.output.clone();
         let (ow, oh) = self.output_size(&out);
-        if m.panel.is_some(){m.nav.height=(oh-self.bar_reserve_bottom(&out)-16).max(1);}
+        let (bt, br, bb, bl) = self.bar_reserve(&out);
+        if m.panel.is_some(){m.nav.height=(oh-bt-bb-16).max(1);}
         let (w, h) = menu::size(&m, &mut self.res.fonts);
-        let x = m.x.clamp(4, (ow - w - 8).max(4));
-        // над точкой (из списка трея) — низ меню у курсора; нижний бар не закрываем
+        // бар не закрываем ни с какого края
+        let x = m.x.clamp(bl + 4, (ow - br - w - 8).max(bl + 4));
+        // над точкой (из списка трея) — низ меню у курсора
         let y = if m.above { m.y - h } else { m.y };
-        let y = y.clamp(4, (oh - h - 8 - self.bar_reserve_bottom(&out)).max(4));
+        let y = y.clamp(bt + 4, (oh - h - 8 - bb).max(bt + 4));
         m.last = Some((w, h));
         self.st.menu = Some(m);
         self.mk_catcher(&out);

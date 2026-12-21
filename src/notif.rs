@@ -1231,8 +1231,7 @@ impl App {
 
     fn notif_work(&self, output: &str) -> R {
         let (w,h) = self.output_size(output);
-        let (mut t, mut b) = (self.bar_bottom(output), self.bar_reserve_bottom(output));
-        let (mut l, mut r) = (0, 0);
+        let (mut t, mut r, mut b, mut l) = self.bar_reserve(output);
         if self.st.set.dock_hide == "never" && self.find_on(&SKind::Dock, output).is_some() {
             let n = crate::dock::thick(&self.st) + self.st.set.dock_margin;
             match self.st.set.dock_side.as_str() {
@@ -1537,18 +1536,18 @@ impl App {
             // osdPos: край и угол; отступ — от бара (или низа) по вертикали и от края экрана в углах
             let off = self.st.set.num("osd_offset");
             let pos = self.st.set.osd_pos.clone();
-            let (top, bottom) = (
-                self.bar_bottom(&out) + off,
-                self.bar_reserve_bottom(&out) + off,
-            );
+            let (bt, br, bb, bl) = self.bar_reserve(&out);
+            let (top, bottom) = (bt + off, bb + off);
+            // в углах — от края экрана, а у бокового бара — от него
             let side = off.max(12);
+            let (left, right) = (bl + side, br + side);
             let (anchor, margin) = match pos.as_str() {
                 "center" => (Anchor::empty(), (0, 0, 0, 0)),
                 "top" => (Anchor::TOP, (top, 0, 0, 0)),
-                "top-left" => (Anchor::TOP | Anchor::LEFT, (top, 0, 0, side)),
-                "top-right" => (Anchor::TOP | Anchor::RIGHT, (top, side, 0, 0)),
-                "bottom-left" => (Anchor::BOTTOM | Anchor::LEFT, (0, 0, bottom, side)),
-                "bottom-right" => (Anchor::BOTTOM | Anchor::RIGHT, (0, side, bottom, 0)),
+                "top-left" => (Anchor::TOP | Anchor::LEFT, (top, 0, 0, left)),
+                "top-right" => (Anchor::TOP | Anchor::RIGHT, (top, right, 0, 0)),
+                "bottom-left" => (Anchor::BOTTOM | Anchor::LEFT, (0, 0, bottom, left)),
+                "bottom-right" => (Anchor::BOTTOM | Anchor::RIGHT, (0, right, bottom, 0)),
                 _ => (Anchor::BOTTOM, (0, 0, bottom, 0)),
             };
             let id = self.mk(

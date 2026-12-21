@@ -1221,7 +1221,7 @@ impl Settings {
         if self.bar_center_align != "clock" {
             self.bar_center_align = "center".into();
         }
-        if self.bar_pos != "bottom" {
+        if !matches!(self.bar_pos.as_str(), "bottom" | "left" | "right") {
             self.bar_pos = "top".into();
         }
         crate::island::validate(self);

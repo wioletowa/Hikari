@@ -2670,6 +2670,8 @@ pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     let s = &st.set;
     ui.text_in(PX, R::new(b.x, y, 60, 26), "форма", t.text_dim);
     let mut x = b.x + 60;
+    // островок — только у верхнего или нижнего края: при боковом баре недоступен
+    let side = !s.bar_island && matches!(s.bar_pos.as_str(), "left" | "right");
     for (label, isl) in [("бар", false), ("островок", true)] {
         let w = ui.w(PX, label) + 24;
         ui.button(
@@ -2682,10 +2684,18 @@ pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
                 Tone::Plain
             },
             false,
-            true,
+            !(isl && side),
             Act::SIsland(isl),
         );
         x += w + 2;
+    }
+    if side {
+        ui.text_in(
+            PX,
+            R::new(x + 10, y, (b.right() - x - 10).max(0), 26),
+            "островок — только у верхнего или нижнего края",
+            t.text_faint,
+        );
     }
     if s.bar_island {
         x += 14;
@@ -3416,7 +3426,7 @@ impl App {
                 // из свёрнутого (уведомления) — сперва раскрыть
                 if !self.st.popup_is("island") || self.st.island.closing.is_some() {
                     let out = self.focus_out();
-                    self.open_popup("island", &out, 0);
+                    self.open_popup("island", &out, (0, 0));
                 }
                 self.st.island.big = Some(Big {
                     kind: k,
@@ -3483,9 +3493,9 @@ impl App {
                 let (ow, _) = self.output_size(&out);
                 self.close_popup_now();
                 if *k == "walls" {
-                    self.walls_at(&out, ow / 2);
+                    self.walls_at(&out, (ow / 2, 0));
                 } else {
-                    self.open_popup(k, &out, ow / 2);
+                    self.open_popup(k, &out, (ow / 2, 0));
                 }
                 return true;
             }
@@ -3556,6 +3566,8 @@ impl App {
                     }
                 }
             }
+            // островок — только сверху или снизу: при боковом баре кнопка выключена
+            Act::SIsland(true) if matches!(s.bar_pos.as_str(), "left" | "right") => {}
             Act::SIsland(on) => {
                 if s.bar_island != *on {
                     s.bar_island = *on;

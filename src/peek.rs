@@ -35,11 +35,11 @@ impl App {
         let full = self.st.set.bar_peek && self.st.game.fullscreen;
         let want = base && (full || self.bar_tucked(&out));
         // слой полосы: над полноэкранным — Overlay; при автоскрытии — Top, над окнами
-        let key = if self.st.game.fullscreen {
-            "over"
-        } else {
-            "top"
-        };
+        let key = format!(
+            "{} {}",
+            if self.st.game.fullscreen { "over" } else { "top" },
+            crate::bar::edge(&self.st.set)
+        );
         let mut have: Vec<u32> = self.find(&SKind::PeekEdge);
         // слой сменился или фокус ушёл на другой монитор — полосу заново
         if have.iter().any(|id| {
@@ -59,32 +59,19 @@ impl App {
             return;
         }
         if have.is_empty() {
-            let (ow, _) = self.output_size(&out);
-            let (_, side, _) = crate::bar::geo(&self.st.set, ow);
+            let (ow, oh) = self.output_size(&out);
+            let (_, side, _) = crate::bar::geo_on(&self.st.set, ow, oh);
             let layer = if self.st.game.fullscreen {
                 Layer::Overlay
             } else {
                 Layer::Top
             };
             // у того края, где бар: полоса в 2 px над его местом
-            let edge = if crate::island::on(&self.st.set) {
-                crate::island::edge(&self.st.set)
-            } else if crate::bar::low(&self.st.set) {
-                crate::island::Edge::Bottom
-            } else {
-                crate::island::Edge::Top
-            };
-            let (anchor, size, margin) = match edge {
-                crate::island::Edge::Top => (
-                    Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-                    (0, 2),
-                    (0, side, 0, side),
-                ),
-                crate::island::Edge::Bottom => (
-                    Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                    (0, 2),
-                    (0, side, 0, side),
-                ),
+            let (anchor, size, margin) = match crate::bar::edge(&self.st.set) {
+                "bottom" => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (0, 2), (0, side, 0, side)),
+                "left" => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (2, 0), (side, 0, side, 0)),
+                "right" => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (2, 0), (side, 0, side, 0)),
+                _ => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, (0, 2), (0, side, 0, side)),
             };
             let id = self.mk(
                 SKind::PeekEdge,
@@ -98,7 +85,7 @@ impl App {
                 KeyboardInteractivity::None,
             );
             if let Some(s) = self.surfs.get_mut(&id) {
-                s.anchor_side = key.into();
+                s.anchor_side = key;
             }
         }
     }
@@ -151,10 +138,10 @@ impl App {
         self.st.peek.timer = t.map(|t| (t, sid));
     }
 
-    /// бар и док прячутся у одного края (снизу): наведение на него поднимает оба
+    /// бар и док прячутся у одного края: наведение на него поднимает оба
     pub fn peek_shares_dock(&self) -> bool {
-        crate::bar::low(&self.st.set)
-            && self.st.set.dock_side == "bottom"
+        crate::bar::edge(&self.st.set) != "top"
+            && crate::bar::edge(&self.st.set) == self.st.set.dock_side
             && (self.st.peek.on || !self.find(&SKind::PeekEdge).is_empty())
     }
 

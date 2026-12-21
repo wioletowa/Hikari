@@ -1457,7 +1457,13 @@ impl App {
         self.st.dock_urgent.get_mut().retain(|id, _| present(id));
         // переполненный ряд ужимается целиком, чтобы поместиться на экран
         let (ow, oh) = self.output_size(&out);
-        let avail = if vertical(&self.st) { oh } else { ow } - 32;
+        // бар у соседнего края: док посередине не должен до него дотянуться (с обеих сторон — середина)
+        let (bt, br, bb, bl) = self.bar_reserve(&out);
+        let avail = if vertical(&self.st) {
+            oh - 2 * bt.max(bb)
+        } else {
+            ow - 2 * bl.max(br)
+        } - 32;
         self.st.dock_fit = fit_for(&self.st, &list, avail);
         self.st.dock_items = list;
         let pinned = self.dock_pinned(&out);
@@ -1472,16 +1478,9 @@ impl App {
         let anchor = self.dock_anchor();
         let vert = vertical(&self.st);
         // сверху — под баром (он может плавать с отступом), снизу — над нижним баром
-        let top_m = if self.st.set.dock_side == "top" {
-            self.bar_bottom(&out)
-        } else {
-            0
-        };
-        let bot_m = if self.st.set.dock_side == "bottom" {
-            self.bar_reserve_bottom(&out)
-        } else {
-            0
-        };
+        // бар у того же края: док и его полоса — за ним
+        let at = |side: &str, v: i32| if self.st.set.dock_side == side { v } else { 0 };
+        let (top_m, right_m, bot_m, left_m) = (at("top", bt), at("right", br), at("bottom", bb), at("left", bl));
         // отступ от края: док с исключённой зоной niri ставит уже под баром, без неё — от края экрана
         let side = self.st.set.dock_side.clone();
         let dock_m = self.st.set.dock_margin;
@@ -1489,8 +1488,8 @@ impl App {
             let m = dock_m;
             match side.as_str() {
                 "top" => (m + if excl > 0 { 0 } else { top_m }, 0, 0, 0),
-                "left" => (0, 0, 0, m),
-                "right" => (0, m, 0, 0),
+                "left" => (0, 0, 0, m + if excl > 0 { 0 } else { left_m }),
+                "right" => (0, m + if excl > 0 { 0 } else { right_m }, 0, 0),
                 _ => (0, 0, m + if excl > 0 { 0 } else { bot_m }, 0),
             }
         };
@@ -1514,14 +1513,14 @@ impl App {
         if needs_edge(pinned, self.st.dock_hover, edge.is_some(), over_dock) {
             let (ew, eh) = if vert { (2, h) } else { (w, 2) };
             // Храним запрошенную геометрию, а не последний асинхронный configure.
-            let key = format!("{side}:{ew}:{eh}:{top_m}:{bot_m}");
+            let key = format!("{side}:{ew}:{eh}:{top_m}:{right_m}:{bot_m}:{left_m}");
             if let Some(s) = edge.and_then(|id| self.surfs.get_mut(&id)) {
                 if s.anchor_side != key {
                     s.layer.set_anchor(anchor);
                     s.layer.set_size(ew as u32, eh as u32);
-                    s.layer.set_margin(top_m, 0, bot_m, 0);
+                    s.layer.set_margin(top_m, right_m, bot_m, left_m);
                     s.layer.commit();
-                    s.margin = (0, top_m);
+                    s.margin = (left_m, top_m);
                     s.applied = s.margin;
                     s.anchor_side = key;
                 }
@@ -1533,7 +1532,7 @@ impl App {
                     "hikari-dock-edge",
                     anchor,
                     (ew, eh),
-                    (top_m, 0, bot_m, 0),
+                    (top_m, right_m, bot_m, left_m),
                     -1,
                     KeyboardInteractivity::None,
                 );
@@ -1729,18 +1728,20 @@ impl App {
             return (self.focus_out(), 0, 0, R::default());
         };
         let (ow, oh) = self.output_size(&s.output);
-        let top_m = if self.st.set.dock_side == "top" {
-            self.bar_bottom(&s.output)
-        } else {
-            0
-        };
-        let bot_m = self.bar_reserve_bottom(&s.output);
+        let (bt, br, bb, bl) = self.bar_reserve(&s.output);
         let mg = self.st.set.dock_margin;
+        // с исключённой зоной niri ставит док посередине места без бара, без неё — экрана
+        let zoned = self.st.set.dock_hide == "never";
+        let (cx, cy) = if zoned {
+            (bl + (ow - bl - br - s.w) / 2, bt + (oh - bt - bb - s.h) / 2)
+        } else {
+            ((ow - s.w) / 2, (oh - s.h) / 2)
+        };
         let (x, y) = match self.st.set.dock_side.as_str() {
-            "top" => ((ow - s.w) / 2, mg + top_m),
-            "left" => (mg, (oh - s.h) / 2),
-            "right" => (ow - mg - s.w, (oh - s.h) / 2),
-            _ => ((ow - s.w) / 2, oh - mg - s.h - bot_m),
+            "top" => (cx, mg + bt),
+            "left" => (mg + bl, cy),
+            "right" => (ow - mg - s.w - br, cy),
+            _ => (cx, oh - mg - s.h - bb),
         };
         (s.output.clone(), x, y, panel(&self.st, s.w, s.h))
     }

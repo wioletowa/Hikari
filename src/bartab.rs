@@ -13,6 +13,15 @@ pub(crate) fn side_name(i: usize) -> &'static str {
     ["начало", "центр", "конец"][i]
 }
 
+/// имя группы модулей: у бокового бара — верх, середина и низ столбца
+fn group_name(s: &crate::config::Settings, i: usize) -> &'static str {
+    if crate::bar::vert(s) {
+        ["верх", "середина", "низ"][i]
+    } else {
+        side_name(i)
+    }
+}
+
 /// перетаскивание модулей бара во вкладке «бар»
 #[derive(Default)]
 pub struct BarEd {
@@ -199,7 +208,7 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
         }
         let shown = list.iter().filter(|m| !s.bar_module_hidden(m)).count();
         let count = format!("{}/{}", shown, list.len());
-        let name = crate::i18n::tr(side_name(si));
+        let name = crate::i18n::tr(group_name(s, si));
         let nw = ui.f.width(PX, name);
         let cwid = ui.f.width(PX, &count) + 10;
         let x0 = r.x + (r.w - nw - 8 - cwid) / 2;
@@ -811,6 +820,9 @@ fn live_preview(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     // монитор с фокусом: столы и окна рисуются для своего монитора
     let out = st.wm.focused_output();
     let frame = R::new(b.x, y, b.w, 118);
+    if crate::bar::vert(s) {
+        return live_preview_v(ui, st, b, frame, &out);
+    }
     let inner = frame.inset(1);
     ui.cv.pxbox(frame, &BoxStyle::new(t.bg, t.border));
     ui.cv.push_clip(inner);
@@ -907,6 +919,97 @@ fn live_preview(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     frame.bottom() + 28
 }
 
+/// предпросмотр бокового бара: столбец у своего края рамки, рамка — по его длине
+fn live_preview_v(ui: &mut Ui, st: &State, b: R, frame: R, out: &str) -> i32 {
+    let t = ui.t;
+    let s = &st.set;
+    let natural = {
+        let mut px = vec![0u32; 4];
+        let mut sub = Ui {
+            cv: crate::gfx::Canvas::new(&mut px, 2, 2),
+            f: &mut *ui.f,
+            ic: &mut *ui.ic,
+            t,
+            zones: vec![],
+            ptr: None,
+            down: false,
+            anim: false,
+            blink: false,
+            tr: crate::i18n::tr,
+        };
+        crate::bar::natural_len(&mut sub, st, out) + 40
+    };
+    let pc = s.num("bar_width_pc").clamp(10, 100);
+    let vh = (natural.max(240) * 100 / pc + 2 * s.num("bar_margin")).clamp(240, 4000);
+    let (top, side, th) = crate::bar::geo(s, vh);
+    let bh = (vh - 2 * side).max(1);
+    let mut px = vec![0u32; (th * bh) as usize];
+    {
+        let mut sub = Ui {
+            cv: crate::gfx::Canvas::new(&mut px, th, bh),
+            f: &mut *ui.f,
+            ic: &mut *ui.ic,
+            t,
+            zones: vec![],
+            ptr: None,
+            down: false,
+            anim: false,
+            blink: false,
+            tr: crate::i18n::tr,
+        };
+        crate::bar::draw(&mut sub, st, out, th, bh);
+    }
+    // рамка выше обычной: столбец виден целиком, пока не длиннее 380 px, дальше — уменьшен
+    let fh = (bh + 2 * top + 16).clamp(frame.h, 380);
+    let frame = R::new(frame.x, frame.y, frame.w, fh);
+    let inner = frame.inset(1);
+    ui.cv.pxbox(frame, &BoxStyle::new(t.bg, t.border));
+    ui.cv.push_clip(inner);
+    if let Some(img) = &crate::wall::shown(st) {
+        let k = (inner.w as f32 / img.w.max(1) as f32).max(inner.h as f32 / img.h.max(1) as f32);
+        let (dw, dh) = (
+            (img.w as f32 * k).ceil() as i32,
+            (img.h as f32 * k).ceil() as i32,
+        );
+        ui.cv.image_scaled(
+            img,
+            R::new(inner.x + (inner.w - dw) / 2, inner.y + (inner.h - dh) / 2, dw, dh),
+            1.0,
+        );
+    }
+    let room = inner.h - if side > 0 { 16 } else { 0 };
+    let k = (room as f32 / bh as f32).min(1.0);
+    let sc = |v: i32| (v as f32 * k).round() as i32;
+    let (dw, dh) = (sc(th).max(1), sc(bh).max(1));
+    let dx = if s.bar_pos == "right" {
+        inner.right() - sc(top) - dw
+    } else {
+        inner.x + sc(top)
+    };
+    let dy = inner.y + (inner.h - dh) / 2;
+    let img = crate::gfx::Img { w: th, h: bh, px };
+    if k >= 0.999 {
+        ui.cv.image_scaled(&img, R::new(dx, dy, dw, dh), 1.0);
+    } else {
+        ui.cv.image_smooth(&img, R::new(dx, dy, dw, dh), 1.0);
+    }
+    ui.cv.pop_clip();
+    let edge = crate::bar::EDGES.iter().find(|e| e.0 == s.bar_pos).map_or("слева", |e| e.1);
+    let info = crate::tf!(
+        "{} · {}% высоты{}",
+        "{} · {}% tall{}",
+        crate::i18n::tr(edge),
+        pc,
+        match s.bar_hide.as_str() {
+            "smart" => crate::i18n::tr(" · автоскрытие: умно"),
+            "always" => crate::i18n::tr(" · автоскрытие: всегда"),
+            _ => "",
+        }
+    );
+    ui.text_in(PX, R::new(b.x, frame.bottom() + 4, b.w, 18), &info, t.text_faint);
+    frame.bottom() + 28
+}
+
 /// пресеты формы: (подпись, плавает, ширина %, отступ, скругление). Только форма — модули и
 /// их порядок не трогаются. За ними — переключатель «раздельный» (три плашки вместо одной)
 pub const SHAPES: [(&str, bool, i32, i32, i32); 3] = [
@@ -966,23 +1069,45 @@ fn shape_presets(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
         };
         let parts = k == SHAPES.len() || (split && k > 0);
         let inset = if f { 3 } else { 0 };
-        let bw = scr.w * w / 100;
-        let bw = if inset > 0 { bw.min(scr.w - 2 * inset) } else { bw };
-        let bx = scr.x + (scr.w - bw) / 2;
-        let by = if low {
-            scr.bottom() - bh - inset
+        let bars = if crate::bar::vert(s) {
+            // боковой: столбик у своего края, длина — доля высоты экрана
+            let bl = scr.h * w / 100;
+            let bl = if inset > 0 { bl.min(scr.h - 2 * inset) } else { bl };
+            let by = scr.y + (scr.h - bl) / 2;
+            let bx = if s.bar_pos == "right" {
+                scr.right() - bh - inset
+            } else {
+                scr.x + inset
+            };
+            let ph = (bl / 5).max(4);
+            if parts {
+                vec![
+                    R::new(bx, by, bh, ph),
+                    R::new(bx, by + (bl - ph) / 2, bh, ph),
+                    R::new(bx, by + bl - ph, bh, ph),
+                ]
+            } else {
+                vec![R::new(bx, by, bh, bl)]
+            }
         } else {
-            scr.y + inset
-        };
-        let pw = (bw / 5).max(4);
-        let bars = if parts {
-            vec![
-                R::new(bx, by, pw, bh),
-                R::new(bx + (bw - pw) / 2, by, pw, bh),
-                R::new(bx + bw - pw, by, pw, bh),
-            ]
-        } else {
-            vec![R::new(bx, by, bw, bh)]
+            let bw = scr.w * w / 100;
+            let bw = if inset > 0 { bw.min(scr.w - 2 * inset) } else { bw };
+            let bx = scr.x + (scr.w - bw) / 2;
+            let by = if low {
+                scr.bottom() - bh - inset
+            } else {
+                scr.y + inset
+            };
+            let pw = (bw / 5).max(4);
+            if parts {
+                vec![
+                    R::new(bx, by, pw, bh),
+                    R::new(bx + (bw - pw) / 2, by, pw, bh),
+                    R::new(bx + bw - pw, by, pw, bh),
+                ]
+            } else {
+                vec![R::new(bx, by, bw, bh)]
+            }
         };
         for bar in bars {
             if rad > 0 {
@@ -1045,8 +1170,8 @@ fn bar_layout(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
         R::new(lx, y, half, 46),
         "край экрана",
         "bar_pos",
-        if crate::bar::low(s) { "bottom" } else { "top" },
-        &[("top", "сверху"), ("bottom", "снизу")],
+        crate::bar::edge(s),
+        &[("bottom", "снизу"), ("top", "сверху"), ("left", "слева"), ("right", "справа")],
     );
     let yr = crate::dock_preview::pick_row(
         ui,
@@ -1076,7 +1201,12 @@ fn bar_layout(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
         s.bar_float,
         Act::SBool("bar_float"),
     );
-    let edge = if crate::bar::low(s) { "нижнего" } else { "верхнего" };
+    let edge = match crate::bar::edge(s) {
+        "bottom" => "нижнего",
+        "left" => "левого",
+        "right" => "правого",
+        _ => "верхнего",
+    };
     ui.toggle(
         R::new(rx, y + 52, half, 40),
         "поверх полноэкранного",
@@ -1092,7 +1222,14 @@ fn bar_layout(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
 
     // размеры: у полосы во всю ширину нет ни отступа, ни углов
     y = title(ui, b.x, y, b.w, "размеры");
-    slider(ui, lx, y, "bar_width_pc", "ширина", "%");
+    // у бокового бара доля — от высоты экрана
+    let along = if crate::bar::vert(s) { "длина" } else { "ширина" };
+    if crate::bar::split(s) && crate::bar::vert(s) {
+        // раздельный сбоку — по всей высоте экрана (bar::geo): доли длины у него нет
+        ui.text_in(PX, R::new(lx, y + 12, half, 18), "раздельный сбоку — по всей высоте", ui.t.text_faint);
+    } else {
+        slider(ui, lx, y, "bar_width_pc", along, "%");
+    }
     let strip = crate::bar::strip(s);
     // отступ действует только у плавающего бара (bar::geo): без «плавает» он прижат к краю.
     // Без отступа скругление встаёт на его место — справа от ширины, без пустой половины

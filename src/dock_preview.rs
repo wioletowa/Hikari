@@ -279,7 +279,14 @@ fn sample(ui: &mut Ui, r: R, key: &str, v: &str, bg: Option<&Backdrop>) {
             let top_bar = bar(scr.y + 2);
             let bot_bar = bar(scr.bottom() - 5);
             if key == "bar_pos" {
-                ui.cv.fill(if low { bot_bar } else { top_bar }, dock_c);
+                let side = |x: i32| R::new(x, scr.y + 2, 3, scr.h - 4);
+                let bar = match v {
+                    "left" => side(scr.x + 2),
+                    "right" => side(scr.right() - 5),
+                    _ if low => bot_bar,
+                    _ => top_bar,
+                };
+                ui.cv.fill(bar, dock_c);
             } else {
                 let win = R::new(scr.x + 6, scr.y + 8, scr.w - 12, scr.h - 12);
                 match v {

@@ -76,7 +76,7 @@ entries! {
         "cursor_size" => "размер курсора" ; "cursor size",
     }
     "bar"/"" {
-        "bar_pos" => "край экрана бара" ; "bar screen edge",
+        "bar_pos" => "край экрана бара: сверху, снизу, слева, справа" ; "bar screen edge: top, bottom, left, right",
         "bar_hide" => "автоскрытие бара" ; "bar auto-hide",
         "bar_width_pc" => "ширина бара" ; "bar width",
         "bar_float" => "плавающий бар" ; "floating bar",

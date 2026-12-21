@@ -1,5 +1,7 @@
-// Бар: тёмная матовая панель у верхнего или нижнего края (bar_pos), тонкая линия со стороны стола.
-// Модули и их порядок — в настройках (bar_left / bar_center / bar_right).
+// Бар: тёмная матовая панель у любого края экрана (bar_pos: верх, низ, слева, справа), тонкая линия
+// со стороны стола. Модули и их порядок — в настройках (bar_left / bar_center / bar_right); у бокового
+// бара это верх, середина и низ столбца, а каждый модуль рисуется в узком виде (vmodule).
+// Боковой бар — по образцу yami (MIT, github.com/Trendorin/yami): bar_reserve, vmodule, rate3.
 
 use crate::app::{App, SKind, State, BAR_H};
 use crate::clock::{local_now, RU_DAY};
@@ -15,8 +17,9 @@ const H: i32 = BAR_H;
 /// тень плашки бара (плавает или уже экрана), px
 pub const SHADE: i32 = 3;
 
-/// где бар на мониторе шириной ow: (отступ от своего края, отступ по бокам, высота поверхности).
-/// Якорь — свой край (верх или низ, bar_pos) и оба бока, ширина — отступами по бокам: так бар остаётся первым у niri и не
+/// где бар на мониторе длиной ow вдоль своего края (ширина у верхнего и нижнего, высота у бокового):
+/// (отступ от своего края, отступ по бокам, толщина поверхности).
+/// Якорь — свой край (bar_pos) и оба соседних, длина — отступами по бокам: так бар остаётся первым у niri и не
 /// сужается чужими исключёнными зонами. Полоса во всю ширину — вплотную к краю, как раньше;
 /// плашка (плавает или уже экрана) — с тенью, поверхность выше на её размер
 pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
@@ -31,7 +34,9 @@ pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
         return (m, (ow - w) / 2, H + SHADE);
     }
     let m = if s.bar_float { s.num("bar_margin") } else { 0 };
-    let pc = s.num("bar_width_pc");
+    // раздельный сбоку — островки по всей высоте: верхний у верха, нижний у низа, середина посередине
+    // экрана; доля длины на него не действует
+    let pc = if split(s) && vert(s) { 100 } else { s.num("bar_width_pc") };
     if strip(s) {
         return (0, 0, H);
     }
@@ -44,8 +49,13 @@ pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
         let w = (ow * pc / 100).clamp(240.min(hi), hi);
         ((ow - w - SHADE) / 2).max(m)
     };
-    // прижатый к нижнему краю: тень ушла бы вниз и оставила щель под баром — без неё
-    (m, side, if low(s) && !s.bar_float { H } else { H + SHADE })
+    // прижатый к нижнему или правому краю: тень ушла бы к краю и оставила щель за баром — без неё
+    (m, side, if far(s) && !s.bar_float { H } else { H + SHADE })
+}
+
+/// geo для монитора ow×oh: длина вдоль края — ширина или высота, смотря где бар
+pub fn geo_on(s: &Settings, ow: i32, oh: i32) -> (i32, i32, i32) {
+    geo(s, if vert(s) { oh } else { ow })
 }
 
 #[cfg(test)]
@@ -72,6 +82,34 @@ mod tests {
             assert!(side >= 32 && 2 * side + 240 <= ow, "{ow}");
         }
     }
+
+    #[test]
+    fn side_edges() {
+        let mut s = crate::config::Settings::default();
+        s.bar_pos = "left".into();
+        assert!(super::vert(&s));
+        // левый плоский — вплотную, правый прижатый — без тени к краю
+        assert_eq!(super::geo(&s, 1080), (0, 0, super::H));
+        s.bar_pos = "right".into();
+        s.bar_width_pc = 60;
+        assert_eq!(super::geo(&s, 1080).2, super::H);
+        s.bar_float = true;
+        assert_eq!(super::geo(&s, 1080).2, super::H + super::SHADE);
+        // островок — только сверху или снизу
+        s.bar_island = true;
+        assert!(!super::vert(&s));
+    }
+
+    #[test]
+    fn rate_fits_three_signs() {
+        use super::rate3;
+        assert_eq!(rate3(0.0), "0K");
+        assert_eq!(rate3(596.0 * 1024.0), ".6M");
+        assert_eq!(rate3(12.0 * 1048576.0), "12M");
+        for b in [0.0, 1e3, 1e5, 101_900.0, 1e6, 1e7, 1.04e8, 1e9, 1e11] {
+            assert!(rate3(b).chars().count() <= 3, "{b} → {}", rate3(b));
+        }
+    }
 }
 
 /// бар у нижнего края экрана
@@ -83,9 +121,52 @@ pub fn low(s: &Settings) -> bool {
     }
 }
 
+/// бар у левого или правого края: столбец модулей. Островок — только сверху или снизу
+pub fn vert(s: &Settings) -> bool {
+    !crate::island::on(s) && matches!(s.bar_pos.as_str(), "left" | "right")
+}
+
+/// край экрана бара: top, bottom, left или right (у островка — его край)
+pub fn edge(s: &Settings) -> &'static str {
+    if crate::island::on(s) {
+        return if low(s) { "bottom" } else { "top" };
+    }
+    match s.bar_pos.as_str() {
+        "bottom" => "bottom",
+        "left" => "left",
+        "right" => "right",
+        _ => "top",
+    }
+}
+
+/// нижний или правый бар: тень плашки (вправо и вниз) легла бы между ней и краем экрана
+fn far(s: &Settings) -> bool {
+    matches!(edge(s), "bottom" | "right")
+}
+
+/// края экрана для бара: значение, подпись
+pub const EDGES: [(&str, &str); 4] = [
+    ("top", "сверху"),
+    ("bottom", "снизу"),
+    ("left", "слева"),
+    ("right", "справа"),
+];
+
+/// какие углы плашки скруглены (левый верх, правый верх, левый низ, правый низ): у края экрана —
+/// прямые, пока бар не плавает
+fn corners(s: &Settings) -> [bool; 4] {
+    let f = s.bar_float;
+    match edge(s) {
+        "bottom" => [true, true, f, f],
+        "left" => [f, true, f, true],
+        "right" => [true, f, true, f],
+        _ => [f, f, true, true],
+    }
+}
+
 /// бар — полоса во всю ширину вплотную к краю (не плашка)
 pub fn strip(s: &Settings) -> bool {
-    !crate::island::on(s) && !s.bar_float && s.num("bar_width_pc") >= 100
+    !crate::island::on(s) && !s.bar_float && (s.num("bar_width_pc") >= 100 || (split(s) && vert(s)))
 }
 
 /// «раздельный»: левая, средняя и правая части — отдельные плашки (островку не нужен)
@@ -96,17 +177,16 @@ pub fn split(s: &Settings) -> bool {
 /// плашка одной части раздельного бара: у края экрана — вплотную и без тени, иначе как плашка
 fn plate(ui: &mut Ui, set: &Settings, r: R) {
     let t = ui.t;
-    let flush = strip(set) || (low(set) && !set.bar_float);
+    let flush = strip(set) || (far(set) && !set.bar_float);
     let shadow = if flush { 0 } else { SHADE };
     let rad = set.num("bar_radius");
     if rad > 0 {
-        let (top, bot) = (set.bar_float || low(set), set.bar_float || !low(set));
         ui.cv.round_box(
             r,
             &RoundBox {
                 cell: 2,
                 rad,
-                corners: [top, top, bot, bot],
+                corners: corners(set),
                 fill: t.glass_panel(),
                 outline: t.border,
                 shadow,
@@ -124,6 +204,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let set = &st.set;
     if crate::island::on(set) {
         return Some(crate::island::draw_bar(ui, st, out, w, h));
+    }
+    if vert(set) {
+        draw_v(ui, st, out, w, h);
+        return None;
     }
     let split = split(set);
     let w = if split {
@@ -549,6 +633,19 @@ pub(crate) fn workspace_dots(
     x: i32,
     cy: i32,
 ) {
+    ws_dots(ui, st, out, list, x, cy, (18, 0));
+}
+
+/// столы точками от (x, cy) с шагом step: (18, 0) — в ряд, (0, 18) — столбиком у бокового бара
+fn ws_dots(
+    ui: &mut Ui,
+    st: &State,
+    out: &str,
+    list: &[crate::wm::Ws],
+    x: i32,
+    cy: i32,
+    step: (i32, i32),
+) {
     let t = ui.t;
     let active = list.iter().find(|w| w.active).map_or(0, |w| w.id);
     // У каждого монитора свой активный стол. Общий таймер перезапускался
@@ -575,7 +672,7 @@ pub(crate) fn workspace_dots(
     // размер ступенями: точка 4 px → квадрат 14 px
     let size = |grow: f32| 4 + ((grow * 5.0).round() as i32) * 2;
     for (i, ws) in list.iter().enumerate() {
-        let r = R::new(x + i as i32 * 18, cy - 9, 18, 18);
+        let r = R::new(x + i as i32 * step.0, cy - 9 + i as i32 * step.1, 18, 18);
         let busy = st.wm.has_windows(ws.id);
         let hov = ui.hover(r);
         let grow = if ws.id == cur {
@@ -758,58 +855,8 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 workspace_dots(ui, st, out, &list, x, cy);
             } else {
                 let mut wx = x;
-                for ws in list {
-                    let r = R::new(wx, cy - 11, 22, 22);
-                    let busy = st.wm.has_windows(ws.id);
-                    let hov = ui.hover(r);
-                    let (ov, moving) = if ws.active { ov_k(st, out) } else { (0.0, false) };
-                    if moving {
-                        ui.anim = true;
-                    }
-                    if ws.active && ov > 0.0 {
-                        // обзор: активный стол сплющивается в пиксельное тире (и обратно)
-                        let rr = morph(r.x + 11, r.cy(), (22, 22), (16, 4), ov);
-                        ui.cv.fill(rr, t.red);
-                        if ov < 1.0 {
-                            ui.cv.fill(R::new(rr.x, rr.y, rr.w, 2.min(rr.h)), t.ember);
-                        }
-                    } else {
-                        let fill = if ws.active {
-                            t.red
-                        } else if hov {
-                            t.surface_hi
-                        } else if busy {
-                            t.surface
-                        } else {
-                            CLEAR
-                        };
-                        let outline = if ws.active {
-                            t.ember
-                        } else if busy {
-                            t.border
-                        } else {
-                            t.border.fade(0.5)
-                        };
-                        ui.cv.pxbox(
-                            r,
-                            &BoxStyle::new(fill, outline)
-                                .bevel(ws.active || busy)
-                                .shadow(if ws.active { 2 } else { 0 }),
-                        );
-                        // номер — позиция стола, как у Mod+N (focus-workspace N)
-                        let c = if ws.active {
-                            t.on_accent
-                        } else if busy {
-                            t.text
-                        } else {
-                            t.text_faint
-                        };
-                        ui.text_center(PX, r, &ws.idx.to_string(), c);
-                    }
-                    if ws.urgent && !ws.active {
-                        attention(ui, r.right() - 7, r.y - 2);
-                    }
-                    ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
+                for ws in &list {
+                    ws_square(ui, st, out, ws, R::new(wx, cy - 11, 22, 22));
                     wx += step;
                 }
             }
@@ -1616,6 +1663,899 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
     }
 }
 
+// ── боковой бар ──────────────────────────────────────────────────────────────
+// Столбец толщиной H: левая группа сверху, правая снизу, середина по центру. Ширина модулей одна
+// (W), высота своя; числа без единиц, где они не влезают, часы — часами над минутами.
+
+/// ширина содержимого столбца (рамка или линия со стороны стола — вне её)
+const W: i32 = H - 1;
+
+/// x содержимого: у плашки и у правой полосы рамка (линия) слева — сдвиг на 1 px, как oy у
+/// верхнего бара
+fn vx(s: &Settings) -> i32 {
+    (split(s) || !strip(s) || s.bar_pos == "right") as i32
+}
+
+/// боковой бар: поверхность w×h (w — толщина с тенью), фон и три группы модулей сверху вниз
+fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
+    let t = ui.t;
+    let set = &st.set;
+    let split = split(set);
+    let right = set.bar_pos == "right";
+    let flush = strip(set) || (far(set) && !set.bar_float);
+    // длина плашки: тень — снизу и сбоку, поверхность длиннее на неё
+    let len = if flush { h } else { h - SHADE };
+    let _ = w;
+    if split {
+        // фон у каждой части свой — ниже, когда известны их высоты
+    } else if strip(set) {
+        ui.cv.blur_rect(R::new(0, 0, H, len), 0);
+        ui.cv.fill(R::new(0, 0, H, len), t.glass_panel());
+        // линия — со стороны стола: справа у левого бара, слева у правого
+        ui.cv.fill(R::new(if right { 0 } else { H - 1 }, 0, 1, len), t.border);
+    } else {
+        plate(ui, set, R::new(0, 0, H, len));
+    }
+    if !split {
+        ui.zone(R::new(0, 0, H, len), Act::BarBg, Cur::Default);
+    }
+    let x0 = vx(set);
+    // наведение — по одной вертикали: курсор у самого края экрана (или на тени) подсвечивает модуль
+    // так же, как посередине; зоны растянуты на всю толщину в конце
+    if let Some((_, py)) = ui.ptr {
+        ui.ptr = Some(((x0 + W / 2) as f64, py));
+    }
+    let mid = set.num("bar_mid");
+    let (mut pad_t, mut pad_b) = (set.num("bar_pad_l"), set.num("bar_pad_r"));
+    if split {
+        pad_t = pad_t.max(6);
+        pad_b = pad_b.max(6);
+    }
+    // окна стола сжимаются, как у верхнего бара: сначала все группы без них, остаток — им
+    let has = |l: &[String]| l.iter().any(|m| m == "tasks");
+    let at = if has(&set.bar_left) {
+        0
+    } else if has(&set.bar_center) {
+        1
+    } else if has(&set.bar_right) {
+        2
+    } else {
+        3
+    };
+    // запись экрана: «стоп» — в самом низу, под нижней группой
+    let rec = st.record_bar_label().is_some();
+    let rec_h = if rec { VSTOP } else { 0 };
+    let rec_gap = |have: bool| if rec && have { set.num("bar_gap") } else { 0 };
+    let th = |g: usize, full: i32| if g == at { full } else { 0 };
+    let nat = vtasks_h(st, out, i32::MAX);
+    let need = |ui: &mut Ui, full: i32| {
+        let a = col(ui, st, out, &mut set.bar_left.iter(), 0, 1, false, th(0, full));
+        let b = col(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, th(1, full));
+        let c = col(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, th(2, full));
+        let c = c + rec_h + rec_gap(c > 0);
+        a + b + c + mid * ((a > 0 && (b > 0 || c > 0)) as i32 + (b > 0 && c > 0) as i32)
+    };
+    let over = if at < 3 && nat > 0 {
+        need(ui, nat) - (len - pad_t - pad_b)
+    } else {
+        0
+    };
+    let th_now = if over > 0 {
+        vtasks_h(st, out, nat - over)
+    } else {
+        nat
+    };
+    let top_end = col(ui, st, out, &mut set.bar_left.iter(), pad_t, 1, false, th(0, th_now));
+    let rh = col(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, th(2, th_now));
+    let bottom_edge = len - pad_b - rec_h - rec_gap(rh > 0);
+    let bot_start = bottom_edge - rh;
+    let y0 = if top_end > pad_t { top_end + mid } else { top_end };
+    let y1 = if bot_start < len - pad_b {
+        bot_start - mid
+    } else {
+        bot_start
+    };
+    let cth = th(1, th_now);
+    let gh = col(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, cth);
+    let clock_at = set.bar_center.iter().position(|m| m == "clock");
+    let cy = match (set.bar_center_align.as_str(), clock_at) {
+        // часы ровно посередине столбца, модули до них — выше, после — ниже
+        ("clock", Some(ci)) => {
+            let upto = col(ui, st, out, &mut set.bar_center[..=ci].iter(), 0, 1, false, cth);
+            let clock_h = col(ui, st, out, &mut set.bar_center[ci..=ci].iter(), 0, 1, false, cth);
+            let before = upto - clock_h;
+            (len / 2 - clock_h / 2 - before).clamp(y0, (y1 - gh).max(y0))
+        }
+        _ => (len / 2 - gh / 2).clamp(y0, (y1 - gh).max(y0)),
+    };
+    if split {
+        // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
+        let pc = (pad_t + pad_b) / 2;
+        let mut parts = vec![];
+        if top_end > pad_t {
+            parts.push(R::new(0, 0, H, top_end + pad_t));
+        }
+        if gh > 0 {
+            let a = (cy - pc).max(if top_end > pad_t { top_end + pad_t + 2 } else { 0 });
+            let b = (cy + gh + pc).min(if bot_start < len - pad_b {
+                bot_start - pad_b - 2
+            } else {
+                len
+            });
+            parts.push(R::new(0, a, H, (b - a).max(0)));
+        }
+        if bot_start < len - pad_b {
+            let a = bot_start - pad_b;
+            parts.push(R::new(0, a, H, len - a));
+        }
+        for p in parts {
+            plate(ui, set, p);
+            ui.zone(p, Act::BarBg, Cur::Default);
+        }
+    }
+    col(ui, st, out, &mut set.bar_left.iter(), pad_t, 1, true, th(0, th_now));
+    col(ui, st, out, &mut set.bar_right.iter().rev(), bottom_edge, -1, true, th(2, th_now));
+    if rec {
+        vstop(ui, x0, len - pad_b - rec_h);
+    }
+    ui.cv.push_clip(R::new(0, y0, H, (y1 - y0).max(0)));
+    col(ui, st, out, &mut set.bar_center.iter(), cy, 1, true, cth);
+    ui.cv.pop_clip();
+    // модули ловят мышь на всю толщину бара — и у самого края экрана, и на линии
+    for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
+        z.r = R::new(0, z.r.y, H + SHADE, z.r.h);
+    }
+}
+
+/// длина столбца бокового бара по его модулям (окна — все), с полями: для предпросмотра в настройках
+pub fn natural_len(ui: &mut Ui, st: &State, out: &str) -> i32 {
+    let set = &st.set;
+    let tasks = vtasks_h(st, out, i32::MAX);
+    let mut sum = 0;
+    for l in [&set.bar_left, &set.bar_center, &set.bar_right] {
+        let th = if l.iter().any(|m| m == "tasks") { tasks } else { 0 };
+        sum += col(ui, st, out, &mut l.iter(), 0, 1, false, th);
+    }
+    sum + set.num("bar_pad_l") + set.num("bar_pad_r") + 2 * set.num("bar_mid")
+}
+
+/// высота кнопки «стоп» записи экрана в боковом баре
+const VSTOP: i32 = 24;
+
+/// «стоп» записи экрана: квадрат по ширине столбца (подпись со временем — в верхнем баре)
+fn vstop(ui: &mut Ui, x0: i32, y: i32) {
+    let t = ui.t;
+    let c = crate::privacy::RED;
+    let r = R::new(x0 + 3, y, W - 6, VSTOP);
+    let fill = if ui.hover(r) { t.panel.lerp(c, 0.24) } else { t.panel };
+    ui.cv.pxbox(r, &BoxStyle::new(fill, c));
+    ui.cv.fill(R::new(r.x + (r.w - 7) / 2, r.y + (r.h - 7) / 2, 7, 7), c);
+    ui.zone(r, Act::RecordStop, Cur::Pointer);
+}
+
+/// столбец модулей от y0 вниз (dir 1) или вверх (-1); как `row`, только по вертикали
+#[allow(clippy::too_many_arguments)]
+fn col(
+    ui: &mut Ui,
+    st: &State,
+    out: &str,
+    list: &mut dyn Iterator<Item = &String>,
+    y0: i32,
+    dir: i32,
+    draw: bool,
+    th: i32,
+) -> i32 {
+    let (gap, sw) = (st.set.num("bar_gap"), st.set.num("bar_sep_w"));
+    let mut y = y0;
+    let (mut pending, mut any) = (false, false);
+    for m in list {
+        if st.set.bar_module_hidden(m) {
+            continue;
+        }
+        if m == "sep" {
+            pending = any;
+            continue;
+        }
+        let mh = if m == "tasks" {
+            th
+        } else {
+            vmodule(ui, st, out, m, 0, true)
+        };
+        if mh == 0 {
+            continue;
+        }
+        if any {
+            y += dir * gap;
+        }
+        if pending {
+            if draw {
+                vsep(ui, st, if dir > 0 { y } else { y - sw }, sw);
+            }
+            y += dir * (sw + gap);
+            pending = false;
+        }
+        if draw {
+            let my = if dir > 0 { y } else { y - mh };
+            if m == "tasks" {
+                vtasks(ui, st, out, R::new(vx(&st.set), my, W, mh));
+            } else {
+                vmodule(ui, st, out, m, my, false);
+            }
+        }
+        y += dir * mh;
+        any = true;
+    }
+    y
+}
+
+/// разделитель бокового бара высотой h от y: те же точки, черта и клетки, только поперёк
+fn vsep(ui: &mut Ui, st: &State, y: i32, h: i32) {
+    let t = ui.t;
+    let c = match st.set.bar_sep_color.as_str() {
+        "accent" => t.red,
+        "dim" => t.text_faint,
+        _ => t.border,
+    };
+    let (x, cy) = (vx(&st.set), y + h / 2 - 1);
+    match st.set.bar_sep.as_str() {
+        "line" => ui.cv.fill(R::new(x + 7, cy, W - 14, 1), c),
+        "blocks" => {
+            for i in 0..3 {
+                ui.cv.fill(R::new(x + W / 2 - 7 + i * 5, cy, 3, 3), c);
+            }
+        }
+        "gap" => {}
+        _ => {
+            for i in 0..4 {
+                ui.cv.fill(R::new(x + W / 2 - 8 + i * 4, cy, 2, 2), c);
+            }
+        }
+    }
+}
+
+/// значок 7×7 клетками по 2 px по центру столбца на y
+fn vicon(ui: &mut Ui, st: &State, name: &str, y: i32, c: C) {
+    ui.cv.icon(name, vx(&st.set) + W / 2 - 7, y, 2, c);
+}
+
+/// строка текста по центру столбца на y (14 px)
+fn vtext(ui: &mut Ui, st: &State, y: i32, s: &str, c: C) {
+    ui.text_center(PX, R::new(vx(&st.set), y, W, 14), s, c);
+}
+
+/// значок и под ним короткая подпись (громкость, уведомления…): высота 30 или 14 без подписи
+#[allow(clippy::too_many_arguments)]
+fn vstack(
+    ui: &mut Ui,
+    st: &State,
+    y: i32,
+    icon: &str,
+    ic: C,
+    label: &str,
+    lc: C,
+    act: Act,
+    measure: bool,
+) -> i32 {
+    let h = if label.is_empty() { 14 } else { 30 };
+    if !measure {
+        vicon(ui, st, icon, y, ic);
+        if !label.is_empty() {
+            vtext(ui, st, y + 16, label, lc);
+        }
+        ui.zone(R::new(vx(&st.set), y - 2, W, h + 4), act, Cur::Pointer);
+    }
+    h
+}
+
+/// наведён ли курсор на полосу модуля высотой h с y (с запасом по 2 px)
+fn vhov(ui: &Ui, st: &State, y: i32, h: i32, measure: bool) -> bool {
+    !measure && ui.hover(R::new(vx(&st.set), y - 2, W, h + 4))
+}
+
+/// скорость не длиннее трёх знаков — столбец узкий: 9K, 596K → .6M, 12M, 1.5G → 2G
+pub fn rate3(b: f64) -> String {
+    let k = b / 1024.0;
+    let m = k / 1024.0;
+    let g = m / 1024.0;
+    if k < 99.5 {
+        format!("{}K", k.round() as i64)
+    } else if m < 0.95 {
+        format!(".{}M", ((m * 10.0).round() as i64).max(1))
+    } else if m < 99.5 {
+        format!("{}M", m.round() as i64)
+    } else if g < 0.95 {
+        format!(".{}G", ((g * 10.0).round() as i64).max(1))
+    } else {
+        format!("{}G", g.round() as i64)
+    }
+}
+
+/// стол квадратиком 22×22 с номером: активный — в акценте, в обзоре сплющивается в тире
+fn ws_square(ui: &mut Ui, st: &State, out: &str, ws: &crate::wm::Ws, r: R) {
+    let t = ui.t;
+    let busy = st.wm.has_windows(ws.id);
+    let hov = ui.hover(r);
+    let (ov, moving) = if ws.active { ov_k(st, out) } else { (0.0, false) };
+    if moving {
+        ui.anim = true;
+    }
+    if ws.active && ov > 0.0 {
+        // обзор: активный стол сплющивается в пиксельное тире (и обратно)
+        let rr = morph(r.x + 11, r.cy(), (22, 22), (16, 4), ov);
+        ui.cv.fill(rr, t.red);
+        if ov < 1.0 {
+            ui.cv.fill(R::new(rr.x, rr.y, rr.w, 2.min(rr.h)), t.ember);
+        }
+    } else {
+        let fill = if ws.active {
+            t.red
+        } else if hov {
+            t.surface_hi
+        } else if busy {
+            t.surface
+        } else {
+            CLEAR
+        };
+        let outline = if ws.active {
+            t.ember
+        } else if busy {
+            t.border
+        } else {
+            t.border.fade(0.5)
+        };
+        ui.cv.pxbox(
+            r,
+            &BoxStyle::new(fill, outline)
+                .bevel(ws.active || busy)
+                .shadow(if ws.active { 2 } else { 0 }),
+        );
+        // номер — позиция стола, как у Mod+N (focus-workspace N)
+        let c = if ws.active {
+            t.on_accent
+        } else if busy {
+            t.text
+        } else {
+            t.text_faint
+        };
+        ui.text_center(PX, r, &ws.idx.to_string(), c);
+    }
+    if ws.urgent && !ws.active {
+        attention(ui, r.right() - 7, r.y - 2);
+    }
+    ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
+}
+
+/// модуль бокового бара: рисует (или только меряет) с верхнего края y, возвращает высоту
+fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -> i32 {
+    let t = ui.t;
+    let x0 = vx(&st.set);
+    let cx = x0 + W / 2;
+    if m.starts_with("plugin:") {
+        return crate::plugins::vbar_module(ui, st, m, x0, W, y, measure);
+    }
+    match m {
+        "workspaces" => {
+            let list = st.wm.bar_ws(out);
+            let dots = st.set.ws_style == "dots";
+            let step = if dots { 18 } else { 26 };
+            let h = (list.len() as i32 * step - 4).max(0);
+            if measure || h == 0 {
+                return h;
+            }
+            if dots {
+                ws_dots(ui, st, out, &list, cx - 7, y + 7, (0, 18));
+            } else {
+                for (i, ws) in list.iter().enumerate() {
+                    ws_square(ui, st, out, ws, R::new(cx - 11, y + i as i32 * 26, 22, 22));
+                }
+            }
+            h
+        }
+        // трей столбиком: стрелка со всплывашкой (в сторону, где она встанет) и значки под ней
+        "tray" => {
+            let icons: Vec<&crate::dbus::TrayItem> = crate::popups::tray_items(st)
+                .filter(|it| crate::popups::tray_in_bar(st, it))
+                .collect();
+            let arrow = crate::popups::tray_items(st).any(|it| !crate::popups::tray_in_bar(st, it));
+            let n = icons.len() as i32;
+            let h = if arrow { 22 } else { 0 }
+                + if n > 0 {
+                    n * 24 - 2 + if arrow { 2 } else { 0 }
+                } else {
+                    0
+                };
+            if measure || h == 0 {
+                return h;
+            }
+            let mut iy = y;
+            if arrow {
+                let r = R::new(cx - 11, iy, 22, 22);
+                let open = st.popup_is("tray");
+                let hov = ui.hover(r);
+                if hov || open {
+                    ui.cv.pxbox(
+                        r,
+                        &BoxStyle::new(t.surface_hi, if open { t.red } else { t.border }),
+                    );
+                }
+                let away = if st.set.bar_pos == "right" { "left" } else { "right" };
+                let back = if away == "left" { "right" } else { "left" };
+                ui.cv.icon(
+                    if open { back } else { away },
+                    cx - 7,
+                    iy + 4,
+                    2,
+                    if hov || open { t.text_hi } else { t.text_dim },
+                );
+                let calls = crate::popups::tray_items(st)
+                    .filter(|it| !crate::popups::tray_in_bar(st, it))
+                    .any(|i| i.status == "NeedsAttention");
+                if calls {
+                    ui.cv.fill(R::new(cx + 6, iy + 2, 4, 4), t.ember);
+                }
+                ui.zone(r, Act::Popup("tray"), Cur::Pointer);
+                iy += 22 + if n > 0 { 2 } else { 0 };
+            }
+            for it in icons {
+                let r = R::new(cx - 11, iy, 22, 22);
+                if ui.hover(r) {
+                    ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, t.red));
+                }
+                tray_icon(ui, it, r.x + 3, r.y + 3, st.set.tray_pixel);
+                ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
+                iy += 24;
+            }
+            h
+        }
+        "net" => {
+            let off = !st.sys.online;
+            let hov = vhov(ui, st, y, 14, measure);
+            let c = if off {
+                t.ember
+            } else if hov {
+                t.text_hi
+            } else {
+                t.text
+            };
+            let icon = if st.sys.wifi { "wifi" } else { "lan" };
+            vstack(ui, st, y, icon, c, "", c, Act::Popup("net"), measure)
+        }
+        // принято и отдано — двумя строками, по три знака
+        "netspeed" => {
+            if !measure {
+                let r = R::new(x0, y, W, 30);
+                let hov = ui.hover(r);
+                vtext(ui, st, y, &rate3(st.sys.rx), if hov { t.text_hi } else { t.text });
+                vtext(ui, st, y + 16, &rate3(st.sys.tx), if hov { t.text } else { t.text_dim });
+                ui.zone(r, Act::Popup("net"), Cur::Pointer);
+            }
+            30
+        }
+        "bt" => {
+            if !st.bt.present {
+                return 0;
+            }
+            let n = st.bt.devices.iter().filter(|d| d.connected).count();
+            let label = if n > 0 { n.to_string() } else { String::new() };
+            let hov = vhov(ui, st, y, 30, measure);
+            let c = if !st.bt.powered {
+                t.text_faint
+            } else if hov {
+                t.text_hi
+            } else if n > 0 {
+                t.red
+            } else {
+                t.text_dim
+            };
+            vstack(ui, st, y, "bt", c, &label, t.text, Act::Popup("bt"), measure)
+        }
+        "bat" => {
+            use crate::profiles::BarPower;
+            let bat = match crate::profiles::bar_mode(st.sys.bat, st.profiles.is_some(), st.set.bat_hide_full) {
+                BarPower::Hidden => return 0,
+                BarPower::Mains => {
+                    let hov = vhov(ui, st, y, 14, measure);
+                    let c = if hov { t.text_hi } else { t.text_dim };
+                    return vstack(ui, st, y, "power_plug", c, "", c, Act::Popup("bat"), measure);
+                }
+                BarPower::Battery(bat) => bat,
+            };
+            // молния (заряжается), батарейка, процент
+            let bh = if bat.charging { 16 } else { 0 };
+            let h = bh + 14 + 2 + 14;
+            if measure {
+                return h;
+            }
+            let r = R::new(x0, y - 2, W, h + 4);
+            let hov = ui.hover(r);
+            let low = bat.pct <= 15 && !bat.charging && !bat.plugged;
+            let col = if low {
+                t.ember
+            } else if bat.charging || bat.plugged {
+                t.ok
+            } else {
+                t.red
+            };
+            if bat.charging {
+                vicon(ui, st, "bolt", y, if hov { t.text_hi } else { t.ok });
+            }
+            let body = if low {
+                t.ember
+            } else if hov {
+                t.text_hi
+            } else {
+                t.text_dim
+            };
+            ui.cv.battery(
+                cx - 11,
+                y + bh,
+                2,
+                bat.pct as f32 / 100.0,
+                body,
+                col,
+                t.surface_hi.lerp(t.border, 0.45),
+            );
+            let fg = if low {
+                t.ember
+            } else if hov {
+                t.text
+            } else {
+                t.text_dim
+            };
+            vtext(ui, st, y + bh + 16, &bat.pct.to_string(), fg);
+            ui.zone(r, Act::Popup("bat"), Cur::Pointer);
+            h
+        }
+        "cpu" | "ram" | "temp" | "gpu" | "disk" => {
+            if m == "gpu" && (!st.sys.has_gpu || !st.set.gpu_metrics_enabled()) {
+                return 0;
+            }
+            let s = &st.sys;
+            let pct = |v: f32| format!("{}", (v * 100.0).round());
+            // подпись — значком: слово на любом языке в столбец шириной 31 px не влезает
+            let (icon, v, txt, hot) = match m {
+                "cpu" => ("cpu", s.cpu, pct(s.cpu), s.cpu > 0.85),
+                "ram" => ("ram", s.mem, pct(s.mem), s.mem > 0.85),
+                "gpu" if s.gpu_sleep => ("dev_tv", 0.0, "z".to_string(), false),
+                "gpu" if !s.gpu_load_valid => ("dev_tv", 0.0, "—".to_string(), false),
+                "gpu" => (
+                    "dev_tv",
+                    s.gpu_load,
+                    pct(s.gpu_load),
+                    s.gpu_load > 0.95 || (s.gpu_temp_valid && s.gpu_temp > 85.0),
+                ),
+                "disk" => ("save", s.disk, pct(s.disk), s.disk > 0.9),
+                _ => (
+                    "temp",
+                    (s.temp / 100.0).min(1.0),
+                    format!("{}°", s.temp.round()),
+                    s.temp > 80.0,
+                ),
+            };
+            // коротко (temp_style) — градусник вместо значка и шкалы
+            let compact = m == "temp" && st.set.temp_style == "compact";
+            let style = if compact {
+                "number"
+            } else if m == "gpu" {
+                st.set.gpu_bar_style()
+            } else if m == "disk" && st.set.cpu_style == "graph" {
+                "gauge"
+            } else {
+                st.set.cpu_style.as_str()
+            };
+            let can_draw = m != "gpu" || (s.gpu_load_valid && !s.gpu_sleep);
+            // шкала и график — маленьким столбиком рядом со значком, без числа: две строки (число и
+            // полоса поперёк) в узком столбце читались хуже
+            let meter = style != "number" && !compact;
+            let h = if meter { 14 } else { 16 + 14 };
+            if measure {
+                return h;
+            }
+            let r = R::new(x0, y, W, h);
+            let hov = ui.hover(r);
+            let col = if hot { t.ember } else { t.red };
+            let well = t.surface_hi.lerp(t.border, 0.45);
+            if compact {
+                let cells = ((s.temp / 100.0).clamp(0.0, 1.0) * 7.0).round() as i32;
+                ui.cv.fill(R::new(cx - 2, y, 4, 14), well);
+                ui.cv.fill(R::new(cx - 2, y + 14 - cells * 2, 4, cells * 2), col);
+            } else if meter {
+                let ic = if hov { t.text_dim } else { t.text_faint };
+                ui.cv.icon(icon, cx - 10, y, 2, ic);
+                // 7 клеток по 2 px снизу вверх; нечем мерить (видеокарта спит) — пустой
+                let k = if can_draw { v.clamp(0.0, 1.0) } else { 0.0 };
+                let cells = (k * 7.0).round() as i32;
+                ui.cv.fill(R::new(cx + 6, y, 4, 14), well);
+                ui.cv.fill(R::new(cx + 6, y + 14 - cells * 2, 4, cells * 2), col);
+            } else {
+                vicon(ui, st, icon, y, if hov { t.text_dim } else { t.text_faint });
+            }
+            if !meter {
+                let fg = if hot {
+                    t.ember
+                } else if hov {
+                    t.text
+                } else {
+                    t.text_dim
+                };
+                vtext(ui, st, y + 16, &txt, fg);
+            }
+            ui.zone(r, Act::Popup("sys"), Cur::Pointer);
+            h
+        }
+        // вентилятор: значок и обороты в тысячах (2.4k) или процент работы
+        "fan" => {
+            let f = &st.fan;
+            if !f.present {
+                return 0;
+            }
+            let txt = if st.set.fan_style == "rpm" {
+                f.rpm.map_or("—".to_string(), |r| {
+                    if r >= 1000 {
+                        format!("{:.1}k", r as f32 / 1000.0)
+                    } else {
+                        r.to_string()
+                    }
+                })
+            } else {
+                format!("{}", (f.pct() * 100.0).round())
+            };
+            let hov = vhov(ui, st, y, 30, measure);
+            let c = if f.critical {
+                t.ember
+            } else if st.popup_is("fan") || hov {
+                t.text_hi
+            } else if f.curve {
+                t.red
+            } else {
+                t.text
+            };
+            let lc = if f.critical { t.ember } else { t.text };
+            vstack(ui, st, y, "fan", c, &txt, lc, Act::Popup("fan"), measure)
+        }
+        "vol" => {
+            let a = &st.audio;
+            let s = if a.muted {
+                "—".to_string()
+            } else {
+                format!("{}", (a.volume * 100.0).round())
+            };
+            let hov = vhov(ui, st, y, 30, measure);
+            let ic = if a.muted {
+                t.text_faint
+            } else if hov {
+                t.text_hi
+            } else {
+                t.text
+            };
+            let lc = if a.muted { t.text_faint } else { t.text };
+            let icon = if a.muted { "mute" } else { "speaker" };
+            vstack(ui, st, y, icon, ic, &s, lc, Act::Popup("sound"), measure)
+        }
+        // музыка: только эквалайзер (или нота) — название в столбец не влезает, оно во всплывашке
+        "media" => {
+            let me = &st.media;
+            if me.title.is_empty() {
+                return 0;
+            }
+            if !measure {
+                let r = R::new(x0, y - 2, W, 18);
+                if st.set.media_viz != "off" {
+                    let bands: Vec<f32> = (0..5)
+                        .map(|i| st.viz.get(i * 4 + 2).copied().unwrap_or(0.0))
+                        .collect();
+                    crate::widgets::viz(
+                        ui,
+                        R::new(cx - 7, y, 15, 14),
+                        &bands,
+                        &st.set.media_viz,
+                        t.red,
+                        !me.playing(),
+                    );
+                } else {
+                    let c = if me.playing() { t.red } else { t.text_faint };
+                    vicon(ui, st, "music", y, c);
+                }
+                ui.zone(r, Act::Popup("media"), Cur::Pointer);
+            }
+            14
+        }
+        // часы над минутами (и секундами); у 12-часовых — ещё AM/PM; дата — день недели и число
+        "clock" => {
+            let tm = local_now();
+            let mut parts = vec![
+                if hikari_px::time::is_12h() {
+                    hikari_px::time::hour(&tm).to_string()
+                } else {
+                    format!("{:02}", tm.hour)
+                },
+                format!("{:02}", tm.min),
+            ];
+            if st.set.clock_seconds {
+                parts.push(format!("{:02}", tm.sec));
+            }
+            if hikari_px::time::is_12h() {
+                parts.push(hikari_px::time::ampm(&tm).to_string());
+            }
+            let lines = parts.len() as i32;
+            let date = st.set.clock_date;
+            let h = lines * 16 - 2 + if date { 6 + 30 } else { 0 };
+            if !measure {
+                let r = R::new(x0, y - 2, W, h + 4);
+                let hov = ui.hover(r) || st.popup_is("cal");
+                if hov {
+                    // черта под мышью — со стороны стола, как подчёркивание у верхнего бара
+                    let lx = if st.set.bar_pos == "right" { x0 } else { x0 + W - 3 };
+                    ui.cv.fill(R::new(lx, r.y, 2, r.h), t.red);
+                }
+                // непрочитанные уведомления: точка у часов (при «не беспокоить» — красная)
+                if st.notifs.unread() && !st.popup_is("cal") {
+                    let c = if st.quiet() { crate::privacy::RED } else { t.red };
+                    let dx = if st.set.bar_pos == "right" { x0 + W - 6 } else { x0 + 2 };
+                    ui.cv.fill(R::new(dx, y + 5, 4, 4), c);
+                }
+                for (i, p) in parts.iter().enumerate() {
+                    vtext(ui, st, y + i as i32 * 16, p, if hov { t.text_hi } else { t.text });
+                }
+                if date {
+                    let dy = y + lines * 16;
+                    ui.cv.fill(R::new(cx - 5, dy + 1, 10, 1), t.border);
+                    let wd = crate::i18n::tr(RU_DAY[tm.wday as usize]);
+                    vtext(ui, st, dy + 6, wd, t.text_dim);
+                    vtext(ui, st, dy + 22, &format!("{:02}", tm.day), t.text_dim);
+                }
+                ui.zone(r, Act::Popup("cal"), Cur::Pointer);
+            }
+            h
+        }
+        "jobs" => crate::jobs::vmodule(ui, st, x0, W, y, measure),
+        // цель трансляции: значок экрана, под ним — значок окна, которое видят
+        "cast" => {
+            use crate::wm::CastTarget;
+            let Some(target) = st.wm.dynamic_cast() else {
+                return 0;
+            };
+            let win = match target {
+                CastTarget::Window(id) => st.wm.win(*id),
+                _ => None,
+            };
+            let idle = *target == CastTarget::Nothing;
+            let h = 14 + if win.is_some() { 4 + 16 } else { 0 };
+            if !measure {
+                let c = if idle { t.text_faint } else { crate::privacy::RED };
+                vicon(ui, st, "screen", y, c);
+                if let Some(w) = win {
+                    let icon = crate::dock::app_for_win(&st.apps, w)
+                        .filter(|a| !a.icon.is_empty())
+                        .map(|a| a.icon.clone())
+                        .unwrap_or_else(|| icons::icon_for(&st.apps, &w.app_id));
+                    ui.app_icon(&icon, cx - 8, y + 18, 16, 1.0);
+                }
+            }
+            h
+        }
+        "notif" => {
+            let n = st.notifs.history.len();
+            let label = if n > 0 { n.min(99).to_string() } else { String::new() };
+            let hov = vhov(ui, st, y, 30, measure);
+            let quiet = st.quiet();
+            let c = if quiet {
+                t.text_faint
+            } else if hov {
+                t.text_hi
+            } else if n > 0 {
+                t.red
+            } else {
+                t.text_dim
+            };
+            let icon = if quiet { "bellx" } else { "bell" };
+            vstack(ui, st, y, icon, c, &label, t.text, Act::Popup("cal"), measure)
+        }
+        // кнопки — квадратами 22×22 по центру: шириной 26, как в верхнем баре, они упирались в рамку
+        "settings" | "power" => {
+            if !measure {
+                let (icon, tone, on, act) = if m == "settings" {
+                    ("gear", Tone::Ghost, st.settings_shown, Act::Settings)
+                } else {
+                    ("power", Tone::Danger, st.modal == Some(crate::app::Modal::Power), Act::Power)
+                };
+                ui.button(R::new(cx - 11, y, 22, 22), "", icon, tone, on, true, act);
+            }
+            22
+        }
+        // раскладка: кнопка не шире столбца
+        "kb" => {
+            if !measure {
+                let s = st.wm.kb_short();
+                let s = if s.is_empty() { "??".to_string() } else { s };
+                let bw = (ui.w(PX, &s) + 8).min(W - 6);
+                ui.button(R::new(cx - bw / 2, y, bw, 22), &s, "", Tone::Ghost, false, true, Act::Kb);
+            }
+            22
+        }
+        // остальные и так узкие (значок или кнопка): как в верхнем баре, по центру столбца
+        _ => {
+            let mw = module(ui, st, out, m, 0, true);
+            if mw <= 0 {
+                return 0;
+            }
+            const BAND: i32 = 22;
+            if measure {
+                return BAND;
+            }
+            let (ox, oy) = (ui.cv.ox, ui.cv.oy);
+            ui.cv.push_clip(R::new(x0, y, W, BAND));
+            ui.cv.ox += x0 + (W - mw.min(W)) / 2;
+            ui.cv.oy += y - ((H - 1) / 2 - BAND / 2);
+            module(ui, st, out, m, 0, false);
+            ui.cv.ox = ox;
+            ui.cv.oy = oy;
+            ui.cv.pop_clip();
+            BAND
+        }
+    }
+}
+
+/// окна стола в боковом баре — квадратами со значком; высота не больше max (0 — нет окон или места)
+const VTASK: i32 = 26;
+fn vtasks_h(st: &State, out: &str, max: i32) -> i32 {
+    let n = task_list(st, out).len() as i32;
+    let tg = st.set.num("bar_task_gap");
+    let fit = (max.saturating_add(tg) / (VTASK + tg)).clamp(0, n);
+    if fit == 0 {
+        return 0;
+    }
+    fit * VTASK + (fit - 1) * tg
+}
+
+fn vtasks(ui: &mut Ui, st: &State, out: &str, area: R) {
+    let t = ui.t;
+    let tg = st.set.num("bar_task_gap");
+    let list = task_list(st, out);
+    let fit = ((area.h + tg) / (VTASK + tg)).max(0) as usize;
+    let mut y = area.y;
+    for w in list.into_iter().take(fit) {
+        let r = R::new(area.x + (area.w - VTASK) / 2, y, VTASK, VTASK);
+        let hidden = st.wm.is_min(&w);
+        let hov = ui.hover(r);
+        let fill = if w.focused {
+            t.selection
+        } else if hov {
+            t.surface_hi
+        } else if hidden {
+            CLEAR
+        } else {
+            t.surface
+        };
+        let outline = if w.focused || hov {
+            t.red
+        } else if hidden {
+            t.border.fade(0.6)
+        } else {
+            t.border
+        };
+        ui.cv.pxbox(
+            r,
+            &BoxStyle::new(fill, outline)
+                .bevel(!hidden)
+                .shadow(if w.focused { 2 } else { 0 }),
+        );
+        if w.focused {
+            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.ember);
+        }
+        if w.urgent && !w.focused {
+            ui.cv.outline(r, t.ember, 1);
+        }
+        let icon = crate::dock::app_for_win(&st.apps, &w)
+            .filter(|a| !a.icon.is_empty())
+            .map(|a| a.icon.clone())
+            .unwrap_or_else(|| icons::icon_for(&st.apps, &w.app_id));
+        ui.app_icon(&icon, r.x + 5, r.y + 5, 16, if hidden { 0.45 } else { 1.0 });
+        ui.zone(r, Act::Task(w.id), Cur::Pointer);
+        y += VTASK + tg;
+    }
+}
+
 /// окна стола на мониторе: на его активном столе и свёрнутые
 fn task_list(st: &State, out: &str) -> Vec<crate::wm::Win> {
     let Some(ws) = st.wm.active_ws(out) else {
@@ -1754,36 +2694,45 @@ impl App {
     fn bar_place(&self, out: &str) -> BarPlace {
         use smithay_client_toolkit::shell::wlr_layer::Anchor;
         let (ow, oh) = self.output_size(out);
-        let (m, side, h) = geo(&self.st.set, ow);
-        let edge = if crate::island::on(&self.st.set) {
-            self.st.set.island_edge.as_str()
-        } else {
-            self.st.set.bar_pos.as_str()
-        };
+        let s = &self.st.set;
+        let (m, side, th) = geo_on(s, ow, oh);
+        let edge = edge(s);
         let key = format!(
-            "{} {edge} {m} {side} {h} {oh}",
-            if crate::island::on(&self.st.set) {
-                "island"
-            } else {
-                "bar"
-            }
+            "{} {edge} {m} {side} {th} {ow} {oh}",
+            if crate::island::on(s) { "island" } else { "bar" }
         );
-        if low(&self.st.set) {
-            BarPlace {
-                anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                margin: (0, side, m, side),
-                size: (0, h),
-                origin: (side, oh - m - h),
-                key,
-            }
-        } else {
-            BarPlace {
-                anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-                margin: (m, side, 0, side),
-                size: (0, h),
-                origin: (side, m),
-                key,
-            }
+        let (anchor, margin, size, origin) = match edge {
+            "bottom" => (
+                Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                (0, side, m, side),
+                (0, th),
+                (side, oh - m - th),
+            ),
+            "left" => (
+                Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
+                (side, 0, side, m),
+                (th, 0),
+                (m, side),
+            ),
+            "right" => (
+                Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+                (side, m, side, 0),
+                (th, 0),
+                (ow - m - th, side),
+            ),
+            _ => (
+                Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+                (m, side, 0, side),
+                (0, th),
+                (side, m),
+            ),
+        };
+        BarPlace {
+            anchor,
+            margin,
+            size,
+            origin,
+            key,
         }
     }
 
@@ -1826,9 +2775,11 @@ impl App {
         }
         if moved {
             self.sync_bar_outputs();
-            // всё, что встаёт под баром, — на новое место
+            // всё, что встаёт рядом с баром, — на новое место
             self.close_popup();
             self.close_menu();
+            self.close_kind(&SKind::Catcher);
+            self.peek_sync();
             self.sync_dock();
             self.sync_widgets();
         }
@@ -1862,39 +2813,94 @@ impl App {
 
     /// место, что бар держит у окон: выехавший из автоскрытия — поверх окон, места не занимает,
     /// и поднятый над полноэкранным — тоже: он поверх, а не рядом
+    /// Отступ от края niri прибавляет сам; у нижнего и правого бара между плашкой и краем ещё её
+    /// тень — окна встают до самой плашки
     fn bar_excl(&self, out: &str) -> i32 {
         if self.bar_tucked(out) || self.st.peek.on {
             0
+        } else if far(&self.st.set) {
+            let (ow, oh) = self.output_size(out);
+            geo_on(&self.st.set, ow, oh).2
         } else {
             H
         }
     }
 
-    /// сколько бар занимает сверху (0 — бара нет или он снизу): док сверху, виджеты, заголовки
-    /// окон и всё, что встаёт под верхний край, — ниже этого
+    /// сколько бар занимает сверху (0 — бара нет или он у другого края): док сверху, виджеты,
+    /// заголовки окон и всё, что встаёт под верхний край, — ниже этого
     pub fn bar_bottom(&self, out: &str) -> i32 {
-        if low(&self.st.set) {
-            return 0;
-        }
-        self.bar_span(out)
+        self.bar_reserve(out).0
     }
 
-    /// сколько бар занимает снизу (0 — бара нет или он сверху): док, OSD и всплывашки — выше
+    /// сколько бар занимает снизу (0 — бара нет или он у другого края): док, OSD и всплывашки — выше
     pub fn bar_reserve_bottom(&self, out: &str) -> i32 {
-        if !low(&self.st.set) {
-            return 0;
-        }
-        self.bar_span(out)
+        self.bar_reserve(out).2
     }
 
-    /// от своего края экрана до дальнего края бара (0 — бара на мониторе нет)
-    fn bar_span(&self, out: &str) -> i32 {
-        // спрятан автоскрытием — места нет (выехал — всплывашки всё равно под ним)
-        if self.st.bar_hidden || !self.bar_on(out) || (self.bar_tucked(out) && !self.st.peek.on) {
-            return 0;
+    /// место бара у каждого края монитора: (сверху, справа, снизу, слева), как у set_margin. От края
+    /// экрана до дальней стороны плашки: у нижнего и правого бара между ними ещё её тень
+    pub fn bar_reserve(&self, out: &str) -> (i32, i32, i32, i32) {
+        let Some(b) = self.bar_rect(out) else {
+            return (0, 0, 0, 0);
+        };
+        let (ow, oh) = self.output_size(out);
+        match edge(&self.st.set) {
+            "bottom" => (0, 0, oh - b.y, 0),
+            "left" => (0, 0, 0, b.right()),
+            "right" => (0, ow - b.x, 0, 0),
+            _ => (b.bottom(), 0, 0, 0),
         }
-        let (ow, _) = self.output_size(out);
-        geo(&self.st.set, ow).0 + H
+    }
+
+    /// прямоугольник самой плашки бара на мониторе (без тени); None — бара на нём нет
+    pub fn bar_rect(&self, out: &str) -> Option<R> {
+        // спрятан автоскрытием — места нет (выехал — всплывашки всё равно у него)
+        if self.st.bar_hidden || !self.bar_on(out) || (self.bar_tucked(out) && !self.st.peek.on) {
+            return None;
+        }
+        let (ow, oh) = self.output_size(out);
+        let s = &self.st.set;
+        let (m, side, th) = geo_on(s, ow, oh);
+        // плашка — в начале поверхности, тень (th - H) — после неё: справа и снизу
+        let sh = th - H;
+        Some(match edge(s) {
+            "bottom" => R::new(side, oh - m - th, ow - 2 * side - sh, H),
+            "left" => R::new(m, side, H, oh - 2 * side - sh),
+            "right" => R::new(ow - m - th, side, H, oh - 2 * side - sh),
+            _ => R::new(side, m, ow - 2 * side - sh, H),
+        })
+    }
+
+    /// где открыть меню модуля бара (трей, окно): у верхнего и нижнего — `flat`, как было; у бокового
+    /// — сбоку от бара напротив середины модуля `mid` (правому меню open_menu само отодвинет от бара)
+    pub fn bar_menu_at(&self, out: &str, flat: (i32, i32), mid: (i32, i32)) -> (i32, i32) {
+        if !vert(&self.st.set) {
+            return flat;
+        }
+        let (_, br, _, bl) = self.bar_reserve(out);
+        if br > 0 {
+            (self.output_size(out).0, mid.1 - 10)
+        } else {
+            (bl + 2, mid.1 - 10)
+        }
+    }
+
+    /// левый верхний угол окошка w×h рядом с баром у точки at (у модуля, что его открыл): под
+    /// верхним, над нижним, сбоку от бокового — в gap от плашки и в 6 px от краёв экрана
+    pub fn bar_beside(&self, out: &str, at: (i32, i32), w: i32, h: i32, gap: i32) -> (i32, i32) {
+        let (ow, oh) = self.output_size(out);
+        let (bt, br, bb, bl) = self.bar_reserve(out);
+        let fit_x = |x: i32| x.clamp(bl + 6, (ow - br - w - 6).max(bl + 6));
+        let fit_y = |y: i32| y.clamp(bt + 6, (oh - bb - h - 6).max(bt + 6));
+        if bl > 0 {
+            (bl + gap, fit_y(at.1 - h / 2))
+        } else if br > 0 {
+            (ow - br - gap - w, fit_y(at.1 - h / 2))
+        } else if bb > 0 {
+            (fit_x(at.0 - w / 2), oh - bb - gap - h)
+        } else {
+            (fit_x(at.0 - w / 2), bt + gap)
+        }
     }
 }
 

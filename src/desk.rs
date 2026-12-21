@@ -1025,10 +1025,10 @@ impl App {
             return;
         };
         let (ow, oh) = self.output_size(&out);
-        let top = self.bar_bottom(&out);
-        let bottom = oh - self.bar_reserve_bottom(&out);
+        let (top, br, bb, bl) = self.bar_reserve(&out);
+        let bottom = oh - bb;
         self.st.desk.grid = Grid::new(
-            R::new(0, top, ow, bottom - top),
+            R::new(bl, top, ow - bl - br, bottom - top),
             icon_size(&self.st),
             lines(&self.st),
         );
