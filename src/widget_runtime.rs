@@ -26,17 +26,10 @@ pub fn span_spec(st: &State, w: &Widget) -> SpanSpec {
 }
 
 /// Обе постоянные панели на одной стороне складываются; всплывший док не двигает рабочий стол.
-fn work_area(size: (i32, i32), bar: Option<(bool, i32)>, dock: Option<(&str, i32)>) -> R {
+fn work_area(size: (i32, i32), bar: Option<(&str, i32)>, dock: Option<(&str, i32)>) -> R {
     let (w, h) = size;
     let (mut l, mut r, mut t, mut b) = (0i32, 0i32, 0i32, 0i32);
-    if let Some((low, n)) = bar {
-        if low {
-            b = n.max(0)
-        } else {
-            t = n.max(0)
-        }
-    }
-    if let Some((edge, n)) = dock {
+    for (edge, n) in [bar, dock].into_iter().flatten() {
         let v = match edge {
             "left" => &mut l,
             "right" => &mut r,
@@ -225,8 +218,8 @@ impl App {
             let bar = (!self.st.bar_hidden && self.bar_on(out) && self.st.set.bar_hide == "never")
                 .then(|| {
                     (
-                        crate::bar::low(&self.st.set),
-                        crate::bar::geo(&self.st.set, size.0).0 + crate::app::BAR_H,
+                        crate::bar::edge(&self.st.set),
+                        crate::bar::geo_on(&self.st.set, size.0, size.1).0 + crate::app::BAR_H,
                     )
                 });
             let dock = self
@@ -443,7 +436,7 @@ mod tests {
         use std::env;
         let root = fixture_home();
         let size = (1280, 720);
-        let work = work_area(size, Some((false, 32)), Some(("bottom", 56)));
+        let work = work_area(size, Some(("top", 32)), Some(("bottom", 56)));
         let grid = Grid::new(Preset::Dense, size, work).unwrap();
         let mut settings = crate::config::Settings::default();
         settings.widgets = vec![
@@ -543,7 +536,7 @@ mod tests {
     fn nine_density_fixtures_use_logical_cells_and_stay_clear_of_real_chrome() {
         use layout::{Preset, Span};
         for size in [(1280, 720), (1920, 1080), (2560, 1440)] {
-            let work = work_area(size, Some((false, 32)), Some(("right", 60)));
+            let work = work_area(size, Some(("top", 32)), Some(("right", 60)));
             for (p, cols, rows) in [
                 (Preset::Large, 8, 4),
                 (Preset::Medium, 10, 5),
@@ -583,11 +576,11 @@ mod tests {
     fn persistent_chrome_is_reserved_once_on_its_output() {
         let size = (1280, 720);
         assert_eq!(
-            work_area(size, Some((false, 32)), Some(("top", 48))),
+            work_area(size, Some(("top", 32)), Some(("top", 48))),
             R::new(0, 80, 1280, 640)
         );
         assert_eq!(
-            work_area(size, Some((true, 32)), Some(("right", 48))),
+            work_area(size, Some(("bottom", 32)), Some(("right", 48))),
             R::new(0, 0, 1232, 688)
         );
         assert_eq!(

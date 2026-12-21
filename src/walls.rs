@@ -714,7 +714,7 @@ impl App {
     }
 
     /// модуль «обои» в баре: выбор под баром у курсора, своим размером, без затемнения
-    pub fn walls_at(&mut self, out: &str, ax: i32) {
+    pub fn walls_at(&mut self, out: &str, at: (i32, i32)) {
         if self.st.modal == Some(Modal::Walls) {
             self.close_modal();
             return;
@@ -724,16 +724,12 @@ impl App {
             return;
         }
         let (w, h) = SIZE;
-        let (ow, _) = self.output_size(out);
-        let x = (ax - w / 2).clamp(6, (ow - w - 6).max(6));
+        let (x, y) = self.bar_beside(out, at, w, h, 6);
         let low = self.bar_reserve_bottom(out);
         let (anchor, margin) = if low > 0 {
             (Anchor::BOTTOM | Anchor::LEFT, (0, 0, low + 6, x))
         } else {
-            (
-                Anchor::TOP | Anchor::LEFT,
-                (self.bar_bottom(out) + 6, 0, 0, x),
-            )
+            (Anchor::TOP | Anchor::LEFT, (y, 0, 0, x))
         };
         self.st.modal = Some(Modal::Walls);
         self.st.walls_anchored = true;

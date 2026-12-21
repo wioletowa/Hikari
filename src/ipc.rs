@@ -192,8 +192,8 @@ impl crate::app::App {
             // калькулятор: под баром посередине экрана; открыт — закрыть
             "calculator" => {
                 let out = self.focus_out();
-                let (ow, _) = self.output_size(&out);
-                self.open_popup("calc", &out, ow / 2);
+                let (ow, oh) = self.output_size(&out);
+                self.open_popup("calc", &out, (ow / 2, oh / 2));
             }
             "lock" => self.lock_now(),
             // приватность окна: прицел niri, щелчок прячет приложение из трансляции (или возвращает)
@@ -219,7 +219,7 @@ impl crate::app::App {
             // раскрыть или свернуть островок (бар островком)
             "island" if crate::island::on(&self.st.set) => {
                 let out = self.focus_out();
-                self.open_popup("island", &out, 0);
+                self.open_popup("island", &out, (0, 0));
             }
             // сразу большой вид плитки: календарь, музыка, нагрузка
             c if c.starts_with("island ") && crate::island::on(&self.st.set) => {
@@ -228,7 +228,7 @@ impl crate::app::App {
                 };
                 if !self.st.popup_is("island") {
                     let out = self.focus_out();
-                    self.open_popup("island", &out, 0);
+                    self.open_popup("island", &out, (0, 0));
                 }
                 self.island_click(&crate::ui::Act::IslBig(k));
             }
@@ -291,9 +291,10 @@ impl crate::app::App {
                     .unwrap_or("sys");
                 // из терминала или хоткея: под правым краем бара
                 let out = self.focus_out();
-                let (ow, _) = self.output_size(&out);
-                let side = crate::bar::geo(&self.st.set, ow).1;
-                self.open_popup(kind, &out, ow - side - 260);
+                // у бокового бара — у его низа, где правые модули
+                let (ow, oh) = self.output_size(&out);
+                let side = crate::bar::geo_on(&self.st.set, ow, oh).1;
+                self.open_popup(kind, &out, (ow - side - 260, oh - side - 120));
             }
             c if c.starts_with("wallpapers ") => self.set_wall_set(&c["wallpapers ".len()..]),
             c if c.starts_with("wallpaper-output ") => self.set_wall_output(&c["wallpaper-output ".len()..]),

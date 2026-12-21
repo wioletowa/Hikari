@@ -68,7 +68,7 @@ impl App {
         let Some(s) = self.surfs.get(&sid) else {
             return;
         };
-        let (out, (mx, _)) = (s.output.clone(), s.margin);
+        let (out, (mx, my)) = (s.output.clone(), s.margin);
         let list = users(&self.st, kind).join(", ");
         let w = (self
             .res
@@ -79,8 +79,8 @@ impl App {
             .clamp(140, 420)
             + 4;
         let h = 56;
-        let (ow, _) = self.output_size(&out);
-        let x = (mx + zone.x + zone.w / 2 - w / 2).clamp(6, (ow - w - 6).max(6));
+        let at = (mx + zone.x + zone.w / 2, my + zone.y + zone.h / 2);
+        let (x, y) = self.bar_beside(&out, at, w, h, 6);
         let low = crate::bar::low(&self.st.set);
         let (anchor, margin) = if low {
             (
@@ -88,10 +88,7 @@ impl App {
                 (0, 0, self.bar_reserve_bottom(&out) + 6, x),
             )
         } else {
-            (
-                Anchor::TOP | Anchor::LEFT,
-                (self.bar_bottom(&out) + 6, 0, 0, x),
-            )
+            (Anchor::TOP | Anchor::LEFT, (y, 0, 0, x))
         };
         self.st.tip = Some((kind, zone));
         let id = self.mk(

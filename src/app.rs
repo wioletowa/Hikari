@@ -777,6 +777,8 @@ pub struct App {
     /// где открыть меню программы трея: монитор, x, y
     /// где открыть меню программы трея: монитор, x, y и вверх ли от y (из списка трея — над курсором)
     pub tray_anchor: Option<(String, i32, i32, bool)>,
+    /// точка у модуля бара, что открыл всплывашку: у бокового бара выросшая всплывашка встаёт заново
+    pub popup_at: (i32, i32),
     /// меню программы запрошено из списка трея (островок): придёт — встанет подуровнем списка
     pub tray_sub: Option<String>,
     /// тема и размер курсора, что уже разосланы по системе (cursor.rs)
@@ -1219,6 +1221,7 @@ pub fn run() {
         restart: false,
         restart_exe: None,
         tray_anchor: None,
+        popup_at: (0, 0),
         tray_sub: None,
         cursor_applied: None,
         modal_at: None,

@@ -21,6 +21,12 @@ impl App {
         (out, mx + zone.x + zone.w / 2, my + zone.bottom())
     }
 
+    /// середина зоны на мониторе: у бокового бара всплывашки и меню встают напротив неё
+    fn at_mid(&self, sid: u32, zone: R) -> (i32, i32) {
+        let (mx, my) = self.surfs.get(&sid).map(|s| s.margin).unwrap_or((0, 0));
+        (mx + zone.x + zone.w / 2, my + zone.y + zone.h / 2)
+    }
+
     pub fn on_click(&mut self, a: Act, button: u32, sid: u32, zone: R) {
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if let Act::Connect(action) = a {
@@ -36,8 +42,8 @@ impl App {
             let surface = self.surf_kind(sid);
             match a {
                 Act::OpenFlow if surface == Some(SKind::Bar) => {
-                    let (out, x, _) = self.anchor(sid, zone);
-                    self.open_popup("flow", &out, x);
+                    let (out, _, _) = self.anchor(sid, zone);
+                    self.open_popup("flow", &out, self.at_mid(sid, zone));
                 }
                 Act::FlowBarRun(id) if surface == Some(SKind::Popup) && self.st.popup_is("flow") => {
                     if self.flow_run_manual(id) {
@@ -211,18 +217,13 @@ impl App {
                 Act::Task(_) | Act::Tray(_) | Act::Popup("hidden") | Act::Popup("tray")
             )
         {
-            let (mx, _) = self.surfs.get(&sid).map(|s| s.margin).unwrap_or((0, 0));
-            let px = self
+            let (mx, my) = self.surfs.get(&sid).map(|s| s.margin).unwrap_or((0, 0));
+            // под курсором: на пустом месте бара панель встаёт у мыши, а не у края
+            let (px, py) = self
                 .ptr
                 .filter(|p| p.0 == sid)
-                .map_or(zone.x + zone.w / 2, |p| p.1 as i32);
-            let py = if crate::bar::low(&self.st.set) {
-                ay
-            } else {
-                self.bar_bottom(&out) + 2
-            };
-            let _ = py;
-            self.toggle_control(&out, mx + px);
+                .map_or((zone.x + zone.w / 2, zone.y + zone.h / 2), |p| (p.1 as i32, p.2 as i32));
+            self.toggle_control(&out, (mx + px, my + py));
             return;
         }
         match a {
@@ -275,7 +276,7 @@ impl App {
             Act::Caffeine => self.toggle_caffeine(),
             Act::PowerProfile(id) => self.power_profiles(Some(id)),
             Act::NightToggle => self.night_toggle(),
-            Act::BarWalls => self.walls_at(&out, ax),
+            Act::BarWalls => self.walls_at(&out, self.at_mid(sid, zone)),
             Act::CtlTile(k) => self.control_tile(&k),
             Act::CtlSettings => self.control_settings(),
             Act::CtlTab(k) => self.switch_tab(k),
@@ -316,7 +317,10 @@ impl App {
             }
             Act::BatLimit(v) => self.bat_limit_set(v),
             Act::Task(id) => match button {
-                RMB => self.open_window_menu(id, &out, ax - 20, ay + 2),
+                RMB => {
+                    let (x, y) = self.bar_menu_at(&out, (ax - 20, ay + 2), self.at_mid(sid, zone));
+                    self.open_window_menu(id, &out, x, y)
+                }
                 MMB => self.st.wm.close_window(id),
                 _ => self.st.wm.toggle_minimize(id),
             },
@@ -338,16 +342,15 @@ impl App {
                 self.tray_anchor = Some(match (in_popup, at_ptr) {
                     (true, Some((px, py))) => (out.clone(), px - 12, py - 4, true),
                     (true, None) => (out.clone(), ax - zone.w / 2 + 8, ay - zone.h, true),
-                    _ => (
-                        out.clone(),
-                        ax - 20,
-                        if crate::bar::low(&self.st.set) {
+                    _ => {
+                        let below = if crate::bar::low(&self.st.set) {
                             ay
                         } else {
                             self.bar_bottom(&out) + 2
-                        },
-                        false,
-                    ),
+                        };
+                        let (x, y) = self.bar_menu_at(&out, (ax - 20, below), self.at_mid(sid, zone));
+                        (out.clone(), x, y, false)
+                    }
                 });
                 if button == RMB || (button == LMB && is_menu) {
                     if !menu.is_empty() {
@@ -395,7 +398,7 @@ impl App {
                 ("hidden", LMB) => self.hide_pick(),
                 _ => {
                     // сбоку всплывашка встаёт на высоте значка
-                    self.open_popup(k, &out, ax)
+                    self.open_popup(k, &out, self.at_mid(sid, zone))
                 }
             },
             // ── питание ─────────────────────────────────────────────────────
@@ -585,8 +588,8 @@ impl App {
             Act::NotifStackOpen(key) if button == LMB => {
                 if matches!(kind, Some(SKind::Notifs(_))) {
                     if !self.st.popup_is("cal") {
-                        let (out, ax, _) = self.anchor(sid, zone);
-                        self.open_popup("cal", &out, ax);
+                        let (out, _, _) = self.anchor(sid, zone);
+                        self.open_popup("cal", &out, self.at_mid(sid, zone));
                     }
                     self.st.notifs.expanded.insert(key.clone());
                     self.st.notif_scroll = crate::popups::notif_stack_offset(&self.st, &key);

@@ -87,7 +87,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "панели",
         &[
-            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, автоскрытие, поверх полноэкранного"),
+            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, карта экрана, бар слева, бар справа, бар сбоку, боковой бар, вертикальный бар, автоскрытие, поверх полноэкранного"),
             tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
             tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
             tab("ovm", "плеер в обзоре", "play", tab_ovm, "плеер в обзоре, обложка, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
@@ -493,7 +493,8 @@ impl App {
         }
         let size = if crate::features::UMBRIEL {
             let out = self.focus_out();
-            let mut reserved = (0, self.bar_bottom(&out) + self.bar_reserve_bottom(&out));
+            let (bt, br, bb, bl) = self.bar_reserve(&out);
+            let mut reserved = (bl + br, bt + bb);
             if self.st.set.dock_hide == "never" {
                 if let Some(dock) = self.find_on(&SKind::Dock, &out).and_then(|id| self.surfs.get(&id)) {
                     let panel = crate::dock::panel(&self.st, dock.w, dock.h);

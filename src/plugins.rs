@@ -951,6 +951,56 @@ pub fn bar_module(ui: &mut Ui, st: &State, m: &str, x: i32, h: i32, measure: boo
     w
 }
 
+/// модуль плагина в боковом баре (столбец шириной w с x0): значок и под ним столько знаков текста,
+/// сколько влезает; возвращает высоту
+pub fn vbar_module(ui: &mut Ui, st: &State, m: &str, x0: i32, w: i32, y: i32, measure: bool) -> i32 {
+    let Some((pid, mid)) = split(m) else { return 0 };
+    let Some(o) = st
+        .plug
+        .list
+        .iter()
+        .find(|p| p.id == pid)
+        .and_then(|p| p.bars.get(mid))
+    else {
+        return 0;
+    };
+    let icon = !o.icon.is_empty();
+    let mut text = String::new();
+    for ch in o.text.chars() {
+        text.push(ch);
+        if ui.f.width(PX, &text) > w - 2 {
+            text.pop();
+            break;
+        }
+    }
+    let h = if icon { 14 } else { 0 }
+        + if text.is_empty() {
+            0
+        } else if icon {
+            16
+        } else {
+            14
+        };
+    if h == 0 || measure {
+        return h;
+    }
+    let t = ui.t;
+    let c = color_of(&t, &o.color);
+    let r = R::new(x0, y - 2, w, h + 4);
+    if ui.hover(r) {
+        ui.cv.fill(r, t.surface_hi);
+    }
+    if icon {
+        ui.cv.icon(&o.icon, x0 + w / 2 - 7, y, 2, c);
+    }
+    if !text.is_empty() {
+        let ty = y + if icon { 16 } else { 0 };
+        ui.text_center(PX, R::new(x0, ty, w, 14), &text, if icon { t.text } else { c });
+    }
+    ui.zone(r, Act::PlugBar(m.to_string()), Cur::Pointer);
+    h
+}
+
 /// виджет стола плагина: заголовок, строки, полоска value
 pub fn widget(ui: &mut Ui, st: &State, src: &str, r: R, c: crate::gfx::C, framed: bool) {
     let t = ui.t;

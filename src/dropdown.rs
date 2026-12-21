@@ -133,7 +133,7 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             s.bar_center_align.clone(),
         ),
         "bar_pos" => (
-            list(&[("top", "сверху"), ("bottom", "снизу")]),
+            list(&crate::bar::EDGES),
             s.bar_pos.clone(),
         ),
         "wall_target" | "wall_primary" => {

@@ -438,9 +438,17 @@ mod tests {
         };
         // Фон испытания однотонный, никаких пользовательских обоев или снимков.
         draw_grid(&mut ui, st, out, width, height);
-        ui.cv.push_clip(R::new(0, 0, width, 32));
-        crate::bar::draw(&mut ui, st, out, width, 32);
+        // боковой бар — столбцом у своего края, как на экране
+        let (bx, bw, bh) = match st.set.bar_pos.as_str() {
+            "left" if crate::bar::vert(&st.set) => (0, 32, height),
+            "right" if crate::bar::vert(&st.set) => (width - 32, 32, height),
+            _ => (0, width, 32),
+        };
+        ui.cv.ox = bx;
+        ui.cv.push_clip(R::new(0, 0, bw, bh));
+        crate::bar::draw(&mut ui, st, out, bw, bh);
         ui.cv.pop_clip();
+        ui.cv.ox = 0;
         for id in st.set.widgets.iter().map(|w| w.id) {
             let r = st.widget_frames[&id].1;
             (ui.cv.ox, ui.cv.oy) = (r.x, r.y);

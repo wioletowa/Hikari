@@ -418,6 +418,53 @@ fn cross(x: i32, y: i32) -> bool {
 }
 
 /// модуль бара: рисует (или меряет) с левого края x, возвращает ширину
+/// колесо задач в боковом баре (столбец шириной w с x0): колесо и под ним подпись, сколько влезет;
+/// возвращает высоту
+pub fn vmodule(ui: &mut Ui, st: &State, x0: i32, w: i32, y: i32, measure: bool) -> i32 {
+    // то же появление и та же подпись, что у верхнего бара: меряем его модулем
+    let hw = module(ui, st, 0, crate::app::BAR_H, true);
+    if hw == 0 {
+        return 0;
+    }
+    let (f, label) = face(st);
+    let h = SIZE + if label.is_empty() { 0 } else { 16 };
+    if measure {
+        return h;
+    }
+    // колесо — модулем верхнего бара без подписи: холст сдвинут так, что оно встаёт по центру
+    let (ox, oy) = (ui.cv.ox, ui.cv.oy);
+    ui.cv.push_clip(R::new(x0 + (w - SIZE) / 2, y, SIZE, SIZE));
+    ui.cv.ox += x0 + (w - SIZE) / 2;
+    ui.cv.oy += y - ((crate::app::BAR_H - 1) / 2 - SIZE / 2);
+    module(ui, st, 0, crate::app::BAR_H, false);
+    ui.cv.ox = ox;
+    ui.cv.oy = oy;
+    ui.cv.pop_clip();
+    if !label.is_empty() {
+        let t = ui.t;
+        let timer = matches!(f, Face::Fill(_, true));
+        let hov = ui.hover(R::new(x0, y - 2, w, h + 4)) || st.popup_is("jobs");
+        let c = if timer {
+            t.warn
+        } else if hov {
+            t.text_hi
+        } else {
+            t.text
+        };
+        let mut s = String::new();
+        for ch in label.chars() {
+            s.push(ch);
+            if ui.w(PX, &s) > w - 2 {
+                s.pop();
+                break;
+            }
+        }
+        ui.text_center(PX, R::new(x0, y + SIZE + 2, w, 14), &s, c);
+    }
+    ui.zone(R::new(x0, y - 2, w, h + 4), Act::Popup("jobs"), Cur::Pointer);
+    h
+}
+
 pub fn module(ui: &mut Ui, st: &State, x: i32, h: i32, measure: bool) -> i32 {
     let (f, label) = face(st);
     let on = f != Face::Idle;
