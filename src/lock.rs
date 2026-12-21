@@ -16,10 +16,10 @@ use smithay_client_toolkit::{
 };
 use wayland_client::protocol::wl_shm;
 
-pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, main: bool) {
+pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let t = ui.t;
     // то же лицо, что у экрана входа (hikari-greet): обои под вуалью, часы, дата
-    hikari_px::face::backdrop(ui, st.wall.as_deref(), w, h);
+    hikari_px::face::backdrop(ui, crate::wall::image_on(st, out), w, h);
     let dy = hikari_px::face::clock(ui, w, h) - 30;
     if !main {
         return;
@@ -299,6 +299,9 @@ impl App {
         }
         // первый кадр — на копии обоев, полная догонит
         self.wall_need();
+        for out in self.output_names() {
+            self.wall_extra_need(&out);
+        }
         self.st.lock_field.wipe();
         self.st.lock_status.clear();
         match self.lock_state.lock(&self.qh) {
@@ -438,7 +441,7 @@ impl App {
             blink: self.st.blink,
             tr: crate::i18n::tr,
         };
-        crate::lock::draw(&mut ui, &self.st, w, h, main);
+        crate::lock::draw(&mut ui, &self.st, &ls.output, w, h, main);
         let anim = ui.anim;
         ls.zones = std::mem::take(&mut ui.zones);
         drop(ui);

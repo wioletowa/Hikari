@@ -2459,9 +2459,9 @@ impl App {
                 },
                 _ => continue,
             };
-            let (ow, oh) = self.output_size(&s.output);
             let r = visible_rect(s);
-            let sample = match &self.st.wall {
+            let (ow, oh) = self.output_size(&s.output);
+            let sample = match crate::wall::image_on(&self.st, &s.output) {
                 Some(img) => wall_sample(img, ow, oh, r),
                 None => Some((if self.st.t.light { 0.9 } else { 0.1 }, None)),
             };

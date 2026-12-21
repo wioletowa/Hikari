@@ -52,7 +52,24 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             Act::SCycle(act),
         );
     }
-    let y = b.y + 44;
+    let mut y = b.y + 38;
+    if !st.wall_output_names.is_empty() {
+        let selected = if st.fx_edit_out.is_empty() {
+            crate::i18n::tr("общие эффекты")
+        } else {
+            &st.fx_edit_out
+        };
+        crate::settings::opt_btn(ui, R::new(b.x, y, b.w, 26),
+            "монитор", selected, Act::Drop("fx_target"));
+        y += 34;
+        if !st.fx_edit_out.is_empty() {
+            ui.button(R::new(b.x, y, b.w, 26), "использовать общие эффекты", "",
+                Tone::Plain, false, st.set.fx_outputs.contains_key(&st.fx_edit_out),
+                Act::SCycle("fx_inherit"));
+            y += 34;
+        }
+    }
+    y += 6;
     let wide = b.w >= WIDE;
     let (lw, sx, sw) = if wide {
         let lw = (b.w - 16) * 135 / 235;
@@ -100,11 +117,12 @@ fn panel(ui: &mut Ui, st: &State, r: R) -> i32 {
     ui.cv.fill(head, t.panel.alpha(0.7));
     ui.cv.icon(tab_icon(id), head.x + 12, head.y + 11, 2, t.red);
     ui.text_in(PX, R::new(head.x + 36, head.y, head.w - 40, head.h), name, t.text_hi);
-    let now = crate::snow::kind(st).map(|(k, s)| crate::snow::kind_id(k, s)) == Some(id);
+    let fx = crate::fxset::View::edit(st);
+    let now = crate::snow::kind(&fx).map(|(k, s)| crate::snow::kind_id(k, s)) == Some(id);
     let on = match id {
         "general" => false,
-        "fog" => st.set.fx_fog.mode != "off",
-        "light" => st.set.fx_light.mode != "off",
+        "fog" => fx.cfg.fx_fog.mode != "off",
+        "light" => fx.cfg.fx_light.mode != "off",
         _ => now,
     };
     if id != "general" {
@@ -156,7 +174,7 @@ fn preview(ui: &mut Ui, st: &State, r: R) {
         }
     }
     // значки: объект (если найден), без эффекта, пауза — в правом нижнем углу кадра
-    let obj = st.cut.data.is_some() || st.cut.held.is_some();
+    let obj = crate::fxprev::shared(st) && (st.cut.data.is_some() || st.cut.held.is_some());
     let mut btns: Vec<(&str, bool, &'static str)> = vec![];
     if obj {
         btns.push((if p.view == 2 { "gauge" } else { "image" }, p.view > 0, "fxprev_view"));
@@ -196,14 +214,17 @@ fn preview(ui: &mut Ui, st: &State, r: R) {
 
 fn general(ui: &mut Ui, st: &State, b: R) -> i32 {
     let y = mode(ui, st, b) + 16;
-    crate::cutout::tab(ui, st, R::new(b.x, y, b.w, b.h))
+    ui.text_in(crate::font::PX, R::new(b.x, y, b.w, 18),
+        "маска объекта — с основных обоев", ui.t.text_faint);
+    crate::cutout::tab(ui, st, R::new(b.x, y + 24, b.w, b.h))
 }
 
 /// что идёт и сколько кадров; возвращает низ
 fn mode(ui: &mut Ui, st: &State, b: R) -> i32 {
     use crate::settings::opt_btn;
     use crate::snow::{kind, Kind, FPS, MODES};
-    let s = &st.set;
+    let fx = crate::fxset::View::edit(st);
+    let s = fx.cfg;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
     let name = |l: &[(&'static str, &'static str)], v: &str| {
@@ -227,7 +248,7 @@ fn mode(ui: &mut Ui, st: &State, b: R) -> i32 {
     y += 34;
     // по сезону и по погоде: что выпало сейчас
     if matches!(s.snow_mode.as_str(), "season" | "weather") {
-        let now = match kind(st) {
+        let now = match kind(&fx) {
             Some((Kind::Rain, true)) => crate::i18n::tr("гроза").to_string(),
             Some((k, _)) => crate::i18n::tr(k.name()).to_string(),
             None if s.snow_mode == "weather" && st.weather.at == 0 => {

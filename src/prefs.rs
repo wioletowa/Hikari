@@ -350,7 +350,11 @@ impl App {
     /// ползунок настроек: значение в настройки, всё зависящее — следом
     pub fn slider_set(&mut self, key: &str, v: f32) {
         let preview = self.notif_edit_capture(key == "notif_timeout");
-        crate::prefs::settings_set_f32(&mut self.st.set, key, v);
+        if crate::fxset::get_f32(self.st.set.fx_for(&self.st.fx_edit_out), key).is_some() {
+            crate::fxset::set_f32(self.st.set.fx_for_mut(&self.st.fx_edit_out), key, v);
+        } else {
+            crate::prefs::settings_set_f32(&mut self.st.set, key, v);
+        }
         if key == "font_size" {
             // Меняются только метрики текста. Не перезапускать обработку обоев при перетаскивании.
             let size = self.st.set.font_size;
@@ -376,7 +380,7 @@ impl App {
 
 /// ползунки настроек (SSlider): число в поле Settings по ключу и обратно
 pub fn settings_set_f32(s: &mut Settings, key: &str, v: f32) {
-    if crate::fxset::set_f32(s, key, v) {
+    if crate::fxset::set_f32(&mut s.fx, key, v) {
         return;
     }
     match key {
@@ -420,7 +424,7 @@ pub fn settings_set_f32(s: &mut Settings, key: &str, v: f32) {
 }
 
 pub fn settings_get_f32(s: &Settings, key: &str) -> f32 {
-    if let Some(v) = crate::fxset::get_f32(s, key) {
+    if let Some(v) = crate::fxset::get_f32(&s.fx, key) {
         return v;
     }
     match key {

@@ -250,6 +250,16 @@ fn help_msg(y: &Sty) {
             "open or close the island; with a tile, open it full size",
         ),
         (
+            "wallpaper-output OUTPUT [PATH|--palette]",
+            "обои монитора; без пути — общие",
+            "wallpaper for an output; omit path to inherit",
+        ),
+        (
+            "wallpapers JSON",
+            "сменить обои нескольких мониторов сразу",
+            "change several outputs atomically",
+        ),
+        (
             "wallpaper [path] | walls",
             "обои / выбор обоев из папки",
             "wallpaper / pick from the wallpaper folder",
@@ -341,6 +351,8 @@ pub fn msg_ok(cmd: &str) -> bool {
         }
         // путь к картинке (с пробелами) или пусто — пиксельные из палитры
         "wallpaper" => true,
+        "wallpapers" => cmd.strip_prefix("wallpapers ").and_then(crate::wall::parse_wall_set).is_some(),
+        "wallpaper-output" => cmd.strip_prefix("wallpaper-output ").and_then(crate::wall::parse_wall_output).is_some(),
         _ => false,
     }
 }
@@ -658,6 +670,9 @@ mod tests {
             "settings color",
             "wallpaper /a b.png",
             "wallpaper",
+            "wallpaper-output DP-1",
+            "wallpaper-output DP-1 --palette",
+            r#"wallpapers {"primary":"DP-1","paths":{"DP-1":"","HDMI-A-1":""}}"#,
             "night",
             "touchpad on",
             "touchpad off",
@@ -680,6 +695,9 @@ mod tests {
             "touchpad on off",
             "launcher nope",
             "launcher key left",
+            "wallpaper-output",
+            "wallpaper-output DP-1 relative.png",
+            r#"wallpapers {"primary":"DP-1","paths":{}}"#,
             "",
         ] {
             assert!(!super::msg_ok(bad), "{bad}");

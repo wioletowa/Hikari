@@ -4,7 +4,8 @@
 // Кадры — своим таймером, пока окно настроек открыто на этой вкладке и превью не на паузе;
 // готовый кадр — картинкой в State, вкладка (wallfx.rs) только выводит её.
 
-use crate::app::{App, SKind};
+use crate::app::{App, SKind, State};
+use crate::fxset::View;
 use crate::gfx::Img;
 use calloop::timer::{TimeoutAction, Timer};
 use std::cell::Cell;
@@ -17,7 +18,7 @@ const FPS_MAX: u32 = 30;
 pub struct Prev {
     snow: crate::snow::Snow,
     /// обои в размере кадра: от каких обоев и какого размера
-    bg: Option<(u64, i32, i32, Img)>,
+    bg: Option<(String, u64, i32, i32, Img)>,
     /// готовый кадр
     pub img: Option<Img>,
     /// размер кадра — его задаёт вкладка при отрисовке
@@ -39,6 +40,19 @@ pub struct Prev {
 /// какую подвкладку показывает превью: None — что идёт на самом деле («общее»)
 pub fn force(tab: &'static str) -> Option<&'static str> {
     (tab != "general").then_some(tab)
+}
+
+/// Общие эффекты показываем на основных обоях, отдельные — на выбранном выходе.
+pub fn output(st: &State) -> &str {
+    if st.fx_edit_out.is_empty() {
+        &st.wall_main_out
+    } else {
+        &st.fx_edit_out
+    }
+}
+
+pub fn shared(st: &State) -> bool {
+    crate::wall::shared_image(st, output(st))
 }
 
 /// обои «как обложка» в w×h: каждый пиксель — среднее 2×2 точек исходника
@@ -104,10 +118,8 @@ impl App {
         if self.st.fxprev.compare {
             return false;
         }
-        self.st.fx_force.set(force(self.st.fx_tab));
-        let m = crate::snow::kind(&self.st).is_some() || crate::atmo::animated(&self.st);
-        self.st.fx_force.set(None);
-        m
+        let fx = View::preview(&self.st);
+        crate::snow::kind(&fx).is_some() || crate::atmo::animated(&fx)
     }
 
     /// запустить кадры превью, если оно видно; остановится таймер сам
@@ -131,6 +143,34 @@ impl App {
                 .ok();
             self.st.fxprev.timer = t;
         }
+    }
+
+    pub fn set_fx_target(&mut self, out: String) {
+        if !out.is_empty() && !self.st.wall_output_names.contains(&out) {
+            return;
+        }
+        self.st.fx_edit_out = out;
+        self.st.fx_hex.wipe();
+        self.st.field_focus = None;
+        self.st.fxprev.view = 0;
+        self.st.fxprev.bg = None;
+        self.st.fxprev.snow = Default::default();
+        if self.fxprev_visible() {
+            self.fxprev_draw(0.0);
+        }
+        self.fxprev_sync();
+        self.dirty(&SKind::Settings);
+    }
+
+    pub fn inherit_fx(&mut self) {
+        if self.st.fx_edit_out.is_empty() {
+            return;
+        }
+        self.st.set.fx_outputs.remove(&self.st.fx_edit_out);
+        self.st.fx_hex.wipe();
+        self.st.field_focus = None;
+        self.st.fxprev.snow = Default::default();
+        self.settings_changed();
     }
 
     /// сменились настройки или подвкладка: таймер — если превью теперь видно; на паузе — новый
@@ -184,12 +224,7 @@ impl App {
 
     /// высота экрана, под которую подобраны скорости снега
     fn fxprev_screen_h(&self) -> f32 {
-        self.surfs
-            .values()
-            .filter(|s| s.kind == SKind::Wall && s.h > 0)
-            .map(|s| s.h)
-            .max()
-            .unwrap_or(1080) as f32
+        self.output_size(output(&self.st)).1.max(1) as f32
     }
 
     /// шаг на dt секунд и кадр в self.st.fxprev.img
@@ -198,10 +233,13 @@ impl App {
         if w <= 0 || h <= 0 {
             return;
         }
-        let stamp = self.st.wall_stamp;
-        let fresh_bg = !matches!(&self.st.fxprev.bg, Some((s, bw, bh, _)) if *s == stamp && *bw == w && *bh == h);
+        let stamp = self.st.wall_preview_stamp;
+        let out = output(&self.st).to_string();
+        let shared = shared(&self.st);
+        let fresh_bg = !matches!(&self.st.fxprev.bg,
+            Some((o, s, bw, bh, _)) if *o == out && *s == stamp && *bw == w && *bh == h);
         if fresh_bg {
-            let img = match self.st.wall.as_deref() {
+            let img = match crate::wall::image_on(&self.st, &out) {
                 Some(src) if src.w > 0 && src.h > 0 => cover(src, w, h),
                 _ => Img {
                     w,
@@ -209,7 +247,7 @@ impl App {
                     px: vec![0xff00_0000 | (self.st.t.bg.0 & 0xff_ffff); (w * h) as usize],
                 },
             };
-            self.st.fxprev.bg = Some((stamp, w, h, img));
+            self.st.fxprev.bg = Some((out, stamp, w, h, img));
         }
         let mut px = match &self.st.fxprev.bg {
             Some((.., img)) => img.px.clone(),
@@ -224,9 +262,10 @@ impl App {
             // скорости снега — для экрана; в маленьком кадре время идёт медленнее, иначе всё
             // пролетает кадр за долю секунды
             let k = (h as f32 / self.fxprev_screen_h()).clamp(0.1, 1.0).sqrt();
-            self.st.fx_force.set(force);
             self.st.fxprev.t += dt;
-            if let Some((bw, bh, a)) = crate::atmo::preview(&self.st, w, h, self.st.fxprev.t) {
+            let mut sn = std::mem::take(&mut self.st.fxprev.snow);
+            let fx = View::preview(&self.st);
+            if let Some((bw, bh, a)) = crate::atmo::preview(&fx, w, h, self.st.fxprev.t, shared) {
                 let q = crate::atmo::CELL;
                 for y in 0..h {
                     let row = ((y / q).min(bh - 1) * bw) as usize;
@@ -237,18 +276,18 @@ impl App {
                 }
             }
             // осадков нет — ни буфера частиц, ни прохода по пикселям
-            if crate::snow::kind(&self.st).is_some() {
-                let mut sn = std::mem::take(&mut self.st.fxprev.snow);
-                let mut fx = vec![0u32; (w * h) as usize];
-                crate::snow::preview(&mut sn, &self.st, w, h, dt * k, &mut fx);
-                self.st.fxprev.snow = sn;
-                for (d, c) in px.iter_mut().zip(fx) {
+            if crate::snow::kind(&fx).is_some() {
+                let mut pixels = vec![0u32; (w * h) as usize];
+                crate::snow::preview(&mut sn, &fx, w, h, dt * k, &mut pixels, shared);
+                for (d, c) in px.iter_mut().zip(pixels) {
                     *d = over(*d, c);
                 }
             }
-            self.st.fx_force.set(None);
+            self.st.fxprev.snow = sn;
         }
-        if self.st.fxprev.view > 0 {
+        if !shared {
+            self.st.fxprev.view = 0;
+        } else if self.st.fxprev.view > 0 {
             self.fxprev_object(w, h, &mut px);
         }
         self.st.fxprev.img = Some(Img { w, h, px });
@@ -345,7 +384,7 @@ impl App {
         self.st.fxprev.at = Some(now);
         self.fxprev_draw(dt);
         self.dirty_where(|k| matches!(k, SKind::Settings));
-        let fps = match self.st.set.snow_fps {
+        let fps = match self.st.set.fx_for(&self.st.fx_edit_out).snow_fps {
             0 => FPS_MAX,
             f => f.clamp(5, FPS_MAX),
         };
