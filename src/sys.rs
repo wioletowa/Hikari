@@ -559,45 +559,64 @@ impl Sys {
         Some((idle, f.iter().sum()))
     }
 
-    fn read_net(&mut self) -> Option<(u64, u64)> {
-        let route = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    fn read_net(&mut self, route: &str, dev: Option<&str>) -> Option<(u64, u64)> {
         // интерфейс маршрута по умолчанию
         let iface = route
             .lines()
             .skip(1)
             .find(|l| l.split_whitespace().nth(1) == Some("00000000"))
-            .and_then(|l| l.split_whitespace().next())
-            .map(String::from);
+            .and_then(|l| l.split_whitespace().next());
         self.online = iface.is_some();
-        if iface.as_deref().unwrap_or("") != self.iface {
-            self.wifi = iface.as_ref().is_some_and(|i| {
+        if iface.unwrap_or("") != self.iface {
+            self.wifi = iface.is_some_and(|i| {
                 std::path::Path::new("/sys/class/net")
                     .join(i)
                     .join("wireless")
                     .exists()
             });
+            self.iface = iface.unwrap_or_default().to_owned();
+            // Счётчики разных интерфейсов нельзя сравнивать между собой.
+            self.prev_net = None;
         }
-        let t = fs::read_to_string("/proc/net/dev").ok()?;
+        let t = dev?;
         let (mut rx, mut tx) = (0u64, 0u64);
+        let mut found = false;
         for l in t.lines().skip(2) {
             let (name, rest) = l.split_once(':')?;
             let name = name.trim();
-            let use_it = match &iface {
+            let use_it = match iface {
                 Some(i) => name == i,
                 None => name != "lo",
             };
             if !use_it {
                 continue;
             }
-            let f: Vec<u64> = rest
-                .split_whitespace()
-                .filter_map(|x| x.parse().ok())
-                .collect();
-            rx += f.first().copied().unwrap_or(0);
-            tx += f.get(8).copied().unwrap_or(0);
+            found = true;
+            let mut f = rest.split_whitespace();
+            rx = rx.checked_add(f.next()?.parse().ok()?)?;
+            tx = tx.checked_add(f.nth(7)?.parse().ok()?)?;
         }
-        self.iface = iface.unwrap_or_default();
+        // Маршрут мог смениться между чтением двух файлов /proc.
+        if iface.is_some() && !found {
+            return None;
+        }
         Some((rx, tx))
+    }
+
+    fn sample_net(&mut self, route: &str, dev: Option<&str>, now: std::time::Instant) {
+        // Первый замер и разрыв серии — нулевая скорость, а не последняя скорость.
+        self.rx = 0.0;
+        self.tx = 0.0;
+        if let Some((rx, tx)) = self.read_net(route, dev) {
+            if let Some((prx, ptx, pt)) = self.prev_net {
+                let dt = now.duration_since(pt).as_secs_f64().max(0.1);
+                self.rx = rx.saturating_sub(prx) as f64 / dt;
+                self.tx = tx.saturating_sub(ptx) as f64 / dt;
+            }
+            self.prev_net = Some((rx, tx, now));
+        } else {
+            self.prev_net = None;
+        }
     }
 
     pub fn sample(&mut self) {
@@ -631,15 +650,11 @@ impl Sys {
                 self.temp = v.trim().parse::<f32>().unwrap_or(0.0) / 1000.0;
             }
         }
-        if let Some((rx, tx)) = self.read_net() {
-            let now = std::time::Instant::now();
-            if let Some((prx, ptx, pt)) = self.prev_net {
-                let dt = now.duration_since(pt).as_secs_f64().max(0.1);
-                self.rx = rx.saturating_sub(prx) as f64 / dt;
-                self.tx = tx.saturating_sub(ptx) as f64 / dt;
-            }
-            self.prev_net = Some((rx, tx, now));
-        }
+        self.sample_net(
+            &fs::read_to_string("/proc/net/route").unwrap_or_default(),
+            fs::read_to_string("/proc/net/dev").ok().as_deref(),
+            std::time::Instant::now(),
+        );
         // nvidia-smi запускаем раз в 3 с и только если нужны показания.
         self.sample_gpu();
         // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
@@ -991,5 +1006,197 @@ mod gpu_tests {
         s.apply_gpu(None);
         assert!(!s.gpu_temp_valid && !s.gpu_load_valid);
         assert_eq!(s.gpu_vram_used, None);
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    use super::Sys;
+    use std::time::{Duration, Instant};
+
+    fn route(iface: Option<&str>) -> String {
+        let mut s = String::from("Iface Destination Gateway Flags RefCnt Use Metric Mask\n");
+        if let Some(iface) = iface {
+            s += &format!("{iface} 00000000 01020304 0003 0 0 100 00000000\n");
+        }
+        s
+    }
+
+    fn dev(rows: &[(&str, u64, u64)]) -> String {
+        let mut s = String::from("Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n");
+        for (iface, rx, tx) in rows {
+            s += &format!(" {iface}: {rx} 0 0 0 0 0 0 0 {tx} 0 0 0 0 0 0 0\n");
+        }
+        s
+    }
+
+    fn sample(
+        sys: &mut Sys,
+        start: Instant,
+        second: u64,
+        iface: Option<&str>,
+        rows: &[(&str, u64, u64)],
+    ) {
+        sys.sample_net(
+            &route(iface),
+            Some(&dev(rows)),
+            start + Duration::from_secs(second),
+        );
+    }
+
+    fn rates(sys: &Sys, expected: (f64, f64), label: &str) {
+        let actual = (sys.rx, sys.tx);
+        println!("{label}: RX/TX {actual:?} B/s (expected {expected:?})");
+        assert_eq!(actual, expected, "{label}");
+    }
+
+    #[test]
+    fn first_sample_and_same_interface_rates() {
+        let mut sys = Sys::default();
+        let start = Instant::now();
+        sample(
+            &mut sys,
+            start,
+            0,
+            Some("wlan0"),
+            &[("wlan0", 1000, 2000), ("eth0", 999999, 888888)],
+        );
+        rates(&sys, (0.0, 0.0), "first sample");
+        sample(
+            &mut sys,
+            start,
+            2,
+            Some("wlan0"),
+            &[("wlan0", 1200, 2400), ("eth0", 1000000, 900000)],
+        );
+        rates(&sys, (100.0, 200.0), "same interface, two seconds");
+    }
+
+    #[test]
+    fn default_interface_switch_resets_rate_and_baseline() {
+        let mut sys = Sys::default();
+        let start = Instant::now();
+        sample(&mut sys, start, 0, Some("wlan0"), &[("wlan0", 1000, 2000)]);
+        sample(&mut sys, start, 1, Some("wlan0"), &[("wlan0", 1100, 2200)]);
+        rates(&sys, (100.0, 200.0), "Wi-Fi before switch");
+        sample(
+            &mut sys,
+            start,
+            2,
+            Some("eth0"),
+            &[("wlan0", 1200, 2400), ("eth0", 900000, 800000)],
+        );
+        rates(&sys, (0.0, 0.0), "switch to Ethernet");
+        assert_eq!(sys.iface, "eth0");
+        sample(
+            &mut sys,
+            start,
+            3,
+            Some("eth0"),
+            &[("eth0", 900600, 800300)],
+        );
+        rates(&sys, (600.0, 300.0), "Ethernet after switch");
+        sample(&mut sys, start, 4, Some("wlan0"), &[("wlan0", 900, 1000)]);
+        rates(&sys, (0.0, 0.0), "switch back to a lower counter");
+    }
+
+    #[test]
+    fn losing_and_restoring_default_route_resets_rate() {
+        let mut sys = Sys::default();
+        let start = Instant::now();
+        sample(&mut sys, start, 0, Some("eth0"), &[("eth0", 1000, 2000)]);
+        sample(&mut sys, start, 1, Some("eth0"), &[("eth0", 1100, 2100)]);
+        sample(
+            &mut sys,
+            start,
+            2,
+            None,
+            &[
+                ("lo", 90000, 90000),
+                ("eth0", 1200, 2200),
+                ("wlan0", 100000, 200000),
+            ],
+        );
+        rates(&sys, (0.0, 0.0), "route lost, switch to aggregate");
+        assert!(!sys.online);
+        assert!(sys.iface.is_empty());
+        sample(
+            &mut sys,
+            start,
+            3,
+            None,
+            &[
+                ("lo", 999999, 999999),
+                ("eth0", 1300, 2300),
+                ("wlan0", 100200, 200400),
+            ],
+        );
+        rates(&sys, (300.0, 500.0), "aggregate excluding loopback");
+        sample(
+            &mut sys,
+            start,
+            4,
+            Some("wlan0"),
+            &[("wlan0", 100300, 200600)],
+        );
+        rates(&sys, (0.0, 0.0), "route restored");
+        assert!(sys.online);
+        sample(
+            &mut sys,
+            start,
+            5,
+            Some("wlan0"),
+            &[("wlan0", 100400, 200700)],
+        );
+        rates(&sys, (100.0, 100.0), "restored route next sample");
+    }
+
+    #[test]
+    fn missing_or_unreadable_counters_start_a_fresh_sample() {
+        let mut sys = Sys::default();
+        let start = Instant::now();
+        sample(&mut sys, start, 0, Some("eth0"), &[("eth0", 1000, 2000)]);
+        sample(&mut sys, start, 1, Some("eth0"), &[("eth0", 1500, 2700)]);
+        sys.sample_net(&route(Some("eth0")), None, start + Duration::from_secs(2));
+        rates(&sys, (0.0, 0.0), "unreadable /proc/net/dev");
+        sample(
+            &mut sys,
+            start,
+            3,
+            Some("eth0"),
+            &[("eth0", 800000, 900000)],
+        );
+        rates(&sys, (0.0, 0.0), "first sample after failed read");
+        sample(&mut sys, start, 4, Some("eth0"), &[("wlan0", 2000, 4000)]);
+        rates(&sys, (0.0, 0.0), "default interface disappeared");
+        sample(
+            &mut sys,
+            start,
+            5,
+            Some("eth0"),
+            &[("eth0", 900000, 1000000)],
+        );
+        rates(&sys, (0.0, 0.0), "default interface reappeared");
+        sample(
+            &mut sys,
+            start,
+            6,
+            Some("eth0"),
+            &[("eth0", 900300, 1000200)],
+        );
+        rates(&sys, (300.0, 200.0), "normal rates resumed");
+    }
+
+    #[test]
+    fn decreasing_counters_do_not_underflow() {
+        let mut sys = Sys::default();
+        let start = Instant::now();
+        sample(&mut sys, start, 0, Some("eth0"), &[("eth0", 10000, 20000)]);
+        sample(&mut sys, start, 1, Some("eth0"), &[("eth0", 100, 20100)]);
+        rates(&sys, (0.0, 100.0), "RX counter reset, valid TX");
+        sample(&mut sys, start, 2, Some("eth0"), &[("eth0", 300, 100)]);
+        rates(&sys, (200.0, 0.0), "TX counter reset, valid RX");
+        sample(&mut sys, start, 3, Some("eth0"), &[("eth0", 600, 700)]);
+        rates(&sys, (300.0, 600.0), "counter reset rebased");
     }
 }

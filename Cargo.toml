@@ -1,6 +1,6 @@
 [package]
 name = "hikari"
-version = "1.5.6"
+version = "1.5.7"
 edition = "2021"
 description = "A personal, single-binary cut of the hikari pixel shell for niri"
 keywords = ["wayland", "niri", "shell", "layer-shell", "desktop"]
@@ -72,7 +72,7 @@ full = ["wallhaven", "desktop", "recolor", "privacy", "weather", "launcher", "cl
 # компоновщик (install.sh --sway / --hyprland / --umbriel / --labwc); без них — niri. Вместе нельзя
 sway = []
 hyprland = []
-umbriel = []
+umbriel = ["rustix/net"]
 labwc = []
 
 [workspace]

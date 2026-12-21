@@ -9,6 +9,13 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 1.5.7 — 2026-12-20
+
+### Umbriel
+- ru: Снимок окна больше не захватывает весь экран при промахе | en: Window capture no longer falls back to the full screen
+- ru: Настройки помещаются на небольших экранах, в том числе с дробным масштабом | en: Settings fit smaller displays, including at fractional scales
+- ru: Лаунчер и панели учитывают смену активного монитора | en: The launcher and panels follow changes to the focused output
+
 ## 1.5.6 — 2026-12-18
 
 ### Бар · Bar
