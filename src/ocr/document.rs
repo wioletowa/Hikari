@@ -1,6 +1,9 @@
 // Смысловые блоки для перевода. Здесь остаётся геометрия: провайдер получит только текст блоков.
+mod column_order;
+mod vertical;
 use super::{Word, PAD};
 use crate::gfx::R;
+mod script_geometry;
 
 #[derive(Clone, Debug)]
 pub struct WordBox {
@@ -164,6 +167,7 @@ fn rows(raw: &[Vec<(Word, String)>], scale: i32, w: i32, h: i32) -> Vec<Row> {
                     })
                 })
                 .collect();
+            script_geometry::repair(&mut words);
             words.sort_by_key(|w| w.bbox.x);
             (!words.is_empty()).then(|| Row {
                 words,
@@ -172,7 +176,7 @@ fn rows(raw: &[Vec<(Word, String)>], scale: i32, w: i32, h: i32) -> Vec<Row> {
         })
         .collect();
 
-    rows
+    vertical::restore(column_order::restore(rows))
 }
 
 /// Chat layout is positively identified only by repeated author+time rows aligned with
@@ -304,7 +308,8 @@ fn join_source(chunk: &[&Token]) -> String {
     s
 }
 
-fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
+mod amount;
+fn plain_chunks(words: &[Token], typical: i32, contextual: &[bool]) -> Vec<Vec<Token>> {
     let count = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).count();
     let is_cjk = |t: &Token| t.text.chars().any(cjk);
     let solid = |t: &Token| t.conf >= 58. && letters(&t.text) && (count(&t.text) >= 2 || is_cjk(t));
@@ -329,7 +334,8 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
         // Высота пустых знаков (точка/тире) естественно мала. Для слова или цифры это не так.
         height <= limit * 7 / 4
             && (n == 0 || height * 2 >= h)
-            && (n < 2 || t.bbox.w * 2 >= height)
+            && (n < 2 || t.bbox.w * 2 >= height
+                || (t.conf >= 80. && t.bbox.w * 3 >= height && script_geometry::arabic(t)))
             && (n <= 2 || t.bbox.w <= height * (n as i32 + 3))
     };
     let close = |a: &Token, b: &Token| {
@@ -339,6 +345,8 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
     };
     let mut groups = Vec::new();
     let mut current: Vec<Token> = vec![];
+    let complete = |words: &[Token]| words.iter().any(solid)
+        || (!contextual.is_empty() && amount::valid(words));
     for (i, t) in words.iter().enumerate() {
         let before = i.checked_sub(1).and_then(|j| words.get(j));
         let next = words.get(i + 1);
@@ -396,7 +404,8 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
                         .into_iter()
                         .any(|k| [t, a, b].into_iter().all(|p| super::clean(&p.text, k)))
             });
-        let keep = !link(&t.text)
+        let keep = contextual.get(i).copied().unwrap_or(false)
+            || !link(&t.text)
             && aligned(t)
             && (solid(t)
                 || numeric
@@ -406,7 +415,7 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
                 || (between && t.conf >= 38. && n >= 2 && letters(&t.text)));
         let gap = current.last().is_some_and(|p| !close(p, t));
         if (!keep || gap) && !current.is_empty() {
-            if current.iter().any(solid) {
+            if complete(&current) {
                 groups.push(std::mem::take(&mut current));
             } else {
                 current.clear();
@@ -416,7 +425,7 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
             current.push(t.clone());
         }
     }
-    if current.iter().any(solid) {
+    if complete(&current) {
         groups.push(current);
     }
     groups
@@ -427,7 +436,7 @@ fn plain_chunks(words: &[Token], typical: i32) -> Vec<Vec<Token>> {
 // когда следующие строки явно продолжаются со строчной буквы. Чипы не объединяем.
 fn continuation_rows(rows: &[Row], typical: i32) -> Vec<bool> {
     let span = |r: &Row| {
-        let chunks = plain_chunks(&r.words, typical);
+        let chunks = plain_chunks(&r.words, typical, &[]);
         if chunks.len() != 1 {
             return None;
         }
@@ -538,6 +547,27 @@ pub(super) fn split(
     let mut sections: Vec<Section> = vec![];
     let mut last: Option<(R, (u32, u32))> = None;
     for (i, row) in rows.iter().enumerate() {
+        if let Some((words, continuous)) = vertical::words(row) {
+            // Вертикальная реплика — это один текстовый блок; геометрия каждого слова
+            // остаётся доступна для выделения, а неровный фон не склеивает соседей.
+            let text = if continuous {
+                words.iter().map(|t| t.text.as_str()).collect::<String>()
+            } else {
+                join_source(&words)
+            };
+            let bounds = words.iter().map(|t| t.bbox).reduce(union).unwrap();
+            sections.push(Section {
+                text,
+                spans: vec![bounds],
+                words: vec![words.iter().map(|w| WordBox {
+                    text: w.text.clone(),
+                    bounds: w.bbox,
+                }).collect()],
+                reflow: false,
+            });
+            last = None;
+            continue;
+        }
         if chat.as_ref().is_some_and(|(_, h)| h[i]) {
             last = None;
             continue;
@@ -560,15 +590,25 @@ pub(super) fn split(
         let mut words = row_words.as_slice();
         if is_quote {
             last = None;
-            // Unknown reply author: do not guess where their name ends.
-            let Some(start) = quote_start(words, &names) else {
-                continue;
-            };
-            words = &words[start..];
+            // Если имя автора цитаты не встречается в видимых заголовках,
+            // не угадываем его длину и не выбрасываем весь текст вслед за ним.
+            // Отдельная ссылка по-прежнему не включается в запрос перевода.
+            let start = quote_start(words, &names).or_else(|| {
+                words.iter().take(3).position(|w| {
+                    w.text.starts_with('@') && w.text.chars().skip(1).any(char::is_alphanumeric)
+                })
+            });
+            if let Some(start) = start {
+                words = &words[start..];
+            }
         }
         let generic;
-        let chunks: Vec<&[Token]> = if chat.is_none() {
-            generic = plain_chunks(words, height);
+        let mut chunks: Vec<&[Token]> = if chat.is_none() {
+            let nearby = [
+                i.checked_sub(1).and_then(|i| rows.get(i)),
+                rows.get(i + 1),
+            ];
+            generic = plain_chunks(words, height, &amount::contextual(words, nearby, height));
             generic.iter().map(Vec::as_slice).collect()
         } else {
             words
@@ -581,9 +621,13 @@ pub(super) fn split(
                 })
                 .collect()
         };
+        if chat.is_none() && script_geometry::ordered_arabic(words) {
+            chunks.sort_by_key(|c| c.iter().map(|t| t.ordinal).min());
+        }
         let mut new_fragment = false;
         for chunk in chunks {
-            if !chunk.iter().any(|t| letters(&t.text)) || !chunk.iter().any(|t| t.conf >= 45.) {
+            if !(chunk.iter().any(|t| letters(&t.text)) || (chat.is_none() && amount::valid(chunk)))
+                || !chunk.iter().any(|t| t.conf >= 45.) {
                 new_fragment = true;
                 continue;
             }
@@ -1081,4 +1125,187 @@ mod tests {
         );
         assert_eq!(out[1].text, "Second paragraph.");
     }
+    #[test]
+    fn unknown_quoted_author_does_not_discard_real_reply_text() {
+        let raw = [
+            line(1, 16, &[(80,"Nova"),(140,"12:00")]),
+            line(2, 34, &[(80,"first"),(121,"message")]),
+            line(3, 69, &[(80,"@Unseen"),(145,"keep"),(184,"this"),(224,"reply")]),
+            line(4, 90, &[(80,"Comet"),(139,"12:01")]),
+            line(5, 108, &[(80,"next"),(120,"message")]),
+        ];
+        let (s,_) = split(&raw,1,400,240);
+        assert!(s.iter().any(|b|b.text=="@Unseen keep this reply"));
+        assert!(s.iter().any(|b|b.text=="next message"));
+    }
+
+    #[test]
+    fn prose_columns_read_as_streams_including_local_original() {
+        let merged = [
+            line(1,12,&[(6,"Article"),(60,"heading")]),
+            line(2,42,&[(6,"Amber"),(48,"gardens"),(190,"Silver"),(239,"river")]),
+            line(3,62,&[(6,"grow"),(41,"today."),(190,"flows"),(232,"slowly.")]),
+            line(4,82,&[(6,"Birds"),(48,"sing."),(190,"Stars"),(232,"shine.")]),
+            line(5,112,&[(6,"After"),(48,"both"),(84,"columns.")])
+        ];
+        let expected = ["Article heading","Amber gardens","grow today.","Birds sing.","Silver river","flows slowly.","Stars shine.","After both columns."];
+        for separate in [false,true] {
+            let raw = merged.iter().enumerate().flat_map(|(i,r)| {
+                if separate && (1..=3).contains(&i) { vec![r[..2].to_vec(),r[2..].to_vec()] } else {vec![r.clone()]}
+            }).collect::<Vec<_>>();
+            let local = local_words(&raw,1,400,220).into_iter().map(|r|r.into_iter().map(|w|w.text).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+            assert_eq!(local,expected);
+            let req = split(&raw,1,400,220).0.iter().map(|s|s.request_text().replace('\n'," ")).collect::<Vec<_>>().join(" ");
+            assert_eq!(req,expected.join(" "));
+        }
+    }
+
+    #[test]
+    fn label_value_table_stays_in_row_order() {
+        let raw=[
+            line(1,20,&[(12,"Power"),(54,"source"),(190,"Wall"),(225,"adapter")]),
+            line(2,40,&[(12,"Audio"),(54,"source"),(190,"Built"),(232,"in")]),
+            line(3,60,&[(12,"Media"),(54,"player"),(190,"Open"),(225,"tab")]),
+        ];
+        let got=local_words(&raw,1,400,110);
+        assert_eq!(got.len(),3);
+        assert_eq!(got[0][2].text,"Wall");
+        assert_eq!(got[2][0].text,"Media");
+    }
+
+    #[test]
+    fn headings_and_separate_sentences_stay_with_their_column() {
+        let raw=[
+            line(1,20,&[(12,"News"),(190,"Art")]),
+            line(2,40,&[(12,"The"),(40,"rain"),(75,"stopped."),(190,"Her"),(218,"art"),(246,"won.")]),
+            line(3,60,&[(12,"Ben"),(40,"went"),(75,"home."),(190,"Mai"),(218,"sold"),(253,"prints.")]),
+        ];
+        let got=local_words(&raw,1,400,110).into_iter().map(|r|r[0].text.clone()).collect::<Vec<_>>();
+        assert_eq!(got,["News","The","Ben","Art","Her","Mai"]);
+    }
+
+    #[test]
+    fn lowercase_settings_in_two_columns_are_not_a_paragraph() {
+        let raw=[
+            line(1,20,&[(12,"power"),(54,"source"),(190,"wall"),(225,"adapter")]),
+            line(2,40,&[(12,"audio"),(54,"source"),(190,"built"),(232,"in")]),
+            line(3,60,&[(12,"media"),(54,"player"),(190,"open"),(225,"tab")]),
+        ];
+        assert_eq!(local_words(&raw,1,400,110).len(),3);
+    }
+
+    #[test]
+    fn rotated_complete_line_survives_without_reversing_upwards_tsv_order() {
+        let mut raw = [
+            line(1, 21, &[(80, "ОСТОРОЖНО:"), (80, "НИЗКАЯ"), (80, "БАЛКА")]),
+            line(2, 20, &[(170, "Проход"), (221, "справа.")]),
+        ];
+        for ((w, _), (y, h)) in raw[0].iter_mut().zip([(124, 66), (70, 46), (26, 36)]) {
+            w.y = y + PAD as i32;
+            w.h = h;
+            w.w = 14;
+        }
+        let (found, guards) = split(&raw, 1, 300, 240);
+        assert_eq!(found.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+            ["ОСТОРОЖНО: НИЗКАЯ БАЛКА", "Проход справа."]);
+        assert_eq!(found[0].spans, [R::new(80, 26, 14, 164)]);
+        assert_eq!(guards.len(), 5);
+        // Пара вытянутых низкоуверенных пятен не считается прочитанной строкой.
+        for (w, _) in &mut raw[0] { w.conf = 55.0; }
+        assert_eq!(split(&raw, 1, 300, 240).0.len(), 1);
+    }
+
+    fn japanese_cells(table: bool) -> Vec<Vec<(Word, String)>> {
+        let left = ["次", "は", "橋", "を", "渡", "ろ", "う"];
+        let right = ["朝", "の", "港", "へ", "行", "こ", "う"];
+        left.iter().zip(right).enumerate().map(|(i, (&a,b))| {
+            let mut cells = vec![(36, a), (150, b)];
+            if table { cells.push((245, "2024")); }
+            let mut raw = line(i as u32+1, 28 + i as i32 * 15, &cells);
+            for (w,_) in &mut raw[..2] { w.w=14; }
+            raw
+        }).collect()
+    }
+
+    #[test]
+    fn stacked_ja_glyphs_make_right_to_left_bubbles_without_guessing_noise() {
+        let mut raw = japanese_cells(false);
+        raw.push(line(9, 133, &[(36,"O"), (150,"O")]));
+        let (found, guards) = split(&raw, 1, 300, 220);
+        assert_eq!(found.iter().map(|s| s.request_text()).collect::<Vec<_>>(),
+            ["朝の港へ行こう", "次は橋を渡ろう"]);
+        assert_eq!(found[0].words[0].len(), 7);
+        assert_eq!(guards.len(), 16);
+        assert_eq!(found[0].spans, [R::new(150, 28, 14, 104)]);
+    }
+
+    #[test]
+    fn japanese_cells_with_numeric_column_stay_in_table_rows() {
+        let raw = japanese_cells(true);
+        let got = local_words(&raw, 1, 300, 220);
+        assert_eq!(got.len(), 7);
+        assert_eq!(got[0].iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["次", "朝", "2024"]);
+        assert_eq!(got[6][2].text, "2024");
+    }
+
+    #[test]
+    fn oversized_ja_word_preserves_script_order_without_absorbing_neighbors() {
+        let mut r = line(1, 25, &[(10, "青い"), (40, "切符"), (73, "を"),
+            (83, "二枚"), (108, "お願い"), (146, "します。")]);
+        r[0].0.w = 22;
+        r[4].0.w = 30;
+        r[1].0.w = 106;
+        let (found, _) = split(&[r], 1, 300, 100);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].text, "青い切符を二枚お願いします。");
+        assert_eq!(found[0].words[0][1].bounds.right(), 73);
+    }
+
+    #[test]
+    fn oversized_rtl_word_and_narrow_preposition_stay_in_their_tsv_order() {
+        let mut r = line(1, 25, &[(161, "تصل"), (120, "الكتب"), (75, "الجديدة"),
+            (61, "في"), (28, "نهاية"), (0, "الأسبوع.")]);
+        for ((w,_), width) in r.iter_mut().zip([23, 35, 40, 8, 92, 26]) {
+            w.w = width;
+        }
+        r[3].0.h = 22;
+        let (found, _) = split(&[r], 1, 300, 100);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].text, "تصل الكتب الجديدة في نهاية الأسبوع.");
+        assert_eq!(found[0].words[0][4].bounds.right(), 61);
+    }
+
+    #[test]
+    fn strongly_grounded_prices_and_units_survive_as_distinct_fields() {
+        let raw = [
+            line(1, 21, &[(20, "Battery"), (78, "capacity"), (196, "€"), (207, "12,50"), (365, "3.5"), (393, "kg")]),
+            line(2, 60, &[(20, "Solar"), (62, "controller"), (196, "89%"), (365, "19.2"), (399, "kWh")]),
+            line(3, 104, &[(20, "Catalogue"), (93, "price")]),
+            line(4, 125, &[(20, "€12.25")]),
+        ];
+        let (found, _) = split(&raw, 1, 500, 220);
+        let matches = found.iter().map(|s| s.text.as_str()).collect::<Vec<_>>();
+        assert_eq!(matches, ["Battery capacity", "€ 12,50", "3.5 kg",
+            "Solar controller", "19.2 kWh", "Catalogue price\n€12.25"]);
+        assert_eq!(found[1].spans[0].x, 196);
+        assert!(found[1].spans[0].right() < found[2].spans[0].x);
+    }
+
+    #[test]
+    fn false_numeric_badges_and_isolated_weak_symbols_are_not_promoted() {
+        let raw = [
+            line(1, 20, &[(20, "27"), (170, "82%"), (320, "3")]),
+            line(2, 90, &[(20, "System"), (75, "status")]),
+            line(3, 150, &[(20, "€13.50")]),
+        ];
+        let (found, _) = split(&raw, 1, 500, 220);
+        assert_eq!(found.iter().map(|s|s.text.as_str()).collect::<Vec<_>>(), ["System status"]);
+        let mut weak = line(4, 112, &[(20, "€13.50")]);
+        weak[0].0.conf = 55.;
+        let (found, _) = split(&[raw[1].clone(), weak], 1, 500, 220);
+        assert_eq!(found.len(), 1);
+        assert!(split(&[], 1, 500, 220).0.is_empty());
+    }
+
 }

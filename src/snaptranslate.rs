@@ -78,6 +78,7 @@ pub struct Panel {
     detected: Option<String>,
     used: Option<&'static Lang>,
     original: Vec<String>,
+    original_full: String,
     source: Source,
     selection: selection::Selection,
     hits: std::cell::RefCell<(u64, Option<R>, Vec<selection::Row>)>,
@@ -112,6 +113,12 @@ struct Source {
 }
 
 impl Source {
+    fn full_text(&self) -> String {
+        self.local.iter()
+            .map(|r| r.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>().join("\n")
+    }
+
     fn rows(&self, sel: R, out: &mut Vec<selection::Row>, single: Option<usize>) {
         let map =
             |v: i32, from: u32, to: i32| (v as f64 * to as f64 / from.max(1) as f64).round() as i32;
@@ -195,25 +202,42 @@ impl Panel {
         self.epoch = self.epoch.wrapping_add(1);
         self.hits.get_mut().2.clear();
         self.copied = None;
+        self.wrapped.take();
+    }
+    fn full_text(&self) -> &str {
+        if self.show_original { &self.original_full } else { &self.translated }
     }
     fn copy_text(&self) -> Option<String> {
         if self.selection.has_range() {
             return self.selection.copy(&self.hits.borrow().2);
         }
-        if self.show_original {
-            let text = self.source.local.iter().map(|r| r.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
-            return (!text.is_empty()).then_some(text);
-        }
-        (!self.translated.is_empty()).then(|| self.translated.clone())
+        let text = self.full_text();
+        (!text.is_empty()).then(|| text.to_owned())
     }
     fn collect_ready(&mut self) {
-        self.translated = self
-            .answers
-            .iter()
-            .filter_map(Option::as_deref)
-            .collect::<Vec<_>>()
-            .join("\n\n");
         self.missing = self.answers.iter().filter(|v| v.is_none()).count();
+        self.translated.clear();
+        // В частичном результате сохраняем место блока и явно отличаем исходник от перевода.
+        if self.missing < self.answers.len() {
+            for (i, answer) in self.answers.iter().enumerate() {
+                let part = match answer.as_deref() {
+                    Some(text) => text,
+                    None => {
+                        let Some(original) = self.original.get(i) else { continue };
+                        if !self.translated.is_empty() { self.translated.push_str("\n\n"); }
+                        self.translated.push_str(if matches!(self.phase, Phase::Done) {
+                            l("[Без перевода]\n", "[Untranslated]\n")
+                        } else {
+                            l("[Ожидает перевода]\n", "[Translation pending]\n")
+                        });
+                        self.translated.push_str(original);
+                        continue;
+                    }
+                };
+                if !self.translated.is_empty() { self.translated.push_str("\n\n"); }
+                self.translated.push_str(part);
+            }
+        }
         self.wrapped.take();
     }
     fn cancel(&mut self) {
@@ -257,6 +281,7 @@ impl Panel {
         } else {
             Phase::Sending
         };
+        if keep { self.collect_ready(); }
         flag
     }
     pub fn wheel_delta(&mut self, delta: f64) -> i32 {
@@ -621,6 +646,7 @@ impl App {
         match u.result {
             Message::Read(t, previews, source, limited) => {
                 p.previews = previews;
+                p.original_full = source.full_text();
                 p.source = source;
                 p.invalidate_text();
                 p.answers = vec![None; t.len()];
@@ -642,8 +668,11 @@ impl App {
             }
             Message::Finished(src, new) => {
                 if new || !p.translated.is_empty() {
-                    p.detected = src.or_else(|| p.detected.take());
+                    // При повторе сервис видит только пропуски, а не весь документ.
+                    p.detected = p.detected.take().or(src);
                     p.phase = Phase::Done;
+                    p.epoch = p.epoch.wrapping_add(1);
+                    p.collect_ready();
                 } else {
                     p.phase = Phase::Failed(
                         l(
@@ -711,11 +740,11 @@ impl App {
                     std::thread::spawn(move || { let _ = tx.send(Msg::SnapCopied(id, crate::launcher::copy_text(&text))); });
                 }
             }
-            "tr-full" if !p.translated.is_empty() => {
+            "tr-full" if !p.full_text().is_empty() => {
                 p.full = !p.full;
                 p.line = 0;
             }
-            "tr-original" if !p.original.is_empty() => {
+            "tr-original" if !p.original_full.is_empty() && !p.original.is_empty() => {
                 p.show_original = !p.show_original;
                 p.invalidate_text();
                 p.line = 0;
@@ -726,6 +755,7 @@ impl App {
                     if p.from != lang {
                         p.from = lang;
                         p.original.clear();
+                        p.original_full.clear();
                         p.source = Default::default();
                         p.previews.clear();
                         true
@@ -815,6 +845,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         Phase::Done => "",
     };
     let ready = !p.translated.is_empty();
+    let can_read = !p.full_text().is_empty();
     let mut overflow = false;
     let mut hits = p.hits.borrow_mut();
     let build_hits = hits.0 != p.epoch || hits.1 != Some(sel);
@@ -843,6 +874,8 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
                 } else {
                     overflow |= v.draw(ui, sel, answer, i, build_hits.then_some(&mut hits.2));
                 }
+            } else if build_hits {
+                p.source.rows(sel, &mut hits.2, Some(i));
             }
         }
     }
@@ -850,8 +883,8 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         ui.cv.fill(r.inter(&sel), t.ember.alpha(0.39));
     }
     drop(hits);
-    let body = if ready && p.full {
-        p.translated.as_str()
+    let body = if can_read && p.full {
+        p.full_text()
     } else {
         status
     };
@@ -861,7 +894,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
     let transient;
     let lines: &[String] = if p.picking() || body.is_empty() {
         &[]
-    } else if ready && p.full {
+    } else if can_read && p.full {
         if wrapped.as_ref().is_none_or(|(w, _)| *w != width) {
             *wrapped = Some((width, ui.f.wrap(PX, body, (width - 48).max(1), usize::MAX)));
         }
@@ -1011,7 +1044,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         "",
         "tr-copy",
         Tone::Plain,
-        ready || p.selection.has_range() || (p.show_original && !p.source.local.is_empty()),
+        can_read || p.selection.has_range(),
     );
     button(
         ui,
@@ -1116,7 +1149,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
                 x + 5,
                 y + 3,
                 (inner
-                    - if ready {
+                    - if can_read {
                         230
                     } else if !p.original.is_empty() {
                         115
@@ -1146,7 +1179,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
                 true,
             );
         }
-        if ready {
+        if can_read {
             button(
                 ui,
                 x + inner - 224,
@@ -1278,6 +1311,133 @@ mod tests {
     }
 
     #[test]
+    fn diverse_semantic_blocks_survive_failures_reordering_and_retry() {
+        use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener, sync::mpsc};
+
+        #[derive(serde::Deserialize)]
+        struct Example {
+            id: String,
+            lang: String,
+            source: String,
+            russian: String,
+            anchors: Vec<Anchor>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Anchor {
+            source: String,
+            russian: String,
+        }
+
+        let examples: Vec<Example> =
+            serde_json::from_str(include_str!("snaptranslate/semantic_fixtures.json")).unwrap();
+        let texts: Vec<String> = examples.iter().map(|e| e.source.clone()).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let cfg = hikari_launch::Config::from_json(&serde_json::json!({"translate":{
+            "backends":["libretranslate"],
+            "libretranslate":{"url":url},
+            "timeout_ms":5000
+        }})).unwrap();
+        let service = translate::configured(&cfg).unwrap().unwrap();
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let blocked = std::sync::Mutex::new(blocked);
+        let deliveries = std::sync::Mutex::new(Vec::new());
+        let target = languages::by_code("ru");
+        let (first, retry) = std::thread::scope(|scope| {
+            let mock = scope.spawn(|| {
+                let failures = std::sync::atomic::AtomicUsize::new(0);
+                std::thread::scope(|servers| {
+                    for _ in 0..=examples.len() {
+                        let until = Instant::now() + Duration::from_secs(8);
+                        let mut client = loop {
+                            match listener.accept() {
+                                Ok((stream, _)) => break stream,
+                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                                    && Instant::now() < until => {
+                                    std::thread::sleep(Duration::from_millis(5));
+                                }
+                                Err(e) => panic!("missing request: {e}"),
+                            }
+                        };
+                        client.set_nonblocking(false).unwrap();
+                        let (examples, blocked, failures) = (&examples, &blocked, &failures);
+                        servers.spawn(move || {
+                            client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                            let mut reader = BufReader::new(&mut client);
+                            let mut size = None;
+                            loop {
+                                let mut line = String::new();
+                                assert_ne!(0, reader.read_line(&mut line).unwrap());
+                                if line == "\r\n" { break; }
+                                if let Some((key, value)) = line.split_once(':') {
+                                    if key.eq_ignore_ascii_case("content-length") {
+                                        size = Some(value.trim().parse::<usize>().unwrap());
+                                    }
+                                }
+                            }
+                            let mut bytes = vec![0; size.unwrap()];
+                            reader.read_exact(&mut bytes).unwrap();
+                            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                            assert_eq!(body["target"], "ru");
+                            assert_eq!(body["source"], "auto");
+                            assert_eq!(body.as_object().unwrap().len(), 5);
+                            let request = body["q"].as_str().unwrap();
+                            let index = examples.iter().position(|e| e.source == request).unwrap();
+                            if index == 0 {
+                                blocked.lock().unwrap().recv_timeout(Duration::from_secs(3)).unwrap();
+                            }
+                            let (status, data) = if index == 1 && failures.fetch_add(1, Ordering::Relaxed) == 0 {
+                                ("503 Unavailable", "temporary failure".to_owned())
+                            } else {
+                                ("200 OK", serde_json::json!({
+                                    "translatedText": examples[index].russian,
+                                    "detectedLanguage": {"language": examples[index].lang}
+                                }).to_string())
+                            };
+                            write!(client, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}", data.len()).unwrap();
+                        });
+                    }
+                });
+            });
+            let first = translate_sections(&service, &texts, None, target, || true, &[], |i, _, _| {
+                deliveries.lock().unwrap().push(i);
+                if i == 2 { unblock.send(()).unwrap(); }
+            }).unwrap().0;
+            assert_eq!(first[0].as_deref(), Some(examples[0].russian.as_str()));
+            assert!(first[1].is_none());
+            let already: Vec<_> = first.iter().map(Option::is_some).collect();
+            let retry = translate_sections(&service, &texts, None, target, || true, &already, |i, _, _| {
+                assert_eq!(i, 1, "retry must only send the failed block");
+            }).unwrap().0;
+            mock.join().unwrap();
+            (first, retry)
+        });
+        let deliveries = deliveries.into_inner().unwrap();
+        assert!(deliveries.iter().position(|i| *i == 2).unwrap() <
+            deliveries.iter().position(|i| *i == 0).unwrap());
+
+        let mut panel = Panel::default();
+        panel.original = texts;
+        panel.answers = first;
+        panel.phase = Phase::Done;
+        panel.collect_ready();
+        let partial = panel.copy_text().unwrap();
+        assert!(partial.contains(&examples[1].source));
+        assert!(partial.contains(l("[Без перевода]", "[Untranslated]")));
+        panel.answers[1] = retry[1].clone();
+        panel.collect_ready();
+        let got = panel.copy_text().unwrap();
+        assert_eq!(got, examples.iter().map(|e| e.russian.as_str()).collect::<Vec<_>>().join("\n\n"));
+        for e in examples {
+            for a in e.anchors {
+                assert!(e.source.contains(&a.source), "{}: missing source anchor", e.id);
+                assert!(got.contains(&a.russian), "{}: missing target anchor", e.id);
+            }
+        }
+    }
+
+    #[test]
     fn drag_preserves_pointer_offset_and_clamps_taller_menus() {
         let sel = R::new(89, 101, 93, 76);
         let mut p = Panel::default();
@@ -1321,6 +1481,46 @@ mod tests {
         assert_eq!(p.answers, vec![None, None]);
         assert_eq!(p.missing, 2);
     }
+    #[test]
+    fn partial_copy_keeps_missing_block_in_order_until_retry_succeeds() {
+        let mut p = Panel::default();
+        p.original = ["un", "Nick 17:45: 9 €", "trois"].map(str::to_owned).into();
+        p.answers = vec![Some("one".into()), None, Some("three".into())];
+        p.phase = Phase::Done;
+        p.collect_ready();
+        let marker = l("[Без перевода]", "[Untranslated]");
+        assert_eq!(p.copy_text().unwrap(), format!("one\n\n{marker}\nNick 17:45: 9 €\n\nthree"));
+        assert_eq!(p.missing, 1);
+        p.answers[1] = Some("Nick 17:45: €9".into());
+        p.collect_ready();
+        assert_eq!(p.missing, 0);
+        assert_eq!(p.copy_text().unwrap(), "one\n\nNick 17:45: €9\n\nthree");
+        p.answers.fill(None);
+        p.collect_ready();
+        assert!(p.copy_text().is_none()); // ошибку всего запроса не выдаём за перевод
+    }
+
+    #[test]
+    fn full_original_and_copy_share_same_ocr_text_even_after_provider_fails() {
+        let mut p = Panel::default();
+        let word = |s: &str| crate::ocr::WordBox {
+            text:s.to_owned(), bounds: R::new(0, 0, 10, 10),
+        };
+        p.source.local = vec![vec![word("Nick"), word("18:07")], vec![word("Hola")]];
+        p.original_full = p.source.full_text();
+        p.translated = "Hello".into();
+        p.full = true;
+        assert_eq!(p.full_text(), "Hello");
+        p.show_original = true;
+        p.wrapped.replace(Some((400, vec!["Hello".into()])));
+        p.invalidate_text();
+        assert!(p.wrapped.borrow().is_none());
+        assert_eq!(p.full_text(), "Nick 18:07\nHola");
+        assert_eq!(p.copy_text().unwrap(), p.full_text());
+        p.translated.clear();
+        assert_eq!(p.copy_text().unwrap(), p.full_text());
+    }
+
     #[test]
     fn closing_or_restarting_rejects_late_answers() {
         let mut p = Panel::default();

@@ -66,6 +66,37 @@ pub fn percent_encode(s: &str) -> String {
 /// may start answering 429.
 pub struct Google;
 
+#[derive(Deserialize)]
+struct GoogleSentence {
+    orig: Option<String>,
+    trans: Option<String>,
+}
+
+fn google_text(sentences: Vec<GoogleSentence>) -> Result<String, String> {
+    let mut out = String::new();
+    for sentence in sentences {
+        if let Some(part) = sentence.trans.as_deref().filter(|t| !t.trim().is_empty()) {
+            out.push_str(part);
+        } else {
+            // Отсутствие перевода известного фрагмента — ошибка всего ответа,
+            // а не разрешение молча выкинуть цену, имя или предложение.
+            if sentence.orig.is_some_and(|s| s.chars().any(char::is_alphanumeric)) {
+                return Err("incomplete translation answer".into());
+            }
+            // Пустые служебные фрагменты встречаются без исходного текста. Но
+            // пробел или перевод строки, присланный отдельно, не отбрасываем.
+            if let Some(part) = sentence.trans {
+                out.push_str(&part);
+            }
+        }
+    }
+    if out.trim().is_empty() {
+        Err("empty answer".into())
+    } else {
+        Ok(out)
+    }
+}
+
 impl Translator for Google {
     fn name(&self) -> &'static str {
         "Google"
@@ -79,16 +110,12 @@ impl Translator for Google {
         to: &str,
     ) -> Result<Translation, String> {
         #[derive(Deserialize)]
-        struct Sentence {
-            trans: Option<String>,
-        }
-        #[derive(Deserialize)]
         struct Dict {
             terms: Vec<String>,
         }
         #[derive(Deserialize)]
         struct Reply {
-            sentences: Vec<Sentence>,
+            sentences: Vec<GoogleSentence>,
             src: Option<String>,
             dict: Option<Vec<Dict>>,
         }
@@ -106,14 +133,7 @@ impl Translator for Google {
             .body_mut()
             .read_json()
             .map_err(err)?;
-        let text_out: String = r
-            .sentences
-            .iter()
-            .filter_map(|s| s.trans.as_deref())
-            .collect();
-        if text_out.is_empty() {
-            return Err("empty answer".into());
-        }
+        let text_out = google_text(r.sentences)?;
         let alternatives = r
             .dict
             .unwrap_or_default()
@@ -355,6 +375,73 @@ mod tests {
             percent_encode("рычаг a/b"),
             "%D1%80%D1%8B%D1%87%D0%B0%D0%B3%20a%2Fb"
         );
+    }
+
+    #[test]
+    fn google_rejects_proven_missing_fragment_without_dropping_separators_or_names() {
+        let decode = |value| google_text(serde_json::from_value(value).unwrap());
+        assert_eq!(decode(json!([])).unwrap_err(), "empty answer");
+        assert_eq!(decode(json!([{"trans":"  "},{"src_translit":"metadata"}])).unwrap_err(), "empty answer");
+        assert_eq!(decode(json!([{"orig":"?","trans":"!"}])).unwrap(), "!");
+        for omitted in [Value::Null, json!("   ")] {
+            let got = decode(json!([
+                {"orig":"抹茶ラテ：650円","trans":"Матча-латте: 650 иен"},
+                {"orig":"豆乳に変更 +50円","trans":omitted}
+            ]));
+            assert_eq!(got.unwrap_err(), "incomplete translation answer");
+        }
+        let got = decode(json!([
+            {"orig":"Nova-7","trans":"Nova-7"},
+            {"trans":"\n"},
+            {"src_translit":"metadata"},
+            {"orig":"…"},
+            {"orig":"لا تركب الحافلة 72","trans":"Не садись в автобус № 72"}
+        ]));
+        assert_eq!(got.unwrap(), "Nova-7\nНе садись в автобус № 72");
+    }
+
+    /// The provider explicitly dropped a menu surcharge; retry through the configured
+    /// chain with the *full* block, rather than silently accepting the price without it.
+    #[test]
+    fn selection_uses_configured_fallback_for_proven_google_omission() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        const ENV: &str = "HIKARI_TEST_SEMANTIC_REQUEST";
+        let Ok(path) = std::env::var(ENV) else {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("curl");
+            fs::write(&script, r#"#!/bin/sh
+request=$(/bin/cat)
+printf '%s\n' "$request" >> "$HIKARI_TEST_SEMANTIC_REQUEST"
+case "$request" in
+  *translate.googleapis.com*) printf '%s' '{"sentences":[{"orig":"抹茶ラテ：650円","trans":"Матча-латте: 650 иен"},{"orig":"豆乳に変更 +50円"}],"src":"ja"}' ;;
+  *synthetic.test*) printf '%s' '{"translatedText":"Матча-латте: 650 иен\nЗамена на соевое молоко +50 иен","detectedLanguage":{"language":"ja"}}' ;;
+  *) exit 92 ;;
+esac
+"#).unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "translate::backends::tests::selection_uses_configured_fallback_for_proven_google_omission"])
+                .env("PATH", dir.path())
+                .env(ENV, dir.path().join("requests"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            return;
+        };
+        let cfg = crate::Config::from_json(&json!({"translate":{"backends":["google","libretranslate"],
+            "libretranslate":{"url":"http://synthetic.test"}}})).unwrap();
+        let service = super::super::configured(&cfg).unwrap().unwrap();
+        let source = "抹茶ラテ：650円\n豆乳に変更 +50円";
+        let (got, dst) = service.selection(
+            source, None, super::super::languages::by_code("ru"),
+            || true, std::time::Instant::now() + Duration::from_secs(8),
+        ).unwrap();
+        assert_eq!(dst.code, "ru");
+        assert_eq!(got.text, "Матча-латте: 650 иен\nЗамена на соевое молоко +50 иен");
+        let trace = fs::read_to_string(path).unwrap();
+        assert_eq!(trace.matches("://").count(), 2);
+        assert!(trace.contains("translate.googleapis.com") && trace.contains("http://synthetic.test"));
+        assert!(trace.contains("豆乳に変更 +50円"));
     }
 
     /// Inspect the exact requests without contacting the public services or modifying process-wide PATH.

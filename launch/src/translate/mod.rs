@@ -277,7 +277,14 @@ impl Translate {
 
     /// Configured default when detection cannot complete for the representative sample.
     pub fn selection_target(&self, text: &str, from: Option<&Lang>) -> &'static Lang {
-        let first = self.auto_target(text);
+        // Направление экранного перевода определяет основной текст, не одно имя другим алфавитом.
+        // Это эвристика направления; точный язык по алфавиту не объявляем.
+        let (cyr, other) = text.chars().filter(|c| c.is_alphabetic()).fold((0usize, 0usize), |(cyr, other), c| {
+            if matches!(c, '\u{0400}'..='\u{052f}' | '\u{a640}'..='\u{a69f}') {
+                (cyr+1, other)
+            } else { (cyr, other+1) }
+        });
+        let first = if cyr > other { self.default_target } else { self.fallback_target };
         if from.is_some_and(|s| s.code == first.code) {
             if first.code == self.default_target.code {
                 self.fallback_target
@@ -299,7 +306,7 @@ impl Translate {
         active: impl Fn() -> bool,
         deadline: Instant,
     ) -> Result<(Translation, &'static Lang), ()> {
-        let first = target.unwrap_or_else(|| self.auto_target(text));
+        let first = target.unwrap_or_else(|| self.selection_target(text, from));
         let request = || {
             let time = deadline.checked_duration_since(Instant::now())?;
             (active() && time >= Duration::from_secs(1))
@@ -555,6 +562,15 @@ mod selection_tests {
         let mut body = vec![0; size.unwrap()];
         r.read_exact(&mut body).unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+    #[test]
+    fn selection_direction_follows_prose_not_a_foreign_nickname() {
+        let cfg = Config::from_json(&serde_json::json!({})).unwrap();
+        let service = configured(&cfg).unwrap().unwrap();
+        assert_eq!(service.selection_target("Маша: the new drawing is ready for review.", None).code, "ru");
+        assert_eq!(service.selection_target("Nick: новий звіт уже готовий", None).code, "en");
+        assert_eq!(service.selection_target("42", None).code, "ru");
+        assert_eq!(service.selection_target("42", languages::by_code("ru")).code, "en");
     }
     #[test]
     fn selection_uses_config_explicit_languages_and_sends_only_text() {

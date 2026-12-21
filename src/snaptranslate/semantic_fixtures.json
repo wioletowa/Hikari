@@ -1,0 +1,122 @@
+[
+  {
+    "id": "menu-ja",
+    "lang": "ja",
+    "source": "抹茶ラテ：650円\n豆乳に変更 +50円",
+    "russian": "Матча-латте: 650 иен\nЗамена на соевое молоко +50 иен",
+    "anchors": [
+      {
+        "source": "650円",
+        "russian": "650 иен"
+      },
+      {
+        "source": "+50円",
+        "russian": "+50 иен"
+      },
+      {
+        "source": "豆乳",
+        "russian": "соевое молоко"
+      }
+    ]
+  },
+  {
+    "id": "game-en",
+    "lang": "en",
+    "source": "Nova-7: Do not revive me until 00:14.\nEquip the Frost Lens, not the Frost Lance.",
+    "russian": "Nova-7: Не воскрешай меня до 00:14.\nЭкипируй «Морозную линзу», а не «Морозную пику».",
+    "anchors": [
+      {
+        "source": "Nova-7",
+        "russian": "Nova-7"
+      },
+      {
+        "source": "Do not revive me until 00:14",
+        "russian": "Не воскрешай меня до 00:14"
+      },
+      {
+        "source": "Frost Lens, not the Frost Lance",
+        "russian": "«Морозную линзу», а не «Морозную пику»"
+      }
+    ]
+  },
+  {
+    "id": "conversation-ar",
+    "lang": "ar",
+    "source": "سارة: الحافلة 27 تصل الساعة 18:05، لا تركب الحافلة 72.\nليلى: سأنتظر عند الباب 3.",
+    "russian": "Сара: Автобус № 27 придёт в 18:05, не садись в автобус № 72.\nЛейла: Я подожду у двери № 3.",
+    "anchors": [
+      {
+        "source": "27 تصل الساعة 18:05",
+        "russian": "№ 27 придёт в 18:05"
+      },
+      {
+        "source": "لا تركب الحافلة 72",
+        "russian": "не садись в автобус № 72"
+      },
+      {
+        "source": "الباب 3",
+        "russian": "двери № 3"
+      }
+    ]
+  },
+  {
+    "id": "subtitle-uk",
+    "lang": "uk",
+    "source": "Олена: Не повертай ліворуч. Вихід праворуч, за 30 м.",
+    "russian": "Олена: Не поворачивай налево. Выход справа, через 30 м.",
+    "anchors": [
+      {
+        "source": "Олена",
+        "russian": "Олена"
+      },
+      {
+        "source": "Не повертай ліворуч",
+        "russian": "Не поворачивай налево"
+      },
+      {
+        "source": "праворуч, за 30 м",
+        "russian": "справа, через 30 м"
+      }
+    ]
+  },
+  {
+    "id": "quantity-en",
+    "lang": "en",
+    "source": "Oat latte: €4.50\n250 mL · contains oats",
+    "russian": "Овсяный латте: 4,50 €\n250 мл · содержит овёс",
+    "anchors": [
+      {
+        "source": "€4.50",
+        "russian": "4,50 €"
+      },
+      {
+        "source": "250 mL",
+        "russian": "250 мл"
+      },
+      {
+        "source": "contains oats",
+        "russian": "содержит овёс"
+      }
+    ]
+  },
+  {
+    "id": "payment-zh",
+    "lang": "zh",
+    "source": "Kite-3：余额为 −12.50 人民币。请勿支付两次。",
+    "russian": "Kite-3: Баланс составляет −12,50 юаня. Не платите дважды.",
+    "anchors": [
+      {
+        "source": "Kite-3",
+        "russian": "Kite-3"
+      },
+      {
+        "source": "−12.50 人民币",
+        "russian": "−12,50 юаня"
+      },
+      {
+        "source": "请勿支付两次",
+        "russian": "Не платите дважды"
+      }
+    ]
+  }
+]

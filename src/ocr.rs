@@ -9,6 +9,7 @@
 // кода), отступы строк — для моноширинного текста. Все файлы — в личной папке 0700, после — удаляются.
 // i18n: inline pairs
 
+mod color;
 mod document;
 pub use document::WordBox;
 
@@ -613,9 +614,24 @@ fn read(
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     tries.sort_by_key(|t| (t.0, t.1, t.2));
-    let Some((_, _, up, png, psm, base)) = tries.pop() else {
+    let Some((best_score, _, mut up, mut png, mut psm, mut base)) = tries.pop() else {
         return (vec![], false, 1);
     };
+    // Один последовательный запасной проход лишь для цветных штрихов, потерянных
+    // при переводе в яркость. Лимит одновременных процессов и геометрия прежние.
+    let color_png = dir.join("color-ink.png");
+    if live() {
+        if let Some(bg) = color::background(img) {
+            let scale = *ups.last().unwrap_or(&1);
+            if color::prepare_chroma(img, bg, scale).save(&color_png).is_ok() {
+                let alt = run(&color_png, &dir.join("color-out"), &both, "6", live);
+                // Одиночный значок/плашка не заменяют удачное обычное чтение.
+                if score(&alt) >= best_score + 4 {
+                    (up, png, psm, base) = (scale, color_png.as_path(), "6", alt);
+                }
+            }
+        }
+    }
     let block = psm == "6";
     if have.len() < 2 {
         return (
