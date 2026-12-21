@@ -79,7 +79,7 @@ pub struct Walls {
 
 /// папка обоев: своя из настроек (wallDir), иначе Wallpapers в «Изображениях», папка текущих
 /// обоев, сами «Изображения», дом. Трогает диск (сетевая папка может думать): только в нити
-fn dir(wall_dir: &str, cur: Option<&Path>) -> PathBuf {
+pub(crate) fn dir(wall_dir: &str, cur: Option<&Path>) -> PathBuf {
     let own = hikari_px::paths::expand(wall_dir);
     if !wall_dir.trim().is_empty() && own.is_dir() {
         return own;
@@ -116,7 +116,7 @@ fn file_name(p: &Path) -> String {
 
 /// вложенные папки и картинки, которые шелл декодирует сам (без скрытых), по имени «естественно»;
 /// сколько картинок отброшено сверх MAX
-fn list(dir: &Path, newest: bool) -> (Vec<PathBuf>, Vec<PathBuf>, usize) {
+pub(crate) fn list(dir: &Path, newest: bool) -> (Vec<PathBuf>, Vec<PathBuf>, usize) {
     let all: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()

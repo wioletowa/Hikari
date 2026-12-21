@@ -2,7 +2,7 @@
 //! Сценарий не меняет `Settings`, не запускает плеер и не добавляет виджеты в раскладку.
 use crate::app::{App, State};
 use crate::config::{Settings, Widget};
-use crate::flow::Action;
+use crate::flow::Hold;
 use crate::flow_platform::Platform;
 use crate::gfx::R;
 use crate::i18n::select;
@@ -87,17 +87,17 @@ pub(crate) fn vinyl_revealed(st: &State, w: &Widget) -> bool {
         && is_vinyl(w)
 }
 
-pub(crate) fn unavailable(st: &State, action: &Action) -> Option<&'static str> {
-    match action {
-        Action::NightLight if !st.night.gamma_available => Some(select(
+pub(crate) fn unavailable(st: &State, hold: &Hold) -> Option<&'static str> {
+    match hold {
+        Hold::NightLight if !st.night.gamma_available => Some(select(
             "Компоновщик не предоставляет управление гаммой для ночного света",
             "The compositor does not provide gamma control for Night Light",
         )),
-        Action::NightLight if !crate::proc::which("wlsunset") => Some(select(
+        Hold::NightLight if !crate::proc::which("wlsunset") => Some(select(
             "Для ночного света нужен установленный wlsunset",
             "Night Light needs an installed wlsunset",
         )),
-        Action::ShowVinyl => {
+        Hold::ShowVinyl => {
             match projection(st.runtime_settings(), &st.widget_grids, &st.widget_frames) {
                 Vinyl::AlreadyVisible | Vinyl::Reveal(_, _, _) => None,
                 Vinyl::Configure => Some(select(

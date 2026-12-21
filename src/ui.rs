@@ -371,7 +371,6 @@ pub enum Act {
 
 impl Act {
     pub fn is_drag(&self) -> bool {
-        if let Act::Flow(a) = self { return a.is_drag(); }
         matches!(
             self,
             Act::SSlider(..)

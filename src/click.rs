@@ -54,7 +54,7 @@ impl App {
         }
         if let Act::Flow(a) = a {
             if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
-                self.flow_ui_click(a);
+                self.flow_ui_click(a, sid, zone);
             }
             return;
         }
@@ -77,7 +77,6 @@ impl App {
                 id @ ("config" | "color" | "look" | "anim" | "bar" | "dock" | "desktop"),
             ) = a
             {
-                self.st.flow_ui.cancel_launch_review();
                 self.st.stab = id;
                 self.st.field_focus = None;
                 self.dirty_panels();

@@ -9,6 +9,14 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.0 — 2026-12-21
+
+### Автоматизация · Automation
+- ru: Новая вкладка «автоматизация»: правила-карточки, которые читаются как фраза «когда · если · сделать», у каждого свой переключатель | en: New «automation» tab: rule cards that read like a sentence "when · if · do", each with its own switch
+- ru: «Когда» — промежуток «с … по …» (в том числе через полночь) по дням недели, темнота, игра, открытая программа, наушники, Wi-Fi, батарея, показ экрана, простой; или событие — вход, разблокировка, пробуждение, время, закат и рассвет, питание, монитор | en: "When" — a "from … to …" range (also past midnight) on chosen weekdays, darkness, a game, an open app, headphones, Wi-Fi, battery, screen sharing, idle; or an event — login, unlock, wake, a time, sunset and sunrise, AC, a monitor
+- ru: Действия «на это время» (громкость, яркость, профиль питания, спрятать бар и док, уведомления в историю…) снимаются сами; «один раз» — запустить любую установленную программу, поменять обои, показать уведомление | en: "For the duration" actions (volume, brightness, power profile, hiding the bar and dock, notifications to history…) undo themselves; "once" actions launch any installed app, change the wallpaper or show a notification
+- ru: Ручной запуск — из модуля бара или командой «hikari msg flow-run N» на горячую клавишу | en: Manual run — from a bar module or with «hikari msg flow-run N» bound to a key
+
 ## 1.5.7 — 2026-12-20
 
 ### Umbriel
