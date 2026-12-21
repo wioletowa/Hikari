@@ -102,9 +102,18 @@ pub(crate) fn reap_inherited() {
 }
 
 impl App {
-    /// папка (или trash:///) — в файловом менеджере по умолчанию (xdg-open)
+    /// папка — программой для inode/directory из mimeapps.list (как рабочий стол): терминальная
+    /// (ranger, yazi) — в терминале, иначе xdg-open запустил бы её без окна. trash:/// и
+    /// прочее — xdg-open. Список программ читается с диска — в нити
     pub fn open_dir(what: String) {
-        App::spawn(&["xdg-open".into(), what]);
+        std::thread::spawn(move || {
+            let argv = std::path::Path::new(&what)
+                .is_dir()
+                .then(|| folder_argv(&what))
+                .flatten()
+                .unwrap_or_else(|| vec!["xdg-open".into(), what]);
+            App::spawn(&argv);
+        });
     }
 
     // ── запуск программ ─────────────────────────────────────────────────────
@@ -124,6 +133,24 @@ impl App {
     pub fn sh(cmd: &str) {
         Self::spawn(&["sh".to_string(), "-c".to_string(), cmd.to_string()]);
     }
+}
+
+/// команда, которой открыть папку: первая программа для inode/directory (по умолчанию, потом
+/// добавленные, потом все, что её берут); терминальная — через term() -e
+fn folder_argv(dir: &str) -> Option<Vec<String>> {
+    const MIME: &str = "inode/directory";
+    let apps = hikari_px::icons::load_apps();
+    let app = crate::fileops::default_apps(MIME)
+        .iter()
+        .find_map(|id| apps.iter().find(|a| format!("{}.desktop", a.id) == *id || a.id == *id))
+        .or_else(|| apps.iter().find(|a| a.mime.iter().any(|m| m == MIME)))?;
+    let mut argv = hikari_px::icons::exec_with(&app.exec, &[std::path::PathBuf::from(dir)])
+        .into_iter()
+        .next()?;
+    if app.terminal {
+        argv.splice(0..0, [term(), "-e".into()]);
+    }
+    Some(argv)
 }
 
 /// программа есть в PATH

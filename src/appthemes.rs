@@ -1206,50 +1206,76 @@ fn header(src: &str) -> (Option<String>, Option<String>, String) {
     (output, reload, body)
 }
 
-/// файлы папки шаблонов по имени (их же пишет templates)
-fn template_files() -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(templates_dir())
+/// Добавленный из настроек файл лежит скрытым с этой приставкой, пока его не включат:
+/// чужой шаблон не пишет и не запускает ничего до подтверждения.
+const PENDING: &str = ".new-";
+
+/// все файлы папки шаблонов по имени, скрытые тоже
+fn dir_files() -> Vec<(String, PathBuf)> {
+    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(templates_dir())
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|f| f.is_file())
+        .filter_map(|f| Some((f.file_name()?.to_str()?.to_string(), f)))
         .collect();
     files.sort();
     files
 }
 
-/// шаблон для списка в настройках: имя файла и куда он пишет (None — нет «#! output»,
-/// Some("") — файл не текст)
+/// действующие шаблоны (их пишет templates): без скрытых — ни ожидающих, ни временных файлов редактора
+fn template_files() -> Vec<PathBuf> {
+    dir_files().into_iter().filter(|(n, _)| !n.starts_with('.')).map(|(_, f)| f).collect()
+}
+
+/// шаблон для списка в настройках: имя файла, куда пишет (None — нет «#! output»,
+/// Some("") — файл не текст или больше 64 КБ), команда после записи, ждёт ли включения
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tmpl {
     pub name: String,
     pub output: Option<String>,
+    pub reload: Option<String>,
+    pub pending: bool,
 }
 
-/// шаблоны из папки для настроек (не больше 64; файл больше 64 КБ — как не текст)
+const MAX_TEMPLATE: u64 = 64 << 10;
+
+/// шапка файла шаблона; None — не текст или больше 64 КБ
+fn read_header(f: &Path) -> Option<(Option<String>, Option<String>)> {
+    if !std::fs::metadata(f).is_ok_and(|m| m.len() <= MAX_TEMPLATE) {
+        return None;
+    }
+    let src = std::fs::read_to_string(f).ok()?;
+    let (output, reload, _) = header(&src);
+    Some((output, reload))
+}
+
+/// шаблоны из папки для настроек: сначала ждущие включения, потом действующие (не больше 64)
 pub fn template_list() -> Vec<Tmpl> {
-    template_files()
+    let mut list: Vec<Tmpl> = dir_files()
         .into_iter()
-        .take(64)
-        .filter_map(|f| {
-            let name = f.file_name()?.to_str()?.to_string();
-            let small = std::fs::metadata(&f).is_ok_and(|m| m.len() <= 64 << 10);
-            let output = match std::fs::read_to_string(&f) {
-                Ok(src) if small => header(&src).0,
-                _ => Some(String::new()),
+        .filter_map(|(n, f)| {
+            let (name, pending) = match n.strip_prefix(PENDING) {
+                Some(rest) if !rest.is_empty() => (rest.to_string(), true),
+                _ if n.starts_with('.') => return None,
+                _ => (n, false),
             };
-            Some(Tmpl { name, output })
+            let (output, reload) = read_header(&f).unwrap_or((Some(String::new()), None));
+            Some(Tmpl { name, output, reload, pending })
         })
-        .collect()
+        .collect();
+    list.sort_by_key(|t| !t.pending);
+    list.truncate(64);
+    list
 }
 
 /// отпечаток папки шаблонов: имена, размеры, время правки — список перечитывается, когда он сменился
 pub fn templates_stamp() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for f in template_files().iter().take(64) {
-        f.hash(&mut h);
+    for (n, f) in dir_files().iter().take(128) {
+        n.hash(&mut h);
         if let Ok(m) = std::fs::metadata(f) {
             m.len().hash(&mut h);
             m.modified().ok().hash(&mut h);
@@ -1258,40 +1284,77 @@ pub fn templates_stamp() -> u64 {
     h.finish()
 }
 
-/// шаблон — в корзину (его выход уберёт следующая перекраска)
-pub fn template_trash(name: &str) -> Result<(), String> {
-    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+fn plain_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(crate::tf!("не то имя шаблона", "bad template name"));
     }
+    Ok(())
+}
+
+/// шаблон — в корзину вместе с файлом, который он записал: всё можно вернуть из корзины
+pub fn template_trash(name: &str) -> Result<(), String> {
+    plain_name(name)?;
     let f = templates_dir().join(name);
     if !f.is_file() {
         return Err(crate::tf!("шаблона уже нет", "the template is gone"));
     }
-    crate::fileops::trash(&[f])
+    let mut paths = vec![f.clone()];
+    if let Some((Some(out), _)) = read_header(&f) {
+        let out = expand(&out);
+        if out.is_file() && out != f {
+            paths.push(out);
+        }
+    }
+    crate::fileops::trash(&paths)
 }
 
-/// копия файла в папку шаблонов под свободным именем (name, name-2.ext…); ответ — имя копии
+/// ждущий включения шаблон убрать (это наша копия выбранного файла)
+pub fn template_drop(name: &str) -> Result<(), String> {
+    plain_name(name)?;
+    std::fs::remove_file(templates_dir().join(format!("{PENDING}{name}"))).map_err(|e| e.to_string())
+}
+
+/// свободное имя в папке шаблонов: name, name-2.ext, name-3.ext… (занято и ждущим копией)
+fn free_name(dir: &Path, file: &str) -> Result<String, String> {
+    let (stem, ext) = match file.rsplit_once('.') {
+        Some((a, b)) if !a.is_empty() => (a, format!(".{b}")),
+        _ => (file, String::new()),
+    };
+    (1..100)
+        .map(|i| if i == 1 { file.to_string() } else { format!("{stem}-{i}{ext}") })
+        .find(|n| !dir.join(n).exists() && !dir.join(format!("{PENDING}{n}")).exists())
+        .ok_or_else(|| crate::tf!("нет свободного имени", "no free name"))
+}
+
+/// включить ждущий шаблон: с этого момента он пишет свой файл и запускает reload
+pub fn template_enable(name: &str) -> Result<String, String> {
+    plain_name(name)?;
+    let dir = templates_dir();
+    let from = dir.join(format!("{PENDING}{name}"));
+    if !from.is_file() {
+        return Err(crate::tf!("шаблона уже нет", "the template is gone"));
+    }
+    let to = if dir.join(name).exists() { free_name(&dir, name)? } else { name.to_string() };
+    std::fs::rename(&from, dir.join(&to)).map_err(|e| e.to_string())?;
+    Ok(to)
+}
+
+/// копия файла в папку шаблонов, пока выключенная (скрытая): ответ — имя для списка
 pub fn template_add(src: &Path) -> Result<String, String> {
-    let small = std::fs::metadata(src).is_ok_and(|m| m.is_file() && m.len() <= 64 << 10);
+    let small = std::fs::metadata(src).is_ok_and(|m| m.is_file() && m.len() <= MAX_TEMPLATE);
     let text = std::fs::read_to_string(src).ok().filter(|_| small).ok_or_else(|| {
         crate::tf!("нужен текстовый файл до 64 КБ", "a text file up to 64 KB is required")
     })?;
     let file = src
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|n| !n.starts_with('.'))
+        .map(|n| n.trim_start_matches('.'))
+        .filter(|n| !n.is_empty())
         .unwrap_or("template.tmpl");
     let dir = templates_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let (stem, ext) = match file.rsplit_once('.') {
-        Some((a, b)) if !a.is_empty() => (a, format!(".{b}")),
-        _ => (file, String::new()),
-    };
-    let name = (1..100)
-        .map(|i| if i == 1 { file.to_string() } else { format!("{stem}-{i}{ext}") })
-        .find(|n| !dir.join(n).exists())
-        .ok_or_else(|| crate::tf!("нет свободного имени", "no free name"))?;
-    std::fs::write(dir.join(&name), text).map_err(|e| e.to_string())?;
+    let name = free_name(&dir, file)?;
+    std::fs::write(dir.join(format!("{PENDING}{name}")), text).map_err(|e| e.to_string())?;
     Ok(name)
 }
 

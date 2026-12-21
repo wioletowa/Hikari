@@ -249,8 +249,9 @@ pub enum Msg {
     /// обложка: пикселизованная и гладкая (для плашки в обзоре)
     /// обложка: пиксельная, гладкая маленькая (обзор), гладкая крупная (виджет)
     Art(String, Option<(crate::gfx::Img, crate::gfx::Img, crate::gfx::Img)>),
-    /// свои шаблоны программ: добавлен или в корзине (tmpltab.rs); Ok("") — ничего не выбрали
-    Templates(Result<String, String>),
+    /// свои шаблоны программ (tmpltab.rs): заметка (Ok("") — ничего не выбрали) и нужна ли
+    /// перекраска — после включения или удаления, но не после добавления
+    Templates(Result<String, String>, bool),
     /// обои готовы: номер задания, картинка, цвета и канонический путь
     Wall(u64, Option<crate::gfx::Img>, Vec<u32>, Option<String>),
     /// Обои отдельного выхода: имя, номер задания, картинка.
@@ -754,6 +755,8 @@ pub struct App {
     pub wall_job: u64,
     pub(crate) wall_worker: Option<crate::wall_worker::Worker<crate::wall::Job>>,
     pub wall_extra_job: u64,
+    /// свой рабочий поток обоев на каждый дополнительный выход: только последнее задание, с отменой
+    pub(crate) wall_extra_workers: HashMap<String, crate::wall_worker::Worker<crate::wall::Job>>,
     /// картинка последней запущенной подготовки обоев и та, что сейчас на экране: та же —
     /// значит, её только перекрасили (wall_ready не начинает смену заново)
     pub wall_job_path: std::path::PathBuf,
@@ -1203,6 +1206,7 @@ pub fn run() {
         wall_job: 0,
         wall_worker: None,
         wall_extra_job: 0,
+        wall_extra_workers: HashMap::new(),
         wall_job_path: Default::default(),
         wall_shown_path: Default::default(),
         wall_palette: crate::wall::PaletteMemory::read(),

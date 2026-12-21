@@ -280,7 +280,8 @@ impl Job {
     }
 }
 
-/// Обои отдельного выхода: без отмены и без цветов (акцент — только с основных).
+/// Подготовка без отмены — для тестов; выходы шелла готовят рабочие потоки с отменой.
+#[cfg(test)]
 fn prepare_image(j: &Job, colors: bool) -> (Option<Img>, Vec<u32>) {
     let source = stable_palette_source(j);
     prepare_from(j, source.as_deref().unwrap_or(&j.path), &|| true, colors).unwrap_or((None, vec![]))
@@ -299,6 +300,10 @@ fn prepare_from(
     // Большие фото при декодировании занимают много памяти: готовим выходы по одному.
     static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = DECODE.lock().unwrap_or_else(|e| e.into_inner());
+    // Пока ждали очереди, могли выбрать другие обои: устаревшее не декодируем.
+    if !current() {
+        return None;
+    }
     let bg = C(j.ramp[0]);
     if !j.own {
         // сгенерированные уже в палитре и в четверть экрана: только затемнение
@@ -1377,16 +1382,42 @@ impl App {
                     key, job: n, image: old.and_then(|e| e.image),
                     parked, loading: true, at: Instant::now(),
                 });
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let (img, _) = prepare_image(&job, false);
-                    let _ = tx.send(Msg::WallExtra(out, n, img));
-                });
+                if !self.wall_extra_workers.contains_key(&out) {
+                    let (tx, name) = (self.tx.clone(), out.clone());
+                    match crate::wall_worker::Worker::spawn(move |n, job: Job, ticket| {
+                        let source = stable_palette_source(&job);
+                        let prepared = prepare_from(
+                            &job,
+                            source.as_deref().unwrap_or(&job.path),
+                            &|| ticket.current(),
+                            false,
+                        );
+                        // None — задание устарело: ответа не будет, ждём следующее
+                        let Some((img, _)) = prepared else { return true };
+                        !ticket.current() || tx.send(Msg::WallExtra(name.clone(), n, img)).is_ok()
+                    }) {
+                        Ok(worker) => {
+                            self.wall_extra_workers.insert(out.clone(), worker);
+                        }
+                        Err(err) => eprintln!("hikari: wallpaper worker for {out}: {err}"),
+                    }
+                }
+                let sent = self.wall_extra_workers.get(&out).is_some_and(|w| w.submit(n, job));
+                if !sent {
+                    // Поток не поднялся или закрылся: в следующий раз начнём заново, а пока —
+                    // прежняя картинка или общие обои.
+                    self.wall_extra_workers.remove(&out);
+                    if let Some(extra) = self.st.wall_extra.get_mut(&out) {
+                        extra.loading = false;
+                    }
+                }
             }
         }
         let removed: Vec<String> = self.st.wall_extra.keys()
             .filter(|out| !keep.contains(out)).cloned().collect();
         let changed = !removed.is_empty();
+        // Выход больше не нужен отдельно: его поток закрывается вместе с Worker.
+        self.wall_extra_workers.retain(|out, _| keep.contains(out));
         for out in removed {
             self.st.wall_extra.remove(&out);
             self.st.wall_preview_stamp += 1;

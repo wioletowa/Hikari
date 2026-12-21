@@ -173,7 +173,7 @@ impl App {
                 self.st.spause = r;
                 self.dirty(&SKind::Settings);
             }
-            Msg::Templates(r) => self.templates_done(r),
+            Msg::Templates(r, recolor) => self.templates_done(r, recolor),
             Msg::Art(url, img) => {
                 let (px, hd, big) =
                     img.map_or((None, None, None), |(a, b, c)| (Some(a), Some(b), Some(c)));

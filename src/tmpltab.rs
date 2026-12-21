@@ -51,14 +51,47 @@ pub fn section(ui: &mut Ui, st: &State, b: R, mut y: i32) {
         y += 26;
     }
     for (i, tp) in st.templates.iter().enumerate() {
-        let r = R::new(b.x, y, b.w, ROW);
-        ui.cv.pxbox(r, &BoxStyle::new(t.surface, t.border));
+        // у нового шаблона под именем — целиком, куда он пишет и что запустит
+        let h = if tp.pending { ROW + 44 } else { ROW };
+        let r = R::new(b.x, y, b.w, h);
+        ui.cv.pxbox(r, &BoxStyle::new(t.surface, if tp.pending { t.warn } else { t.border }));
         let name_w = (b.w / 3).max(120);
         // имя файла — как назвал владелец, не переводится
         ui.cv
             .text_in(ui.f, PX, R::new(r.x + 10, y, name_w - 14, ROW), &tp.name, t.text_hi);
         let info = R::new(r.x + name_w, y, r.w - name_w - 34, ROW);
-        if st.tmpl_ask.as_deref() == Some(tp.name.as_str()) {
+        if tp.pending {
+            // чужой файл ещё ничего не пишет и не запускает: сначала видно, что он сделает
+            let bw = 84;
+            let out = match tp.output.as_deref() {
+                Some("") => crate::i18n::tr("не текст — не пишется").to_string(),
+                None => crate::i18n::tr("нет «#! output» — не пишется").to_string(),
+                Some(o) => format!("→ {o}"),
+            };
+            let what = match &tp.reload {
+                Some(cmd) => crate::tf!("новый {} · запустит: {}", "new {} · runs: {}", out, cmd),
+                None => crate::tf!("новый {}", "new {}", out),
+            };
+            ui.wrap(PX, R::new(r.x + 10, y + ROW - 4, r.w - 20, 44), &what, t.warn, 2);
+            ui.button(
+                R::new(r.right() - 2 * bw - 10, y + 3, bw, ROW - 6),
+                "включить",
+                "",
+                Tone::Primary,
+                false,
+                st.config_test.is_none(),
+                Act::STmplEnable(i),
+            );
+            ui.button(
+                R::new(r.right() - bw - 4, y + 3, bw, ROW - 6),
+                "убрать",
+                "",
+                Tone::Plain,
+                false,
+                st.config_test.is_none(),
+                Act::STmplDrop(i),
+            );
+        } else if st.tmpl_ask.as_deref() == Some(tp.name.as_str()) {
             let bw = 64;
             ui.text_in(PX, R::new(info.x, y, info.w - 2 * bw - 12, ROW), "в корзину?", t.warn);
             ui.button(
@@ -92,7 +125,7 @@ pub fn section(ui: &mut Ui, st: &State, b: R, mut y: i32) {
                 .icon("close", x.x + 2, x.y + 2, 2, if xh { t.ember } else { t.text_faint });
             ui.zone(x, Act::STmplDel(i), Cur::Pointer);
         }
-        y += ROW + 6;
+        y += h + 6;
     }
     if !st.tmpl_note.is_empty() {
         ui.cv
@@ -148,8 +181,26 @@ impl App {
         std::thread::spawn(move || {
             let r = crate::appthemes::template_trash(&name)
                 .map(|_| crate::tf!("в корзине: {}", "moved to trash: {}", name));
-            let _ = tx.send(Msg::Templates(r));
+            let _ = tx.send(Msg::Templates(r, true));
         });
+    }
+
+    /// добавленный шаблон: включить (с этого момента пишет и запускает reload) или убрать копию
+    pub fn template_pending(&mut self, i: usize, enable: bool) {
+        let Some(name) = self.st.templates.get(i).filter(|t| t.pending).map(|t| t.name.clone()) else {
+            return;
+        };
+        if self.st.config_test.is_some() {
+            return;
+        }
+        let r = if enable {
+            crate::appthemes::template_enable(&name)
+                .map(|n| crate::tf!("включён: {}", "enabled: {}", n))
+        } else {
+            crate::appthemes::template_drop(&name)
+                .map(|_| crate::tf!("убран: {}", "removed: {}", name))
+        };
+        self.templates_done(r, enable);
     }
 
     pub fn template_open_dir(&mut self) {
@@ -166,18 +217,23 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let r = pick_file().and_then(|f| match f {
-                Some(f) => crate::appthemes::template_add(&f)
-                    .map(|n| crate::tf!("добавлен: {}", "added: {}", n)),
+                Some(f) => crate::appthemes::template_add(&f).map(|n| {
+                    crate::tf!(
+                        "добавлен {} — проверь, куда он пишет, и включи",
+                        "added {} — check where it writes, then enable it",
+                        n
+                    )
+                }),
                 None => Ok(String::new()),
             });
-            let _ = tx.send(Msg::Templates(r));
+            let _ = tx.send(Msg::Templates(r, false));
         });
     }
 
-    /// ответ нити: заметка, свежий список и перекраска — новый шаблон пишется, у убранного
-    /// уходит его выход
-    pub fn templates_done(&mut self, r: Result<String, String>) {
-        let changed = matches!(&r, Ok(n) if !n.is_empty());
+    /// ответ: заметка, свежий список и, если нужно, перекраска — включённый шаблон пишется,
+    /// у убранного уходит выход. Добавленный, но не включённый, ничего не трогает
+    pub fn templates_done(&mut self, r: Result<String, String>, recolor: bool) {
+        let changed = recolor && matches!(&r, Ok(n) if !n.is_empty());
         self.st.tmpl_note = r.unwrap_or_else(|e| e);
         self.templates_refresh(true);
         if changed {

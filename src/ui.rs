@@ -254,6 +254,9 @@ pub enum Act {
     /// свой шаблон программ: ✕ — спросить, «да» — в корзину (tmpltab.rs)
     STmplDel(usize),
     STmplTrash(usize),
+    /// добавленный шаблон ждёт: включить или убрать (tmpltab.rs)
+    STmplEnable(usize),
+    STmplDrop(usize),
     SWidgetAdd(&'static str),
     SEdit,
     SField(&'static str),

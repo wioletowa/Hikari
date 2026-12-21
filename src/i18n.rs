@@ -959,6 +959,9 @@ const PAIRS: &[(&str, &str)] = &[
     ("не текст или больше 64 КБ — не пишется", "not text or over 64 KB — not written"),
     ("нет строки «#! output: путь» — не пишется", "no “#! output: path” line — not written"),
     ("шаблон для Hikari", "template for Hikari"),
+    ("не текст — не пишется", "not text — not written"),
+    ("нет «#! output» — не пишется", "no “#! output” — not written"),
+    ("включить", "enable"),
     ("всплывашка музыки", "music popup"),
     // окна
     ("ширина", "width"),

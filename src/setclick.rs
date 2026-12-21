@@ -460,6 +460,8 @@ impl App {
             },
             Act::STmplDel(i) => self.template_ask(Some(*i)),
             Act::STmplTrash(i) => self.template_trash(*i),
+            Act::STmplEnable(i) => self.template_pending(*i, true),
+            Act::STmplDrop(i) => self.template_pending(*i, false),
             Act::SModDel(si, i) => {
                 let l = s.side_mut(*si);
                 if *i < l.len() {
