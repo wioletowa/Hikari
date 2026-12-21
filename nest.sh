@@ -18,7 +18,8 @@ cd "$(dirname "$0")"
 root="$PWD"
 nest="$root/target/nest"
 # вне $HOME: иначе порталы (doc, gvfs) вложенного сеанса монтируются сюда и лезут в файловый менеджер
-run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hikari-nest"
+# своя папка у каждой копии проекта (worktree): иначе `start` в одной стирает сокеты другой
+run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hikari-nest-$(printf %s "$root" | cksum | cut -d' ' -f1)"
 bin="$root/target/debug/hikari"
 features="${FEATURES:-full}"
 # какой вложенный компоновщик: из WM или по тому, что уже поднято
