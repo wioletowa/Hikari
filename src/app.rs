@@ -172,6 +172,8 @@ pub struct Surf {
     pub last: Option<crate::gfx::Img>,
     /// когда отложили сдвиг pending_margin: ждём configure нового размера не дольше PENDING_MAX
     pub pending_at: Option<Instant>,
+    /// клавиатура «по требованию» — отдельным commit после первого кадра (mk)
+    pub kb_later: bool,
 }
 
 /// сколько держать отложенный сдвиг без configure нужного размера: композитор мог дать другой —
@@ -1473,7 +1475,15 @@ impl App {
         ls.set_size(size.0.max(0) as u32, size.1.max(0) as u32);
         ls.set_margin(margin.0, margin.1, margin.2, margin.3);
         ls.set_exclusive_zone(excl);
-        ls.set_keyboard_interactivity(kb);
+        // стол и заметки лежат под окнами: появившись сразу «по требованию», они забирали бы фокус
+        // у окна (niri отдаёт его новой поверхности) — при запуске шелла и при каждом
+        // пересоздании. Клавиатура им — после первого кадра (render.rs), фокус — по щелчку
+        let quiet = kb == KeyboardInteractivity::OnDemand
+            && !self.st.editing
+            && matches!(kind, SKind::Desk | SKind::Widget(_))
+            // пересоздали то, где как раз печатают, — клавиатуру не терять
+            && self.kb_surf.and_then(|sid| self.surf_kind(sid)).as_ref() != Some(&kind);
+        ls.set_keyboard_interactivity(if quiet { KeyboardInteractivity::None } else { kb });
         // viewport у всех: Dim/Catcher растягивают буфер 1×1, остальные — буфер в физических пикселях
         let viewport = self
             .viewporter
@@ -1496,6 +1506,9 @@ impl App {
             viewport,
             frac,
         );
+        if let Some(s) = self.surfs.get_mut(&id) {
+            s.kb_later = quiet;
+        }
         id
     }
 
@@ -1596,6 +1609,7 @@ impl App {
                 drawn: 0,
                 last: None,
                 pending_at: None,
+                kb_later: false,
             },
         );
     }

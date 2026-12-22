@@ -728,6 +728,11 @@ impl App {
             }
         }
         s.layer.commit();
+        if std::mem::take(&mut s.kb_later) && !s.closing {
+            use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
+            s.layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+            s.layer.commit();
+        }
         s.widget_painted = widget_painted;
         if s.output == self.st.widget_edit_out && old_widget_rect != s.widget_painted_rect(selected) {
             self.dirty(&SKind::EditHandles);
