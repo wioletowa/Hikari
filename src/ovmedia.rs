@@ -205,7 +205,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let cx0 = mid - cw / 2;
     // без перемотки кнопки — по середине высоты
     let seek = set.ovm_seek && m.length > 0.0;
-    let by = if seek {
+    let live = set.ovm_seek && m.live;
+    let by = if seek || live {
         r.y - 4
     } else {
         r.y + (ART as i32 - 28) / 2
@@ -257,6 +258,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         if pw > 30 {
             crate::widgets::seek_bar(ui, st, R::new(px0, sy - 1, pw, 22), t.red, false);
         }
+    } else if live {
+        crate::widgets::live_mark(ui, R::new(cx0, r.y + 28, cw, 20), t.red, t.text_dim, t.border);
     }
     // справа: плеер (переключатель, если их несколько) и громкость
     // ширина как в первой версии: шкала громкости не растягивается на всё свободное место

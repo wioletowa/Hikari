@@ -1610,6 +1610,8 @@ fn big_music(ui: &mut Ui, st: &State, b: R) {
         if pw > 40 {
             crate::widgets::seek_bar(ui, st, R::new(px0, sy - 1, pw, 22), t.red, true);
         }
+    } else if m.live {
+        crate::widgets::live_mark(ui, R::new(b.x, sy, b.w, 20), t.red, t.text_dim, t.border);
     }
     // повтор, назад, пауза, вперёд, перемешать — по центру
     let rep = m.repeat.as_str();
@@ -2029,6 +2031,9 @@ fn music(ui: &mut Ui, st: &State, b: R, tile: &ITile) {
         if r.h >= 100 && m.length > 0.0 {
             crate::widgets::seek_bar(ui, st, R::new(r.x, by - 20, r.w, 14), t.red, false);
             low = by - 24;
+        } else if r.h >= 100 && m.live {
+            crate::widgets::live_mark(ui, R::new(r.x, by - 20, r.w, 14), t.red, t.text_dim, t.border);
+            low = by - 24;
         }
         if low - y >= 12 {
             eq(
@@ -2065,6 +2070,8 @@ fn music(ui: &mut Ui, st: &State, b: R, tile: &ITile) {
     }
     if m.length > 0.0 && y + 14 <= b.bottom() {
         crate::widgets::seek_bar(ui, st, R::new(b.x, y, b.w, 14), t.red, false);
+    } else if m.live && y + 14 <= b.bottom() {
+        crate::widgets::live_mark(ui, R::new(b.x, y, b.w, 14), t.red, t.text_dim, t.border);
     }
     y += 16;
     if b.bottom() - y >= 6 {

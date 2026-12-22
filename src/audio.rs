@@ -513,6 +513,46 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
+/// последние удары баса: когда и насколько сильный (0.5..1) — от них прыгает пиксельная волна
+/// карточки музыки (vinyl.rs)
+static BEATS: std::sync::Mutex<std::collections::VecDeque<(std::time::Instant, f32)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// удары за последние секунды: (сколько секунд назад, сила)
+pub fn beats() -> Vec<(f32, f32)> {
+    let b = BEATS.lock().unwrap_or_else(|e| e.into_inner());
+    b.iter().map(|(t, v)| (t.elapsed().as_secs_f32(), *v)).collect()
+}
+
+/// ищет удары: бас резко вырос над своим средним за последние полсекунды
+#[derive(Default)]
+struct BeatFinder {
+    avg: f32,
+    prev: f32,
+    since: f32,
+}
+
+impl BeatFinder {
+    /// bass — громкость 40–130 Гц в этом кадре, dt — секунд с прошлого
+    fn push(&mut self, bass: f32, dt: f32) -> Option<f32> {
+        self.since += dt;
+        let over = bass / self.avg.max(1e-3);
+        // не чаще ~250 ударов в минуту; тишина и шорохи не в счёт
+        let hit = self.avg > 0.0
+            && bass > 1.5
+            && over > 1.35
+            && bass > self.prev * 1.08
+            && self.since > 0.24;
+        self.avg += (bass - self.avg) * (dt / 0.5).min(1.0);
+        self.prev = bass;
+        if !hit {
+            return None;
+        }
+        self.since = 0.0;
+        Some((0.5 + (over - 1.35) * 0.4).min(1.0))
+    }
+}
+
 fn viz_thread(tx: Sender<Msg>) {
     std::thread::Builder::new()
         .name("viz".into())
@@ -565,6 +605,7 @@ fn viz_thread(tx: Sender<Msg>) {
                 let mut smooth = vec![0f32; BANDS];
                 let mut bands = [0f32; BANDS];
                 let mut peak = 1e-3f32;
+                let mut beat = BeatFinder::default();
                 let mut last_send = std::time::Instant::now();
                 while VIZ_ON.load(Ordering::SeqCst) {
                     if out.read_exact(&mut buf).is_err() {
@@ -579,12 +620,21 @@ fn viz_thread(tx: Sender<Msg>) {
                     if last_send.elapsed().as_millis() < 16 {
                         continue;
                     }
+                    let dt = last_send.elapsed().as_secs_f32();
                     last_send = std::time::Instant::now();
                     for i in 0..N {
                         re[i] = ring[i] * win[i];
                         im[i] = 0.0;
                     }
                     fft(&mut re, &mut im);
+                    let bass = (1..4).map(|k| re[k].hypot(im[k])).sum::<f32>();
+                    if let Some(v) = beat.push(bass, dt) {
+                        let mut q = BEATS.lock().unwrap_or_else(|e| e.into_inner());
+                        if q.len() >= 6 {
+                            q.pop_front();
+                        }
+                        q.push_back((last_send, v));
+                    }
                     for b in 0..BANDS {
                         let (lo, hi) = (
                             edges[b].max(1),
@@ -644,6 +694,32 @@ fn icon_names(p: &serde_json::Value) -> Vec<String> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod beat_finder {
+    use super::*;
+    /// бочка 120 ударов в минуту поверх ровного баса: по удару на каждую, между ними тихо
+    #[test]
+    fn finds_every_kick_and_ignores_steady_bass() {
+        let dt = 1.0 / 60.0;
+        let run = |kick: f32| {
+            let mut f = BeatFinder::default();
+            (0..600)
+                .filter(|i| {
+                    let t = (i % 30) as f32 * dt;
+                    f.push(10.0 + kick * (-t * 12.0).exp(), dt).is_some()
+                })
+                .count()
+        };
+        assert!((18..=20).contains(&run(60.0)), "{}", run(60.0));
+        assert_eq!(run(0.0), 0);
+    }
+    #[test]
+    fn silence_has_no_beats() {
+        let mut f = BeatFinder::default();
+        assert!((0..300).all(|i| f.push(if i % 30 == 0 { 0.5 } else { 0.0 }, 0.016).is_none()));
+    }
 }
 
 #[cfg(test)]

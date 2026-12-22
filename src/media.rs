@@ -50,8 +50,12 @@ pub struct MediaState {
     pub album: String,
     pub art: String,
     pub length: f64,
+    /// прямой эфир: конца нет, length — 0, вместо полосы метка (widgets::live_mark)
+    pub live: bool,
     pub pos: f64,
     pub at: Instant,
+    /// недавние перемотки: когда и где трек был до каждой (after_seek)
+    pub sought: Vec<(Instant, f64)>,
     /// с каких пор играет: из играющих показан заигравший последним
     pub played: Option<Instant>,
     /// повтор: None, Playlist, Track (пусто — плеер не умеет)
@@ -72,8 +76,10 @@ impl Default for MediaState {
             album: String::new(),
             art: String::new(),
             length: 0.0,
+            live: false,
             pos: 0.0,
             at: Instant::now(),
+            sought: vec![],
             played: None,
             repeat: String::new(),
             shuffle: None,
@@ -276,7 +282,13 @@ pub fn spawn(tx: Sender<Msg>) {
                     let _ = c.wait();
                     continue;
                 };
-                for l in BufReader::new(out).lines() {
+                // -F на старте печатает строку только одного плеера: игравший до запуска шелла остался
+                // бы невидим до своего следующего события. Поэтому сперва разовый опрос всех; слежение
+                // уже запущено, и перемены за это время ждут в его выводе
+                let now = Command::new("playerctl").args(["-a", "metadata", "--format", fmt]).stderr(Stdio::null()).output();
+                let now = now.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+                let first = now.lines().filter(|l| !l.is_empty()).map(|l| Ok(l.to_string()));
+                for l in first.chain(BufReader::new(out).lines()) {
                     let Ok(l) = l else { break };
                     let inst = l.split('\t').next().unwrap_or("");
                     // плееров не осталось — память о том, кто что умеет, тоже не нужна
@@ -318,8 +330,20 @@ fn player_caps(bus: Option<&zbus::blocking::Connection>, inst: &str) -> (bool, b
     (has("LoopStatus"), has("Shuffle"))
 }
 
+/// длина трека в секундах и эфир ли это: у бесконечного потока браузеры шлют предел i64 (около
+/// 292 тысяч лет). Месяц — заведомо больше любой записи
+fn track_length(us: &str) -> (f64, bool) {
+    let s = us.parse::<f64>().unwrap_or(0.0) / 1e6;
+    if s > 30.0 * 86400.0 {
+        (0.0, true)
+    } else {
+        (s, false)
+    }
+}
+
 /// строка `playerctl metadata --format` → состояние; cap — (умеет повтор, умеет перемешивание)
 fn parse_line(l: &str, cap: (bool, bool)) -> MediaState {
+    let (length, live) = track_length(l.split('\t').nth(6).unwrap_or(""));
     let f: Vec<&str> = l.split('\t').collect();
     let g = |i: usize| f.get(i).copied().unwrap_or("").to_string();
     MediaState {
@@ -330,10 +354,12 @@ fn parse_line(l: &str, cap: (bool, bool)) -> MediaState {
         title: g(4),
         album: g(8),
         art: g(5),
-        length: g(6).parse::<f64>().unwrap_or(0.0) / 1e6,
+        length,
+        live,
         pos: g(7).parse::<f64>().unwrap_or(0.0) / 1e6,
         at: Instant::now(),
         played: None,
+        sought: vec![],
         repeat: if cap.0 { g(9) } else { String::new() },
         shuffle: match g(10).as_str() {
             "true" if cap.1 => Some(true),
@@ -433,6 +459,42 @@ fn mark_played(old: Option<&MediaState>, m: &mut MediaState, now: Instant) -> bo
     started
 }
 
+/// сколько секунд после перемотки не верить прежней позиции
+const SOUGHT: f64 = 1.5;
+
+impl MediaState {
+    /// перемотать показанное на pos и запомнить, откуда
+    pub fn seek_to(&mut self, pos: f64, now: Instant) {
+        let was = self.now_pos();
+        self.sought
+            .retain(|s| now.saturating_duration_since(s.0).as_secs_f64() <= SOUGHT);
+        self.sought.push((now, was));
+        self.pos = pos;
+        self.at = now;
+    }
+}
+
+/// после перемотки плеер ещё с секунду может слать прежнюю позицию: такую строку не слушать,
+/// иначе бегунок прыгает назад и снова вперёд
+fn after_seek(old: &MediaState, m: &mut MediaState, now: Instant) {
+    if old.title != m.title {
+        return;
+    }
+    let gone = |at: Instant| now.saturating_duration_since(at).as_secs_f64();
+    m.sought = old.sought.iter().copied().filter(|s| gone(s.0) <= SOUGHT).collect();
+    let here = old.now_pos();
+    // прежний ход трека: от was до was + сколько прошло. Перемоток подряд бывает несколько, и
+    // запоздать может строка от любой
+    let stale = m
+        .sought
+        .iter()
+        .any(|&(at, was)| m.pos > was - 1.0 && m.pos < was + gone(at) + 1.0);
+    if stale && (m.pos - here).abs() > 1.0 {
+        m.pos = here;
+        m.at = now;
+    }
+}
+
 /// кого показывать: выбранного руками, пока он жив; иначе того, кто заиграл последним; иначе
 /// обновлённого последним
 fn pick<'a>(ps: &'a [MediaState], picked: &str) -> Option<&'a MediaState> {
@@ -461,7 +523,10 @@ impl App {
                 self.st.media_pick.clear();
             }
             match old {
-                Some(i) => ps[i] = m,
+                Some(i) => {
+                    after_seek(&ps[i], &mut m, Instant::now());
+                    ps[i] = m;
+                }
                 None => ps.push(m),
             }
         }
@@ -511,7 +576,12 @@ impl App {
     }
 
     /// команда показанному плееру: кнопки, бар, медиаклавиши (`msg media …`)
-    pub fn media_ctl(&self, cmd: &str) {
+    pub fn media_ctl(&mut self, cmd: &str) {
+        // трек вернут в начало или сменят: новая позиция — не запоздавшая, даже если перемотали
+        // только что и как раз оттуда
+        if !matches!(cmd, "play" | "pause" | "play-pause") {
+            self.media_patch(|m| m.sought.clear());
+        }
         ctl(&self.st.media.inst, cmd);
     }
 
@@ -694,5 +764,62 @@ mod tests {
         assert_eq!((m.repeat.as_str(), m.shuffle), ("None", Some(false)));
         assert_eq!((m.inst.as_str(), m.length), ("firefox.instance_1_61", 1.0));
         assert_eq!(parse_line("", (true, true)).inst, "");
+    }
+}
+
+#[cfg(test)]
+mod after_seek_tests {
+    use super::*;
+
+    #[test]
+    fn endless_stream_is_live_and_has_no_length() {
+        assert_eq!(track_length("9223372036854000000"), (0.0, true));
+        assert_eq!(track_length("121000000"), (121.0, false));
+        // десятичасовая запись — не эфир; длины нет — просто неизвестна
+        assert_eq!(track_length("36000000000"), (36000.0, false));
+        assert_eq!(track_length(""), (0.0, false));
+    }
+
+    fn at(pos: f64) -> MediaState {
+        MediaState { title: "t".into(), length: 200.0, pos, ..parse_line("", (false, false)) }
+    }
+
+    #[test]
+    fn stale_position_is_ignored_only_right_after_a_seek() {
+        let now = Instant::now();
+        let mut old = at(120.0);
+        let got = |old: &MediaState, pos: f64, title: &str| {
+            let mut m = at(pos);
+            m.title = title.into();
+            after_seek(old, &mut m, now);
+            m.pos
+        };
+        // не перематывали — плееру верим
+        assert_eq!(got(&old, 40.0, "t"), 40.0);
+        old.sought = vec![(now, 40.0)];
+        assert_eq!(got(&old, 40.3, "t"), 120.0);
+        // новое место, чужая перемотка и другой трек — тоже верим
+        assert_eq!(got(&old, 120.4, "t"), 120.4);
+        assert_eq!(got(&old, 80.0, "t"), 80.0);
+        assert_eq!(got(&old, 40.0, "u"), 40.0);
+        old.sought = now
+            .checked_sub(std::time::Duration::from_secs(3))
+            .map(|t| (t, 40.0))
+            .into_iter()
+            .collect();
+        assert_eq!(got(&old, 40.3, "t"), 40.3);
+    }
+
+    /// две перемотки подряд: строка от места до первой — тоже запоздавшая
+    #[test]
+    fn second_seek_remembers_where_the_first_began() {
+        let now = Instant::now();
+        let mut old = at(40.0);
+        old.seek_to(120.0, now);
+        old.seek_to(60.0, now);
+        let mut m = at(40.7);
+        after_seek(&old, &mut m, now);
+        assert_eq!(m.pos, 60.0);
+        assert_eq!(m.sought.len(), 2);
     }
 }

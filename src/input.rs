@@ -665,11 +665,11 @@ impl App {
                 self.mark(p.sid);
                 return;
             }
-            let m = &mut self.st.media;
-            if m.length > 0.0 {
-                m.pos = f as f64 * m.length;
-                m.at = Instant::now();
-                crate::media::seek(&m.inst, m.pos);
+            if self.st.media.length > 0.0 {
+                let now = Instant::now();
+                // и в списке плееров: иначе ближайшее событие вернуло бы прежнюю позицию
+                self.media_patch(|m| m.seek_to(f as f64 * m.length, now));
+                crate::media::seek(&self.st.media.inst, self.st.media.pos);
             }
             self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_) | SKind::OvMedia));
         }

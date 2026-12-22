@@ -19,7 +19,7 @@ pub fn draw(ui: &mut Ui, st: &State, r: R, look: &str, accent: C, id: u32) {
     }
     ui.cv.push_clip(r);
     match look {
-        "cover" => cover(ui, st, r, accent),
+        "cover" => cover(ui, st, r, accent, id),
         "dot" => {
             use crate::widget_music_pages::MusicFeedback;
             let snap = st.widget_music_pages.snapshot(id, &st.set, &st.media);
@@ -116,12 +116,21 @@ fn progress(st: &State) -> Option<f32> {
     })
 }
 
-fn track(ui: &mut Ui, st: &State, r: R, color: C, waveform: bool) {
+/// snake — id виджета, если полоса — змейка
+fn track(ui: &mut Ui, st: &State, r: R, color: C, snake: Option<u32>) {
     if r.w < 18 || r.h < 5 {
+        return;
+    }
+    if st.media.live && !st.media.title.is_empty() && r.w >= 48 {
+        crate::widgets::live_mark(ui, r, color, color, color.alpha(0.28));
         return;
     }
     let k = progress(st);
     let seek = k.is_some() && !st.editing && st.media.can_widget(&Act::MediaSeek);
+    if let Some(id) = snake.filter(|_| k.is_some() && snake_fits(r)) {
+        crate::vinyl::cover_progress(ui, st, id, r, seek, color);
+        return;
+    }
     let hover = seek && (ui.hover(r) || st.seek.is_some());
     let f = k.unwrap_or(0.0);
     let played = ((r.w as f32 * f).round() as i32).clamp(0, r.w);
@@ -139,38 +148,7 @@ fn track(ui: &mut Ui, st: &State, r: R, color: C, waveform: bool) {
         WHITE.alpha(0.24),
     );
     if played > 0 {
-        if waveform && r.w >= 72 && r.h >= 15 {
-            // Небольшая волна возле Playhead (не имитация захвата аудио).
-            let tail = played.min((r.w / 5).clamp(12, 72));
-            let flat = played - tail;
-            ui.cv.fill(R::new(r.x, mid - height / 2, flat, height), ink);
-            ui.cv.fill(
-                R::new(r.x + flat, mid - height / 2, tail, height),
-                DARK.alpha(0.86),
-            );
-            let mut last = mid;
-            for x in 0..tail {
-                let t = (x + 1) as f32 / tail as f32;
-                let wave = (t * std::f32::consts::TAU * 2.0).sin()
-                    * (t * std::f32::consts::PI).sin()
-                    * if r.w >= 240 { 3.5 } else { 2.0 };
-                let y = mid + wave.round() as i32;
-                ui.cv.fill(
-                    R::new(
-                        r.x + flat + x,
-                        y.min(last) - height / 2,
-                        1,
-                        height + (y - last).abs(),
-                    ),
-                    ink,
-                );
-                last = y;
-            }
-            let x = (r.x + played - 1).clamp(r.x + 1, r.right() - 2);
-            rounded(ui, R::new(x - 1, mid - 5, 3, 10), 1, WHITE);
-        } else {
-            rounded(ui, R::new(r.x, mid - height / 2, played, height), 1, ink);
-        }
+        rounded(ui, R::new(r.x, mid - height / 2, played, height), 1, ink);
     }
     if seek {
         ui.zone(r, Act::MediaSeek, Cur::Pointer);
@@ -352,14 +330,41 @@ fn tiny(ui: &mut Ui, st: &State, r: R, accent: C) {
     }
 }
 
-fn cover(ui: &mut Ui, st: &State, r: R, accent: C) {
+fn snake_fits(track: R) -> bool {
+    track.w >= 48 && track.h >= 14
+}
+
+/// «обложка» мельче — одна кнопка, без полосы
+fn cover_is_tiny(r: R) -> bool {
+    r.w < 132 || r.h < 56
+}
+
+fn cover_inner(r: R) -> R {
+    r.inset((r.h / 10).clamp(6, 24).min(r.w / 10))
+}
+
+/// нижний ряд «обложки»: ширина кнопок по краям и полоса между ними
+fn cover_track(q: R) -> (i32, R) {
+    let bar_h = (q.h / 6).clamp(17, 35);
+    let nav = (bar_h * 5 / 4).min(q.w / 7);
+    let track = R::new(q.x + nav + 4, q.bottom() - bar_h, (q.w - 2 * nav - 8).max(0), bar_h);
+    (nav, track)
+}
+
+/// в «обложке» такого размера есть змейка — ей нужны частые кадры (vinyl::frames)
+pub(crate) fn cover_has_snake(r: R) -> bool {
+    !cover_is_tiny(r) && snake_fits(cover_track(cover_inner(r)).1)
+}
+
+fn cover(ui: &mut Ui, st: &State, r: R, accent: C, id: u32) {
     cover_back(ui, st, r, accent);
-    if r.w < 132 || r.h < 56 {
+    if cover_is_tiny(r) {
         tiny(ui, st, r, accent);
         return;
     }
-    let pad = (r.h / 10).clamp(6, 24).min(r.w / 10);
-    let q = r.inset(pad);
+    let q = cover_inner(r);
+    let (nav, bar) = cover_track(q);
+    let bar_h = bar.h;
     let header = if r.h >= 82 {
         let len = (r.h / 9).clamp(12, 27);
         let source_size = len.clamp(10, 24);
@@ -374,7 +379,6 @@ fn cover(ui: &mut Ui, st: &State, r: R, accent: C) {
     } else {
         0
     };
-    let bar_h = (q.h / 6).clamp(17, 35);
     let button_h = (q.h * 3 / 10)
         .clamp(20, 66)
         .min(q.h - header - bar_h - 2)
@@ -424,8 +428,7 @@ fn cover(ui: &mut Ui, st: &State, r: R, accent: C) {
         Act::MediaPlay,
         Some(accent.lerp(WHITE, 0.65)),
     );
-    let nav = (bar_h * 5 / 4).min(q.w / 7);
-    let start = q.bottom() - bar_h;
+    let start = bar.y;
     action(
         ui,
         st,
@@ -442,13 +445,7 @@ fn cover(ui: &mut Ui, st: &State, r: R, accent: C) {
         Act::MediaNext,
         None,
     );
-    track(
-        ui,
-        st,
-        R::new(q.x + nav + 4, start, (q.w - 2 * nav - 8).max(0), bar_h),
-        WHITE,
-        true,
-    );
+    track(ui, st, bar, WHITE, Some(id));
 }
 
 const NOTE: [&[u8; 8]; 9] = [
@@ -754,6 +751,11 @@ fn dot_detail(ui: &mut Ui, st: &State, r: R, accent: C, f: DotFrame) {
         marquee_text(
             ui, title_face, d.title, crate::i18n::tr("тишина"), ui.t.text_hi, None,
         );
+    }
+    if title.is_some() && st.media.live && d.track.w >= 48 {
+        let ink = ui.t.text_hi;
+        crate::widgets::live_mark(ui, d.track, accent, ink, ink.alpha(0.35));
+        return;
     }
     let height = (r.w / 93).clamp(1, 4);
     let ty = d.track.cy() - height / 2;
@@ -1107,6 +1109,56 @@ mod tests {
             assert!(hidden.iter().any(|z| z.act == Act::WidgetMusicToggle(7, 0)
                 && z.r.contains((dot.r.x + dot.r.w / 2) as f64, dot.r.cy() as f64)));
         }
+    }
+
+    /// мелкая «обложка» без полосы частых кадров не просит
+    #[test]
+    fn only_a_cover_with_a_track_has_a_snake() {
+        assert!(!cover_has_snake(R::new(0, 0, 120, 50)));
+        assert!(!cover_has_snake(R::new(0, 0, 131, 90)));
+        assert!(cover_has_snake(R::new(0, 0, 180, 90)));
+    }
+
+    /// играет — змейка изогнута по всей пройденной части, а не только у бегунка; пауза — прямая
+    #[test]
+    fn cover_snake_waves_along_the_whole_played_part() {
+        let mut st = media();
+        st.media.length = 1e6;
+        st.media.pos = 9e5;
+        // сколько рядов занимает змейка в каждой четверти пройденного
+        let rows = |st: &State| {
+            let (w, h) = (300, 40);
+            let mut f = crate::font::Fonts::new();
+            let mut ic = crate::icons::Icons::new("");
+            let mut data = vec![0; (w * h) as usize];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut data, w, h),
+                f: &mut f,
+                ic: &mut ic,
+                t: st.t,
+                zones: vec![],
+                ptr: None,
+                down: false,
+                anim: false,
+                blink: false,
+                tr: crate::i18n::tr,
+            };
+            track(&mut ui, st, R::new(0, 0, w, h), WHITE, Some(1));
+            let px = ui.cv.buf.to_vec();
+            [0, 1, 2, 3].map(|q| {
+                (0..h)
+                    .filter(|y| {
+                        (q * 64 + 4..q * 64 + 60).any(|x| px[(y * w + x) as usize] == WHITE.premul())
+                    })
+                    .count()
+            })
+        };
+        assert_eq!(rows(&st), [4; 4]);
+        st.media.status = "Playing".into();
+        rows(&st);
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let wavy = rows(&st);
+        assert!(wavy.iter().all(|&n| n >= 10), "{wavy:?}");
     }
 
     #[test]

@@ -867,6 +867,8 @@ pub(crate) fn now_card(ui: &mut Ui, st: &State, r: R) {
         if pw > 40 {
             widgets::seek_bar(ui, st, R::new(px0, sy - 1, pw, 22), t.red, true);
         }
+    } else if m.live {
+        widgets::live_mark(ui, R::new(r.x, sy, r.w, 20), t.red, t.text_dim, t.border);
     }
     // кнопки: повтор, назад, пауза, вперёд, перемешать — по центру
     let rep = m.repeat.as_str();

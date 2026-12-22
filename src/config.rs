@@ -1512,13 +1512,21 @@ impl Settings {
         self.on_bar("media") || self.widgets.iter().any(|w| w.on && w.kind == "media")
     }
 
-    /// эквалайзер рисуется вне всплывашек: в модуле `media` (если не выключен) или в виджете музыки
+    /// звук нужен вне всплывашек: эквалайзер в модуле `media` (если не выключен) или в виджете
+    /// музыки, пиксельная волна карточки (прыгает в такт)
     pub fn viz_placed(&self) -> bool {
         (self.on_bar("media") && self.media_viz != "off")
             || self
                 .widgets
                 .iter()
-                .any(|w| w.on && w.kind == "media" && crate::widgets::media_look(w) == "eq")
+                .any(|w| {
+                    w.on && w.kind == "media"
+                        && match crate::widgets::media_look(w) {
+                            "eq" => true,
+                            "card" => w.progress == "pixel",
+                            _ => false,
+                        }
+                })
     }
 
     pub(crate) fn bar_module_hidden(&self, id: &str) -> bool {

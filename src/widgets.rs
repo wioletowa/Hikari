@@ -1973,6 +1973,8 @@ pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool,
             c,
             false,
         );
+    } else if m.live && r.right() - x - 100 > 40 {
+        live_mark(ui, R::new(x + 100, by, r.right() - x - 100, 22), c, t.text_dim, t.border);
     }
     let vy = r.y + side + 6;
     if style != "off" && r.bottom() - vy >= 8 {
@@ -2019,6 +2021,8 @@ pub(crate) fn compact_media(ui:&mut Ui, st:&State,w:&Widget,r:R,c:C) {
         if media_look(w)=="card" {
             crate::vinyl::compact_progress(ui,st,w,seek,c);
         } else { seek_bar(ui,st,seek,c,false); }
+    } else if live && st.media.live && sw>=60 {
+        live_mark(ui,R::new(x+4,play.y,sw-4,bw),c,t.text_dim,t.border);
     }
     if media_look(w)=="eq" && w.style!="off" && play.y-col.y>44 {
         viz(ui,R::new(col.x,col.y+38,col.w,play.y-col.y-40),&st.viz,&w.style,c,
@@ -2099,6 +2103,8 @@ fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
     y += 28;
     if m.length > 0.0 {
         seek_bar(ui, st, R::new(r.x, y, r.w, 16), c, false);
+    } else if m.live {
+        live_mark(ui, R::new(r.x, y, r.w, 16), c, t.text_dim, t.border);
     }
     y += 20;
     if style != "off" && r.bottom() - y >= 8 {
@@ -2110,6 +2116,17 @@ fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
             c,
             st.viz.is_empty() || !m.playing(),
         );
+    }
+}
+
+/// прямой эфир — вместо полосы позиции: точка, «эфир» и черта до правого края; перематывать нечего
+pub(crate) fn live_mark(ui: &mut Ui, r: R, dot: C, text: C, line: C) {
+    let mid = r.y + r.h / 2;
+    ui.cv.fill(R::new(r.x, mid - 3, 6, 6), dot);
+    let w = ui.text_in(PX, R::new(r.x + 12, mid - 9, (r.w - 12).max(0), 18), "эфир", text);
+    let x = r.x + 12 + w + 8;
+    if r.right() - x > 6 {
+        ui.cv.fill(R::new(x, mid - 1, r.right() - x, 2), line);
     }
 }
 
