@@ -2391,8 +2391,8 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 // непрочитанные уведомления: точка у часов (при «не беспокоить» — красная)
                 if st.notifs.unread() && !st.popup_is("cal") {
                     let c = if st.quiet() { crate::privacy::RED } else { t.red };
-                    let dx = if st.set.bar_pos == "right" { x0 + W - 6 } else { x0 + 2 };
-                    ui.cv.fill(R::new(dx, y + 5, 4, 4), c);
+                    // над часами, по середине столбца
+                    ui.cv.fill(R::new(cx - 2, y - 7, 4, 4), c);
                 }
                 for (i, p) in parts.iter().enumerate() {
                     vtext(ui, st, y + i as i32 * 16, p, if hov { t.text_hi } else { t.text });
@@ -2468,8 +2468,14 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let s = st.wm.kb_short();
                 let s = if s.is_empty() { "??".to_string() } else { s };
-                let bw = (ui.w(PX, &s) + 8).min(W - 6);
-                ui.button(R::new(cx - bw / 2, y, bw, 22), &s, "", Tone::Ghost, false, true, Act::Kb);
+                // текстом по центру, рамка — только под мышью: у кнопки поля съедали «RU» до «…»
+                let r = R::new(x0 + 2, y, W - 4, 22);
+                let hov = ui.hover(r);
+                if hov {
+                    ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, t.border));
+                }
+                ui.text_center(PX, r, &s, if hov { t.text_hi } else { t.text });
+                ui.zone(r, Act::Kb, Cur::Pointer);
             }
             22
         }
