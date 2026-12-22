@@ -9,6 +9,14 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.3 — 2026-12-23
+
+### Автоматизация · Automation
+- ru: Действие «яркость» работает без прав root: яркость меняется так же, как ползунком | en: The «brightness» action works without root: it changes brightness the same way the slider does
+
+### Лог · Log
+- ru: Шелл записывает свои ошибки в «~/.local/state/hikari/hikari.log». Команда «hikari log» покажет последние строки, а кнопка «скопировать лог» в «о шелле» — чтобы приложить их к сообщению о сбое. Буфера обмена, запросов и уведомлений там нет | en: The shell writes its errors to «~/.local/state/hikari/hikari.log». «hikari log» shows the latest lines, and the «copy log» button in «about» is for attaching them to a bug report. It holds no clipboard contents, queries or notifications
+
 ## 2.0.2 — 2026-12-23
 
 ### Бар · Bar
