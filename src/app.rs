@@ -382,7 +382,6 @@ pub struct State {
     pub(crate) flow_power: crate::flow_power::PowerHolds,
     pub(crate) flow_brightness: crate::flow_brightness::Brightness,
     pub(crate) flow_volume: crate::flow_volume::VolumeControl,
-    pub(crate) flow_launch: crate::flow_launch::Gateway,
     pub apps: Vec<icons::App>,
     pub modal: Option<Modal>,
     pub popup: Option<Popup>,
@@ -725,7 +724,7 @@ pub struct App {
     pub(crate) inhibit_mgr: Option<crate::caffeine::Manager>,
     pub(crate) idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
     pub(crate) idle_notes: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
-    pub(crate) flow_when_idles: std::collections::BTreeMap<u32, ext_idle_notification_v1::ExtIdleNotificationV1>,
+    pub(crate) flow_when_idles: std::collections::BTreeMap<u16, ext_idle_notification_v1::ExtIdleNotificationV1>,
     pub(crate) flow_when_idle_seat: Option<wayland_client::protocol::wl_seat::WlSeat>,
     pub(crate) idle_cfg: (u32, u32),
     pub(crate) screen_time_idle: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
@@ -827,7 +826,7 @@ impl State {
     pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
         hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&set.reveal), set.reveal_grain);
         State {
-            flow: crate::flow::Flow::load(crate::config::config_dir().join("hikari/flow-v1.json")),
+            flow: crate::flow::Flow::load_default(),
             #[cfg(all(feature = "connect-preview", target_os = "linux"))]
             connect_discovery: Default::default(),
             flow_when_facts: Default::default(),
@@ -855,7 +854,6 @@ impl State {
             flow_power: crate::flow_power::PowerHolds::system(),
             flow_brightness: crate::flow_brightness::Brightness::system(),
             flow_volume: crate::flow_volume::VolumeControl::system(),
-            flow_launch: crate::flow_launch::Gateway::system(),
             apps: icons::load_apps(),
             modal: None,
             popup: None,
@@ -1133,7 +1131,8 @@ pub fn run() {
     let wm = Wm::new();
 
     let mut st = State::new(set, wm);
-    if inherited_shell { st.flow.events.suppress_start(); }
+    // «вход в сессию» — только при настоящем запуске, не после hikari restart
+    if !inherited_shell { st.flow.start_login(); }
     st.night.gamma_available = globals.contents().with_list(|list| {
         list.iter().any(|g| g.interface == "zwlr_gamma_control_manager_v1" && g.version >= 1)
     });

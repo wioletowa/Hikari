@@ -164,10 +164,6 @@ impl App {
                 });
             }
             Msg::Media(m) => {
-                if !self.st.locked && !self.st.screen_time.suspended && self.st.config_test.is_none() {
-                    let old = self.st.players.iter().find(|p| p.inst == m.inst);
-                    self.st.flow_when_facts.media(old, &m);
-                }
                 self.media_got(m);
             },
             Msg::MediaWidgetControls(inst, caps) => self.media_widget_controls(&inst, caps),
@@ -189,16 +185,7 @@ impl App {
                 self.st.art.insert(url, px.map(std::rc::Rc::new));
                 self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_) | SKind::OvMedia));
             }
-            Msg::Notif(n) => {
-                if !self.st.locked && !self.st.screen_time.suspended && self.st.config_test.is_none()
-                    && self.st.notifs.get(n.id).is_none()
-                {
-                    if !n.app_key.starts_with("internal:") {
-                        self.st.flow_when_facts.notification(&n.app);
-                    }
-                }
-                self.on_notif(n);
-            },
+            Msg::Notif(n) => self.on_notif(n),
             Msg::NotifClose(id) => {
                 self.st.notifs.remove(id, false);
                 self.sync_notifs();

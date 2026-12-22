@@ -1,440 +1,301 @@
-//! Одноразовые события Flow. Наблюдения и история живут только в памяти.
+//! Что проверяет правило автоматизации: состояния («на это время») и события («в момент»).
+//! Здесь — описание, подписи и проверка значений; наблюдения за системой — flow_when_sources.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
 
+/// Дни недели: младший бит — понедельник.
+pub(crate) const EVERY_DAY: u8 = 0x7f;
+pub(crate) const WORKDAYS: u8 = 0x1f;
+pub(crate) const DAY_NAMES: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
+
+/// Состояние: в каждый момент верно или нет (или неизвестно — нет данных от датчика).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Cond {
+    /// Промежуток «с … по …» в минутах от полуночи; `from > to` — через полночь,
+    /// `from == to` — сутки целиком. Дни — день, в который промежуток начинается.
+    Time { from: u16, to: u16, days: u8 },
+    /// От заката до рассвета.
+    Dark,
+    /// Открыто окно игры из вкладки «игры».
+    Game,
+    /// Окно в фокусе закрывает весь экран.
+    Fullscreen,
+    /// Открыто хоть одно окно программы (id файла .desktop).
+    App { app: String },
+    Headphones,
+    /// Подключён сохранённый профиль Wi-Fi (uuid NetworkManager), name — для подписи.
+    Wifi { uuid: String, name: String },
+    OnBattery,
+    OnPower,
+    BatteryBelow { pct: u8 },
+    Sharing,
+    Idle { min: u16 },
+    Music,
+}
+
+/// Событие: короткий момент, после которого выполняются действия «один раз».
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Event {
+    /// Настоящий вход в сессию (не перезапуск шелла).
     Login,
-    Locked,
     Unlocked,
     Woke,
-    Idle(String),
-    Active,
-    AppOpened(String),
-    AppClosed(String),
-    AppFocused(String),
-    AppBlurred(String),
-    FullscreenOn,
-    FullscreenOff,
-    WorkspaceEnter(String),
-    WorkspaceLeave(String),
-    MonitorAdded(String),
-    MonitorRemoved(String),
-    Wallpaper,
-    AcOn,
-    AcOff,
-    ChargeAbove(u8),
-    Headset(String),
-    Phone(String),
-    Wifi(String),
-    Vpn(String),
-    MediaPlay,
-    MediaPause,
-    MediaTrack,
-    Notification(String),
-    Schedule(String),
-    BeforeSunset(String),
-    AfterSunrise(String),
-    Timer(String),
+    At { at: u16, days: u8 },
+    Sunset { before: u16 },
+    Sunrise { after: u16 },
+    PowerIn,
+    Monitor,
+    /// Модуль бара «автоматизация» и `hikari msg flow-run N`.
     Manual,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Observation { Bit(bool), Counter(u64), Text(String) }
+pub(crate) const MAX_SUN_OFFSET: u16 = 180;
 
-pub(crate) fn catalog() -> Vec<Event> {
-    use Event::*;
-    vec![
-        Login,
-        Locked,
-        Unlocked,
-        Woke,
-        Idle("5".into()),
-        Active,
-        AppOpened("".into()),
-        AppClosed("".into()),
-        AppFocused("".into()),
-        AppBlurred("".into()),
-        FullscreenOn,
-        FullscreenOff,
-        WorkspaceEnter("".into()),
-        WorkspaceLeave("".into()),
-        MonitorAdded("*".into()),
-        MonitorRemoved("*".into()),
-        Wallpaper,
-        AcOn,
-        AcOff,
-        ChargeAbove(80),
-        Headset("*".into()),
-        Phone("*".into()),
-        Wifi("".into()),
-        Vpn("".into()),
-        MediaPlay,
-        MediaPause,
-        MediaTrack,
-        Notification("".into()),
-        Schedule("18:30 12345".into()),
-        BeforeSunset("30".into()),
-        AfterSunrise("30".into()),
-        Timer("5".into()),
-        Manual,
-    ]
+pub(crate) fn hm(m: u16) -> String {
+    format!("{:02}:{:02}", m / 60 % 24, m % 60)
+}
+
+/// «23:00», «23.00», «2300», «9», «9:5» → минуты от полуночи.
+pub(crate) fn parse_hm(s: &str) -> Option<u16> {
+    let s = s.trim();
+    let (h, m) = match s.find([':', '.', ' ']) {
+        Some(i) => (&s[..i], &s[i + 1..]),
+        None if s.len() > 2 => s.split_at(s.len() - 2),
+        None => (s, "0"),
+    };
+    let num = |t: &str| {
+        (!t.is_empty() && t.len() <= 2 && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<u16>().ok())
+            .flatten()
+    };
+    let (h, m) = (num(h)?, num(m)?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Верен ли промежуток в минуту `minute` дня недели `dow` (0 — понедельник).
+pub(crate) fn in_range(from: u16, to: u16, days: u8, dow: u8, minute: u16) -> bool {
+    let today = days & (1 << (dow % 7)) != 0;
+    let yesterday = days & (1 << ((dow + 6) % 7)) != 0;
+    match from.cmp(&to) {
+        std::cmp::Ordering::Equal => today,
+        std::cmp::Ordering::Less => today && (from..to).contains(&minute),
+        // 23:00–07:00: вечер — сегодняшнего дня, утро — вчерашнего
+        std::cmp::Ordering::Greater => (today && minute >= from) || (yesterday && minute < to),
+    }
+}
+
+impl Cond {
+    /// Все варианты для списка «когда / если» (значения по умолчанию).
+    pub(crate) fn catalog() -> Vec<Cond> {
+        use Cond::*;
+        let mut all = vec![Time { from: 23 * 60, to: 7 * 60, days: EVERY_DAY }, Dark];
+        if crate::features::NIRI {
+            all.extend([Game, Fullscreen]);
+        }
+        all.extend([
+            App { app: String::new() },
+            Headphones,
+            Wifi { uuid: String::new(), name: String::new() },
+            OnBattery,
+            OnPower,
+            BatteryBelow { pct: 20 },
+        ]);
+        if crate::features::NIRI || crate::features::UMBRIEL {
+            all.push(Sharing);
+        }
+        all.extend([Idle { min: 10 }, Music]);
+        all
+    }
+
+    pub(crate) fn key(&self) -> &'static str {
+        use Cond::*;
+        match self {
+            Time { .. } => "time",
+            Dark => "dark",
+            Game => "game",
+            Fullscreen => "fullscreen",
+            App { .. } => "app",
+            Headphones => "headphones",
+            Wifi { .. } => "wifi",
+            OnBattery => "battery",
+            OnPower => "power",
+            BatteryBelow { .. } => "battery_below",
+            Sharing => "sharing",
+            Idle { .. } => "idle",
+            Music => "music",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Cond> {
+        Self::catalog().into_iter().find(|c| c.key() == key)
+    }
+
+    /// Название в списке выбора.
+    pub(crate) fn title(&self) -> &'static str {
+        use Cond::*;
+        match self {
+            Time { .. } => "промежуток времени",
+            Dark => "темно (от заката до рассвета)",
+            Game => "идёт игра",
+            Fullscreen => "окно на весь экран",
+            App { .. } => "открыта программа",
+            Headphones => "подключены наушники",
+            Wifi { .. } => "подключена сеть Wi-Fi",
+            OnBattery => "работа от батареи",
+            OnPower => "подключено питание",
+            BatteryBelow { .. } => "заряд ниже порога",
+            Sharing => "идёт показ экрана",
+            Idle { .. } => "нет активности",
+            Music => "играет музыка",
+        }
+    }
+
+    /// Чего не хватает, чтобы правило можно было включить.
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        use Cond::*;
+        match self {
+            Time { days, .. } if days & EVERY_DAY == 0 => Some("выбери дни недели"),
+            App { app } if app.is_empty() => Some("выбери программу"),
+            Wifi { uuid, .. } if uuid.is_empty() => Some("выбери сеть Wi-Fi"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn sanitize(&mut self) {
+        use Cond::*;
+        match self {
+            Time { from, to, days } => {
+                *from %= 1440;
+                *to %= 1440;
+                *days &= EVERY_DAY;
+            }
+            BatteryBelow { pct } => *pct = (*pct).clamp(1, 100),
+            Idle { min } => *min = (*min).clamp(1, 240),
+            App { app } => app.truncate(256),
+            Wifi { uuid, name } => {
+                uuid.truncate(64);
+                name.truncate(128);
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Event {
-    pub(crate) fn title(&self) -> &'static str {
+    pub(crate) fn catalog() -> Vec<Event> {
         use Event::*;
-        let (ru, en) = match self {
-            Login => ("Вход в сессию Hikari", "Hikari session started"),
-            Locked => ("Экран заблокирован", "Screen locked"),
-            Unlocked => ("Экран разблокирован", "Screen unlocked"),
-            Woke => ("Пробуждение ото сна", "Resumed from sleep"),
-            Idle(_) => ("Нет активности", "Idle for a while"),
-            Active => ("Активность после минуты простоя", "Activity after 1 minute idle"),
-            AppOpened(_) => ("Открылось первое окно", "First app window opened"),
-            AppClosed(_) => ("Закрылось последнее окно", "Last app window closed"),
-            AppFocused(_) => ("Приложение получило фокус", "App gained focus"),
-            AppBlurred(_) => ("Приложение потеряло фокус", "App lost focus"),
-            FullscreenOn => ("Вход в полноэкранный режим", "Entered fullscreen"),
-            FullscreenOff => ("Выход из полноэкранного режима", "Exited fullscreen"),
-            WorkspaceEnter(_) => ("Переход на рабочий стол", "Entered workspace"),
-            WorkspaceLeave(_) => ("Уход с рабочего стола", "Left workspace"),
-            MonitorAdded(_) => ("Подключился монитор", "Monitor connected"),
-            MonitorRemoved(_) => ("Отключился монитор", "Monitor disconnected"),
-            Wallpaper => ("Сменились обои", "Wallpaper changed"),
-            AcOn => ("Питание подключено", "AC plugged in"),
-            AcOff => ("Питание отключено", "AC unplugged"),
-            ChargeAbove(_) => ("Заряд достиг порога", "Battery reached threshold"),
-            Headset(_) => ("Подключились наушники", "Headset connected"),
-            Phone(_) => ("Телефон подключился по Bluetooth", "Phone connected over Bluetooth"),
-            Wifi(_) => ("Подключился Wi-Fi", "Wi-Fi connected"),
-            Vpn(_) => ("Подключился VPN", "VPN connected"),
-            MediaPlay => ("Плеер начал играть", "Playback started"),
-            MediaPause => ("Плеер приостановлен", "Playback paused"),
-            MediaTrack => ("Сменился трек", "Track changed"),
-            Notification(_) => ("Пришло уведомление", "Notification received"),
-            Schedule(_) => ("Время по дням недели", "Time on weekdays"),
-            BeforeSunset(_) => ("До заката", "Before sunset"),
-            AfterSunrise(_) => ("После рассвета", "After sunrise"),
-            Timer(_) => ("Таймер после включения правила", "Timer after enabling the rule"),
-            Manual => ("Запуск вручную", "Run manually"),
-        };
-        crate::i18n::select(ru, en)
+        vec![
+            Login,
+            Unlocked,
+            Woke,
+            At { at: 9 * 60, days: WORKDAYS },
+            Sunset { before: 0 },
+            Sunrise { after: 0 },
+            PowerIn,
+            Monitor,
+            Manual,
+        ]
     }
 
-    pub(crate) fn field(&self) -> Option<(&str, &'static str)> {
-        use Event::*;
-        let (value, ru, en) = match self {
-            Idle(s) => (s.as_str(), "Минуты: 1–120", "Minutes: 1–120"),
-            AppOpened(s) => (s.as_str(), "ID приложения, например org.mozilla.firefox", "App ID, e.g. org.mozilla.firefox"),
-            AppClosed(s) => (s.as_str(), "ID приложения", "App ID"),
-            AppFocused(s) => (s.as_str(), "ID приложения", "App ID"),
-            AppBlurred(s) => (s.as_str(), "ID приложения", "App ID"),
-            WorkspaceEnter(s) => (s.as_str(), "Имя или номер рабочего стола", "Workspace name or number"),
-            WorkspaceLeave(s) => (s.as_str(), "Имя или номер рабочего стола", "Workspace name or number"),
-            MonitorAdded(s) => (s.as_str(), "Имя выхода, например HDMI-A-1; * — любой", "Output name, e.g. HDMI-A-1; * — any"),
-            MonitorRemoved(s) => (s.as_str(), "Имя выхода, например HDMI-A-1; * — любой", "Output name, e.g. HDMI-A-1; * — any"),
-            Headset(s) => (s.as_str(), "Путь BlueZ; * — любые", "BlueZ path; * — any"),
-            Phone(s) => (s.as_str(), "Путь BlueZ; * — любой", "BlueZ path; * — any"),
-            Wifi(s) => (s.as_str(), "UUID профиля Wi-Fi (nmcli con show)", "Wi-Fi profile UUID (nmcli con show)"),
-            Vpn(s) => (s.as_str(), "UUID профиля VPN (nmcli con show)", "VPN profile UUID (nmcli con show)"),
-            Notification(s) => (s.as_str(), "Имя отправителя, указанное в уведомлении", "Sender name shown in notifications"),
-            Schedule(s) => (s.as_str(), "Например 18:30 12345 (1 — пн, 7 — вс)", "E.g. 18:30 12345 (1 Mon, 7 Sun)"),
-            BeforeSunset(s) => (s.as_str(), "Минуты до заката: 0–180", "Minutes before sunset: 0–180"),
-            AfterSunrise(s) => (s.as_str(), "Минуты после рассвета: 0–180", "Minutes after sunrise: 0–180"),
-            Timer(s) => (s.as_str(), "Минуты: 1–1440", "Minutes: 1–1440"),
-            _ => return None,
-        };
-        Some((value, crate::i18n::select(ru, en)))
-    }
-
-    pub(crate) fn group(&self) -> u8 {
+    pub(crate) fn key(&self) -> &'static str {
         use Event::*;
         match self {
-            Login | Locked | Unlocked | Woke | Idle(_) | Active => 0,
-            AppOpened(_) | AppClosed(_) | AppFocused(_) | AppBlurred(_) | FullscreenOn | FullscreenOff => 1,
-            WorkspaceEnter(_) | WorkspaceLeave(_) | MonitorAdded(_) | MonitorRemoved(_) | Wallpaper => 2,
-            AcOn | AcOff | ChargeAbove(_) | Headset(_) | Phone(_) | Wifi(_) | Vpn(_) => 3,
-            MediaPlay | MediaPause | MediaTrack | Notification(_) => 4,
-            Schedule(_) | BeforeSunset(_) | AfterSunrise(_) | Timer(_) | Manual => 5,
+            Login => "login",
+            Unlocked => "unlocked",
+            Woke => "woke",
+            At { .. } => "at",
+            Sunset { .. } => "sunset",
+            Sunrise { .. } => "sunrise",
+            PowerIn => "power_in",
+            Monitor => "monitor",
+            Manual => "manual",
         }
     }
 
-    pub(crate) fn set_field(&mut self, value: String) -> bool {
+    pub(crate) fn from_key(key: &str) -> Option<Event> {
+        Self::catalog().into_iter().find(|e| e.key() == key)
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
         use Event::*;
-        let slot = match self {
-            Idle(s) => s,
-            AppOpened(s) => s,
-            AppClosed(s) => s,
-            AppFocused(s) => s,
-            AppBlurred(s) => s,
-            WorkspaceEnter(s) => s,
-            WorkspaceLeave(s) => s,
-            MonitorAdded(s) => s,
-            MonitorRemoved(s) => s,
-            Headset(s) => s,
-            Phone(s) => s,
-            Wifi(s) => s,
-            Vpn(s) => s,
-            Notification(s) => s,
-            Schedule(s) => s,
-            BeforeSunset(s) => s,
-            AfterSunrise(s) => s,
-            Timer(s) => s,
-            _ => return false,
-        };
-        if *slot == value { return false; }
-        *slot = value;
-        true
-    }
-
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        use Event::*;
-        let ok = match self {
-            ChargeAbove(p) => (1..=100).contains(p),
-            Idle(s) => bounded_number(s, 1, 120).is_some(),
-            Timer(s) => bounded_number(s, 1, 1440).is_some(),
-            BeforeSunset(s) | AfterSunrise(s) => bounded_number(s, 0, 180).is_some(),
-            Schedule(s) => crate::flow_trigger_schedule::valid_schedule(s),
-            Wifi(s) | Vpn(s) => valid_uuid(s),
-            Headset(s) | Phone(s) => s == "*" || (s.starts_with("/org/bluez/") &&
-                s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_'))),
-            _ => self.field().is_none_or(|(v, _)| crate::flow::text_ok(v, 128) && v.trim() == v),
-        };
-        if ok { Ok(()) } else {
-            Err(crate::i18n::select(
-                "Заполни корректный параметр события «Когда»",
-                "Set a valid parameter for this While/When event",
-            ).into())
+        match self {
+            Login => "вход в сессию",
+            Unlocked => "экран разблокирован",
+            Woke => "пробуждение ото сна",
+            At { .. } => "в заданное время",
+            Sunset { .. } => "закат",
+            Sunrise { .. } => "рассвет",
+            PowerIn => "питание подключили",
+            Monitor => "подключили монитор",
+            Manual => "вручную",
         }
     }
 
-    fn falling(&self) -> bool {
-        matches!(self, Self::Active | Self::AppClosed(_) | Self::AppBlurred(_) | Self::FullscreenOff |
-            Self::WorkspaceLeave(_) | Self::MonitorRemoved(_) | Self::AcOff | Self::MediaPause)
-    }
-}
-
-fn valid_uuid(s: &str) -> bool {
-    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| match i {
-        8 | 13 | 18 | 23 => b == b'-',
-        _ => b.is_ascii_hexdigit(),
-    })
-}
-
-pub(crate) fn bounded_number(s: &str, low: u64, high: u64) -> Option<u64> {
-    if s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    s.parse().ok().filter(|n| (low..=high).contains(n))
-}
-
-pub(crate) const PULSE: Duration = Duration::from_secs(10);
-
-#[derive(Default)]
-pub(crate) struct Edges {
-    observations: BTreeMap<u32, Episode>,
-    started: bool,
-    solar_key: Option<(u64, u64)>,
-}
-
-struct Episode {
-    rev: u64,
-    since: Instant,
-    last: Option<Observation>,
-    highest_token: u64,
-    until: Option<Instant>,
-    timed: bool,
-    deferred: bool,
-}
-
-impl Episode {
-    fn new(rev: u64, now: Instant) -> Self {
-        Self { rev, since: now, last: None, highest_token: 0, until: None, timed: false, deferred: false }
-    }
-}
-
-impl Edges {
-    pub(crate) fn suppress_start(&mut self) { self.started = true; }
-
-    pub(crate) fn solar_location(&mut self, facts: &[(u32, u64, Event, Option<Observation>)], key: Option<(u64, u64)>) {
-        if self.solar_key != key {
-            self.solar_key = key;
-            for (id, _, event, _) in facts {
-                if matches!(event, Event::BeforeSunset(_) | Event::AfterSunrise(_)) {
-                    self.observations.remove(id);
-                }
-            }
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        match self {
+            Event::At { days, .. } if days & EVERY_DAY == 0 => Some("выбери дни недели"),
+            _ => None,
         }
     }
 
-    pub(crate) fn remove(&mut self, id: u32) { self.observations.remove(&id); }
-    pub(crate) fn advance(
-        &mut self,
-        facts: &[(u32, u64, Event, Option<Observation>)],
-        now: Instant,
-        blocked: bool,
-        can_defer: bool,
-    ) {
-        self.observations.retain(|id, _| facts.iter().any(|(i, _, _, _)| id == i));
-        let first = !std::mem::replace(&mut self.started, true);
-        for (id, rev, event, input) in facts {
-            let slot = self.observations.entry(*id).or_insert_with(|| Episode::new(*rev, now));
-            if slot.rev != *rev { *slot = Episode::new(*rev, now); }
-            if matches!(event, Event::Login) {
-                if first && !blocked { slot.until = Some(now + PULSE); }
-                if blocked { slot.until = None; }
-                continue;
+    pub(crate) fn sanitize(&mut self) {
+        match self {
+            Event::At { at, days } => {
+                *at %= 1440;
+                *days &= EVERY_DAY;
             }
-            if let Event::Timer(minutes) = event {
-                if blocked { slot.until = None; slot.since = now; continue; }
-                if !slot.timed && bounded_number(minutes, 1, 1440)
-                    .is_some_and(|m| now.saturating_duration_since(slot.since) >= Duration::from_secs(m * 60))
-                {
-                    slot.timed = true;
-                    slot.until = Some(now + PULSE);
-                }
-                continue;
+            Event::Sunset { before: m } | Event::Sunrise { after: m } => {
+                *m = (*m).min(MAX_SUN_OFFSET)
             }
-            let changed = match (&slot.last, input) {
-                (Some(Observation::Bit(a)), Some(Observation::Bit(b))) =>
-                    a != b && *b != event.falling(),
-                (Some(Observation::Counter(_)), Some(Observation::Counter(b))) =>
-                    *b > slot.highest_token,
-                (Some(Observation::Text(a)), Some(Observation::Text(b))) =>
-                    a != b && !b.is_empty(),
-                _ => false,
-            };
-            if let Some(Observation::Counter(token)) = input {
-                slot.highest_token = slot.highest_token.max(*token);
-            }
-            slot.last = input.clone(); // stale/unavailable samples need a new baseline
-            if blocked {
-                slot.until = None;
-                slot.deferred = can_defer && (slot.deferred
-                    || changed && matches!(event, Event::Locked | Event::Woke));
-            } else if changed || std::mem::take(&mut slot.deferred) {
-                slot.deferred = false;
-                slot.until = Some(now + PULSE);
-            }
+            _ => {}
         }
     }
-
-    pub(crate) fn level(&self, id: u32, rev: u64, now: Instant) -> bool {
-        self.observations.get(&id).is_some_and(|s|
-            s.rev == rev && s.until.is_some_and(|end| now < end))
-    }
-
-    pub(crate) fn manual(&mut self, id: u32, rev: u64, now: Instant) {
-        let slot = self.observations.entry(id).or_insert_with(|| Episode::new(rev, now));
-        if slot.rev != rev { *slot = Episode::new(rev, now); }
-        slot.until = Some(now + PULSE);
-    }
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::{Action, Flow, Kind, Snapshot, Trigger};
 
     #[test]
-    fn edges_require_a_known_baseline_and_expire_even_after_unknown() {
-        let start = Instant::now();
-        let event = Event::AppOpened("example.App".into());
-        let tick = |run: &mut Edges, offset: u64, rev, value| {
-            run.advance(&[(1, rev, event.clone(), value)], start + Duration::from_secs(offset), false, false);
-        };
-        let mut run = Edges::default();
-        tick(&mut run, 0, 1, Some(Observation::Bit(true)));
-        assert!(!run.level(1, 1, start));
-        tick(&mut run, 1, 1, None);
-        tick(&mut run, 2, 1, Some(Observation::Bit(true)));
-        assert!(!run.level(1, 1, start + Duration::from_secs(2)));
-        tick(&mut run, 3, 1, Some(Observation::Bit(false)));
-        tick(&mut run, 4, 1, Some(Observation::Bit(true)));
-        assert!(run.level(1, 1, start + Duration::from_secs(4)));
-        tick(&mut run, 5, 1, None);
-        assert!(run.level(1, 1, start + Duration::from_secs(13)));
-        assert!(!run.level(1, 1, start + Duration::from_secs(14)));
-        tick(&mut run, 15, 2, Some(Observation::Bit(true)));
-        assert!(!run.level(1, 2, start + Duration::from_secs(15)));
+    fn time_parsing_accepts_common_forms() {
+        assert_eq!(parse_hm("23:00"), Some(1380));
+        assert_eq!(parse_hm("7.30"), Some(450));
+        assert_eq!(parse_hm("0930"), Some(570));
+        assert_eq!(parse_hm("9"), Some(540));
+        assert_eq!(parse_hm(" 18:5 "), Some(18 * 60 + 5));
+        for bad in ["", "24:00", "12:60", "ab", "1:2:3", "12345", "-1"] {
+            assert_eq!(parse_hm(bad), None, "{bad:?}");
+        }
+        assert_eq!(hm(1380), "23:00");
     }
 
     #[test]
-    fn real_start_and_deferred_wake_do_not_repeat_or_replay_test() {
-        let start = Instant::now();
-        let facts = |n| vec![(1, 1, Event::Login, Some(Observation::Counter(1))),
-                             (2, 1, Event::Woke, Some(Observation::Counter(n)))];
-        let mut run = Edges::default();
-        run.advance(&facts(0), start, false, false);
-        assert!(run.level(1, 1, start));
-        run.advance(&facts(1), start + PULSE, true, true);
-        assert!(!run.level(2, 1, start + PULSE));
-        run.advance(&facts(1), start + PULSE, false, false);
-        assert!(run.level(2, 1, start + PULSE));
-        assert!(!run.level(1, 1, start + PULSE));
-        run.advance(&facts(2), start + PULSE, true, false);
-        run.advance(&facts(2), start + PULSE, false, false);
-        assert!(!run.level(2, 1, start + PULSE));
-        let mut restart = Edges::default();
-        restart.suppress_start();
-        restart.advance(&facts(0), start, false, false);
-        assert!(!restart.level(1, 1, start));
-        restart.advance(&facts(0), start + PULSE, false, false);
-        assert!(!restart.level(1, 1, start + PULSE));
+    fn ranges_cross_midnight_and_follow_start_day() {
+        let mon = 0;
+        let sat = 5;
+        // 23:00–07:00 только в пятницу: суббота 02:00 — ещё внутри, суббота 23:30 — нет
+        let fri = 1 << 4;
+        assert!(in_range(1380, 420, fri, 4, 1390));
+        assert!(in_range(1380, 420, fri, sat, 120));
+        assert!(!in_range(1380, 420, fri, sat, 1410));
+        assert!(!in_range(1380, 420, fri, 4, 120));
+        // обычный промежуток: [с, по)
+        assert!(in_range(540, 1080, WORKDAYS, mon, 540));
+        assert!(!in_range(540, 1080, WORKDAYS, mon, 1080));
+        assert!(!in_range(540, 1080, WORKDAYS, 6, 600));
+        // с == по — сутки этого дня
+        assert!(in_range(600, 600, 1, mon, 0));
+        assert!(!in_range(600, 600, 1, 1, 0));
     }
 
     #[test]
-    fn manual_and_simulation_have_distinct_state() {
-        let mut r = Flow::template(2);
-        r.nodes[0].kind = Kind::When(Trigger::Event(Event::Manual));
-        let mut raw = Snapshot::default();
-        assert!(Flow::simulate(&r, &raw).is_err());
-        raw.event = Some(true);
-        assert_eq!(Flow::simulate(&r, &raw).unwrap(), vec![Action::NightLight]);
-        raw.event = Some(false);
-        assert_eq!(Flow::simulate(&r, &raw).unwrap(), vec![]);
-        r.nodes[1].kind = Kind::Do(Action::StartSpotify);
-        assert!(r.validate().is_err());
-        let mut run = Edges::default();
-        let now = Instant::now();
-        assert!(!run.level(7, 1, now));
-        run.manual(7, 1, now);
-        assert!(run.level(7, 1, now));
-        assert!(!run.level(7, 2, now));
-    }
-
-    #[test]
-    fn timer_is_one_shot_and_lock_resets_countdown() {
-        let mut run = Edges::default();
-        let start = Instant::now();
-        let f = [(1, 1, Event::Timer("1".into()), None)];
-        run.advance(&f, start, false, false);
-        let at = |s| start + Duration::from_secs(s);
-        run.advance(&f, at(55), true, true);
-        run.advance(&f, at(60), false, false);
-        assert!(!run.level(1, 1, at(60)));
-        run.advance(&f, at(115), false, false);
-        assert!(run.level(1, 1, at(115)));
-        run.advance(&f, at(175), false, false);
-        assert!(!run.level(1, 1, at(175)));
-    }
-
-    #[test]
-    fn counter_deduplicates_clock_and_rebaselines_location() {
-        let mut run = Edges::default();
-        let now = Instant::now();
-        let f = |n| [(2, 7, Event::BeforeSunset("30".into()), Some(Observation::Counter(n)))];
-        run.solar_location(&f(0), Some((1, 2)));
-        run.advance(&f(0), now, false, false);
-        run.advance(&f(7), now, false, false);
-        assert!(run.level(2, 7, now));
-        run.advance(&f(0), now + PULSE, false, false);
-        run.advance(&f(7), now + PULSE, false, false);
-        assert!(!run.level(2, 7, now + PULSE));
-        run.solar_location(&f(8), Some((2, 2)));
-        run.advance(&f(8), now + PULSE, false, false);
-        assert!(!run.level(2, 7, now + PULSE));
+    fn catalog_keys_roundtrip() {
+        for c in Cond::catalog() {
+            assert_eq!(Cond::from_key(c.key()), Some(c));
+        }
+        for e in Event::catalog() {
+            assert_eq!(Event::from_key(e.key()), Some(e));
+        }
     }
 }

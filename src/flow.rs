@@ -1,1090 +1,710 @@
-//! Flow: проверяем граф до записи; вычисление плана не запускает процессы и не меняет систему.
-//! Состояние исполнения и разрешения не экспортируются вместе со сценарием.
+//! Автоматизация: список простых правил «когда · если · сделать».
+//! Правило — триггер (состояние или событие), условия (все сразу) и действия двух видов:
+//! «на это время» (накладываются поверх настроек и снимаются сами) и «один раз».
+//! Хранятся в hikari/flow-rules.json; старый граф (flow-v1.json) не читается и не трогается.
+use crate::flow_when::{Cond, Event};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::SystemTime;
 
-const MAX_RULES: usize = 32;
-const MAX_NODES: usize = 48;
-const MAX_EDGES: usize = 80;
-pub(crate) const MAX_IMPORT_BYTES: usize = 256 * 1024;
-const MAX_STORE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_RULES: usize = 32;
+pub(crate) const MAX_CONDS: usize = 6;
+pub(crate) const MAX_HOLDS: usize = 12;
+pub(crate) const MAX_ONCE: usize = 6;
+const MAX_FILE: u64 = 512 * 1024;
+const FILE: &str = "hikari/flow-rules.json";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Trigger {
-    Game,
-    LowBattery(u8),
-    Sunset,
-    Headphones,
-    Sharing,
-    Event(crate::flow_when::Event),
+    State(Cond),
+    Event(Event),
 }
+
+/// Действие «на это время»: снимается, когда правило перестало быть верным.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Condition {
-    Unplugged,
-    OnBatteryBelow(u8),
-}
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Action {
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Hold {
     HideBar,
     HideDock,
     Quiet,
     PauseWallpaper,
+    NoAnimations,
+    NightLight,
     HidePhotos,
-    DisableAnimations,
+    ShowVinyl,
     PowerSaver,
     Performance,
-    Brightness(u8),
-    Volume(u8),
-    StartSpotify,
-    ShowVinyl,
-    NightLight,
-    KeyboardLight,
-    NightWallpaper(String),
-    Theme(String),
-    HidePrivateWindows,
-    Plugin(String),
-    Shell(String),
+    Volume { pct: u8 },
+    Brightness { pct: u8 },
 }
+
+/// Действие «один раз».
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
-    When(Trigger),
-    If(Condition),
-    Do(Action),
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Once {
+    /// id файла .desktop установленной программы
+    Launch { app: String },
+    Wallpaper { path: String },
+    Notify { text: String },
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Port {
-    Next,
-    Yes,
-    No,
-}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Edge {
-    pub from: u32,
-    pub port: Port,
-    pub to: u32,
-}
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Node {
-    pub id: u32,
-    pub kind: Kind,
-    pub x: i32,
-    pub y: i32,
-}
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Rule {
-    #[serde(default)]
     pub id: u32,
     pub name: String,
     #[serde(default)]
     pub enabled: bool,
-    pub nodes: Vec<Node>,
-    pub edges: Vec<Edge>,
+    pub when: Trigger,
+    #[serde(default)]
+    pub only: Vec<Cond>,
+    #[serde(default)]
+    pub holds: Vec<Hold>,
+    #[serde(default)]
+    pub once: Vec<Once>,
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Snapshot {
-    pub game: Option<bool>,
-    pub battery: Option<u8>,
-    pub unplugged: Option<bool>,
-    pub sunset: Option<bool>,
-    pub headphones: Option<bool>,
-    pub sharing: Option<bool>,
-    pub event: Option<bool>,
+impl Hold {
+    pub(crate) fn catalog() -> Vec<Hold> {
+        use Hold::*;
+        vec![
+            HideBar,
+            HideDock,
+            Quiet,
+            PauseWallpaper,
+            NoAnimations,
+            NightLight,
+            HidePhotos,
+            ShowVinyl,
+            PowerSaver,
+            Performance,
+            Volume { pct: 30 },
+            Brightness { pct: 40 },
+        ]
+    }
+
+    pub(crate) fn key(&self) -> &'static str {
+        use Hold::*;
+        match self {
+            HideBar => "hide_bar",
+            HideDock => "hide_dock",
+            Quiet => "quiet",
+            PauseWallpaper => "pause_wallpaper",
+            NoAnimations => "no_animations",
+            NightLight => "night_light",
+            HidePhotos => "hide_photos",
+            ShowVinyl => "show_vinyl",
+            PowerSaver => "power_saver",
+            Performance => "performance",
+            Volume { .. } => "volume",
+            Brightness { .. } => "brightness",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Hold> {
+        Self::catalog().into_iter().find(|h| h.key() == key)
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        use Hold::*;
+        match self {
+            HideBar => "спрятать бар",
+            HideDock => "спрятать док",
+            Quiet => "уведомления только в историю",
+            PauseWallpaper => "остановить живые обои",
+            NoAnimations => "без анимаций",
+            NightLight => "ночной свет",
+            HidePhotos => "спрятать фото-виджеты",
+            ShowVinyl => "показать пластинку",
+            PowerSaver => "экономия энергии",
+            Performance => "производительность",
+            Volume { .. } => "громкость",
+            Brightness { .. } => "яркость",
+        }
+    }
+
+    fn sanitize(&mut self) {
+        match self {
+            Hold::Volume { pct } => *pct = (*pct).min(100),
+            Hold::Brightness { pct } => *pct = (*pct).clamp(10, 100),
+            _ => {}
+        }
+    }
 }
 
-pub(crate) fn text_ok(s: &str, max: usize) -> bool {
-    !s.trim().is_empty() && s.len() <= max && !s.chars().any(|c| c.is_control() ||
-        matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}'))
+impl Once {
+    pub(crate) fn catalog() -> Vec<Once> {
+        vec![
+            Once::Launch { app: String::new() },
+            Once::Wallpaper { path: String::new() },
+            Once::Notify { text: String::new() },
+        ]
+    }
+
+    pub(crate) fn key(&self) -> &'static str {
+        match self {
+            Once::Launch { .. } => "launch",
+            Once::Wallpaper { .. } => "wallpaper",
+            Once::Notify { .. } => "notify",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Once> {
+        Self::catalog().into_iter().find(|o| o.key() == key)
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        match self {
+            Once::Launch { .. } => "запустить программу",
+            Once::Wallpaper { .. } => "поменять обои",
+            Once::Notify { .. } => "показать уведомление",
+        }
+    }
+
+    fn problem(&self) -> Option<&'static str> {
+        match self {
+            Once::Launch { app } if app.is_empty() => Some("выбери программу"),
+            Once::Wallpaper { path } if path.trim().is_empty() => Some("выбери обои"),
+            Once::Notify { text } if text.trim().is_empty() => Some("напиши текст уведомления"),
+            _ => None,
+        }
+    }
+
+    fn sanitize(&mut self) {
+        let (s, max) = match self {
+            Once::Launch { app } => (app, 256),
+            Once::Wallpaper { path } => (path, 4096),
+            Once::Notify { text } => (text, 300),
+        };
+        if s.len() > max {
+            let mut end = max;
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            s.truncate(end);
+        }
+    }
 }
 
 impl Rule {
-    fn is_event(&self) -> bool {
-        self.nodes.iter().any(|n| matches!(&n.kind, Kind::When(Trigger::Event(_))))
+    pub(crate) fn new(name: &str, when: Trigger) -> Self {
+        Self { id: 0, name: name.into(), enabled: false, when, only: vec![], holds: vec![], once: vec![] }
     }
 
-    fn external_denial(&self) -> Option<&'static str> {
-        self.nodes.iter().find_map(|n| match &n.kind {
-            Kind::Do(a) => crate::flow_external::blocked_reason(a).map(|why| why.message()),
-            _ => None,
-        })
+    pub(crate) fn event(&self) -> Option<&Event> {
+        match &self.when {
+            Trigger::Event(e) => Some(e),
+            Trigger::State(_) => None,
+        }
     }
 
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if !text_ok(&self.name, 128) {
-            return Err("нужно короткое имя сценария".into());
-        }
-        if self.nodes.is_empty() || self.nodes.len() > MAX_NODES || self.edges.len() > MAX_EDGES {
-            return Err("допустимо 1–48 блоков и до 80 связей".into());
-        }
-        let mut nodes = BTreeMap::new();
-        let mut trigger = None;
-        let mut actions = 0;
-        let mut external = BTreeSet::new();
-        for n in &self.nodes {
-            if n.id == 0
-                || nodes.insert(n.id, &n.kind).is_some()
-                || !(-8192..=8192).contains(&n.x)
-                || !(-8192..=8192).contains(&n.y)
-            {
-                return Err("повтор номера или недопустимая позиция блока".into());
-            }
-            match &n.kind {
-                Kind::When(t) => {
-                    if trigger.replace(n.id).is_some() {
-                        return Err("нужен один начальный блок «Когда»".into());
-                    }
-                    if matches!(t, Trigger::LowBattery(0 | 101..=255)) {
-                        return Err("порог заряда: 1–100%".into());
-                    }
-                    if let Trigger::Event(e) = t { e.validate()?; }
-                }
-                Kind::If(Condition::OnBatteryBelow(0 | 101..=255)) => {
-                    return Err("порог заряда: 1–100%".into())
-                }
-                Kind::Do(a) => {
-                    actions += 1;
-                    match a {
-                        Action::Brightness(v) | Action::Volume(v) if *v > 100 => {
-                            return Err("значение должно быть 0–100%".into())
-                        }
-                        Action::Theme(s) | Action::Plugin(s) if !text_ok(s, 128) => {
-                            return Err("недопустимое имя темы или плагина".into())
-                        }
-                        Action::NightWallpaper(s) if !text_ok(s, 2048) => {
-                            return Err("выбери файл обоев".into())
-                        }
-                        Action::Shell(s) if !text_ok(s, 2048) => {
-                            return Err("команда: одна видимая строка длиной до 2048 байт".into())
-                        }
-                        _ => {}
-                    }
-                    if matches!(a, Action::Shell(_) | Action::Plugin(_)) && !external.insert(a) {
-                        return Err("одинаковое внешнее действие нельзя добавлять дважды".into());
-                    }
-                }
-                _ => {}
-            }
-        }
-        let Some(start) = trigger else {
-            return Err("нет начального блока «Когда»".into());
+    /// Чего не хватает правилу, чтобы его включить (по-русски, перевод — по таблице).
+    pub(crate) fn problem(&self) -> Option<&'static str> {
+        let when = match &self.when {
+            Trigger::State(c) => c.problem(),
+            Trigger::Event(e) => e.problem(),
         };
-        if Self::is_event(self) && self.nodes.iter().any(|n| n.kind == Kind::Do(Action::StartSpotify)) {
-            return Err(crate::i18n::select(
-                "Одноразовые события не запускают внешние программы",
-                "One-shot events do not launch external programs",
-            ).into());
-        }
-        if actions == 0 {
-            return Err("добавь хотя бы одно действие".into());
-        }
-        let mut links = BTreeSet::new();
-        let mut counts: BTreeMap<u32, usize> = nodes.keys().map(|&id| (id, 0)).collect();
-        for e in &self.edges {
-            let Some(kind) = nodes.get(&e.from) else {
-                return Err("начало связи не существует".into());
-            };
-            let Some(degree) = counts.get_mut(&e.to) else {
-                return Err("конец связи не существует".into());
-            };
-            if e.from == e.to
-                || e.to == start
-                || !links.insert((e.from, e.port))
-                || (matches!(kind, Kind::If(_)) == (e.port == Port::Next))
-            {
-                return Err("порт уже занят или соединение блоков недопустимо".into());
-            }
-            *degree += 1;
-        }
-        if counts.iter().any(|(&id, &n)| id != start && n == 0) {
-            return Err("соедини все блоки со сценарием".into());
-        }
-        let mut queue = VecDeque::from([start]);
-        let mut processed = 0;
-        while let Some(id) = queue.pop_front() {
-            processed += 1;
-            for e in self.edges.iter().filter(|e| e.from == id) {
-                let v = counts.get_mut(&e.to).unwrap();
-                *v -= 1;
-                if *v == 0 {
-                    queue.push_back(e.to);
-                }
-            }
-        }
-        if processed != self.nodes.len() {
-            return Err("цикл или недостижимый блок".into());
-        }
-        Ok(())
+        when.or_else(|| self.only.iter().find_map(Cond::problem))
+            .or_else(|| self.once.iter().find_map(Once::problem))
+            .or_else(|| (self.holds.is_empty() && self.once.is_empty()).then_some("добавь действие"))
     }
 
-    // Предусловие: валидный ациклический граф. При неизвестном датчике нет ветки по умолчанию.
-    fn plan(&self, s: &Snapshot) -> Option<Vec<Action>> {
-        let mut actions = Vec::new();
-        for (_, a) in self.plan_nodes(s)? {
-            if !actions.contains(&a) {
-                actions.push(a);
+    /// Приводит значения к допустимым: файл мог быть поправлен руками.
+    pub(crate) fn sanitize(&mut self) {
+        let mut name: String = self.name.chars().filter(|c| !c.is_control()).take(60).collect();
+        if name.trim().is_empty() {
+            name = "правило".into();
+        }
+        self.name = name;
+        match &mut self.when {
+            Trigger::State(c) => c.sanitize(),
+            Trigger::Event(e) => {
+                e.sanitize();
+                // у события нет «пока»: оно длится мгновение
+                self.holds.clear();
             }
         }
-        Some(actions)
-    }
-    fn plan_nodes(&self, s: &Snapshot) -> Option<Vec<(u32, Action)>> {
-        let start = self
-            .nodes
-            .iter()
-            .find(|n| matches!(n.kind, Kind::When(_)))?;
-        let mut current = Some(start.id);
-        let mut actions = vec![];
-        while let Some(id) = current {
-            let n = self.nodes.iter().find(|n| n.id == id)?;
-            let port = match &n.kind {
-                Kind::When(t) => {
-                    let yes = match t {
-                        Trigger::Game => s.game,
-                        Trigger::LowBattery(v) => s.battery.map(|b| b < *v),
-                        Trigger::Sunset => s.sunset,
-                        Trigger::Headphones => s.headphones,
-                        Trigger::Sharing => s.sharing,
-                        Trigger::Event(_) => s.event,
-                    }?;
-                    if !yes {
-                        return Some(vec![]);
-                    }
-                    Port::Next
-                }
-                Kind::If(c) => {
-                    let b = match c {
-                        Condition::Unplugged => s.unplugged,
-                        Condition::OnBatteryBelow(v) => s.battery.map(|b| b < *v),
-                    }?;
-                    if b {
-                        Port::Yes
-                    } else {
-                        Port::No
-                    }
-                }
-                Kind::Do(a) => {
-                    actions.push((id, a.clone()));
-                    Port::Next
-                }
-            };
-            current = self
-                .edges
-                .iter()
-                .find(|e| e.from == id && e.port == port)
-                .map(|e| e.to);
+        self.only.truncate(MAX_CONDS);
+        self.only.iter_mut().for_each(Cond::sanitize);
+        let mut seen = vec![];
+        self.holds.retain(|h| {
+            let fresh = !seen.contains(&h.key());
+            seen.push(h.key());
+            fresh
+        });
+        self.holds.truncate(MAX_HOLDS);
+        self.holds.iter_mut().for_each(Hold::sanitize);
+        self.once.truncate(MAX_ONCE);
+        self.once.iter_mut().for_each(Once::sanitize);
+        if self.problem().is_some() {
+            self.enabled = false;
         }
-        Some(actions)
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Portable {
-    format: String,
-    version: u8,
-    rule: Rule,
-}
-
-#[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Db {
+#[derive(Default, Serialize, Deserialize)]
+struct Store {
     version: u8,
     next: u32,
-    generation: u64,
     rules: Vec<Rule>,
-    revisions: BTreeMap<u32, u64>,
 }
-impl Db {
-    fn empty() -> Self {
-        Self {
-            version: 1,
-            next: 1,
-            ..Default::default()
+
+/// Состояние правила в памяти: как давно верно, когда сработало.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Live {
+    /// последнее известное значение «триггер и условия верны»
+    pub active: Option<bool>,
+    /// действия «на это время» сейчас наложены
+    pub held: bool,
+    /// последнее наблюдение события (счётчик или номер минуты)
+    seen: Option<u64>,
+    pub fired: Option<SystemTime>,
+}
+
+/// Что движку известно о мире на этом шаге.
+pub(crate) struct Inputs<'a> {
+    pub cond: &'a dyn Fn(&Cond) -> Option<bool>,
+    /// событие как растущий счётчик / номер минуты; 0 — сейчас не происходит, None — неизвестно
+    pub event: &'a dyn Fn(&Event) -> Option<u64>,
+    /// правила, запущенные вручную с прошлого шага
+    pub manual: &'a [u32],
+    /// идёт настоящий вход в сессию: уже верные правила «один раз» тоже срабатывают
+    pub login: bool,
+    /// предпросмотр настроек, экранное время: «один раз» не выполняется
+    pub blocked: bool,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Step {
+    pub holds: Vec<(u32, Hold)>,
+    pub once: Vec<(u32, String, Once)>,
+}
+
+fn all(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut known = true;
+    for v in values {
+        match v {
+            Some(false) => return Some(false),
+            None => known = false,
+            Some(true) => {}
         }
     }
-    fn check(&self) -> Result<(), String> {
-        if self.version != 1
-            || self.next == 0
-            || self.rules.len() > MAX_RULES
-            || self.revisions.len() != self.rules.len()
-        {
-            return Err("неизвестный или повреждённый файл Flow".into());
-        }
-        let mut ids = BTreeSet::new();
-        for rule in &self.rules {
-            if rule.id == 0
-                || rule.id >= self.next
-                || !ids.insert(rule.id)
-                || !self
-                    .revisions
-                    .get(&rule.id)
-                    .is_some_and(|&r| r > 0 && r <= self.generation)
-            {
-                return Err("повреждены идентификаторы Flow".into());
-            }
-            rule.validate()?;
-        }
-        Ok(())
-    }
+    known.then_some(true)
 }
+
 pub(crate) struct Flow {
     pub rules: Vec<Rule>,
-    file: PathBuf,
     next: u32,
-    generation: u64,
-    revisions: BTreeMap<u32, u64>,
+    file: PathBuf,
+    /// файл не читается: ничего не перезаписываем
     pub error: Option<String>,
-    previous: BTreeMap<u32, (u64, Vec<Action>)>,
-    pub(crate) events: crate::flow_when::Edges,
-    baseline: Db,
-    unsaved_off: BTreeSet<u32>,
+    pub live: BTreeMap<u32, Live>,
+    login_at: Option<std::time::Instant>,
 }
 
-fn read_regular(path: &Path, limit: usize) -> io::Result<String> {
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)?;
-    let m = f.metadata()?;
-    if !m.is_file() || m.len() > limit as u64 {
-        return Err(io::Error::other("не обычный файл или слишком большой"));
-    }
-    let mut s = String::new();
-    f.take(limit as u64 + 1).read_to_string(&mut s)?;
-    if s.len() > limit {
-        return Err(io::Error::other("файл слишком большой"));
-    }
-    Ok(s)
-}
-fn load_db(path: &Path) -> Result<Db, String> {
-    match read_regular(path, MAX_STORE_BYTES) {
-        Ok(s) => {
-            let d: Db = serde_json::from_str(&s).map_err(|e| e.to_string())?;
-            d.check()?;
-            Ok(d)
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Db::empty()),
-        Err(e) => Err(e.to_string()),
-    }
-}
 impl Flow {
-    pub(crate) fn load(path: PathBuf) -> Self {
-        let (mut db, error) = match load_db(&path) {
-            Ok(db) => (db, None),
-            Err(e) => (Db::empty(), Some(e)),
-        };
-        let baseline = db.clone();
-        // Даже вручную подменённый enabled не служит разрешением; не меняем файл на старте.
-        for rule in &mut db.rules {
-            if rule.external_denial().is_some()
-                || rule.nodes.iter().any(|n| {
-                    matches!(
-                        n.kind,
-                        Kind::Do(Action::StartSpotify | Action::Volume(_) | Action::Brightness(_))
-                    )
-                })
-            {
-                rule.enabled = false;
+    pub(crate) fn load_default() -> Self {
+        Self::load(crate::config::config_dir().join(FILE))
+    }
+
+    /// Пустая заглушка без файла: на время шага, пока настоящий Flow вынут из State.
+    pub(crate) fn detached() -> Self {
+        Self { rules: vec![], next: 1, file: PathBuf::new(), error: Some(String::new()), live: BTreeMap::new(), login_at: None }
+    }
+
+    pub(crate) fn load(file: PathBuf) -> Self {
+        let mut flow = Self { rules: vec![], next: 1, file, error: None, live: BTreeMap::new(), login_at: None };
+        let read = std::fs::metadata(&flow.file).and_then(|m| {
+            if m.len() > MAX_FILE {
+                Err(std::io::Error::other("файл больше 512 КиБ"))
+            } else {
+                std::fs::read_to_string(&flow.file)
             }
+        });
+        match read {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => flow.error = Some(e.to_string()),
+            Ok(text) => match serde_json::from_str::<Store>(&text) {
+                Ok(store) if store.version == 2 => {
+                    let mut ids = std::collections::BTreeSet::new();
+                    for mut r in store.rules.into_iter().take(MAX_RULES) {
+                        if r.id == 0 || !ids.insert(r.id) {
+                            continue;
+                        }
+                        r.sanitize();
+                        flow.rules.push(r);
+                    }
+                    flow.next = store.next.max(ids.last().map_or(1, |m| m + 1));
+                }
+                Ok(_) => flow.error = Some("неизвестная версия файла".into()),
+                Err(e) => flow.error = Some(e.to_string()),
+            },
         }
-        Self {
-            rules: db.rules,
-            file: path,
-            next: db.next,
-            generation: db.generation,
-            revisions: db.revisions,
-            error,
-            previous: BTreeMap::new(),
-            events: Default::default(),
-            baseline,
-            unsaved_off: BTreeSet::new(),
-        }
+        flow
     }
-    pub(crate) fn needs_disable_retry(&self, id: u32) -> bool {
-        self.unsaved_off.contains(&id)
-    }
-    pub(crate) fn revision(&self, id: u32) -> u64 {
-        self.revisions.get(&id).copied().unwrap_or(0)
-    }
-    fn db(&self) -> Db {
-        Db {
-            version: 1,
-            next: self.next,
-            generation: self.generation,
-            rules: self.rules.clone(),
-            revisions: self.revisions.clone(),
-        }
-    }
-    fn save(&mut self, mut db: Db) -> Result<(), String> {
-        if self.error.is_some() {
-            return Err("файл Flow повреждён: ничего не перезаписано".into());
-        }
-        let dir = self.file.parent().ok_or("нет папки Flow")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(dir.join(".flow-v1.lock"))
-            .map_err(|e| e.to_string())?;
-        if !lock.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("неверный файл блокировки Flow".into());
-        }
-        lock.try_lock()
-            .map_err(|_| "Flow сохраняется в другом окне; повтори позже".to_string())?;
-        let current = load_db(&self.file)?;
-        if current != self.baseline {
-            return Err("сценарии изменены в другой копии hikari; открой настройки заново после перезапуска".into());
-        }
-        db.generation = self
-            .generation
-            .checked_add(1)
-            .ok_or("исчерпан номер редакции")?;
-        db.check()?;
-        let data = serde_json::to_vec(&db).map_err(|e| e.to_string())?;
-        if data.len() > MAX_STORE_BYTES {
-            return Err("хранилище Flow заполнено".into());
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        tmp.write_all(&data)
-            .and_then(|_| tmp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
-        tmp.persist(&self.file).map_err(|e| e.to_string())?;
-        // rename уже завершён: состояние в памяти обязано ему соответствовать.
-        let _ = File::open(dir).and_then(|f| f.sync_all());
-        self.unsaved_off.clear();
-        self.baseline = db.clone();
-        self.rules = db.rules;
-        self.revisions = db.revisions;
-        self.next = db.next;
-        self.generation = db.generation;
-        Ok(())
-    }
-    pub(crate) fn put(&mut self, mut rule: Rule) -> Result<u32, String> {
-        rule.validate()?;
-        rule.enabled = false;
-        let mut db = self.db();
-        if rule.id == 0 {
-            if db.rules.len() >= MAX_RULES {
-                return Err("лимит: 32 сценария".into());
-            }
-            rule.id = db.next;
-            db.next = db.next.checked_add(1).ok_or("исчерпаны номера сценариев")?;
-            db.rules.push(rule.clone());
-        } else {
-            *db.rules
-                .iter_mut()
-                .find(|r| r.id == rule.id)
-                .ok_or("нет сценария")? = rule.clone();
-        }
-        db.revisions.insert(
-            rule.id,
-            self.generation.checked_add(1).ok_or("исчерпаны редакции")?,
-        );
-        self.save(db)?;
-        self.previous.remove(&rule.id);
-        self.events.remove(rule.id);
-        Ok(rule.id)
-    }
-    pub(crate) fn remove(&mut self, id: u32) -> Result<(), String> {
-        let mut db = self.db();
-        if db.revisions.remove(&id).is_none() {
-            return Err("нет сценария".into());
-        }
-        db.rules.retain(|r| r.id != id);
-        if let Err(e) = self.save(db) {
-            self.disable_locally(id);
-            return Err(format!(
-                "Сценарий остановлен в этом сеансе, но удаление не записано: {e}"
+
+    pub(crate) fn save(&self) -> Result<(), String> {
+        if let Some(e) = &self.error {
+            return Err(crate::tf!(
+                "файл правил не читается ({}): он не будет перезаписан",
+                "the rules file cannot be read ({}): it will not be overwritten",
+                e
             ));
         }
-        self.previous.remove(&id);
-        self.events.remove(id);
+        let dir = self.file.parent().ok_or("нет папки")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let store = Store { version: 2, next: self.next, rules: self.rules.clone() };
+        let data = serde_json::to_vec_pretty(&store).map_err(|e| e.to_string())?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        tmp.write_all(&data).and_then(|_| tmp.as_file().sync_all()).map_err(|e| e.to_string())?;
+        tmp.persist(&self.file).map_err(|e| e.to_string())?;
         Ok(())
     }
-    fn disable_locally(&mut self, id: u32) {
-        if let Some(r) = self.rules.iter_mut().find(|r| r.id == id) {
-            r.enabled = false;
-        }
-        self.previous.remove(&id);
-        self.events.remove(id);
-        self.unsaved_off.insert(id);
+
+    pub(crate) fn rule(&self, id: u32) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.id == id)
     }
-    pub(crate) fn set_enabled(&mut self, id: u32, on: bool) -> Result<(), String> {
-        let mut db = self.db();
-        let r = db
-            .rules
-            .iter_mut()
-            .find(|r| r.id == id)
-            .ok_or("нет сценария")?;
-        if on {
-            if let Some(reason) = r.external_denial() {
-                return Err(reason.into());
-            }
-        }
-        if r.enabled == on && !self.unsaved_off.contains(&id) {
+
+    /// Правка правила: значения приводятся к допустимым, его прошлое состояние забывается.
+    pub(crate) fn edit(&mut self, id: u32, f: impl FnOnce(&mut Rule)) -> Result<(), String> {
+        let r = self.rules.iter_mut().find(|r| r.id == id).ok_or("нет правила")?;
+        let before = r.clone();
+        f(r);
+        r.id = id;
+        r.sanitize();
+        if *r == before {
             return Ok(());
         }
-        if on {
-            r.validate()?;
+        let keep_enabled = r.enabled == before.enabled;
+        if !keep_enabled || r.when != before.when || r.only != before.only {
+            self.live.remove(&id);
         }
-        r.enabled = on;
-        if let Err(e) = self.save(db) {
-            if !on {
-                self.disable_locally(id);
-                return Err(format!(
-                    "Отключено в этом сеансе, но настройка не сохранена: {e}"
-                ));
-            }
+        self.save()
+    }
+
+    pub(crate) fn add(&mut self, mut rule: Rule) -> Result<u32, String> {
+        if self.rules.len() >= MAX_RULES {
+            return Err(crate::tf!("не больше {} правил", "at most {} rules", MAX_RULES));
+        }
+        rule.id = self.next;
+        rule.enabled = false;
+        rule.sanitize();
+        self.next += 1;
+        self.rules.push(rule);
+        if let Err(e) = self.save() {
+            self.rules.pop();
+            self.next -= 1;
             return Err(e);
         }
-        if !on {
-            self.previous.remove(&id);
+        Ok(self.next - 1)
+    }
+
+    pub(crate) fn remove(&mut self, id: u32) -> Result<(), String> {
+        let at = self.rules.iter().position(|r| r.id == id).ok_or("нет правила")?;
+        let gone = self.rules.remove(at);
+        if let Err(e) = self.save() {
+            self.rules.insert(at, gone);
+            return Err(e);
         }
-        self.events.remove(id);
+        self.live.remove(&id);
         Ok(())
     }
-    pub(crate) fn export(&self, id: u32) -> Result<String, String> {
-        let mut rule = self
-            .rules
-            .iter()
-            .find(|r| r.id == id)
-            .ok_or("нет сценария")?
-            .clone();
-        rule.id = 0;
-        rule.enabled = false;
-        serde_json::to_string_pretty(&Portable {
-            format: "hikari-flow".into(),
-            version: 1,
-            rule,
-        })
-        .map_err(|e| e.to_string())
-    }
-    pub(crate) fn import(&mut self, json: &str) -> Result<u32, String> {
-        if json.len() > MAX_IMPORT_BYTES {
-            return Err("сценарий больше 256 КиБ".into());
-        }
-        let mut p: Portable =
-            serde_json::from_str(json).map_err(|e| format!("неверный файл Flow: {e}"))?;
-        if p.format != "hikari-flow" || p.version != 1 {
-            return Err("неподдерживаемая версия Flow".into());
-        }
-        p.rule.id = 0;
-        p.rule.enabled = false;
-        self.put(p.rule)
-    }
-    pub(crate) fn simulate(rule: &Rule, s: &Snapshot) -> Result<Vec<Action>, String> {
-        rule.validate()?;
-        rule.plan(s).ok_or_else(|| "нет данных от датчика".into())
-    }
-    /// One-shot edges are not inferred from held privacy levels. Preserve unknown telemetry as
-    /// unknown, and distinguish two visually identical launch nodes on different branches.
-    pub(crate) fn rule_event(rule: &Rule) -> Option<&crate::flow_when::Event> {
-        rule.nodes.iter().find_map(|node| match &node.kind {
-            Kind::When(Trigger::Event(event)) => Some(event),
-            _ => None,
-        })
-    }
 
-    fn rule_facts(&self, rule: &Rule, facts: &Snapshot) -> Snapshot {
-        let mut own = facts.clone();
-        if Self::rule_event(rule).is_some() {
-            own.event = Some(self.events.level(rule.id, self.revision(rule.id), std::time::Instant::now()));
-        }
-        own
-    }
-
-    pub(crate) fn spotify_levels(
-        &self,
-        facts: &Snapshot,
-    ) -> Vec<(crate::flow_launch::Key, Option<bool>)> {
-        let mut out = Vec::new();
-        for rule in self.rules.iter().filter(|r| r.enabled) {
-            if !rule
-                .nodes
-                .iter()
-                .any(|n| n.kind == Kind::Do(Action::StartSpotify))
-            {
-                continue;
+    pub(crate) fn set_enabled(&mut self, id: u32, on: bool) -> Result<(), String> {
+        if on {
+            if let Some(p) = self.rule(id).and_then(Rule::problem) {
+                return Err(crate::i18n::tr(p).into());
             }
-            let plan = rule
-                .external_denial()
-                .is_none()
-                .then(|| rule.plan_nodes(&self.rule_facts(rule, facts)))
-                .flatten();
-            for n in rule
-                .nodes
-                .iter()
-                .filter(|n| n.kind == Kind::Do(Action::StartSpotify))
-            {
-                let key = crate::flow_launch::Key {
-                    rule: rule.id,
-                    node: n.id,
-                    revision: self.revision(rule.id),
-                };
-                out.push((
-                    key,
-                    plan.as_ref()
-                        .map(|actions| actions.iter().any(|(id, _)| *id == n.id)),
-                ));
+        }
+        self.edit(id, |r| r.enabled = on)
+    }
+
+    /// Настоящий вход в сессию: первые минуты правила, которые уже верны, тоже срабатывают.
+    pub(crate) fn start_login(&mut self) {
+        self.login_at = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn logging_in(&self) -> bool {
+        self.login_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120))
+    }
+
+    /// Для модуля бара: событие правила (ручной запуск — Event::Manual).
+    pub(crate) fn rule_event(rule: &Rule) -> Option<&Event> {
+        rule.event()
+    }
+
+    /// Один шаг: что держать сейчас и что выполнить один раз.
+    pub(crate) fn step(&mut self, inp: &Inputs) -> Step {
+        let mut out = Step::default();
+        let login = inp.login;
+        self.live.retain(|id, _| self.rules.iter().any(|r| r.id == *id && r.enabled));
+        for r in self.rules.iter().filter(|r| r.enabled) {
+            let live = self.live.entry(r.id).or_default();
+            let only = all(r.only.iter().map(|c| (inp.cond)(c)));
+            let fire = match &r.when {
+                Trigger::State(c) => {
+                    let now = all([(inp.cond)(c), only]);
+                    let mut fire = false;
+                    if let Some(v) = now {
+                        fire = v && (live.active == Some(false) || (live.active.is_none() && login));
+                        live.active = Some(v);
+                        live.held = v;
+                    }
+                    if live.held {
+                        out.holds.extend(r.holds.iter().map(|h| (r.id, h.clone())));
+                    }
+                    fire
+                }
+                Trigger::Event(e) => {
+                    let happened = match e {
+                        Event::Manual => inp.manual.contains(&r.id),
+                        Event::Login => {
+                            let first = login && live.seen.is_none();
+                            if first {
+                                live.seen = Some(1);
+                            }
+                            first
+                        }
+                        _ => {
+                            let seen = (inp.event)(e);
+                            let hit = matches!((live.seen, seen), (Some(a), Some(b)) if b != 0 && b != a);
+                            if seen.is_some() {
+                                live.seen = seen;
+                            }
+                            hit
+                        }
+                    };
+                    live.active = Some(happened);
+                    happened && only == Some(true)
+                }
+            };
+            if fire && !inp.blocked && !r.once.is_empty() {
+                live.fired = Some(SystemTime::now());
+                out.once.extend(r.once.iter().map(|o| (r.id, r.name.clone(), o.clone())));
             }
         }
         out
     }
-    pub(crate) fn reconcile(&mut self, s: &Snapshot) -> Vec<(u32, Action)> {
-        let mut out = vec![];
-        self.previous
-            .retain(|id, _| self.rules.iter().any(|r| r.id == *id && r.enabled));
-        for r in self
-            .rules
-            .iter()
-            .filter(|r| r.enabled && r.external_denial().is_none())
-        {
-            let rev = self.revision(r.id);
-            let facts = self.rule_facts(r, s);
-            let held = self.previous.entry(r.id).or_insert((rev, vec![]));
-            if rev != held.0 {
-                *held = (rev, vec![]);
-            }
-            if let Some(plan) = r.plan(&facts) {
-                held.1 = plan;
-            } else if Self::rule_event(r).is_some() {
-                held.1.clear();
-            }
-            out.extend(held.1.iter().cloned().map(|a| (r.id, a)));
-        }
-        out
-    }
-    pub(crate) fn template(index: usize) -> Rule {
-        use Action::*;
-        let (name, t, c, acts): (&str, Trigger, Option<Condition>, Vec<Action>) = match index {
+
+    /// Заготовки: ни одна не привязана к конкретной программе.
+    pub(crate) fn template(i: usize) -> Option<Rule> {
+        use crate::flow_when::{EVERY_DAY, WORKDAYS};
+        let (name, when, only, holds, once): (&str, Trigger, Vec<Cond>, Vec<Hold>, Vec<Once>) = match i {
             0 => (
-                "Игровой режим",
-                Trigger::Game,
-                None,
-                vec![HideBar, HideDock, Quiet, PauseWallpaper],
+                "Игра",
+                Trigger::State(if crate::features::NIRI { Cond::Game } else { Cond::Sharing }),
+                vec![],
+                vec![Hold::HideBar, Hold::HideDock, Hold::Quiet, Hold::PauseWallpaper],
+                vec![],
             ),
             1 => (
-                "Экономия батареи",
-                Trigger::LowBattery(20),
-                Some(Condition::Unplugged),
-                vec![DisableAnimations],
+                "Ночь",
+                Trigger::State(Cond::Time { from: 23 * 60, to: 7 * 60, days: EVERY_DAY }),
+                vec![],
+                vec![Hold::Volume { pct: 30 }, Hold::NightLight, Hold::Quiet],
+                vec![],
             ),
-            2 => ("Вечер", Trigger::Sunset, None, vec![NightLight]),
-            3 => ("Музыка", Trigger::Headphones, None, vec![ShowVinyl]),
-            _ => (
-                "Начало трансляции",
-                Trigger::Sharing,
-                None,
-                vec![HidePhotos, Quiet],
+            2 => (
+                "Мало заряда",
+                Trigger::State(Cond::BatteryBelow { pct: 20 }),
+                vec![Cond::OnBattery],
+                vec![Hold::PowerSaver, Hold::NoAnimations, Hold::PauseWallpaper],
+                vec![Once::Notify { text: "Заряд ниже 20 %: включена экономия".into() }],
             ),
+            3 => (
+                "Показ экрана",
+                Trigger::State(Cond::Sharing),
+                vec![],
+                vec![Hold::Quiet, Hold::HidePhotos],
+                vec![],
+            ),
+            4 => (
+                "Начало рабочего дня",
+                Trigger::Event(Event::At { at: 9 * 60, days: WORKDAYS }),
+                vec![],
+                vec![],
+                vec![Once::Notify { text: "Пора за работу".into() }],
+            ),
+            _ => return None,
         };
-        let mut kinds = vec![Kind::When(t)];
-        if let Some(c) = c {
-            kinds.push(Kind::If(c));
-        }
-        kinds.extend(acts.into_iter().map(Kind::Do));
-        let nodes: Vec<_> = kinds
-            .into_iter()
-            .enumerate()
-            .map(|(i, kind)| Node {
-                id: i as u32 + 1,
-                kind,
-                x: 16 + 158 * (i as i32 % 3),
-                y: 24 + 85 * (i as i32 / 3),
-            })
-            .collect();
-        let edges = nodes
-            .windows(2)
-            .map(|p| Edge {
-                from: p[0].id,
-                to: p[1].id,
-                port: if matches!(p[0].kind, Kind::If(_)) {
-                    Port::Yes
-                } else {
-                    Port::Next
-                },
-            })
-            .collect();
-        Rule {
-            id: 0,
-            name: name.into(),
-            enabled: false,
-            nodes,
-            edges,
-        }
+        let mut r = Rule::new(name, when);
+        r.only = only;
+        r.holds = holds;
+        r.once = once;
+        Some(r)
     }
+
+    pub(crate) const TEMPLATES: usize = 5;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn file(dir: &tempfile::TempDir) -> PathBuf {
-        dir.path().join("hikari/flow-v1.json")
-    }
-    fn rule0() -> Rule {
-        Flow::template(0)
-    }
-    #[test]
-    fn templates_are_valid_off_and_connected() {
-        for i in 0..5 {
-            let r = Flow::template(i);
-            assert!(!r.enabled);
-            assert_eq!(r.id, 0);
-            r.validate().unwrap();
-        }
-    }
-    #[test]
-    fn off_cold_start_does_not_create_any_directory_or_file() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(file(&d));
-        assert!(f.error.is_none());
-        assert!(f.rules.is_empty());
-        assert!(f.reconcile(&Snapshot::default()).is_empty());
-        assert!(!file(&d).parent().unwrap().exists());
-    }
-    #[test]
-    fn no_branch_works_and_unknown_doesnt_choose_no() {
-        let mut r = Flow::template(1);
-        r.nodes.push(Node {
-            id: 30,
-            kind: Kind::Do(Action::Quiet),
-            x: 200,
-            y: 40,
-        });
-        r.edges.push(Edge {
-            from: 2,
-            port: Port::No,
-            to: 30,
-        });
-        let mut s = Snapshot {
-            battery: Some(19),
-            ..Default::default()
-        };
-        assert!(Flow::simulate(&r, &s).is_err());
-        s.unplugged = Some(false);
-        assert_eq!(Flow::simulate(&r, &s).unwrap(), vec![Action::Quiet]);
-        s.unplugged = Some(true);
-        assert_eq!(
-            Flow::simulate(&r, &s).unwrap(),
-            vec![Action::DisableAnimations]
-        );
-        s.battery = Some(20);
-        assert!(Flow::simulate(&r, &s).unwrap().is_empty());
-    }
-    #[test]
-    fn cycles_duplicates_unreachable_missing_port_invalid_bounds_rejected() {
-        let r = rule0();
-        for f in [0, 1, 2, 3, 4, 5, 6, 7, 8] {
-            let mut r = r.clone();
-            match f {
-                0 => r.edges[0].to = r.nodes[0].id,
-                1 => r.edges.push(r.edges[0].clone()),
-                2 => {
-                    r.edges.remove(0);
-                }
-                3 => r.edges[0].port = Port::Yes,
-                4 => r.nodes[1].id = r.nodes[0].id,
-                5 => r.nodes[1].x = i32::MIN,
-                6 => r.nodes[0].kind = Kind::When(Trigger::LowBattery(150)),
-                7 => r.nodes[1].kind = Kind::Do(Action::Volume(255)),
-                _ => r.nodes[1].kind = Kind::Do(Action::Shell("show\u{202e}different text".into())),
-            }
-            assert!(r.validate().is_err(), "{f}");
-        }
-        let mut r = r.clone();
-        r.edges.push(Edge {
-            from: r.nodes.last().unwrap().id,
-            port: Port::Next,
-            to: r.nodes[1].id,
-        });
-        assert!(r.validate().is_err());
-    }
-    #[test]
-    fn imports_get_new_identity_disabled_and_no_grants() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(file(&d));
-        let mut r = Flow::template(4);
-        r.enabled = true;
-        let one = f.put(r).unwrap();
-        assert!(!f.rules[0].enabled);
-        f.set_enabled(one, true).unwrap();
-        let mut e: serde_json::Value = serde_json::from_str(&f.export(one).unwrap()).unwrap();
-        assert_eq!(e["rule"]["id"], 0);
-        assert_eq!(e["rule"]["enabled"], false);
-        e["rule"]["enabled"] = true.into();
-        e["rule"]["id"] = one.into();
-        let two = f.import(&e.to_string()).unwrap();
-        assert_ne!(one, two);
-        assert!(!f.rules[1].enabled);
-        e["rule"]["grants"] = true.into();
-        assert!(f.import(&e.to_string()).is_err());
-        e.as_object_mut().unwrap().remove("rule");
-        assert!(f.import(&e.to_string()).is_err());
-    }
-    #[test]
-    fn active_sharing_holds_on_unknown_but_never_arms_from_unknown() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(file(&d));
-        let id = f.put(Flow::template(4)).unwrap();
-        f.set_enabled(id, true).unwrap();
-        assert!(f.reconcile(&Snapshot::default()).is_empty());
-        let s = Snapshot {
-            sharing: Some(true),
-            ..Default::default()
-        };
-        let active = f.reconcile(&s);
-        assert_eq!(active, vec![(id, Action::HidePhotos), (id, Action::Quiet)]);
-        for _ in 0..100 {
-            assert_eq!(f.reconcile(&s), active);
-        }
-        assert_eq!(f.reconcile(&Snapshot::default()), active);
-        assert!(f
-            .reconcile(&Snapshot {
-                sharing: Some(false),
-                ..Default::default()
-            })
-            .is_empty());
-        f.set_enabled(id, false).unwrap();
-        assert!(f.reconcile(&s).is_empty());
-        f.set_enabled(id, true).unwrap();
-        assert_eq!(f.reconcile(&s), active);
-        f.remove(id).unwrap();
-        assert!(f.reconcile(&s).is_empty());
-    }
-    #[test]
-    fn edit_revision_never_reusable_even_after_revert_or_remove() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(file(&d));
-        let id = f.put(rule0()).unwrap();
-        let first = f.revision(id);
-        f.set_enabled(id, true).unwrap();
-        assert_eq!(first, f.revision(id));
-        let mut r = f.rules[0].clone();
-        r.name.push_str(" 2");
-        f.put(r.clone()).unwrap();
-        assert!(!f.rules[0].enabled);
-        assert!(f.revision(id) > first);
-        let second = f.revision(id);
-        r.name = rule0().name;
-        f.put(r).unwrap();
-        assert!(f.revision(id) > second);
-        let mut reloaded = Flow::load(file(&d));
-        assert_eq!(reloaded.revision(id), f.revision(id));
-        reloaded.remove(id).unwrap();
-        let next = reloaded.put(rule0()).unwrap();
-        assert!(next > id);
-    }
-    #[test]
-    fn corrupted_or_concurrently_modified_store_never_overwritten() {
-        let d = tempfile::tempdir().unwrap();
-        let mut a = Flow::load(file(&d));
-        let mut b = Flow::load(file(&d));
-        let id = a.put(rule0()).unwrap();
-        assert!(b.put(Flow::template(3)).is_err());
-        let mut c = Flow::load(file(&d));
-        assert_eq!(c.rules.len(), 1);
-        assert_eq!(c.rules[0].id, id);
-        std::fs::write(file(&d), b"broken").unwrap();
-        assert!(c.remove(id).is_err());
-        let mut c = Flow::load(file(&d));
-        assert!(c.error.is_some());
-        assert!(c.put(rule0()).is_err());
-        assert_eq!(std::fs::read(file(&d)).unwrap(), b"broken");
-    }
-    #[test]
-    fn oversized_import_format_version_and_graph_limits() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(file(&d));
-        assert!(f.import(&" ".repeat(MAX_IMPORT_BYTES + 1)).is_err());
-        let id = f.put(rule0()).unwrap();
-        let json = f.export(id).unwrap();
-        let mut e: serde_json::Value = serde_json::from_str(&json).unwrap();
-        e["version"] = 2.into();
-        assert!(f.import(&e.to_string()).is_err());
-        let mut r = rule0();
-        r.nodes.resize(49, r.nodes[0].clone());
-        assert!(r.validate().is_err());
-    }
-}
+    use crate::flow_when::EVERY_DAY;
 
-#[cfg(test)]
-mod import_safety {
-    use super::*;
-    #[test]
-    fn embedded_shell_or_plugin_cannot_arm_an_otherwise_native_graph() {
+    fn flow() -> (tempfile::TempDir, Flow) {
         let d = tempfile::tempdir().unwrap();
-        for (i, act) in [
-            Action::Shell("echo no".into()),
-            Action::Plugin("unknown".into()),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let path = d.path().join(format!("case-{i}/flow-v1.json"));
-            let mut f = Flow::load(path.clone());
-            let mut r = Flow::template(4);
-            r.nodes[1].kind = Kind::Do(act);
-            let id = f.put(r).unwrap();
-            assert!(f.set_enabled(id, true).is_err());
-            let mut raw: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            raw["rules"][0]["enabled"] = true.into();
-            std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
-            let mut f = Flow::load(path);
-            assert!(!f.rules[0].enabled);
-            assert!(f
-                .reconcile(&Snapshot {
-                    sharing: Some(true),
-                    ..Default::default()
-                })
-                .is_empty());
-        }
+        let f = Flow::load(d.path().join(FILE));
+        (d, f)
     }
-}
 
-#[cfg(test)]
-mod manual_disk_edit {
-    use super::*;
-    #[test]
-    fn edit_without_advanced_generation_is_not_clobbered() {
-        let d = tempfile::tempdir().unwrap();
-        let pathname = d.path().join("flow-v1.json");
-        let mut f = Flow::load(pathname.clone());
-        let id = f.put(Flow::template(0)).unwrap();
-        let mut raw: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&pathname).unwrap()).unwrap();
-        raw["rules"][0]["name"] = "user renamed".into();
-        let bytes = serde_json::to_vec(&raw).unwrap();
-        std::fs::write(&pathname, &bytes).unwrap();
-        assert!(f.remove(id).is_err());
-        assert_eq!(std::fs::read(&pathname).unwrap(), bytes);
-        let fresh = Flow::load(pathname);
-        assert_eq!(fresh.rules[0].name, "user renamed");
+    fn rule(when: Trigger) -> Rule {
+        let mut r = Rule::new("t", when);
+        r.holds = vec![Hold::HideBar];
+        r.once = vec![Once::Notify { text: "hi".into() }];
+        r
     }
-}
 
-#[cfg(test)]
-mod local_actions_tests {
-    use super::*;
+    fn step(f: &mut Flow, cond: &dyn Fn(&Cond) -> Option<bool>, event: &dyn Fn(&Event) -> Option<u64>) -> Step {
+        f.step(&Inputs { cond, event, manual: &[], login: false, blocked: false })
+    }
+
     #[test]
-    fn failed_disable_releases_now_and_can_be_retried() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(d.path().join("flow-v1.json"));
-        let id = f.put(Flow::template(4)).unwrap();
+    fn missing_file_is_empty_and_save_roundtrips() {
+        let (d, mut f) = flow();
+        assert!(f.error.is_none() && f.rules.is_empty());
+        assert!(!d.path().join(FILE).exists());
+        let id = f.add(rule(Trigger::State(Cond::Dark))).unwrap();
         f.set_enabled(id, true).unwrap();
-        let active = Snapshot {
-            sharing: Some(true),
-            ..Default::default()
-        };
-        assert!(!f.reconcile(&active).is_empty());
-        let lock = File::open(d.path().join(".flow-v1.lock")).unwrap();
-        lock.lock().unwrap();
-        assert!(f.set_enabled(id, false).is_err());
-        assert!(f.reconcile(&active).is_empty());
-        assert!(Flow::load(d.path().join("flow-v1.json")).rules[0].enabled);
-        drop(lock);
-        f.set_enabled(id, false).unwrap();
-        assert!(!Flow::load(d.path().join("flow-v1.json")).rules[0].enabled);
+        let back = Flow::load(d.path().join(FILE));
+        assert_eq!(back.rules, f.rules);
+        assert!(back.rules[0].enabled);
     }
-    #[test]
-    fn two_launch_nodes_do_not_share_edges_or_persist_consent() {
-        let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("flow-v1.json");
-        let mut f = Flow::load(path.clone());
-        let mut r = Flow::template(1);
-        r.nodes[2].kind = Kind::Do(Action::StartSpotify);
-        r.nodes.push(Node {
-            id: 7,
-            x: 20,
-            y: 160,
-            kind: Kind::Do(Action::StartSpotify),
-        });
-        r.edges.push(Edge {
-            from: 2,
-            port: Port::No,
-            to: 7,
-        });
-        let id = f.put(r).unwrap();
-        f.set_enabled(id, true).unwrap();
-        let mut s = Snapshot {
-            battery: Some(10),
-            unplugged: Some(true),
-            ..Default::default()
-        };
-        let levels = |f: &Flow, s: &Snapshot| {
-            f.spotify_levels(s)
-                .into_iter()
-                .map(|(k, l)| (k.node, l))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(levels(&f, &s), vec![(3, Some(true)), (7, Some(false))]);
-        s.unplugged = Some(false);
-        assert_eq!(levels(&f, &s), vec![(3, Some(false)), (7, Some(true))]);
-        s.unplugged = None;
-        assert_eq!(levels(&f, &s), vec![(3, None), (7, None)]);
-        assert!(
-            !Flow::load(path).rules[0].enabled,
-            "no approval survives restart"
-        );
-    }
-}
 
-#[cfg(test)]
-mod hardware_consent_tests {
-    use super::*;
     #[test]
-    fn neither_native_level_action_survives_restart_or_import_armed() {
+    fn broken_or_old_file_is_never_overwritten() {
         let d = tempfile::tempdir().unwrap();
-        for (index, action) in [Action::Volume(45), Action::Brightness(30)]
-            .into_iter()
-            .enumerate()
-        {
-            let path = d.path().join(format!("case-{index}/flow.json"));
-            let mut f = Flow::load(path.clone());
-            let mut r = Flow::template(4);
-            r.nodes[1].kind = Kind::Do(action);
-            let id = f.put(r).unwrap();
-            f.set_enabled(id, true).unwrap();
-            assert!(f.rules[0].enabled);
-            let mut f = Flow::load(path);
-            assert!(!f.rules[0].enabled);
-            let mut exported: serde_json::Value =
-                serde_json::from_str(&f.export(id).unwrap()).unwrap();
-            exported["rule"]["enabled"] = true.into();
-            let imported = f.import(&exported.to_string()).unwrap();
-            assert!(f.rules.iter().any(|r| r.id == imported && !r.enabled));
-        }
+        let p = d.path().join(FILE);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "{ not json").unwrap();
+        let mut f = Flow::load(p.clone());
+        assert!(f.error.is_some());
+        assert!(f.add(rule(Trigger::State(Cond::Dark))).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json");
+        // старый граф лежит рядом в другом файле и не читается
+        std::fs::write(p.with_file_name("flow-v1.json"), "{}").unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert!(Flow::load(p).rules.is_empty());
     }
+
     #[test]
-    fn secretly_enabled_denied_external_graph_cannot_report_one_shot_level() {
-        let d = tempfile::tempdir().unwrap();
-        let mut f = Flow::load(d.path().join("flow.json"));
-        let mut r = Flow::template(4);
-        r.nodes[1].kind = Kind::Do(Action::StartSpotify);
-        r.nodes[2].kind = Kind::Do(Action::Plugin("untrusted".into()));
-        let _id = f.put(r).unwrap();
-        // Simulate an in-memory programming error, not a bypass in the supported loader.
-        f.rules[0].enabled = true;
-        let s = Snapshot {
-            sharing: Some(true),
-            ..Default::default()
+    fn incomplete_rules_cannot_be_enabled() {
+        let (_d, mut f) = flow();
+        let id = f.add(Rule::new("пусто", Trigger::State(Cond::Dark))).unwrap();
+        assert!(f.set_enabled(id, true).is_err());
+        f.edit(id, |r| r.once.push(Once::Launch { app: String::new() })).unwrap();
+        assert!(f.set_enabled(id, true).is_err());
+        f.edit(id, |r| r.once[0] = Once::Launch { app: "org.kde.kate".into() }).unwrap();
+        f.set_enabled(id, true).unwrap();
+        // правка, после которой правило неполное, выключает его
+        f.edit(id, |r| r.once.clear()).unwrap();
+        assert!(!f.rule(id).unwrap().enabled);
+    }
+
+    #[test]
+    fn state_rule_holds_while_true_and_fires_once_on_rise() {
+        let (_d, mut f) = flow();
+        let id = f.add(rule(Trigger::State(Cond::Dark))).unwrap();
+        f.set_enabled(id, true).unwrap();
+        let none = |_: &Event| None;
+        // уже верно при включении: держим, но «один раз» ждёт перехода
+        let s = step(&mut f, &|_| Some(true), &none);
+        assert_eq!(s.holds, vec![(id, Hold::HideBar)]);
+        assert!(s.once.is_empty());
+        // датчик пропал: прежнее состояние держится
+        assert_eq!(step(&mut f, &|_| None, &none).holds.len(), 1);
+        assert!(step(&mut f, &|_| Some(false), &none).holds.is_empty());
+        let s = step(&mut f, &|_| Some(true), &none);
+        assert_eq!(s.once.len(), 1);
+        assert!(step(&mut f, &|_| Some(true), &none).once.is_empty());
+    }
+
+    #[test]
+    fn login_fires_already_true_states_once() {
+        let (_d, mut f) = flow();
+        let id = f.add(rule(Trigger::State(Cond::Time { from: 0, to: 0, days: EVERY_DAY }))).unwrap();
+        f.set_enabled(id, true).unwrap();
+        let none = |_: &Event| None;
+        let inp = |login| Inputs { cond: &|_| Some(true), event: &none, manual: &[], login, blocked: false };
+        assert_eq!(f.step(&inp(true)).once.len(), 1);
+        assert!(f.step(&inp(true)).once.is_empty(), "вход — однажды");
+        // без входа уже верное состояние ждёт перехода
+        f.live.clear();
+        assert!(f.step(&inp(false)).once.is_empty());
+    }
+
+    #[test]
+    fn conditions_gate_and_unknown_is_not_false() {
+        let (_d, mut f) = flow();
+        let mut r = rule(Trigger::State(Cond::Dark));
+        r.only = vec![Cond::OnBattery];
+        let id = f.add(r).unwrap();
+        f.set_enabled(id, true).unwrap();
+        let none = |_: &Event| None;
+        let s = step(&mut f, &|c| Some(*c == Cond::Dark), &none);
+        assert!(s.holds.is_empty());
+        // триггер ложен — правило ложно, даже если условие неизвестно
+        let s = step(&mut f, &|c| if *c == Cond::Dark { Some(false) } else { None }, &none);
+        assert!(s.holds.is_empty());
+        assert_eq!(step(&mut f, &|_| Some(true), &none).once.len(), 1);
+    }
+
+    #[test]
+    fn events_need_a_baseline_and_fire_on_change_only() {
+        let (_d, mut f) = flow();
+        let mut r = rule(Trigger::Event(Event::Woke));
+        r.holds.clear();
+        let id = f.add(r).unwrap();
+        f.set_enabled(id, true).unwrap();
+        let yes = |_: &Cond| Some(true);
+        assert!(step(&mut f, &yes, &|_| Some(3)).once.is_empty());
+        assert!(step(&mut f, &yes, &|_| Some(3)).once.is_empty());
+        assert_eq!(step(&mut f, &yes, &|_| Some(4)).once.len(), 1);
+        // минута «в 9:00» → 0: не событие
+        assert!(step(&mut f, &yes, &|_| Some(0)).once.is_empty());
+        // заблокировано: не выполняется и не копится
+        let s = f.step(&Inputs { cond: &yes, event: &|_| Some(5), manual: &[], login: false, blocked: true });
+        assert!(s.once.is_empty());
+        assert!(step(&mut f, &yes, &|_| Some(5)).once.is_empty());
+    }
+
+    #[test]
+    fn manual_runs_only_the_named_rule_and_respects_conditions() {
+        let (_d, mut f) = flow();
+        let mut r = rule(Trigger::Event(Event::Manual));
+        r.only = vec![Cond::OnPower];
+        let a = f.add(r.clone()).unwrap();
+        let b = f.add(r).unwrap();
+        f.set_enabled(a, true).unwrap();
+        f.set_enabled(b, true).unwrap();
+        let none = |_: &Event| None;
+        let run = |f: &mut Flow, power| {
+            f.step(&Inputs { cond: &move |_| Some(power), event: &none, manual: &[a], login: false, blocked: false })
         };
-        assert!(f.reconcile(&s).is_empty());
-        assert_eq!(f.spotify_levels(&s)[0].1, None);
+        assert!(run(&mut f, false).once.is_empty());
+        let s = run(&mut f, true);
+        assert_eq!(s.once.iter().map(|o| o.0).collect::<Vec<_>>(), vec![a]);
+        assert!(f.rule(a).unwrap().holds.is_empty(), "у события нет «пока»");
+    }
+
+    #[test]
+    fn templates_are_complete_and_bound_to_no_program() {
+        for i in 0..Flow::TEMPLATES {
+            let r = Flow::template(i).unwrap();
+            assert_eq!(r.problem(), None, "{}", r.name);
+            assert!(!r.once.iter().any(|o| matches!(o, Once::Launch { .. })));
+        }
+        assert!(Flow::template(Flow::TEMPLATES).is_none());
+    }
+
+    #[test]
+    fn hand_edited_values_are_clamped() {
+        let mut r = rule(Trigger::State(Cond::Idle { min: 9999 }));
+        r.holds = vec![Hold::Brightness { pct: 1 }, Hold::Volume { pct: 250 }, Hold::Brightness { pct: 50 }];
+        r.sanitize();
+        assert_eq!(r.when, Trigger::State(Cond::Idle { min: 240 }));
+        assert_eq!(r.holds, vec![Hold::Brightness { pct: 10 }, Hold::Volume { pct: 100 }]);
     }
 }

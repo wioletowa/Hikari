@@ -54,7 +54,6 @@ impl App {
                 self.st.search_focus = None;
                 self.st.search_seek.set(false);
                 self.st.flash_off.set(None);
-                self.st.flow_ui.cancel_launch_review();
                 self.st.stab = id;
                 self.st.field_focus = None;
                 self.st.bar_ed.gear = None;

@@ -533,7 +533,6 @@ mod tests {
                 let Some(t) = crate::settings::find(tab) else {
                     continue;
                 };
-                st.flow_ui.cancel_launch_review();
                 st.stab = tab;
                 if tab == "launcher" {
                     st.lset.tab = sub;

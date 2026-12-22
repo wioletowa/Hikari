@@ -362,7 +362,6 @@ impl crate::app::App {
         let Some(t) = crate::settings::find(tab).map(|x| x.id) else {
             return;
         };
-        self.st.flow_ui.cancel_launch_review();
         self.st.stab = t;
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if t != "connect" && self.st.stab == "connect" {

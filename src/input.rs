@@ -210,8 +210,6 @@ impl App {
                 if self.surf_kind(sid) == Some(SKind::Dock) && self.st.set.dock_anim == "magnify" {
                     self.mark(sid);
                 }
-                if self.surf_kind(sid)==Some(SKind::Settings) && self.st.stab=="flow"
-                    && self.st.flow_ui.linking() { self.mark(sid); }
                 if before.as_ref().map(|z| (&z.act, z.r)) != after.as_ref().map(|z| (&z.act, z.r)) {
                     self.mark(sid);
                     if let Some(z) = &after {
@@ -292,8 +290,7 @@ impl App {
                 self.mark(sid);
             }
             PointerEventKind::Release { button, .. } => {
-                if let Some(p) = self.press.as_ref().filter(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..))
-                    || matches!(p.act, Act::Flow(a) if a.is_drag())) {
+                if let Some(p) = self.press.as_ref().filter(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..))) {
                     if p.button != button { return; }
                     if sid == p.sid && p.button == 0x110 {
                         self.on_drag(x, y); // учитываем финальное положение до release
@@ -302,17 +299,6 @@ impl App {
                 let p = self.press.take();
                 self.mark(sid);
                 if let Some(p) = p {
-                    if let Act::Flow(a) = p.act {
-                        if a.is_drag() && p.moved {
-                            let to = if sid == p.sid && p.button == 0x110 && p.button == button {
-                                self.zone_at(sid,x,y).and_then(|z| match z.act {
-                                    Act::Flow(to) => Some(to), _ => None,
-                                })
-                            } else {None};
-                            self.flow_release(a,to);
-                            return;
-                        }
-                    }
                     match p.act {
                         Act::Photo(id) if p.button == 0x110 && p.button == button && sid == p.sid => {
                             if let Some(dir) = crate::widget_music_pages::swipe_page(x-p.x,y-p.y) {
@@ -353,19 +339,6 @@ impl App {
                     }
                     let z = self.zone_at(sid, x, y);
                     if z.map(|z| z.act == p.act).unwrap_or(false) && p.button == button {
-                        // Решение о запуске программы принимается в окне, а не через общий
-                        // on_click: его также вызывает тестовый IPC «click».
-                        if let Act::Flow(a) = p.act {
-                            if a.requires_local_consent() {
-                                if sid == p.sid && !p.moved && button == 0x110
-                                    && self.surfs.get(&sid).is_some_and(|s| s.kind == SKind::Settings && !s.closing)
-                                    && self.st.settings_shown && self.st.stab == "flow"
-                                    && !self.st.locked && self.st.config_test.is_none() {
-                                    self.flow_ui_local_click(a);
-                                }
-                                return;
-                            }
-                        }
                         self.on_click(p.act, button, sid, p.zone);
                     }
                 }
@@ -495,12 +468,6 @@ impl App {
         // вертикальные ползунки панели управления: снизу вверх
         let vfrac = (1.0 - (y - zone.y as f64) / zone.h.max(1) as f64).clamp(0.0, 1.0);
         match act {
-            Act::Flow(a) => {
-                if p.moved && button==0x110 && a.is_drag() && self.surf_kind(sid)==Some(SKind::Settings) {
-                    self.flow_motion(a,dx,dy);
-                }
-                return;
-            }
             Act::CtlVol => {
                 self.ctl_volume(vfrac);
                 return;

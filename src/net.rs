@@ -95,7 +95,7 @@ fn fields(l: &str) -> Vec<String> {
 
 /// сохранённые Wi-Fi профили: ssid → (uuid, key-mgmt). Имя профиля не обязано совпадать с SSID
 /// («Дом 1», переименованный), поэтому SSID спрашиваем у самих профилей — одним вызовом
-fn known_wifi() -> HashMap<String, (String, String)> {
+pub(crate) fn known_wifi() -> HashMap<String, (String, String)> {
     let uuids: Vec<String> = nmcli(&["-t", "-f", "UUID,TYPE", "connection", "show"])
         .lines()
         .map(fields)
