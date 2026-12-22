@@ -61,6 +61,8 @@ cd hikari
 По умолчанию сборка под niri, для другого компоновщика добавь `--hyprland`, `--sway`,
 `--labwc` или `--umbriel`.
 
+<img src="assets/readme/made.gif" align="right" width="180" alt="I made-">
+
 Автозапуск в niri, `~/.config/niri/config.kdl`:
 
 ```kdl
