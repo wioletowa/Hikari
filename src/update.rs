@@ -426,11 +426,19 @@ impl App {
         if let Some(d) = dst.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
+        // заменять файлы, а не писать в них: работающий шелл может держать любой из них (после
+        // отката он запущен из hikari.old) — запись в него падает с «Text file busy»
+        let put = |from: &std::path::Path, to: &std::path::Path| -> Result<(), String> {
+            let tmp = to.with_extension("tmp");
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::copy(from, &tmp).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+        };
         if dst.is_file() {
-            std::fs::copy(&dst, old_path()).map_err(|e| e.to_string())?;
+            put(&dst, &old_path())?;
         }
-        // заменить файл, а не писать в него: работающий шелл держит старый
         let new = dst.with_file_name("hikari.new");
+        let _ = std::fs::remove_file(&new);
         std::fs::copy(&built, &new).map_err(|e| e.to_string())?;
         std::fs::rename(&new, &dst).map_err(|e| e.to_string())?;
         Ok(dst)
