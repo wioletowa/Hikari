@@ -32,6 +32,8 @@ pub struct BarEd {
     pub areas: std::cell::Cell<[R; 3]>,
     /// открытое окошко: настройки модуля (имя) или список «добавить» для колонки
     pub gear: Option<String>,
+    /// у какой строки открытой зоны окошко (разделителей бывает несколько); None — по имени
+    pub gear_at: Option<usize>,
     pub add: Option<usize>,
     /// открытая вкладка зоны: 0 — начало, 1 — центр, 2 — конец
     pub zone: usize,
@@ -283,11 +285,18 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
         chip(ui, r, &d.name, true);
     }
     let add_btn = [ab; 3];
-    // окошки поверх вкладки: список «добавить» под кнопкой или настройки модуля по центру
+    // окошки поверх вкладки: список «добавить» под кнопкой или настройки модуля над его шестерёнкой
     if let Some(si) = ed.add {
         add_list(ui, st, b, add_btn[si]);
     } else if let Some(m) = &ed.gear {
-        gear_dialog(ui, st, b, m);
+        // строка модуля в открытой зоне: окошко встаёт над её шестерёнкой
+        let named = |i: usize| list.get(i).is_some_and(|x| bar_module_kind(x) == bar_module_kind(m));
+        let row = ed
+            .gear_at
+            .filter(|i| named(*i))
+            .or_else(|| (0..list.len()).find(|i| named(*i)))
+            .and_then(|i| ed.rects.borrow().iter().find(|h| h.1 == i).map(|h| h.2));
+        gear_dialog(ui, st, b, m, row);
     }
 }
 
@@ -348,7 +357,7 @@ fn module_row(ui: &mut Ui, st: &State, r: R, si: usize, i: usize, m: &str, live:
         ui.ghost(
             R::new(bx, r.y + 4, 20, 22),
             "gear",
-            Act::SModGear(m.to_string()),
+            Act::SModGear(m.to_string(), i),
         );
     }
 }
@@ -455,30 +464,44 @@ fn add_list(ui: &mut Ui, st: &State, b: R, at: R) {
         .filter(|id| crate::features::module_on(id))
         .filter(|id| *id == "sep" || !all.iter().any(|m| m == id))
         .collect();
+    // видимая часть вкладки: b сдвинут вверх на прокрутку
+    let vis = R::new(b.x, b.y + crate::settings::scroll_of(st), b.w, b.h);
+    // окошко не удлиняет вкладку: иначе она листалась бы без конца, пока оно открыто
+    let reach = ui.cv.reach;
     // клик мимо — закрыть
     ui.zone(
-        R::new(b.x - 40, b.y - 40, b.w + 80, b.h + 400),
+        R::new(vis.x - 40, vis.y - 40, vis.w + 80, vis.h + 80),
         Act::SBarClose,
         Cur::Default,
     );
-    let h = (free.len() as i32 * 26 + 8)
-        .min(b.bottom() - at.bottom() - 4)
-        .max(60);
-    let up = at.bottom() + h > b.bottom() + 200;
+    // список встаёт туда, где больше места, и делится на колонки, чтобы были видны все модули
+    let (below, above) = (vis.bottom() - at.bottom() - 4, at.y - 4 - vis.y);
+    let up = above > below;
+    let n = free.len() as i32;
+    let cw = free
+        .iter()
+        .map(|id| ui.w(PX, mod_name(id)) + 40)
+        .max()
+        .unwrap_or(0)
+        .max(at.w - 8);
+    let fit = ((below.max(above) - 8) / 26).max(1);
+    let max_cols = ((vis.right() - at.x - 8) / cw).max(1);
+    let cols = ((n + fit - 1) / fit).clamp(1, max_cols);
+    let rows = (n + cols - 1) / cols;
+    let h = rows * 26 + 8;
+    let y = if up { at.y - h - 4 } else { at.bottom() + 4 };
     let box_r = R::new(
         at.x,
-        if up { at.y - h - 4 } else { at.bottom() + 4 },
-        at.w,
+        y.min(vis.bottom() - h).max(vis.y),
+        cols * cw + 8,
         h,
     );
     ui.cv
         .pxbox(box_r, &BoxStyle::new(t.glass_panel(), t.red).shadow(4));
-    let mut y = box_r.y + 4;
-    for id in free {
-        if y + 26 > box_r.bottom() {
-            break;
-        }
-        let r = R::new(box_r.x + 4, y, box_r.w - 8, 24);
+    ui.zone(box_r, Act::Block, Cur::Default);
+    for (i, id) in free.into_iter().enumerate() {
+        let (c, k) = (i as i32 / rows, i as i32 % rows);
+        let r = R::new(box_r.x + 4 + c * cw, box_r.y + 4 + k * 26, cw, 24);
         if ui.hover(r) {
             ui.cv.fill(r, t.surface_hi);
         }
@@ -494,12 +517,13 @@ fn add_list(ui: &mut Ui, st: &State, b: R, at: R) {
             );
         }
         ui.zone(r, Act::SModNew(id.to_string()), Cur::Pointer);
-        y += 26;
     }
+    ui.cv.reach = reach;
 }
 
-/// настройки модуля: окошко по центру вкладки
-fn gear_dialog(ui: &mut Ui, st: &State, b: R, m: &str) {
+/// настройки модуля: окошко над шестерёнкой его строки (нет места — под строкой); строки в открытой
+/// зоне нет — по центру вкладки
+fn gear_dialog(ui: &mut Ui, st: &State, b: R, m: &str, row: Option<R>) {
     let t = ui.t;
     ui.zone(
         R::new(b.x - 40, b.y - 40, b.w + 80, b.h + 400),
@@ -521,12 +545,18 @@ fn gear_dialog(ui: &mut Ui, st: &State, b: R, m: &str) {
     let h = (end - top + 8).max(90);
     // окошко — посередине видимой части вкладки, как бы её ни пролистали
     let vis = st.sscroll_h.get().min(b.h).max(h);
-    let d = R::new(
-        b.x + (b.w - w) / 2,
-        top + ((vis - h) / 3).max(24),
-        w,
-        h,
-    );
+    let d = match row {
+        Some(r) => {
+            let y = if r.y - 4 - h >= top { r.y - 4 - h } else { r.bottom() + 4 };
+            R::new(r.right() - w, y.min(top + b.h - h).max(top), w, h)
+        }
+        None => R::new(
+            b.x + (b.w - w) / 2,
+            top + ((vis - h) / 3).max(24),
+            w,
+            h,
+        ),
+    };
     ui.cv
         .pxbox(d, &BoxStyle::new(t.glass_panel(), t.red).shadow(6));
     ui.zone(d, Act::Block, Cur::Default);

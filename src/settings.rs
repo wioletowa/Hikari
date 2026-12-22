@@ -9,7 +9,7 @@
 use crate::app::{App, SKind, State};
 pub use crate::bartab::BarEd;
 use crate::font::PX;
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::{BoxStyle, C, R};
 use crate::settabs::{
     tab_about, tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif, tab_osd, tab_ovm,
     tab_place, tab_svc, tab_system,
@@ -220,6 +220,12 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
     ui.cv.fill(R::new(r.x, ty, 4, th), t.red);
 }
 
+/// вкладки с красным значком «эксперимент»
+const EXPERIMENTAL: &[&str] = &["flow", "config"];
+/// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
+const ALERT: C = C(0xffd21a31);
+const WHITE: C = C(0xffffffff);
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
     let fr = R::new(0, 0, w, h);
@@ -261,6 +267,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     ui.cv.push_clip(list);
     let mut y = list.y + 2 - st.stab_scroll;
     let mut any = false;
+    let mut alert = None;
     let hits = setsearch::hits(st, &q);
     let mut index = 0;
     if !hits.is_empty() {
@@ -343,6 +350,17 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
                 );
             }
             ui.zone(r, Act::STab(tb.id), Cur::Pointer);
+            if EXPERIMENTAL.contains(&tb.id) {
+                let m = R::new(r.right() - 20, r.y + (ROW_H - 2 - 14) / 2, 14, 14);
+                ui.cv.fill(m, ALERT);
+                ui.cv.fill(R::new(m.x + 6, m.y + 3, 2, 5), WHITE);
+                ui.cv.fill(R::new(m.x + 6, m.y + 9, 2, 2), WHITE);
+                // своя зона: наведение перерисовывает окно, щелчок открывает ту же вкладку
+                ui.zone(m, Act::STab(tb.id), Cur::Pointer);
+                if ui.hover(m) && ui.hover(list) {
+                    alert = Some(m);
+                }
+            }
             y += rh + 2;
         }
         y += 8;
@@ -460,6 +478,16 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         off,
     );
     crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
+    // подсказка красного значка — справа от него, поверх вкладки
+    if let Some(m) = alert {
+        let s = crate::i18n::select(
+            "эксперимент: о сбоях пиши на GitHub",
+            "experimental: report bugs on GitHub",
+        );
+        let r = R::new(m.right() + 8, m.cy() - 12, ui.f.width(PX, s) + 18, 24);
+        ui.cv.pxbox(r, &BoxStyle::new(ALERT, ALERT.lerp(WHITE, 0.3)).shadow(3));
+        ui.cv.text_in(ui.f, PX, R::new(r.x + 9, r.y + 1, r.w - 10, 22), s, WHITE);
+    }
 }
 
 impl App {
@@ -534,6 +562,12 @@ impl App {
         }
         self.st.field_focus = None;
         self.st.drop = None;
+        // окошки поверх вкладки закрываются вместе с окном; вкладка, зона и прокрутка остаются
+        self.st.bar_ed.gear = None;
+        self.st.bar_ed.add = None;
+        self.st.isl_ed.gear = None;
+        self.st.isl_ed.add = false;
+        self.st.isl_ed.slot_add = None;
         // код настроек велик, а нужен изредка: через полминуты — из памяти
         self.shed_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
         self.dirty(&SKind::Bar);

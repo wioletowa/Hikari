@@ -165,7 +165,7 @@ pub enum Act {
     /// забыть своё окно PiP (номер в pip_windows)
     SPipForget(usize),
     SBarSepToggle(usize, usize),
-    SModGear(String),
+    SModGear(String, usize),
     SBarReset(usize),
     SBarAdd(usize),
     SBarClose,

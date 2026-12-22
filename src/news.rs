@@ -508,6 +508,7 @@ impl App {
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
         self.st.bar_ed.gear = tg.module.map(String::from);
+        self.st.bar_ed.gear_at = None;
         self.st.sscroll = (0, tg.tab);
         self.st.flash = tg.key.map(|k| (k, Instant::now()));
         // строка внутри вкладки — долистать до неё (окошко модуля и так сверху)

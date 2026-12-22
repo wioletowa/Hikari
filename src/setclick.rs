@@ -495,7 +495,8 @@ impl App {
                     self.settings_changed();
                 }
             }
-            Act::SModGear(m) => {
+            Act::SModGear(m, i) => {
+                self.st.bar_ed.gear_at = Some(*i);
                 self.st.bar_ed.add = None;
                 self.st.bar_ed.gear = Some(m.clone());
             }
