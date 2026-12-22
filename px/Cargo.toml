@@ -9,6 +9,8 @@ publish = false
 [dependencies]
 tempfile = "3"
 ab_glyph = "0.2"
+# цветные векторные эмодзи (COLR); та же версия, что внутри ab_glyph и resvg
+ttf-parser = "0.25"
 # raster-images: PNG/JPEG внутри SVG (значок Rio и подобные — иначе пустой квадрат)
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

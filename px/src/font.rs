@@ -48,6 +48,8 @@ pub struct Glyph {
 
 struct Src {
     font: FontRef<'static>,
+    /// файл шрифта и номер в нём: цветные векторные глифы (color.rs); у вшитых их нет
+    file: Option<(&'static [u8], u32)>,
     pixel: bool,
     /// множитель кегля: свой (не пиксельный) шрифт подгоняется по высоте прописных к Tiny5,
     /// чтобы вёрстка панелей не поехала
@@ -151,11 +153,11 @@ fn embedded(pat: &str) -> Option<FontRef<'static>> {
 
 /// шрифт отображается в память, а не читается: в RSS попадают только страницы нужных
 /// глифов (CJK и эмодзи весят десятки мегабайт, а нужны из них единицы)
-fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
+fn load(file: &str, idx: u32) -> Option<(FontRef<'static>, &'static [u8])> {
     use std::os::unix::io::AsRawFd;
     let mut maps = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, data)) = maps.iter().find(|(f, _)| f == file) {
-        return FontRef::try_from_slice_and_index(data, idx).ok();
+        return Some((FontRef::try_from_slice_and_index(data, idx).ok()?, data));
     }
     let f = std::fs::File::open(file).ok()?;
     let len = f.metadata().ok()?.len() as usize;
@@ -177,7 +179,7 @@ fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
         std::slice::from_raw_parts(p as *const u8, len)
     };
     maps.push((file.to_string(), data));
-    FontRef::try_from_slice_and_index(data, idx).ok()
+    Some((FontRef::try_from_slice_and_index(data, idx).ok()?, data))
 }
 
 impl Fonts {
@@ -206,15 +208,17 @@ impl Fonts {
                 if let Some(font) = embedded(pat) {
                     srcs.push(Src {
                         font,
+                        file: None,
                         pixel,
                         k: 1.0,
                     });
                     return Some(srcs.len() - 1);
                 }
                 let (f, i) = fc_find(pat, want)?;
-                let font = load(&f, i)?;
+                let (font, data) = load(&f, i)?;
                 srcs.push(Src {
                     font,
+                    file: Some((data, i)),
                     pixel,
                     k: 1.0,
                 });
@@ -446,6 +450,10 @@ impl Fonts {
             }
         };
         let src = &self.srcs[i];
+        // векторный цветной глиф — раньше контура: у Segoe UI Emoji есть и чёрно-белый
+        if let Some(g) = src.file.and_then(|f| Self::vector_glyph(f, gid, self.em(face), adv)) {
+            return Some(g);
+        }
         let scale = Self::scale(&src.font, self.em(face) * src.k * density);
         let glyph = gid.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
         let Some(og) = src.font.outline_glyph(glyph) else {
@@ -515,18 +523,28 @@ impl Fonts {
                 a << 24 | m(p[0]) << 16 | m(p[1]) << 8 | m(p[2])
             })
             .collect();
-        // низ картинки — чуть ниже базовой линии, как у эмодзи в обычном тексте
-        let top = -((side as f32 * 0.84).round() as i32);
-        Some(Glyph {
+        Some(Self::picture(w, side, adv, rgba))
+    }
+
+    /// эмодзи слоями контуров (COLR): того же размера и на том же месте, что картинкой
+    fn vector_glyph((data, idx): (&[u8], u32), gid: GlyphId, em: f32, adv: i32) -> Option<Glyph> {
+        let side = (em * 0.95).round().max(1.0) as u32;
+        let (w, rgba) = crate::color::render(data, idx, gid.0, side)?;
+        Some(Self::picture(w, side, adv, rgba))
+    }
+
+    fn picture(w: u32, side: u32, adv: i32, rgba: Vec<u32>) -> Glyph {
+        Glyph {
             smooth: false,
             w: w as i32,
             h: side as i32,
             left: 0,
-            top,
+            // низ картинки — чуть ниже базовой линии, как у эмодзи в обычном тексте
+            top: -((side as f32 * 0.84).round() as i32),
             adv: adv.max(w as i32 + 1),
             cov: vec![],
             rgba,
-        })
+        }
     }
 
     pub fn width(&mut self, face: Face, s: &str) -> i32 {
