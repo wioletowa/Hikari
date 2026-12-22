@@ -54,13 +54,13 @@ Telegram, Firefox, Ghostty и другие.
 ```sh
 git clone https://github.com/wioletowa/Hikari hikari
 cd hikari
-./install.sh --all
+./install.sh
 ```
 
-Вместо `--all` можно перечислить нужные модули. Без флагов `./install.sh` откроет меню:
-модули отмечаются пробелом, там же выбираются компоновщик и число потоков сборки
-(1, половина, все). По умолчанию сборка под niri, для другого компоновщика добавь
-`--hyprland`, `--sway`, `--labwc` или `--umbriel`.
+Откроется установщик с меню: модули, компоновщик, число потоков сборки.
+
+Без меню — флагами: `./install.sh --all` ставит все модули под niri, для другого
+компоновщика добавь `--hyprland`, `--sway`, `--labwc` или `--umbriel`.
 
 <img src="assets/readme/made.gif" align="right" width="180" alt="I made-">
 
