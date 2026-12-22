@@ -9,6 +9,26 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.2 — 2026-12-23
+
+### Бар · Bar
+- ru: Список «добавить» в настройках бара показывает все модули, а не два, когда вкладка пролистана | en: The «add» list in bar settings shows every module, not just two, when the tab is scrolled
+- ru: Настройки модуля открываются над его шестерёнкой и закрываются вместе с окном настроек | en: Module settings open above their gear and close together with the settings window
+- ru: umbriel: пустой стол за занятыми виден тусклым | en: umbriel: the empty workspace after the busy ones is shown dimmed
+
+### Музыка · Music
+- ru: Эквалайзеры идут плавно, в частоту монитора; без анимаций — как раньше | en: Equalizers move smoothly at the monitor's refresh rate; with animations off they work as before
+- ru: На пластинке крупнее обложка | en: The vinyl shows a larger cover
+
+### Эмодзи · Emoji
+- ru: Видны эмодзи из векторных цветных шрифтов — новый Noto Color Emoji, Segoe UI Emoji, Twemoji: раньше клетки были пустыми | en: Emoji from vector colour fonts now show up — the new Noto Color Emoji, Segoe UI Emoji, Twemoji: the cells used to be empty
+
+### Настройки · Settings
+- ru: «Автоматизация» и «конфигурация» отмечены как эксперимент: о сбоях пиши на GitHub | en: «Automation» and «configuration» are marked experimental: report bugs on GitHub
+
+### Установка · Install
+- ru: «./install.sh» без флагов открывает меню: модули, компоновщик, число потоков сборки | en: «./install.sh» without flags opens a menu: modules, compositor, build threads
+
 ## 2.0.1 — 2026-12-22
 
 ### Музыка · Music
