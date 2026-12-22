@@ -178,6 +178,16 @@ pub fn install_path() -> PathBuf {
     if me.components().any(|c| c.as_os_str() == "target") || !me.is_absolute() {
         hikari_px::paths::home().join(".local/bin/hikari")
     } else {
+        main_name(me)
+    }
+}
+
+/// после отката процесс ещё числится за hikari.old: ставить и перезапускать всё равно `hikari` рядом,
+/// иначе новая сборка затёрла бы запасную копию, а сам бинарник остался бы прежним
+fn main_name(me: PathBuf) -> PathBuf {
+    if me.file_name().is_some_and(|n| n == "hikari.old") {
+        me.with_file_name("hikari")
+    } else {
         me
     }
 }
@@ -977,4 +987,17 @@ fn log_pane(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     }
     ui.cv.pop_clip();
     box_r.bottom() + 8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_rollback_the_main_binary_is_the_target() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(main_name(p("/b/hikari.old")), p("/b/hikari"));
+        assert_eq!(main_name(p("/b/hikari")), p("/b/hikari"));
+        assert_eq!(main_name(p("/b/yami-lite")), p("/b/yami-lite"));
+    }
 }
