@@ -1,4 +1,5 @@
-//! Временная подсветка одного экрана. Без команд, привилегий и записи настроек.
+//! Временная подсветка одного экрана. Без команд, привилегий и записи настроек: файл подсветки
+//! обычно открыт на запись только root, тогда пишет logind — как у ползунка (leds.rs).
 //! Сохраняем исходную шкалу и значение конкретного открытого устройства; при
 //! отпускании не перебиваем ручку/хоткей. Sysfs не предоставляет общий CAS и не
 //! восстанавливает значение при SIGKILL. Уже исполняющийся вызов ядра не отменить.
@@ -202,7 +203,25 @@ struct SysfsKnob {
     requested: File,
     actual: File,
     max: File,
-    output: File,
+    output: Output,
+}
+
+/// куда писать яркость
+enum Output {
+    File(File),
+    /// SetBrightness своей сессии: имя устройства и соединение
+    Logind(String, zbus::blocking::Connection),
+}
+
+/// ответ logind должен уложиться в BUDGET вместе с проверкой
+const LOGIND_TIMEOUT: Duration = Duration::from_millis(500);
+
+fn logind(path: &Path) -> Result<Output, Error> {
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or(Error::NoDevice)?;
+    let c = zbus::blocking::connection::Builder::system()
+        .and_then(|b| b.method_timeout(LOGIND_TIMEOUT).build())
+        .map_err(|_| Error::Permission)?;
+    Ok(Output::Logind(name.to_owned(), c))
 }
 
 impl SysfsKnob {
@@ -231,13 +250,19 @@ impl SysfsKnob {
         let requested = attr("brightness", OFlags::RDONLY)?;
         let actual = attr("actual_brightness", OFlags::RDONLY)?;
         let max = attr("max_brightness", OFlags::RDONLY)?;
-        let output = attr("brightness", OFlags::WRONLY)?;
-        if !same_inode(
-            &requested.metadata().map_err(error)?,
-            &output.metadata().map_err(error)?,
-        ) {
-            return Err(Error::Disconnected);
-        }
+        let output = match attr("brightness", OFlags::WRONLY) {
+            Ok(f) => {
+                if !same_inode(
+                    &requested.metadata().map_err(error)?,
+                    &f.metadata().map_err(error)?,
+                ) {
+                    return Err(Error::Disconnected);
+                }
+                Output::File(f)
+            }
+            Err(Error::Permission) => logind(&path)?,
+            Err(e) => return Err(e),
+        };
         let k = Self {
             path,
             dir,
@@ -278,12 +303,32 @@ impl Knob for SysfsKnob {
     }
     fn write(&mut self, raw: u32) -> Result<(), Error> {
         self.bound()?;
-        let val = format!("{raw}\n");
-        let n = self.output.write_at(val.as_bytes(), 0).map_err(error)?;
-        if n == val.len() {
-            Ok(())
-        } else {
-            Err(Error::Readback)
+        match &self.output {
+            Output::File(f) => {
+                let val = format!("{raw}\n");
+                let n = f.write_at(val.as_bytes(), 0).map_err(error)?;
+                if n == val.len() {
+                    Ok(())
+                } else {
+                    Err(Error::Readback)
+                }
+            }
+            Output::Logind(name, c) => c
+                .call_method(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1/session/auto",
+                    Some("org.freedesktop.login1.Session"),
+                    "SetBrightness",
+                    &("backlight", name.as_str(), raw),
+                )
+                .map(|_| ())
+                .map_err(|e| {
+                    hikari_px::logln!("hikari: {e}");
+                    match e {
+                        zbus::Error::MethodError(..) => Error::Permission,
+                        _ => Error::Io,
+                    }
+                }),
         }
     }
 }
@@ -761,6 +806,17 @@ fn worker<K: Knob>(mail: &Shared, open: impl Fn() -> Result<K, Error>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// на живом ноутбуке: пишет ту же яркость, что стоит, — на экране ничего не меняется
+    #[test]
+    #[ignore]
+    fn live_write_same_value() {
+        let mut k = SysfsKnob::open().unwrap();
+        let r = k.read().unwrap();
+        k.write(r.raw).unwrap();
+        assert_eq!(k.read().unwrap().raw, r.raw);
+        eprintln!("через logind: {}", matches!(k.output, Output::Logind(..)));
+    }
 
     #[derive(Debug)]
     struct Fake {
