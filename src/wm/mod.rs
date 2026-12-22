@@ -310,7 +310,8 @@ impl Wm {
             n.chars().take(2).collect::<String>().to_uppercase()
         }
     }
-    /// столы монитора для бара: занятые и активный; спрятанные (только свёрнутые) — нет
+    /// столы монитора для бара: занятые, активный и (umbriel) пустой за ними; спрятанные (только
+    /// свёрнутые) — нет
     pub fn bar_ws(&self, output: &str) -> Vec<Ws> {
         let mut v: Vec<Ws> = self
             .ws
@@ -332,6 +333,20 @@ impl Wm {
             .cloned()
             .collect();
         v.sort_by_key(|w| w.idx);
+        // umbriel держит после занятых столов пустой: он виден тусклым. Стоишь на нём — он и так
+        // в списке, второго не нужно (при постоянных столах пустых за ним бывает много)
+        #[cfg(feature = "umbriel")]
+        if v.last().is_some_and(|w| self.has_windows(w.id)) {
+            let last = v.last().map_or(0, |w| w.idx);
+            v.extend(
+                self.ws
+                    .iter()
+                    .filter(|w| w.output == output && w.idx > last)
+                    .filter(|ws| !self.wins.iter().any(|w| w.ws == Some(ws.id)))
+                    .min_by_key(|w| w.idx)
+                    .cloned(),
+            );
+        }
         v
     }
     pub fn has_windows(&self, ws: u64) -> bool {

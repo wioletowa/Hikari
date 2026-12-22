@@ -995,6 +995,27 @@ mod tests {
     }
 
     #[test]
+    fn bar_shows_one_empty_workspace_after_the_busy_ones() {
+        let ws = |i: u32, out: &str, active| {
+            parse_ws(&json!({"id": format!("ws-{i}"), "output": out, "index": i, "active": active}))
+        };
+        let list = |wm: &Wm| wm.bar_ws("A").iter().map(|w| w.idx).collect::<Vec<_>>();
+        let mut wm = Wm {
+            ws: vec![ws(1, "A", true), ws(2, "A", false), ws(3, "A", false), ws(4, "A", false), ws(5, "B", true)],
+            ..Wm::default()
+        };
+        // пустой активный — без второго пустого
+        assert_eq!(list(&wm), [1]);
+        let win = |ws: &Ws| Win { ws: Some(ws.id), ..parse_win(&json!({"id": "a"})) };
+        wm.wins = vec![win(&wm.ws[0]), win(&wm.ws[1])];
+        assert_eq!(list(&wm), [1, 2, 3]);
+        // ушли на пустой: он показан как активный, следующего нет
+        wm.ws[0].active = false;
+        wm.ws[2].active = true;
+        assert_eq!(list(&wm), [1, 2, 3]);
+    }
+
+    #[test]
     fn missing_workspace_event_does_not_leave_other_output_focused() {
         let mut wm = Wm::default();
         let names = ["QA-A".into(), "QA-B".into()];

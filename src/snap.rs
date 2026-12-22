@@ -1880,21 +1880,3 @@ mod umbriel_window_tests {
         assert_eq!(Mode::Screen.click_rect(Some(win), full), Some(full));
     }
 }
-
-
-#[cfg(all(test, feature = "umbriel"))]
-mod umbriel_window_tests {
-    use super::*;
-
-    #[test]
-    fn click_outside_window_never_selects_monitor_in_window_mode() {
-        let full = R::new(0, 0, 853, 480);
-        let win = R::new(35, 40, 390, 350);
-        assert_eq!(Mode::Window.click_rect(None, full), None);
-        assert_eq!(Mode::Window.click_rect(Some(win), full), Some(win));
-        assert_eq!(Mode::Window.click_rect(Some(R::default()), full), None);
-        assert_eq!(Mode::Area.click_rect(None, full), Some(full));
-        assert_eq!(Mode::Area.click_rect(Some(win), full), Some(full));
-        assert_eq!(Mode::Screen.click_rect(Some(win), full), Some(full));
-    }
-}
