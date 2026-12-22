@@ -9,10 +9,47 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
-## 2.0.0 — 2026-12-21
+## 2.0.0 — 2026-12-22
 
 ### Бар · Bar
-- ru: Бар встаёт и к левому или правому краю — столбцом: модули сверху, посередине и снизу, часы часами над минутами, вместо подписей значки, нагрузка — столбиками. Плоский, парящий, капсула и раздельный работают и сбоку (раздельный — по всей высоте), а всплывашки, меню, док, OSD, уведомления и виджеты не заходят на бар ни с какого края. Край выбирается щелчком по карте экрана в настройках бара. Идея и часть кода — из yami (спасибо Trendorin) | en: The bar also goes to the left or right edge as a column: modules at the top, middle and bottom, the clock as hours over minutes, icons instead of labels, load as small bars. Flat, floating, capsule and split work on a side too (split spans the full height), and popups, menus, the dock, OSD, notifications and widgets keep clear of the bar at any edge. Pick the edge with a click on the screen map in bar settings. Idea and part of the code come from yami (thanks to Trendorin)
+- ru: Бар встаёт и к левому или правому краю — столбцом: модули сверху, посередине и снизу, часы часами над минутами, вместо подписей значки, нагрузка — столбиками. Плоский, парящий, капсула и раздельный работают и сбоку (раздельный — по всей высоте), а всплывашки, меню, док, OSD, уведомления и виджеты не заходят на бар ни с какого края. [Край выбирается](bar.pos) плитками в настройках бара. Идея и часть кода — из yami (спасибо Trendorin) | en: The bar also goes to the left or right edge as a column: modules at the top, middle and bottom, the clock as hours over minutes, icons instead of labels, load as small bars. Flat, floating, capsule and split work on a side too (split spans the full height), and popups, menus, the dock, OSD, notifications and widgets keep clear of the bar at any edge. [Pick the edge](bar.pos) with the tiles in bar settings. Idea and part of the code come from yami (thanks to Trendorin)
+
+### Автоматизация · Automation
+- ru: Новая вкладка [«автоматизация»](tab.flow): правила-карточки, которые читаются как фраза «когда · если · сделать», у каждого свой переключатель | en: New «automation» tab: rule cards that read like a sentence "when · if · do", each with its own switch
+- ru: «Когда» — промежуток «с … по …» (в том числе через полночь) по дням недели, темнота, игра, открытая программа, наушники, Wi-Fi, батарея, показ экрана, простой; или событие — вход, разблокировка, пробуждение, время, закат и рассвет, питание, монитор | en: "When" — a "from … to …" range (also past midnight) on chosen weekdays, darkness, a game, an open app, headphones, Wi-Fi, battery, screen sharing, idle; or an event — login, unlock, wake, a time, sunset and sunrise, AC, a monitor
+- ru: Действия «на это время» (громкость, яркость, профиль питания, спрятать бар и док, уведомления в историю…) снимаются сами; «один раз» — запустить любую установленную программу, поменять обои, показать уведомление | en: "For the duration" actions (volume, brightness, power profile, hiding the bar and dock, notifications to history…) undo themselves; "once" actions launch any installed app, change the wallpaper or show a notification
+- ru: Ручной запуск — из модуля бара или командой «hikari msg flow-run N» на горячую клавишу | en: Manual run — from a bar module or with «hikari msg flow-run N» bound to a key
+
+### Обои · Wallpaper
+- ru: [Свои обои](tab.wallpaper) и [эффекты](tab.wallfx) для каждого монитора; монитор для палитры и часов выбирается отдельно (спасибо maplyusha07-pixel) | en: Separate wallpaper and effects for each monitor; the output for the palette and clock is chosen separately (thanks to maplyusha07-pixel)
+- ru: Команды «hikari msg wallpaper-output» и «wallpapers» меняют обои мониторов из скриптов | en: The «hikari msg wallpaper-output» and «wallpapers» commands change per-monitor wallpaper from scripts
+
+### Рабочий стол · Desktop
+- ru: Новый [редактор расстановки виджетов](tab.widgets): до отпускания кнопки меняется только предпросмотр, шаги можно отменить | en: A new widget layout editor: only the preview changes until you release the button, and steps can be undone
+- ru: [Новые часы](widget.clock): жирные в духе StandBy, терминальная матрица и плитки | en: New clocks: bold StandBy-style, a terminal matrix and tiles
+- ru: Виджеты фотографий и заряда Bluetooth-устройств, два новых оформления музыкального виджета | en: Photo and Bluetooth battery widgets, two new looks for the music widget
+- ru: Экранное время — почасовая статистика за последние 30 дней | en: Screen time — hourly stats for the last 30 days
+
+### Скриншоты · Screenshots
+- ru: [Запись области экрана](tab.snap) в niri, в трёх форматах | en: Record an area of the screen in niri, in three formats
+- ru: Живая разметка поверх окон | en: Live annotation over windows
+- ru: Перевод выделенного текста и чтение QR-кода в выделении; текст со снимка распознаётся точнее | en: Translate selected text and read a QR code in the selection; text from screenshots is recognised more accurately
+
+### Настройки · Settings
+- ru: [Импорт и экспорт настроек](tab.config) с живой проверкой: изменения сначала видны на баре, доке и виджетах и сохраняются, только когда подтвердишь (спасибо Im-onecane-btw) | en: Settings import and export with a live test: changes show on the bar, dock and widgets first and are saved only once you confirm (thanks to Im-onecane-btw)
+- ru: [Модуль GPU](tab.bar) в баре настраивается: нагрузка, температура, видеопамять, значок вместо подписи (спасибо maplyusha07-pixel) | en: The bar's GPU module is configurable: load, temperature, VRAM, an icon instead of the label (thanks to maplyusha07-pixel)
+- ru: [Цвет → программы](tab.color): свои шаблоны конфигов в ~/.config/hikari/templates | en: Colour → apps: your own config templates in ~/.config/hikari/templates
+- ru: Живой макет [уведомлений](tab.notif) в их настройках и свой цвет папок в теме значков | en: A live notification preview in their settings and your own folder colour in the icon theme
+
+### Система · System
+- ru: Поделиться текущей сетью Wi-Fi через QR-код | en: Share the current Wi-Fi network with a QR code
+- ru: [История заряда батареи](bar.battery) за сутки в её панели | en: A day of battery history in the battery panel
+- ru: Запрос к nvidia-smi ограничен по времени и не оставляет зависших процессов (спасибо Im-onecane-btw) | en: nvidia-smi queries are time-limited and leave no hung processes behind (thanks to Im-onecane-btw)
+- ru: Лаунчер сам обновляет ярлыки программ, а курсы гривны и рубля берёт из официальных источников, если основной не ответил | en: The launcher refreshes app entries by itself and falls back to official UAH and RUB rates when the main source is down
+
+### Окна · Windows
+- ru: [Картинка в картинке](tab.pip) на всех рабочих столах: окно PiP браузера переезжает за тобой на каждый стол, другие окна можно поймать прицелом | en: [Picture-in-picture](tab.pip) on all workspaces: the browser's PiP window follows you to every workspace, other windows can be caught with the picker
+
 
 ## 1.5.7 — 2026-12-20
 
