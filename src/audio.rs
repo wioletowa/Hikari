@@ -456,6 +456,52 @@ pub fn spawn(tx: Sender<Msg>) {
 }
 
 // ── эквалайзер ──────────────────────────────────────────────────────────────
+impl crate::app::State {
+    /// новый замер спектра: столбики поедут к нему от того места, где они сейчас
+    pub fn viz_push(&mut self, v: Vec<f32>) {
+        let gap = self.viz_got.elapsed().as_secs_f32();
+        self.viz_from = if v.len() == self.viz.len() { self.viz_mix() } else { v.clone() };
+        // замеры идут неровно (звук приходит пачками): шаг — по среднему, после паузы — заново
+        self.viz_gap = if gap > 0.1 { 0.016 } else { self.viz_gap * 0.9 + gap * 0.1 };
+        self.viz = v;
+        self.viz_got = std::time::Instant::now();
+    }
+
+    fn viz_mix(&self) -> Vec<f32> {
+        let k = (self.viz_got.elapsed().as_secs_f32() / self.viz_gap.max(0.001)).min(1.0);
+        self.viz_from.iter().zip(&self.viz).map(|(a, b)| a + (b - a) * k).collect()
+    }
+
+    /// полосы к этому кадру. Пока играет, поверхность перерисовывается в частоту своего монитора;
+    /// анимации выключены — как приходят замеры, без лишних кадров
+    pub fn viz_now(&self) -> Vec<f32> {
+        if !self.animations() {
+            return self.viz.clone();
+        }
+        // замеры прекратились (звук отвалился) — не крутить кадры вхолостую: новый замер разбудит
+        if self.viz_fresh() {
+            self.viz_live.set(true);
+        }
+        self.viz_mix()
+    }
+
+    pub fn viz_fresh(&self) -> bool {
+        self.media.playing() && !self.viz.is_empty() && self.viz_got.elapsed().as_millis() < 250
+    }
+
+    /// высоты мелких столбиков бара (клетка 14 px) с точностью до половины пикселя
+    pub fn viz_key(&self) -> Vec<u8> {
+        let all = self.viz_mix();
+        let q = |v: &f32| (v * 28.0).round() as u8;
+        if crate::island::on(&self.set) {
+            all.iter().map(q).collect()
+        } else {
+            // те же полосы, что берёт модуль «музыка» (bar.rs)
+            (0..5).filter_map(|i| all.get(i * 4 + 2)).map(q).collect()
+        }
+    }
+}
+
 static VIZ_ON: AtomicBool = AtomicBool::new(false);
 /// нить эквалайзера спит (park), пока его никто не видит: ни одного пробуждения без музыки
 static VIZ_THREAD: OnceLock<std::thread::Thread> = OnceLock::new();

@@ -1272,8 +1272,9 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 if eq {
                     // тем же видом, что выбран (столбики, линия, клетки, волна, точки) — общий
                     // рисовальщик виджета и всплывашки, только 5 полос в клетке 15×14
+                    let all = st.viz_now();
                     let bands: Vec<f32> = (0..5)
-                        .map(|i| st.viz.get(i * 4 + 2).copied().unwrap_or(0.0))
+                        .map(|i| all.get(i * 4 + 2).copied().unwrap_or(0.0))
                         .collect();
                     crate::widgets::viz(
                         ui,
@@ -2341,8 +2342,9 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let r = R::new(x0, y - 2, W, 18);
                 if st.set.media_viz != "off" {
+                    let all = st.viz_now();
                     let bands: Vec<f32> = (0..5)
-                        .map(|i| st.viz.get(i * 4 + 2).copied().unwrap_or(0.0))
+                        .map(|i| all.get(i * 4 + 2).copied().unwrap_or(0.0))
                         .collect();
                     crate::widgets::viz(
                         ui,

@@ -115,6 +115,7 @@ impl App {
         {
             self.resize_popup();
         }
+        self.viz_due();
         self.expire_holds();
         let grid_waiting = self.surfs.iter().any(|(id, s)| {
             s.kind == SKind::EditGrid
@@ -187,6 +188,28 @@ impl App {
             }
         }
         let _ = self.conn.flush();
+    }
+
+    /// монитор готов к следующему кадру эквалайзера. В баре столбики мелкие и чаще стоят на том же
+    /// пикселе: тогда бар не рисуется вовсе, только просим следующий кадр
+    fn viz_due(&mut self) {
+        if !self.surfs.values().any(|s| s.live_due) {
+            return;
+        }
+        let key = self.st.viz_key();
+        for s in self.surfs.values_mut() {
+            if !std::mem::take(&mut s.live_due) || s.dirty || s.frame_pending {
+                continue;
+            }
+            if s.kind == SKind::Bar && s.live_key == key && self.st.viz_fresh() {
+                let surf = s.layer.wl_surface();
+                surf.frame(&self.qh, surf.clone());
+                surf.commit();
+                s.frame_pending = true;
+            } else {
+                s.dirty = true;
+            }
+        }
     }
 
     pub(crate) fn draw(&mut self, id: u32) {
@@ -340,6 +363,7 @@ impl App {
             };
             ui.cv.clear(CLEAR);
             let st = &self.st;
+            st.viz_live.set(false);
             // появление: пиксельное проявление по Байеру + плавное всплытие
             let (k, finished) = match s.kind {
                 // бар тоже проявляется и рассыпается: смена бар ↔ островок, автоскрытие
@@ -607,11 +631,17 @@ impl App {
             };
             s.zones = std::mem::take(&mut ui.zones);
             s.anim = ui.anim;
+            if s.kind == SKind::Bar {
+                s.live_key = st.viz_key();
+            }
+            s.live = st.viz_live.get()
+                && !s.closing
+                && matches!(s.kind, SKind::Bar | SKind::Popup | SKind::Widget(_));
             text_layer = ui.cv.text_layer;
         }
         // тот же кадр, что уже у композитора (часы без секунд, датчики не сдвинулись): не отдавать —
         // композитору нечего пересобирать. Обои рисуются один раз и так
-        let keep_big = s.anim && !matches!(s.kind, SKind::Wall | SKind::Snap);
+        let keep_big = (s.anim || s.live) && !matches!(s.kind, SKind::Wall | SKind::Snap);
         let hash = if s.anim
             || done_closing
             || matches!(s.kind, SKind::Wall | SKind::Snap | SKind::Annotate)
@@ -628,6 +658,13 @@ impl App {
             && s.pending_margin.is_none()
         {
             drop(buffer);
+            // столбики не сдвинулись ни на пиксель: буфер прежний, но следующий кадр нужен
+            if s.live {
+                let surf = s.layer.wl_surface().clone();
+                surf.frame(&self.qh, surf.clone());
+                surf.commit();
+                s.frame_pending = true;
+            }
             self.scratch = if scratch.capacity() > 1 << 20 && !keep_big {
                 Vec::new()
             } else {
@@ -695,6 +732,7 @@ impl App {
             }
         }
         let wants_frame = s.anim
+            || s.live
             || s.kind == SKind::Wall
             || (s.kind == SKind::Desk && self.st.desk.band.is_some());
         if wants_frame {

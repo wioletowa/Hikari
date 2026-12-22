@@ -132,6 +132,12 @@ pub struct Surf {
     pub dirty: bool,
     pub frame_pending: bool,
     pub anim: bool,
+    /// на поверхности живой эквалайзер: кадры в частоту монитора, одинаковые не отдаются
+    pub live: bool,
+    /// монитор готов к кадру живого эквалайзера; рисовать ли — решит viz_due (render.rs)
+    pub live_due: bool,
+    /// высоты столбиков бара в последнем кадре: те же — рисовать нечего
+    pub live_key: Vec<u8>,
     pub zones: Vec<Zone>,
     /// Рамка зоны перетаскивания в последнем отданном буфере, в координатах поверхности.
     pub widget_painted: Option<(u32, R)>,
@@ -477,6 +483,12 @@ pub struct State {
     pub viz: Vec<f32>,
     /// когда эквалайзеры плеера перерисованы последний раз: спектр идёт 60 fps, им хватит 30
     pub viz_at: Instant,
+    /// между замерами спектра столбики едут плавно: откуда, когда пришёл замер и сколько до следующего
+    pub viz_from: Vec<f32>,
+    pub viz_got: Instant,
+    pub viz_gap: f32,
+    /// в этом кадре нарисован живой эквалайзер: следующий кадр — по готовности монитора (render.rs)
+    pub viz_live: std::cell::Cell<bool>,
     /// куда тянут полосу позиции (доля трека); перемотка — когда отпустят
     pub seek: Option<f32>,
     pub net: net::NetState,
@@ -922,6 +934,10 @@ impl State {
             tmpl_ask: None,
             viz: vec![],
             viz_at: Instant::now(),
+            viz_from: vec![],
+            viz_got: Instant::now(),
+            viz_gap: 0.016,
+            viz_live: std::cell::Cell::new(false),
             seek: None,
             net: net::NetState::default(),
             wifi_qr: None,
@@ -1586,6 +1602,9 @@ impl App {
                 presented_pool: None,
                 dirty: true,
                 frame_pending: false,
+                live: false,
+                live_due: false,
+                live_key: vec![],
                 anim: false,
                 zones: vec![],
                 widget_painted: None,

@@ -940,6 +940,7 @@ fn vviz(ui: &mut Ui, st: &State, r: R) {
     let inr = r.inset(12);
     // выключен щелчком по нему — звук не захватывается, только пунктир
     let idle = st.set.ctl_viz == "off" || st.viz.is_empty() || !st.media.playing();
+    let viz = if idle { vec![] } else { st.viz_now() };
     let n = if st.viz.is_empty() { 24 } else { st.viz.len() } as i32;
     let bh = (inr.h / n).max(2);
     let top = inr.y + (inr.h - bh * n) / 2;
@@ -956,7 +957,7 @@ fn vviz(ui: &mut Ui, st: &State, r: R) {
         let v = if idle {
             0.0
         } else {
-            st.viz.get(i as usize).copied().unwrap_or(0.0)
+            viz.get(i as usize).copied().unwrap_or(0.0)
         };
         let half = ((v * inr.w as f32 / 2.0).round() as i32).min(inr.w / 2);
         if half <= 0 {

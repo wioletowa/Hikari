@@ -1981,7 +1981,7 @@ pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool,
         viz(
             ui,
             R::new(r.x, vy, r.w, r.bottom() - vy),
-            &st.viz,
+            &st.viz_now(),
             style,
             c,
             st.viz.is_empty() || !m.playing(),
@@ -2025,7 +2025,7 @@ pub(crate) fn compact_media(ui:&mut Ui, st:&State,w:&Widget,r:R,c:C) {
         live_mark(ui,R::new(x+4,play.y,sw-4,bw),c,t.text_dim,t.border);
     }
     if media_look(w)=="eq" && w.style!="off" && play.y-col.y>44 {
-        viz(ui,R::new(col.x,col.y+38,col.w,play.y-col.y-40),&st.viz,&w.style,c,
+        viz(ui,R::new(col.x,col.y+38,col.w,play.y-col.y-40),&st.viz_now(),&w.style,c,
             st.viz.is_empty() || !st.media.playing());
     }
 }
@@ -2111,7 +2111,7 @@ fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
         viz(
             ui,
             R::new(r.x, y, r.w, r.bottom() - y),
-            &st.viz,
+            &st.viz_now(),
             style,
             c,
             st.viz.is_empty() || !m.playing(),

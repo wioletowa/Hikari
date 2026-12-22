@@ -132,13 +132,13 @@ impl App {
             Msg::Viz(v) => {
                 // ~30 раз в секунду: перерисовать только то, где эквалайзер (всплывашка с плеером,
                 // виджет музыки, бар с модулем media), а не все бары и виджеты на всех мониторах
-                self.st.viz = v;
+                self.st.viz_push(v);
                 let isl = crate::island::shows_viz(&self.st);
                 let (s, pop) = (
                     &self.st.set,
                     crate::popups::shows_viz(&self.st) || (isl && self.st.popup_is("island")),
                 );
-                // эквалайзерам плеера хватит ~30 fps: каждый второй кадр
+                // это лишь толчок: дальше эквалайзер сам просит кадры в частоту монитора (viz_live)
                 let playing = self.st.media.playing() && self.st.viz_at.elapsed().as_millis() >= 30;
                 if playing {
                     self.st.viz_at = std::time::Instant::now();

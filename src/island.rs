@@ -1066,7 +1066,8 @@ fn eq(ui: &mut Ui, st: &State, r: R, n: i32) {
     let step = (r.w / n.max(1)).max(3);
     // спектр на все столбики поровну: столбик — наибольшая из своих полос (раньше брались
     // полосы через пять от начала — дальше конца спектра столбики стояли пустыми)
-    let len = st.viz.len() as i32;
+    let viz = st.viz_now();
+    let len = viz.len() as i32;
     for i in 0..n {
         let (a, b) = (
             i * len / n.max(1),
@@ -1075,7 +1076,7 @@ fn eq(ui: &mut Ui, st: &State, r: R, n: i32) {
                 .min(len),
         );
         let v = (a..b)
-            .filter_map(|k| st.viz.get(k as usize))
+            .filter_map(|k| viz.get(k as usize))
             .fold(0.0f32, |m, &x| m.max(x));
         let hh = if playing {
             (v * r.h as f32).round().clamp(2.0, r.h as f32) as i32 / 2 * 2
@@ -1552,7 +1553,8 @@ fn big_music(ui: &mut Ui, st: &State, b: R) {
     if top.h > 16 {
         // эквалайзер за обложкой: цвет акцента, приглушённый к фону плитки
         let n = (top.w / 8).max(4);
-        let len = st.viz.len() as i32;
+        let viz = st.viz_now();
+        let len = viz.len() as i32;
         let step = top.w / n;
         let c = t.red.lerp(t.surface, 0.6);
         for i in 0..n {
@@ -1561,7 +1563,7 @@ fn big_music(ui: &mut Ui, st: &State, b: R) {
                 ((i + 1) * len / n).max(i * len / n + 1).min(len),
             );
             let v = (a..e)
-                .filter_map(|k| st.viz.get(k as usize))
+                .filter_map(|k| viz.get(k as usize))
                 .fold(0.0f32, |acc, &x| acc.max(x));
             let hh = if m.playing() {
                 (v * top.h as f32).round().clamp(2.0, top.h as f32) as i32 / 2 * 2

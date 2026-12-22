@@ -86,6 +86,8 @@ impl CompositorHandler for App {
             }
             if s.anim {
                 s.dirty = true;
+            } else if s.live {
+                s.live_due = true;
             }
         }
     }
