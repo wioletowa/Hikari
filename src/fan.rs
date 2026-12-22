@@ -261,7 +261,7 @@ impl Fan {
             }),
         };
         if let Err(e) = r {
-            eprintln!("fan: {e}");
+            hikari_px::logln!("fan: {e}");
         }
         // показать сразу, не дожидаясь тика (историю не трогаем)
         let hist = (

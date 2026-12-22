@@ -112,6 +112,8 @@ pub enum Act {
     UpdMod(&'static str),
     UpdWm(&'static str),
     UpdLog,
+    /// «о шелле»: лог в буфер обмена
+    CopyLog,
     /// колесо над содержимым вкладки и над списком вкладок
     SScroll,
     SSideScroll,

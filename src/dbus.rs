@@ -862,7 +862,7 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
         .name("dbus".into())
         .spawn(move || {
             let Ok(c) = Connection::session() else {
-                eprintln!(
+                hikari_px::logln!(
                     "{}",
                     crate::tf!("dbus: нет сессионной шины", "dbus: no session bus")
                 );
@@ -881,7 +881,7 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
                 );
                 let flags = RequestNameFlags::ReplaceExisting | RequestNameFlags::AllowReplacement;
                 if let Err(e) = c.request_name_with_flags("org.freedesktop.Notifications", flags) {
-                    eprintln!(
+                    hikari_px::logln!(
                         "{}",
                         crate::tf!(
                             "dbus: уведомления заняты другим сервером: {e}",

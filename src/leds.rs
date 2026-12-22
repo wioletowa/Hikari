@@ -199,7 +199,7 @@ pub fn set_brightness(v: f32) {
                         "SetBrightness",
                         &("backlight", name, val),
                     ) {
-                        eprintln!("hikari: {e}");
+                        hikari_px::logln!("hikari: {e}");
                         connection = None;
                     }
                 }

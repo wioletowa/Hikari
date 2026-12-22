@@ -135,6 +135,13 @@ fn help(y: &Sty) {
             "restart the shell (waits while you play)"
         ),
     );
+    y.row(
+        "log [N|path]",
+        &crate::tf!(
+            "последние N строк лога (200) или путь к нему",
+            "last N lines of the log (200) or its path"
+        ),
+    );
     y.section(&crate::tf!("вид", "look"));
     y.row(
         "palette [name|#hex]",
@@ -503,6 +510,18 @@ fn restart(y: &Sty, force: bool) -> i32 {
     send(y, "restart")
 }
 
+/// шапка запуска в логе: версия, компоновщик, модули, libc
+pub fn log_head() -> String {
+    let m = crate::features::list();
+    format!(
+        "hikari {} · {} · {} · {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::wm::NAME,
+        if m.is_empty() { "core".to_string() } else { m.join(", ") },
+        if cfg!(target_env = "musl") { "musl" } else { "glibc" },
+    )
+}
+
 pub fn run(args: &[String]) -> i32 {
     let set = Settings::load();
     crate::i18n::set(&set.lang);
@@ -532,6 +551,14 @@ pub fn run(args: &[String]) -> i32 {
                     m.join(", ")
                 }
             );
+            0
+        }
+        Some("log") => {
+            let p = hikari_px::log::path();
+            match a.get(1).copied() {
+                Some("path") => println!("{}", p.display()),
+                n => print!("{}", hikari_px::log::tail(n.and_then(|n| n.parse().ok()).unwrap_or(200))),
+            }
             0
         }
         Some("cutout") => crate::cutout::cli(&a[1..]),

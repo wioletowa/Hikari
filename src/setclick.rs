@@ -65,6 +65,14 @@ impl App {
                 }
             }
             Act::NewsLink(addr) => self.news_go(addr, false),
+            Act::CopyLog => {
+                let s = format!("{}\n{}", crate::cmd::log_head(), hikari_px::log::tail(300));
+                if crate::launcher::copy_text(&s) {
+                    self.toast_note("лог скопирован", "");
+                } else {
+                    self.toast_note("лог не скопирован", "hikari log");
+                }
+            }
             Act::NewsOld => self.st.news_old = !self.st.news_old,
             Act::NewsAsk(yes) => match self.st.news_ask.take() {
                 Some(addr) if *yes => self.news_go(addr, true),

@@ -113,7 +113,17 @@ impl OutputHandler for App {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.outputs
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, o: wl_output::WlOutput) {
+        if let Some(i) = self.outputs.info(&o) {
+            let m = i.modes.iter().find(|m| m.current);
+            let (w, h) = m.map_or((0, 0), |m| m.dimensions);
+            hikari_px::logln!(
+                "output {}: {w}x{h} @ {:.0} Hz, scale {}",
+                i.name.as_deref().unwrap_or("?"),
+                m.map_or(0.0, |m| m.refresh_rate as f32 / 1000.0),
+                i.scale_factor
+            );
+        }
         self.config_end_test();
         self.ensure_output_surfaces();
     }

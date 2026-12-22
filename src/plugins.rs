@@ -482,7 +482,7 @@ impl App {
             let id = p.id.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    eprintln!("plugin {id}: {line}");
+                    hikari_px::logln!("plugin {id}: {line}");
                     if !line.trim().is_empty() {
                         if let Ok(mut e) = err.lock() {
                             *e = line;
@@ -557,7 +557,7 @@ impl App {
             return;
         };
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-            eprintln!("plugin {id}: not JSON: {line}");
+            hikari_px::logln!("plugin {id}: not JSON ({} bytes)", line.len());
             return;
         };
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();

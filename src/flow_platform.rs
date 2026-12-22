@@ -126,10 +126,10 @@ impl App {
         self.st.flow_brightness.set_desired(None);
         self.st.flow_volume.update(None, None, None, false);
         if !self.st.flow_brightness.shutdown(limit) {
-            eprintln!("hikari: автоматизация: не удалось подтвердить возврат яркости");
+            hikari_px::logln!("hikari: автоматизация: не удалось подтвердить возврат яркости");
         }
         if !self.st.flow_volume.shutdown(limit) {
-            eprintln!("hikari: автоматизация: не удалось подтвердить возврат громкости");
+            hikari_px::logln!("hikari: автоматизация: не удалось подтвердить возврат громкости");
         }
     }
 

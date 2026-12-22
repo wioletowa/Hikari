@@ -461,7 +461,7 @@ impl App {
                 }
                 if let Ok(mut f) = std::fs::File::create_new(&path) {
                     if let Err(e) = f.write_all(crate::i18n::tr(TEMPLATE).as_bytes()) {
-                        eprintln!("hikari: {}: {e}", path.display());
+                        hikari_px::logln!("hikari: {}: {e}", path.display());
                     }
                 }
             }
@@ -471,7 +471,7 @@ impl App {
                     Ok(t) => t,
                     Err(e) => {
                         if !n.failed {
-                            eprintln!("hikari: {}: {e}", path.display());
+                            hikari_px::logln!("hikari: {}: {e}", path.display());
                         }
                         n.failed = true;
                         continue;

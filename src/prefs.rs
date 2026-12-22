@@ -148,7 +148,7 @@ impl App {
         let result = self.commit_settings();
         if let Err(e) = &result {
             if self.save_failed.is_none() {
-                eprintln!("hikari: {e}");
+                hikari_px::logln!("hikari: {e}");
                 self.toast_note("не вышло", &e.to_string());
             }
             self.save_failed = Some(std::time::Instant::now());

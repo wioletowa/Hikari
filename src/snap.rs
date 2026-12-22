@@ -1174,7 +1174,7 @@ impl App {
             self.snap_close();
             std::thread::spawn(move || {
                 if !crate::snapqr::open_web_with("xdg-open".as_ref(), &url) {
-                    eprintln!("hikari: не удалось открыть QR-ссылку");
+                    hikari_px::logln!("hikari: не удалось открыть QR-ссылку");
                 }
             });
         } else {

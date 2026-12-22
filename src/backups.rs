@@ -139,7 +139,7 @@ fn rotate(root: &Path, kind: &str, keep: u32) {
         .skip(keep.max(1) as usize)
     {
         if let Err(e) = std::fs::remove_dir_all(root.join(old.name)) {
-            eprintln!("hikari: {e}");
+            hikari_px::logln!("hikari: {e}");
         }
     }
 }
@@ -335,7 +335,7 @@ impl App {
             let result = job.run(keep).map_err(|e| e.to_string());
             let reload = matches!(job, Job::Restore(_)) && result.is_ok();
             if let Err(e) = &result {
-                eprintln!("hikari: {e}");
+                hikari_px::logln!("hikari: {e}");
             }
             let _ = tx.send(crate::app::Msg::Backups(list(&dir()), result, reload));
         });

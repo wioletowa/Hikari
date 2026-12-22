@@ -74,7 +74,8 @@ fn lua_dispatch(ipc: impl FnOnce(&str) -> Option<String>) -> Option<bool> {
 fn dispatch(args: &str) {
     if let Some(r) = request(&format!("dispatch {args}")) {
         if r.trim() != "ok" {
-            eprintln!("hyprland: {args} → {}", r.trim());
+            let name = args.split([' ', '(']).next().unwrap_or("");
+            hikari_px::logln!("hyprland: {name} → {}", r.trim());
         }
     }
 }
@@ -430,7 +431,7 @@ pub fn exec(a: &Do) {
             // На одну команду пользователя одна проверка; при смене конфига
             // через full-reset не остаётся кеша старого диалекта.
             let Some(lua) = lua_dispatch(request) else {
-                eprintln!("hyprland: cannot determine dispatcher syntax");
+                hikari_px::logln!("hyprland: cannot determine dispatcher syntax");
                 return;
             };
             for cmd in dispatches(a, lua) {

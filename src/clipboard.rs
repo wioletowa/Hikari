@@ -1261,7 +1261,7 @@ impl App {
         };
         match clipwatch::spawn(self.tx.clone(), self.st.clip.shared.clone(), blobs) {
             Ok(h) => self.st.clip.watch = Some(h),
-            Err(e) => eprintln!("clipboard: {e}"),
+            Err(e) => hikari_px::logln!("clipboard: {e}"),
         }
     }
 
@@ -1297,7 +1297,7 @@ impl App {
             // без нити запись не идёт: через 5 с — заново
             Event::Died => {
                 self.st.clip.watch = None;
-                eprintln!("clipboard: lost the clipboard connection, retrying in 5 s");
+                hikari_px::logln!("clipboard: lost the clipboard connection, retrying in 5 s");
                 let _ = self.handle.insert_source(
                     calloop::timer::Timer::from_duration(Duration::from_secs(5)),
                     |_, _, app: &mut App| {
@@ -1540,7 +1540,7 @@ impl App {
         let Some(s) = c.store.as_mut() else { return };
         let Some(e) = s.get(id) else { return };
         let Some(payload) = s.payload(e) else {
-            eprintln!("clipboard: item {id} is gone from disk");
+            hikari_px::logln!("clipboard: item {id} is gone from disk");
             return;
         };
         match &c.watch {

@@ -208,7 +208,7 @@ pub(crate) fn detach(conf: &Path, line: &str) {
 
 pub(crate) fn put(conf: &Path, text: &str) {
     if let Err(e) = try_put(conf, text) {
-        eprintln!("hikari: {}: {e}", conf.display());
+        hikari_px::logln!("hikari: {}: {e}", conf.display());
     }
 }
 
@@ -548,7 +548,7 @@ fn ghostty(p: &Pal, on: bool) {
     let changed = match ghostty_files(&dir, p, on) {
         Ok(changed) => changed,
         Err(e) => {
-            eprintln!("hikari: {}: {e}", dir.display());
+            hikari_px::logln!("hikari: {}: {e}", dir.display());
             return;
         }
     };

@@ -1121,7 +1121,7 @@ impl Settings {
 
     pub fn load() -> Settings {
         Self::read().unwrap_or_else(|e| {
-            eprintln!("hikari: {}: {e}", settings_path().display());
+            hikari_px::logln!("hikari: {}: {e}", settings_path().display());
             Self::default()
         })
     }
@@ -1378,7 +1378,7 @@ impl Settings {
                 }
             })
         else {
-            eprintln!(
+            hikari_px::logln!(
                 "hikari: {} is not JSON, defaults used",
                 settings_path().display()
             );
@@ -1395,7 +1395,7 @@ impl Settings {
             }
         }
         for k in &bad {
-            eprintln!("hikari: bad value for {k} in the settings, default used");
+            hikari_px::logln!("hikari: bad value for {k} in the settings, default used");
         }
         serde_json::from_value(serde_json::Value::Object(v)).unwrap_or_default()
     }

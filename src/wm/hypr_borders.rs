@@ -114,7 +114,7 @@ impl Borders {
         for (i, key) in KEYS.iter().enumerate() {
             let target = self.desired.map(|colors| Gradient::solid(colors[i]));
             if let Err(e) = update(key, &mut self.applied[i], target, &mut ipc) {
-                eprintln!("hikari: Hyprland {key}: {e}");
+                hikari_px::logln!("hikari: Hyprland {key}: {e}");
             }
         }
     }

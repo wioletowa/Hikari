@@ -1345,7 +1345,7 @@ impl App {
                 !ticket.current() || tx.send(Msg::Wall(n, img, accent, key)).is_ok()
             }) {
                 Ok(worker) => self.wall_worker = Some(worker),
-                Err(err) => eprintln!("hikari: wallpaper worker: {err}"),
+                Err(err) => hikari_px::logln!("hikari: wallpaper worker: {err}"),
             }
         }
         if !self.wall_worker.as_ref().is_some_and(|worker| worker.submit(n, job)) {
@@ -1399,7 +1399,7 @@ impl App {
                         Ok(worker) => {
                             self.wall_extra_workers.insert(out.clone(), worker);
                         }
-                        Err(err) => eprintln!("hikari: wallpaper worker for {out}: {err}"),
+                        Err(err) => hikari_px::logln!("hikari: wallpaper worker for {out}: {err}"),
                     }
                 }
                 let sent = self.wall_extra_workers.get(&out).is_some_and(|w| w.submit(n, job));
@@ -1455,7 +1455,7 @@ impl App {
             extra.image = Some(Rc::new(img));
         } else {
             // Оставляем прежнюю картинку или общие; не зацикливаем неудачное декодирование.
-            eprintln!("hikari: wallpaper could not be decoded on {out}");
+            hikari_px::logln!("hikari: wallpaper could not be decoded on {out}");
         }
         self.st.wall_preview_stamp += 1;
         self.fxprev_changed();
@@ -1654,7 +1654,7 @@ impl App {
             self.wall_palette.remember(&path, rgb);
             if self.wall_palette.save_pending {
                 if let Err(e) = self.wall_palette.save_to(&PaletteMemory::path()) {
-                    eprintln!("hikari: wall-palette: {e}");
+                    hikari_px::logln!("hikari: wall-palette: {e}");
                 }
             }
         }

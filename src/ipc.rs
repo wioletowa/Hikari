@@ -40,7 +40,7 @@ pub fn send(cmd: &str) -> bool {
 pub fn serve(tx: Sender<Msg>) {
     let p = path();
     if UnixStream::connect(&p).is_ok() {
-        eprintln!(
+        hikari_px::logln!(
             "{}",
             crate::tf!("hikari уже запущен", "hikari is already running")
         );
@@ -48,7 +48,7 @@ pub fn serve(tx: Sender<Msg>) {
     }
     let _ = std::fs::remove_file(&p);
     let Ok(l) = UnixListener::bind(&p) else {
-        eprintln!(
+        hikari_px::logln!(
             "{}",
             crate::tf!("ipc: не создать {}", "ipc: cannot create {}", p.display())
         );

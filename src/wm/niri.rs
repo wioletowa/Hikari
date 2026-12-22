@@ -99,7 +99,9 @@ pub fn layout_only(v: &Raw) -> bool {
 fn action(a: Value) {
     if let Some(Value::Object(m)) = request(&json!({ "Action": a })) {
         if let Some(e) = m.get("Err") {
-            eprintln!("niri: {a} → {e}");
+            // только имя действия: в аргументах бывают команды и пути
+            let name = a.as_object().and_then(|m| m.keys().next().cloned()).unwrap_or_default();
+            hikari_px::logln!("niri: {name} → {e}");
         }
     }
 }

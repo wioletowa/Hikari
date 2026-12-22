@@ -197,7 +197,7 @@ pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
         .name("labwc".into())
         .spawn(move || {
             let Ok(conn) = Connection::connect_to_env() else {
-                eprintln!("labwc: no wayland connection");
+                hikari_px::logln!("labwc: no wayland connection");
                 return;
             };
             *CTL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ctl {
@@ -226,7 +226,7 @@ pub fn spawn_stream(send: impl Fn(Raw) + Send + 'static) {
             let _ = q.roundtrip(&mut st);
             st.emit();
             while q.blocking_dispatch(&mut st).is_ok() {}
-            eprintln!("labwc: wayland connection lost");
+            hikari_px::logln!("labwc: wayland connection lost");
         })
         .ok();
 }

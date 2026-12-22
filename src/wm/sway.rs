@@ -61,7 +61,8 @@ fn request(ty: u32, body: &str) -> Option<Value> {
 fn run(cmd: &str) {
     if let Some(Value::Array(a)) = request(RUN_COMMAND, cmd) {
         for r in a.iter().filter(|r| r["success"] == false) {
-            eprintln!("sway: {cmd} → {}", r["error"]);
+            let name = cmd.rsplit(']').next().and_then(|c| c.split_whitespace().next()).unwrap_or("");
+            hikari_px::logln!("sway: {name} → {}", r["error"]);
         }
     }
 }

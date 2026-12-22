@@ -9,6 +9,7 @@ pub mod gfx;
 pub mod i18n;
 pub mod icons;
 pub mod istyle;
+pub mod log;
 pub mod look;
 pub mod paths;
 pub mod theme;

@@ -200,7 +200,7 @@ fn action(name: &str, args: Value) {
         m.extend(a);
     }
     if let Some(e) = request(&req).and_then(|v| v.get("err").cloned()) {
-        eprintln!("umbriel: {name} → {e}");
+        hikari_px::logln!("umbriel: {name} → {e}");
     }
 }
 
@@ -214,7 +214,7 @@ fn config_set(key: &str, val: &str) {
     if let Some(e) = request(&json!({"cmd": "config-set", "args": [key, val]}))
         .and_then(|v| v.get("err").cloned())
     {
-        eprintln!("umbriel: config set {key} → {e}");
+        hikari_px::logln!("umbriel: config set {key} → {e}");
     }
 }
 

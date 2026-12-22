@@ -1349,6 +1349,7 @@ pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
         ("уведомлений в истории", st.notifs.history.len().to_string()),
         ("настройки", "~/.config/hikari/settings.json".to_string()),
         ("команды", "hikari help".to_string()),
+        ("лог", "~/.local/state/hikari/hikari.log".to_string()),
     ];
     for (k, v) in rows {
         ui.text_in(PX, R::new(b.x, y, 200, 22), k, t.text_faint);
@@ -1365,5 +1366,8 @@ pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
         t.surface.lerp(t.border, 0.3),
         2,
     );
+    y += 28;
+    let bw = ui.w(PX, "скопировать лог") + 44;
+    ui.button(R::new(b.x, y, bw, 28), "скопировать лог", "copy", Tone::Plain, false, true, Act::CopyLog);
 }
 

@@ -223,7 +223,7 @@ impl Store {
         std::fs::create_dir_all(&s.blobs)?;
         if fresh {
             if let Some(n) = s.import_vortex() {
-                eprintln!("clipboard: {n} items imported from Vortex");
+                hikari_px::logln!("clipboard: {n} items imported from Vortex");
             }
             s.save()?;
         }

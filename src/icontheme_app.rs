@@ -56,7 +56,7 @@ impl App {
         };
         self.st.icons_job = None;
         if let Err(e) = r {
-            eprintln!("тема значков: {e}");
+            hikari_px::logln!("тема значков: {e}");
             self.st.icons_built = None;
             return;
         }

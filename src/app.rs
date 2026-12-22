@@ -1076,12 +1076,13 @@ pub fn run() {
     crate::proc::note_inherited();
     // из TTY или по ssh: понятная строка вместо паники
     let Ok(conn) = Connection::connect_to_env() else {
-        eprintln!(
+        hikari_px::logln!(
             "hikari: no Wayland display (start it inside {}, or set WAYLAND_DISPLAY)",
             wm::NAME
         );
         std::process::exit(1);
     };
+    hikari_px::log::init(&crate::cmd::log_head());
     let (globals, mut queue) = registry_queue_init::<App>(&conn).expect("wayland registry");
     let qh = queue.handle();
     let mut ev: EventLoop<'static, App> = EventLoop::try_new().expect("event loop");
@@ -1341,9 +1342,10 @@ pub fn run() {
         // шелл крутился вхолостую и рисовал в буферы, которые никто не вернёт, — пул рос до
         // гигабайт, и памяти не хватало всему сеансу. Сохранить настройки и выйти
         if let Some(why) = lost_wayland(&conn) {
-            eprintln!("hikari: связь с компоновщиком потеряна ({why}), выхожу");
+            hikari_px::logln!("hikari: связь с компоновщиком потеряна ({why}), выхожу");
             app.flow_finish_local_actions();
             let _ = app.save_now();
+            hikari_px::log::stop();
             std::process::exit(1);
         }
         // Выход через IPC и перезапуск после обновления используют один путь.
@@ -1392,6 +1394,7 @@ pub fn run() {
     app.flow_finish_local_actions();
     #[cfg(feature = "hyprland")]
     crate::wm::reset_borders();
+    hikari_px::log::stop();
     if app.restart {
         // exec вместо выхода: петля автозапуска niri после чистого выхода не перезапускает
         use std::os::unix::process::CommandExt;
@@ -1413,7 +1416,7 @@ pub fn run() {
             cmd.env("HIKARI_RECORD_FINISH_TIMEOUT", "1");
         }
         let e = cmd.exec();
-        eprintln!("restart: {e}");
+        hikari_px::logln!("restart: {e}");
         std::process::exit(1);
     }
 }

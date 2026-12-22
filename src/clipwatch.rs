@@ -168,7 +168,7 @@ pub fn spawn(tx: Sender<Msg>, shared: Shared, blobs: PathBuf) -> Result<Handle, 
         .name("clipboard".into())
         .spawn(move || {
             if let Err(e) = run(conn, queue, state, crx, thread_wake) {
-                eprintln!("clipboard: watcher stopped: {e}");
+                hikari_px::logln!("clipboard: watcher stopped: {e}");
             }
             let _ = tx.send(Msg::Clip(Event::Died));
         })
@@ -327,7 +327,7 @@ impl State {
         };
         std::thread::spawn(move || {
             if let Err(e) = write_all(fd, &data) {
-                eprintln!("clipboard: serving: {e}");
+                hikari_px::logln!("clipboard: serving: {e}");
             }
         });
     }
@@ -355,7 +355,7 @@ impl State {
         let at = clipstore::now();
         let (read, write) = match pipe() {
             Ok(p) => p,
-            Err(e) => return eprintln!("clipboard: pipe: {e}"),
+            Err(e) => return hikari_px::logln!("clipboard: pipe: {e}"),
         };
         receive(&mime, write.as_fd());
         drop(write);
@@ -369,7 +369,7 @@ impl State {
                     let _ = tx.send(Msg::Clip(Event::Captured(p)));
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("clipboard: reading ({mime}): {e}"),
+                Err(e) => hikari_px::logln!("clipboard: reading ({mime}): {e}"),
             }
         });
     }
@@ -525,7 +525,7 @@ macro_rules! data_control_impl {
                         state.mimes.remove(&offer.id());
                         offer.destroy();
                     }
-                    $device::Event::Finished => eprintln!("clipboard: data-control device finished"),
+                    $device::Event::Finished => hikari_px::logln!("clipboard: data-control device finished"),
                     _ => {}
                 }
             }
