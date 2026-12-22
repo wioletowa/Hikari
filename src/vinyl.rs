@@ -14,7 +14,7 @@ const CELL: i32 = 3;
 /// 6 оборотов в минуту: медленно, обложку видно
 const RPS: f64 = 6.0 / 60.0;
 /// доля радиуса под обложку
-const LABEL: f32 = 0.44;
+const LABEL: f32 = 0.60;
 
 fn is_card(st: &State, w: &Widget) -> bool {
     (w.on || crate::flow_extras::vinyl_revealed(st, w))
@@ -633,11 +633,11 @@ fn card_disc(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     let th = fs as i32 + 4;
 
     let (rad, cx, cy) = if w.disc == "big" {
-        let rad = r.h as f32 * 0.75;
+        let rad = r.h as f32 * 0.70;
         (rad, r.x as f32 + rad * 0.1, r.y as f32 + r.h as f32 / 2.0)
     } else {
         // центр — чуть внутри угла: видно больше четверти обложки; низ диска — над нижней рамкой
-        let rad = (r.h - p - 4) as f32 / 1.12;
+        let rad = (r.h - p - 4) as f32 / 1.12 * 0.92;
         (rad, r.x as f32 + rad * 0.12, r.y as f32 + rad * 0.12)
     };
     let d = ((rad * 2.0) as i32 / CELL * CELL).max(CELL * 8);
