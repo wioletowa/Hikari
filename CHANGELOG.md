@@ -9,6 +9,20 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.1 — 2026-12-22
+
+### Музыка · Music
+- ru: Музыка или видео, которые играли до запуска шелла, видны сразу, а не после первой паузы | en: Music or video that was already playing before the shell started shows up at once, not after the first pause
+- ru: У прямых эфиров вместо пустой полосы — метка «эфир» | en: Live streams show a «live» mark instead of an empty progress bar
+- ru: Полоса в виджете музыки движется плавно: при перемотке вперёд волна растягивается, как нить, а пиксельная волна подпрыгивает в такт басу. В «обложке» — змейка по всей пройденной части | en: The music widget's progress bar moves smoothly: seeking forward stretches the wave like a thread, and the pixel wave jumps to the bass. The «cover» look has a snake along the whole played part
+- ru: После перемотки бегунок не прыгает на прежнее место | en: The handle no longer jumps back after seeking
+
+### Рабочий стол · Desktop
+- ru: Стол и заметки не забирают фокус у окна при запуске шелла | en: The desktop and notes no longer take focus from a window when the shell starts
+
+### Обновление · Update
+- ru: Обновление после возврата к прошлой версии ставится как надо и не падает с «Text file busy», а сам возврат сразу запускает прошлую версию | en: Updating after a rollback installs correctly and no longer fails with «Text file busy», and the rollback itself starts the previous version right away
+
 ## 2.0.0 — 2026-12-22
 
 ### Бар · Bar
