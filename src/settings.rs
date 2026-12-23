@@ -221,7 +221,7 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-const EXPERIMENTAL: &[&str] = &["flow", "config"];
+const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
