@@ -14,6 +14,8 @@ use wayland_client::protocol::{wl_callback, wl_output};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
 const ABORT: u8 = 2;
+/// Дольше рамку не ждём: оверлей снимка держит клавиатуру.
+const FRAME_WAIT: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Output {
@@ -93,6 +95,8 @@ impl Stop {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    /// Рамка записи создана, но ещё не нарисована: под ней пока оверлей снимка.
+    Framing { since: Instant },
     Arming,
     Starting,
     Running { since: Instant, seconds: u64 },
@@ -104,7 +108,7 @@ impl Phase {
         match self {
             Self::Starting => Some(Cow::Borrowed("Отмена")),
             Self::Running { seconds, .. } => Some(Cow::Owned(format_elapsed(seconds))),
-            Self::Arming | Self::Finishing => None,
+            Self::Framing { .. } | Self::Arming | Self::Finishing => None,
         }
     }
 
@@ -316,20 +320,50 @@ impl App {
         let Some(cap) = geometry else {
             return;
         };
-        // Иначе замороженный снимок мог бы показать приватное окно, закрытое для
-        // screencast. Дождаться, пока компоновщик обработает уничтожение слоёв.
-        self.snap_close();
         self.wifi_qr_clear();
         self.close_popup_now();
-        let flag = Arc::new(AtomicU8::new(0));
-        let barrier = Barrier(Arc::downgrade(&flag));
+        // Оверлей доживает до первого кадра рамки (record_handoff) и больше не принимает команд.
+        if let Some(sn) = self.st.snap.as_mut() {
+            sn.busy = true;
+        }
+        let (size, area) = (cap.output.logical, cap.selection);
         self.st.record = Some(Session {
             cap,
-            flag,
-            phase: Phase::Arming,
+            flag: Arc::new(AtomicU8::new(0)),
+            phase: Phase::Framing { since: Instant::now() },
         });
-        // Слои Flow уже сняты, когда компоновщик обработает этот барьер.
         self.flow_refresh();
+        self.record_frame_open(&out, size, area);
+    }
+
+    /// Рамка ждёт configure всех своих полос, чтобы появиться целиком в одном кадре.
+    pub(crate) fn record_frame_waiting(&self) -> bool {
+        self.st.record.as_ref().is_some_and(|s| matches!(s.phase, Phase::Framing { .. }))
+            && self.surfs.values().any(|s| matches!(s.kind, SKind::RecordFrame(_)) && !s.configured)
+    }
+
+    /// Рамка нарисована — снять оверлей снимка в той же отправке компоновщику: между ними нет
+    /// ни пустого кадра, ни двойного затемнения. Портал открывается только после этого.
+    pub(crate) fn record_handoff(&mut self) {
+        let Some(Session { phase: Phase::Framing { since }, .. }) = &self.st.record else {
+            return;
+        };
+        let drawn = self
+            .surfs
+            .values()
+            .filter(|s| matches!(s.kind, SKind::RecordFrame(_)))
+            .all(|s| !s.fresh);
+        if !drawn && since.elapsed() < FRAME_WAIT {
+            return;
+        }
+        // Иначе замороженный снимок мог бы показать приватное окно, закрытое для
+        // screencast. Дождаться, пока компоновщик обработает уничтожение слоёв (Flow тоже).
+        self.snap_close();
+        let Some(s) = &mut self.st.record else {
+            return;
+        };
+        s.phase = Phase::Arming;
+        let barrier = Barrier(Arc::downgrade(&s.flag));
         self.conn.display().sync(&self.qh, barrier);
     }
 
@@ -342,6 +376,7 @@ impl App {
         }
         if self.st.locked || s.flag.load(Ordering::Acquire) != 0 {
             self.st.record = None;
+            self.record_frame_close();
             return;
         }
         s.phase = Phase::Starting;
@@ -366,7 +401,10 @@ impl App {
             return;
         };
         if s.phase == Phase::Finishing { return; }
-        if s.phase == Phase::Arming {
+        if matches!(s.phase, Phase::Framing { .. }) {
+            self.st.record = None;
+            self.snap_close();
+        } else if s.phase == Phase::Arming {
             self.st.record = None;
         } else {
             s.flag
@@ -452,8 +490,6 @@ impl App {
             }
             Update::Running(since) if s.phase == Phase::Starting => {
                 s.phase = Phase::Running { since, seconds: since.elapsed().as_secs() };
-                let (out, size, area) = (s.cap.output.name.clone(), s.cap.output.logical, s.cap.selection);
-                self.record_frame_open(&out, size, area);
             }
             Update::Running(_) => return,
             Update::Done(r) => {
@@ -737,6 +773,7 @@ mod tests {
         assert_eq!(format_elapsed(100 * 3600 + 1), "100:00:01");
         assert!(Phase::Finishing.button().is_none());
         assert!(Phase::Arming.button().is_none());
+        assert!(Phase::Framing { since }.button().is_none());
     }
 
     fn assert_hit(ui: &Ui, r: R) -> R {

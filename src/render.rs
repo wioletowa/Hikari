@@ -122,6 +122,7 @@ impl App {
                 && !self.st.stale_grids.contains(id)
                 && s.drawn == 0
         });
+        let frame_waiting = self.record_frame_waiting();
         let mut ids: Vec<u32> = self
             .surfs
             .iter()
@@ -132,6 +133,7 @@ impl App {
                     && !under(s)
                     && !self.st.stale_grids.contains(id)
                     && !(grid_waiting && s.kind == SKind::WallObj)
+                    && !(frame_waiting && matches!(s.kind, SKind::RecordFrame(_)))
                     && !self.st.holds.iter().any(|h| h.sid == **id)
                     && !matches!(s.kind, SKind::Snow | SKind::Atmo | SKind::EditHandles)
             })
@@ -187,6 +189,7 @@ impl App {
                 self.draw_lock(i);
             }
         }
+        self.record_handoff();
         let _ = self.conn.flush();
     }
 
