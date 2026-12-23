@@ -393,7 +393,7 @@ mod tests {
             "futureField": {"arbitrary": 1},
             "widgets": [
                 {"id": 41, "kind": "clock", "color": "accent", "futureWidgetField": "hello"},
-                {"id": 42, "kind": "calendar", "futureWidgetField": 123}
+                {"id": 42, "kind": "cal", "futureWidgetField": 123}
             ]
         });
         let file = raw.as_object().unwrap().clone();

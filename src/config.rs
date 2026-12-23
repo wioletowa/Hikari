@@ -827,7 +827,8 @@ impl Default for Settings {
             fx_v: 2,
             widgets_v: 1,
             widget_grid: None,
-            wclock: true,
+            // true добавил бы вторые часы при первом запуске: пустой файл проходит переход fx_v
+            wclock: false,
             wclock_size: "m".into(),
             wclock_date: true,
             wclock_weather: true,
@@ -1042,16 +1043,14 @@ impl Default for Settings {
             .iter()
             .map(|s| s.to_string())
             .collect(),
-            widgets: vec![
-                Widget {
-                    id: 1,
-                    x: 48,
-                    y: 72,
-                    frame: false,
-                    ..Widget::new(1, "clock")
-                },
-                Widget::new(2, "wallclock"),
-            ],
+            // одни часы: «за объектом» добавляют сами
+            widgets: vec![Widget {
+                id: 1,
+                x: 48,
+                y: 72,
+                frame: false,
+                ..Widget::new(1, "clock")
+            }],
             widget_contrast: true,
             widgets_shown: true,
             game_dnd: true,

@@ -484,6 +484,21 @@ mod tests {
     use crate::config::{Settings, Widget};
 
     #[test]
+    fn first_run_has_one_clock_and_old_wall_clock_survives() {
+        let clocks = |json: &str| {
+            let map = serde_json::from_str(json).unwrap();
+            let s = crate::config::Settings::parse_disk(map);
+            s.widgets.iter().map(|w| w.kind.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(clocks("{}"), ["clock"]);
+        assert_eq!(clocks(r#"{"wclock":true,"widgets":[]}"#), ["wallclock"]);
+        assert_eq!(
+            clocks(r#"{"fxV":2,"widgets":[{"id":1,"kind":"clock"},{"id":2,"kind":"wallclock"}]}"#),
+            ["clock", "wallclock"]
+        );
+    }
+
+    #[test]
     fn old_big_clock_becomes_a_widget_once() {
         let mut s: Settings = serde_json::from_str(
             r#"{"fxV":1,"wclock":true,"wclockSize":"l","wclockSeconds":true,"widgets":[]}"#,
