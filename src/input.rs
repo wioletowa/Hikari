@@ -558,6 +558,13 @@ impl App {
                 }
                 return;
             }
+            Act::SnapSlot(_) => {
+                if p.moved && button == 0x110 {
+                    let press = (p.x, p.y);
+                    self.snapbar_drag(&act, zone, press, x, y);
+                }
+                return;
+            }
             Act::SCtlDrag(..) => {
                 if p.moved {
                     let press = (p.x, p.y);
@@ -642,6 +649,9 @@ impl App {
         }
         if matches!(p.act, Act::SModDrag(..) | Act::SModNew(_)) {
             self.bar_drop();
+        }
+        if matches!(p.act, Act::SnapSlot(_)) {
+            self.snapbar_drop();
         }
         if matches!(p.act, Act::SCtlDrag(..)) {
             self.ctl_drop();

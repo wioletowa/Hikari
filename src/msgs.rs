@@ -296,6 +296,7 @@ impl App {
                 }
             }
             Msg::SnapText(qr, text) => self.on_snap_text(qr, text),
+            Msg::SnapPlug(id, req, r) => self.on_snap_plug(id, req, r),
             Msg::ClipThumb(job, key, img) => self.clip_thumb(job, key, img),
             Msg::ClipFile(job, path, info, thumb) => self.clip_file(job, path, info, thumb),
             Msg::LaunchRates(r) => self.launch_rates_done(r),

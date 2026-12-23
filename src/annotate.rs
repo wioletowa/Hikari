@@ -46,6 +46,7 @@ impl Ink {
             size,
             n,
             cache: Default::default(),
+            plug: None,
         });
     }
 

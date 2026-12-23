@@ -1,0 +1,47 @@
+# Инструменты для скриншотилки: по одному на каждый способ метить, и одна кнопка.
+name = "Инструменты скриншота"
+name_en = "Screenshot tools"
+description = "линейка, штамп, штриховка и снимок в Markdown"
+description_en = "ruler, stamp, hatching and a Markdown shot"
+exec = "main.py"
+
+[[shot_tool]]
+id = "ruler"
+name = "линейка"
+name_en = "ruler"
+icon = "fit"
+drag = "line"
+
+[[shot_tool]]
+id = "stamp"
+name = "штамп"
+name_en = "stamp"
+icon = "check"
+drag = "point"
+
+[[shot_tool]]
+id = "hatch"
+name = "штриховка"
+name_en = "hatching"
+icon = "shade"
+drag = "rect"
+
+[[shot_action]]
+id = "markdown"
+name = "в Markdown"
+name_en = "as Markdown"
+icon = "save"
+
+[[param]]
+key = "stamp"
+name = "текст штампа"
+name_en = "stamp text"
+type = "text"
+default = "ПРОВЕРЕНО"
+
+[[param]]
+key = "folder"
+name = "папка для Markdown"
+name_en = "Markdown folder"
+type = "text"
+default = "~/Pictures/Markdown"

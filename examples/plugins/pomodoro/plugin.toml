@@ -1,0 +1,29 @@
+# Помодоро: виджет стола с отсчётом работы и отдыха.
+name = "Помодоро"
+name_en = "Pomodoro"
+description = "таймер работы и отдыха на рабочем столе"
+description_en = "a work and rest timer on the desktop"
+exec = "main.py"
+
+[[widget]]
+id = "timer"
+name = "помодоро"
+name_en = "pomodoro"
+allowed_spans = [[1, 1], [2, 1], [2, 2]]
+default_span = [2, 1]
+
+[[param]]
+key = "work"
+name = "работа, минут"
+name_en = "work, minutes"
+type = "choice"
+choices = ["15", "25", "45", "60"]
+default = "25"
+
+[[param]]
+key = "rest"
+name = "отдых, минут"
+name_en = "rest, minutes"
+type = "choice"
+choices = ["5", "10", "15"]
+default = "5"

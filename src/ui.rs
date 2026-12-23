@@ -18,6 +18,10 @@ pub enum Act {
     Block,
     /// кнопка оверлея скриншота (snap.rs): инструмент, цвет, толщина, действие
     SnapBtn(&'static str),
+    /// редактор тулбара скриншотилки: фишка (тащить, щёлкнуть), вкл/выкл из вкладки плагинов, сброс
+    SnapSlot(&'static str),
+    SnapSlotPlace(&'static str),
+    SnapSlotReset,
     RecordStop,
     CloseModal,
     // бар
@@ -392,6 +396,7 @@ impl Act {
                 | Act::WResize(..)
                 | Act::SModDrag(..)
                 | Act::SModNew(_)
+                | Act::SnapSlot(_)
                 | Act::SCtlDrag(..)
                 | Act::IslVol
                 | Act::IslBright

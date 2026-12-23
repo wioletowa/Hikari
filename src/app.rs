@@ -343,6 +343,8 @@ pub enum Msg {
         thumb: Option<crate::gfx::Img>,
     },
     SnapText(bool, Option<String>),
+    /// ответ плагина на метку скриншота: папка, номер вопроса
+    SnapPlug(String, u32, Result<crate::snapplug::Reply, String>),
     SnapQr(crate::snapqr::Update),
     SnapTranslation(crate::snaptranslate::Update),
     SnapCopied(std::sync::Arc<()>, bool),
@@ -414,6 +416,8 @@ pub struct State {
     pub hex: Field,
     pub field_focus: Option<&'static str>,
     pub bar_ed: crate::settings::BarEd,
+    /// редактор тулбара скриншотилки (snapbar.rs)
+    pub snap_ed: crate::snapbar::Editor,
     pub ctl_ed: crate::ctltab::CtlEd,
     pub sel_widget: u32,
     pub editing: bool,
@@ -887,6 +891,7 @@ impl State {
             hex: Field::default(),
             field_focus: None,
             bar_ed: Default::default(),
+            snap_ed: Default::default(),
             ctl_ed: Default::default(),
             sel_widget: 0,
             widget_frames: HashMap::new(),

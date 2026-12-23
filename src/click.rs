@@ -195,7 +195,7 @@ impl App {
             Act::DropClose | Act::DropScroll => return self.drop_close(),
             _ => {}
         }
-        if self.plug_click(&a, button) {
+        if self.snapbar_click(&a, button) || self.plug_click(&a, button) {
             return;
         }
         if crate::screen_time_ui::settings_action(&a) && button != LMB {

@@ -107,7 +107,11 @@ fn snap(img: Arc<Img>) -> Snap {
         tool: Tool::Select,
         color: 0,
         cur: C::hex(0x00b8bb),
-        menu: false,
+        menu: None,
+        blur: 4,
+        zoom: 2,
+        zoomed: None,
+        picked: None,
         size: 4,
         marks: vec![],
         redo: vec![],
@@ -281,7 +285,8 @@ fn native_overlay_anchors_to_symbol_not_screen_or_selection() {
             let rect = s.hits[0].rect;
             assert_eq!(copy.y - 3, rect.bottom() + 6);
             assert!(copy.inter(&toolbar).w == 0 || copy.inter(&toolbar).h == 0);
-            assert!(zone("ocr").is_some() && zone("translate").is_some());
+            // «распознать текст» — в меню «ещё»
+            assert!(zone("extra").is_some() && zone("translate").is_some());
         }
         if frame >= 3 {
             assert!(zone("qr-copy").is_none());

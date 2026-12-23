@@ -65,6 +65,10 @@ pub enum Tool {
     Count,
     /// пипетка: щелчок копирует цвет точки как #rrggbb
     Pick,
+    /// лупа: прямоугольник, внутри которого увеличена его середина
+    Zoom,
+    /// инструмент плагина: его действие, «t:plugin:папка:id» (snapplug.rs)
+    Plug(&'static str),
 }
 
 pub const TOOLS: &[(Tool, &str, &str, &str)] = &[
@@ -76,7 +80,31 @@ pub const TOOLS: &[(Tool, &str, &str, &str)] = &[
     (Tool::Mosaic, "mosaic", "t:mosaic", "мозаика"),
     (Tool::Count, "count", "t:count", "номерок"),
     (Tool::Pick, "drop", "t:pick", "пипетка"),
+    (Tool::Zoom, "search", "t:zoom", "лупа"),
 ];
+/// клавиши инструментов в порядке TOOLS (V P R A M B N I Z): коды evdev, раскладка не важна
+const TOOL_KEYS: [u32; 9] = [47, 25, 19, 30, 50, 48, 49, 23, 44];
+/// имена клавиш для `snap key` (проверка без клавиатуры): код и нужен ли ctrl
+const KEY_NAMES: [(&str, u32, bool); 24] = [
+    ("1", 2, false), ("2", 3, false), ("3", 4, false), ("4", 5, false), ("5", 6, false),
+    ("6", 7, false), ("7", 8, false), ("8", 9, false), ("9", 10, false),
+    ("z", 44, false),
+    ("v", 47, false), ("p", 25, false), ("r", 19, false), ("a", 30, false),
+    ("m", 50, false), ("b", 48, false), ("n", 49, false), ("i", 23, false),
+    ("o", 24, false), ("g", 34, false), ("[", 26, false), ("]", 27, false),
+    ("ctrl+a", 30, true), ("ctrl+r", 19, true),
+];
+const STEPS: [i32; 3] = [2, 4, 8];
+const ZOOMS: [i32; 3] = [2, 3, 4];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Menu {
+    /// «другие цвета»
+    Colors,
+    /// «ещё»: сохранить как, распознать текст
+    Extra,
+}
+
 pub(crate) const COLOR_ACTS: [&str; 7] = ["c:0", "c:1", "c:2", "c:3", "c:4", "c:5", "c:6"];
 /// меню «другие цвета»: набор и недавние (config::RECENT)
 pub const MORE: [u32; 16] = [
@@ -101,6 +129,8 @@ pub struct Mark {
     pub n: u32,
     /// готовое лёгкое размытие (snapdraw::blur): ключ — область, сдвиг, масштаб, радиус
     pub cache: std::cell::RefCell<Option<(BlurKey, Vec<u32>)>>,
+    /// метка плагина: что он велел нарисовать
+    pub plug: Option<crate::snapplug::PlugMark>,
 }
 
 pub type BlurKey = (R, i32, i32, (i32, i32), u32, u32, i32);
@@ -127,9 +157,16 @@ pub struct Snap {
     pub color: usize,
     /// цвет новых меток
     pub cur: C,
-    /// открыто меню «другие цвета»
-    pub menu: bool,
+    pub menu: Option<Menu>,
     pub size: i32,
+    /// вид размытия: 2 — мягкое, 4 — мозаика, 8 — крупная
+    pub blur: i32,
+    /// кратность лупы
+    pub zoom: i32,
+    /// лупу (её номер в marks) отпустили только что: увеличение наезжает
+    pub zoomed: Option<(usize, Instant)>,
+    /// последний цвет пипетки
+    pub picked: Option<C>,
     pub marks: Vec<Mark>,
     pub redo: Vec<Mark>,
     pub ptr: Option<(String, i32, i32)>,
@@ -160,6 +197,33 @@ impl Snap {
         if let Some(img) = self.imgs.get(out) {
             self.qr = crate::snapqr::Session::start(out, *sel, size, img, tx);
         }
+    }
+
+    /// инструмент, цвет, толщина и размытие прошлого снимка
+    fn recall(&mut self, st: &crate::app::State) {
+        let (s, t) = (&st.set, &st.t);
+        // убранный из тулбара не возвращаем: выйти из него было бы нечем
+        if crate::snapbar::tools(st).iter().any(|x| x.act == s.shot_tool) {
+            self.tool = tool_of(st, &s.shot_tool).unwrap_or(Tool::Select);
+        }
+        let colors = Self::colors(t);
+        if let Some(i) = COLOR_ACTS.iter().position(|a| *a == s.shot_color) {
+            (self.color, self.cur) = (i, colors[i]);
+        } else if let Some(c) = crate::theme::parse_hex(&s.shot_color) {
+            self.pick_color(C::hex(c), t);
+        }
+        let step = |v: i32| if STEPS.contains(&v) { v } else { 4 };
+        (self.size, self.blur) = (step(s.shot_size), step(s.shot_blur));
+        self.zoom = if ZOOMS.contains(&s.shot_zoom) { s.shot_zoom } else { 2 };
+    }
+
+    /// цвет не из панели; совпал с её кнопкой — подсветить её
+    fn pick_color(&mut self, c: C, t: &crate::theme::Theme) {
+        self.color = Self::colors(t)
+            .iter()
+            .position(|x| x.0 & 0xffffff == c.0 & 0xffffff)
+            .unwrap_or(usize::MAX);
+        self.cur = c;
     }
 
     pub fn colors(t: &crate::theme::Theme) -> [C; 7] {
@@ -452,10 +516,25 @@ pub fn import_ysnap(s: &mut Settings) -> bool {
 }
 
 // ── поведение ──────────────────────────────────────────────────────────────
+/// инструмент по действию кнопки: встроенный или работающего плагина
+fn tool_of(st: &crate::app::State, a: &str) -> Option<Tool> {
+    if let Some(t) = TOOLS.iter().find(|t| t.2 == a) {
+        return Some(t.0);
+    }
+    (crate::snapbar::is_tool(a) && crate::snapplug::part(st, a).is_some())
+        .then(|| Tool::Plug(crate::snapbar::intern(a)))
+}
+
+/// кнопка плагина («t:plugin:папка:id», «x:plugin:папка:id»): есть ли такая, знает только шелл
+fn plug_act(a: &str) -> bool {
+    a.strip_prefix("t:").or(a.strip_prefix("x:")).and_then(crate::plugins::split).is_some()
+}
+
 /// имя кнопки панели из IPC → то же &'static str, что у зоны (snap_btn сравнивает строки)
 fn btn_act(a: &str) -> Option<&'static str> {
-    const OTHER: [&str; 10] = [
-        "more", "undo", "copy", "save", "saveas", "ocr", "qr", "close", "s:2", "s:4",
+    const OTHER: [&str; 18] = [
+        "z:2", "z:3", "z:4",
+        "redo", "extra", "b:2", "b:4", "b:8", "more", "undo", "copy", "save", "saveas", "ocr", "qr", "close", "s:2", "s:4",
     ];
     TOOLS
         .iter()
@@ -476,8 +555,9 @@ pub fn cmd_ok(mut w: std::str::SplitWhitespace) -> bool {
     match rest.first().copied() {
         None => true,
         Some("drag") => rest.len() == 5 && rest[1..].iter().all(|x| x.parse::<f64>().is_ok()),
-        Some("btn") => rest.len() == 2 && btn_act(rest[1]).is_some(),
-        Some("key") => rest.len() == 2 && matches!(rest[1], "enter" | "esc" | "space" | "tab"),
+        Some("btn") => rest.len() == 2 && (btn_act(rest[1]).is_some() || plug_act(rest[1])),
+        Some("key") => rest.len() == 2 && (matches!(rest[1], "enter" | "esc" | "space" | "tab")
+            || KEY_NAMES.iter().any(|k| k.0 == rest[1])),
         Some(m) => {
             let tail = &rest[if matches!(m, "area" | "window" | "screen") {
                 1
@@ -613,8 +693,12 @@ impl App {
             tool: Tool::Select,
             color: 0,
             cur: Snap::colors(&self.st.t)[0],
-            menu: false,
+            menu: None,
             size: 4,
+            blur: 4,
+            zoom: 2,
+            zoomed: None,
+            picked: None,
             marks: vec![],
             redo: vec![],
             ptr: None,
@@ -630,6 +714,7 @@ impl App {
             bar: None,
             bar_rect: Default::default(),
         };
+        sn.recall(&self.st);
         // фокус niri неизвестен — первый монитор
         let focus = if sn.imgs.contains_key(&focus) {
             focus
@@ -825,7 +910,7 @@ impl App {
     /// `snap [area|window|screen] [--delay N]` из IPC: оверлей открыт — закрыть; идёт запись —
     /// завершить её. Для проверки без
     /// мыши и клавиатуры (nest.sh): drag X0 Y0 X1 Y1 — протяжка на мониторе в фокусе, btn ДЕЙСТВИЕ —
-    /// кнопка панели (t:pen, c:1, s:8, save…), key enter|esc|space|tab|undo
+    /// кнопка панели (t:pen, c:1, s:8, save…), key enter|esc|space|tab|p|ctrl+a… (KEY_NAMES)
     pub fn snap_ipc(&mut self, args: &str) {
         let w: Vec<&str> = args.split_whitespace().collect();
         match w.first().copied() {
@@ -846,12 +931,18 @@ impl App {
                 return;
             }
             Some("btn") => {
-                if let Some(a) = w.get(1).and_then(|a| btn_act(a)) {
+                if let Some(a) = w.get(1).filter(|a| btn_act(a).is_some() || plug_act(a)) {
                     self.snap_btn(a);
                 }
                 return;
             }
             Some("key") => {
+                if let Some(&(_, raw_code, ctrl)) = KEY_NAMES.iter().find(|k| Some(k.0) == w.get(1).copied()) {
+                    let was = std::mem::replace(&mut self.mods.ctrl, ctrl);
+                    self.snap_key(&KeyEvent { time: 0, raw_code, keysym: Keysym::NoSymbol, utf8: None });
+                    self.mods.ctrl = was;
+                    return;
+                }
                 let ks = match w.get(1).copied() {
                     Some("enter") => Keysym::Return,
                     Some("esc") => Keysym::Escape,
@@ -918,6 +1009,11 @@ impl App {
         };
         let (w, h) = self.surfs.get(&sid).map(|s| (s.w, s.h)).unwrap_or((0, 0));
         let shift = self.mods.shift;
+        // чем метит инструмент плагина; None — выбран встроенный
+        let plug = match self.st.snap.as_ref().map(|s| s.tool) {
+            Some(Tool::Plug(a)) => crate::snapplug::part(&self.st, a).map(|p| crate::snapplug::shape(p.1)),
+            _ => None,
+        };
         let Some(sn) = &mut self.st.snap else {
             return false;
         };
@@ -991,9 +1087,17 @@ impl App {
                     Drag::Draw => {
                         if let Some(m) = sn.marks.last_mut() {
                             // Shift: стрелки (и стрелка номерка) — по 45°, рамка, маркер и размытие — квадрат
+                            use crate::snapplug::Shape;
+                            let shape = m.plug.as_ref().map(|p| p.shape);
+                            if shape == Some(Shape::Point) {
+                                m.pts[0] = (xi, yi);
+                                return true;
+                            }
                             let to = match (shift, m.tool) {
+                                (true, Tool::Plug(_)) if shape == Some(Shape::Line) => snap45(m.pts[0], (xi, yi)),
+                                (true, Tool::Plug(_)) => square(m.pts[0], (xi, yi)),
                                 (true, Tool::Arrow | Tool::Count) => snap45(m.pts[0], (xi, yi)),
-                                (true, Tool::Rect | Tool::Marker | Tool::Mosaic) => {
+                                (true, Tool::Rect | Tool::Marker | Tool::Mosaic | Tool::Zoom) => {
                                     square(m.pts[0], (xi, yi))
                                 }
                                 _ => (xi, yi),
@@ -1025,9 +1129,8 @@ impl App {
                 if button != 0x110 {
                     return true;
                 }
-                // щелчок мимо меню цветов закрывает его, и только
-                if sn.menu {
-                    sn.menu = false;
+                // щелчок мимо меню закрывает его, и только
+                if sn.menu.take().is_some() {
                     return true;
                 }
                 let sel = sn.cur_sel(&out);
@@ -1038,12 +1141,16 @@ impl App {
                         let py = ((y * img.h as f64 / h.max(1) as f64) as i32).clamp(0, img.h - 1);
                         let c = img.px[(py * img.w + px) as usize] & 0xffffff;
                         copy_text(&format!("#{c:06x}"));
+                        sn.picked = Some(C::hex(c));
                         remember(&mut self.st.set, C::hex(c));
-                        self.snap_hint(&crate::tf!(
-                            "цвет #{:06x} скопирован",
-                            "colour #{:06x} copied",
-                            c
-                        ));
+                        // с выделением цвет показан в ряду пипетки под панелью
+                        if sn.sel.is_none() {
+                            self.snap_hint(&crate::tf!(
+                                "цвет #{:06x} скопирован",
+                                "colour #{:06x} copied",
+                                c
+                            ));
+                        }
                     }
                     return true;
                 }
@@ -1062,16 +1169,23 @@ impl App {
                 // инструмент рисования: где угодно на мониторе выделения, и за рамкой тоже (в файл
                 // попадёт то, что внутри неё)
                 if sn.tool != Tool::Select {
-                    if sn.sel.as_ref().is_some_and(|s| s.0 == out) {
+                    // плагин выключили, пока оверлей открыт: метить нечем
+                    let gone = matches!(sn.tool, Tool::Plug(_)) && plug.is_none();
+                    if !gone && sn.sel.as_ref().is_some_and(|s| s.0 == out) {
                         let n =
                             sn.marks.iter().filter(|m| m.tool == Tool::Count).count() as u32 + 1;
                         sn.marks.push(Mark {
                             tool: sn.tool,
                             pts: vec![(xi, yi)],
                             color: sn.cur,
-                            size: if sn.tool == Tool::Marker { 14 } else { sn.size },
+                            size: match sn.tool {
+                                Tool::Mosaic => sn.blur,
+                                Tool::Zoom => sn.zoom,
+                                _ => sn.size,
+                            },
                             n,
                             cache: Default::default(),
+                            plug: plug.map(crate::snapplug::PlugMark::new),
                         });
                         sn.redo.clear();
                         // номерок тоже тянется: протяжка — стрелка от него к курсору
@@ -1118,8 +1232,23 @@ impl App {
                     }
                 }
                 if let Drag::Draw = d {
+                    if sn.marks.last().is_some_and(|m| m.tool == Tool::Zoom && m.pts.len() > 1) {
+                        sn.zoomed = Some((sn.marks.len() - 1, Instant::now()));
+                    }
                     // нулевая рамка/стрелка — убрать
                     if let Some(m) = sn.marks.last_mut() {
+                        if let Some(p) = &m.plug {
+                            // метка плагина: дрогнувший щелчок — не область
+                            let (a, b) = (m.pts[0], m.pts[m.pts.len() - 1]);
+                            if p.shape != crate::snapplug::Shape::Point
+                                && (a.0 - b.0).abs() < 4 && (a.1 - b.1).abs() < 4
+                            {
+                                sn.marks.pop();
+                            } else {
+                                self.snap_plug_ask();
+                            }
+                            return true;
+                        }
                         if m.tool != Tool::Pen && m.tool != Tool::Count && m.pts.len() < 2 {
                             sn.marks.pop();
                         } else if m.tool == Tool::Count && m.pts.len() >= 2 {
@@ -1156,9 +1285,16 @@ impl App {
             tr.scroll(d); self.dirty(&SKind::Snap); return;
         }
         if let Some(sn) = &mut self.st.snap {
-            let sizes = [2, 4, 8];
-            let i = sizes.iter().position(|&s| s == sn.size).unwrap_or(1) as i32;
-            sn.size = sizes[(i - d).clamp(0, 2) as usize];
+            let (v, steps) = match sn.tool {
+                Tool::Select | Tool::Pick => return,
+                Tool::Mosaic => (&mut sn.blur, STEPS),
+                Tool::Zoom => (&mut sn.zoom, ZOOMS),
+                _ => (&mut sn.size, STEPS),
+            };
+            let i = steps.iter().position(|s| s == v).unwrap_or(1) as i32;
+            *v = steps[(i - d).clamp(0, 2) as usize];
+            (self.st.set.shot_size, self.st.set.shot_blur) = (sn.size, sn.blur);
+            self.st.set.shot_zoom = sn.zoom;
             self.dirty(&SKind::Snap);
         }
     }
@@ -1167,7 +1303,7 @@ impl App {
         let Some(out) = self.surfs.get(&sid).filter(|s| s.kind == SKind::Snap)
             .map(|s| s.output.clone()) else { return };
         let Some(qr) = self.st.snap.as_mut()
-            .filter(|s| !s.busy && !s.menu && s.flash.is_none() && s.drag.is_none() && s.translation.is_none())
+            .filter(|s| !s.busy && s.menu.is_none() && s.flash.is_none() && s.drag.is_none() && s.translation.is_none())
             .and_then(|s| s.qr.as_mut()) else { return };
         if !qr.is_current(&out, click) { return }
         if let Some(url) = qr.action(&out, action) {
@@ -1193,16 +1329,27 @@ impl App {
             self.annotate_open(&out);
             return;
         }
+        if a.starts_with("x:") {
+            return self.snap_plug_action(a);
+        }
+        let tool = tool_of(&self.st, a);
         let Some(sn) = &mut self.st.snap else { return };
-        if let Some(t) = TOOLS.iter().find(|t| t.2 == a) {
-            sn.tool = t.0;
+        if let Some(t) = tool {
+            sn.tool = t;
+            sn.menu = None;
+            // пипетку не запоминаем: с ней следующий снимок не начать — щелчок берёт цвет
+            if t != Tool::Pick {
+                self.st.set.shot_tool = a.into();
+            }
         } else if let Some(c) = a.strip_prefix("c:") {
             let colors = Snap::colors(&self.st.t);
             sn.color = c.parse::<usize>().unwrap_or(0).min(colors.len() - 1);
             sn.cur = colors[sn.color];
-            sn.menu = false;
+            sn.menu = None;
+            self.st.set.shot_color = COLOR_ACTS[sn.color].into();
             if sn.tool == Tool::Select || sn.tool == Tool::Mosaic || sn.tool == Tool::Pick {
                 sn.tool = Tool::Pen;
+                self.st.set.shot_tool = "t:pen".into();
             }
         } else if let Some(c) = a
             .strip_prefix("p:")
@@ -1213,22 +1360,30 @@ impl App {
                     .and_then(|i| recent(&self.st.set).get(i.parse::<usize>().ok()?).copied())
             })
         {
-            // цвет из меню: в недавние; совпал с кнопкой панели — подсветить её
-            sn.color = Snap::colors(&self.st.t)
-                .iter()
-                .position(|x| x.0 & 0xffffff == c.0 & 0xffffff)
-                .unwrap_or(usize::MAX);
-            sn.cur = c;
-            sn.menu = false;
+            // цвет из меню: в недавние
+            sn.pick_color(c, &self.st.t);
+            sn.menu = None;
+            self.st.set.shot_color = format!("#{:06x}", c.0 & 0xffffff);
             if sn.tool == Tool::Select || sn.tool == Tool::Mosaic || sn.tool == Tool::Pick {
                 sn.tool = Tool::Pen;
+                self.st.set.shot_tool = "t:pen".into();
             }
             remember(&mut self.st.set, c);
         } else if let Some(s) = a.strip_prefix("s:") {
             sn.size = s.parse().unwrap_or(4);
+            self.st.set.shot_size = sn.size;
+        } else if let Some(s) = a.strip_prefix("b:") {
+            sn.blur = s.parse().unwrap_or(4);
+            self.st.set.shot_blur = sn.blur;
+        } else if let Some(s) = a.strip_prefix("z:") {
+            sn.zoom = s.parse().unwrap_or(2);
+            self.st.set.shot_zoom = sn.zoom;
         } else {
             match a {
-                "more" => sn.menu = !sn.menu,
+                "more" | "extra" => {
+                    let m = if a == "more" { Menu::Colors } else { Menu::Extra };
+                    sn.menu = if sn.menu == Some(m) { None } else { Some(m) };
+                }
                 "rec-fps" if !sn.busy && sn.mode != Mode::Window && crate::features::NIRI => {
                     sn.record_fps = if sn.record_fps == 60 { 30 } else { 60 };
                     sn.record_error = None;
@@ -1244,13 +1399,18 @@ impl App {
                         sn.redo.push(m);
                     }
                 }
+                "redo" => {
+                    if let Some(m) = sn.redo.pop() {
+                        sn.marks.push(m);
+                    }
+                }
                 "copy" => self.snap_finish(true, false, false),
                 "save" => {
                     self.snap_done();
                 }
                 "saveas" => self.snap_finish(false, false, true),
                 "translate" if sn.ocr && !sn.busy && sn.sel.is_some() => {
-                    sn.menu = false; sn.translation = Some(Default::default()); self.run_translation();
+                    sn.menu = None; sn.translation = Some(Default::default()); self.run_translation();
                 }
                 "qr" if !crate::proc::which("zbarimg") =>
                     self.snap_hint(crate::i18n::select("для QR нужен zbarimg", "QR scanning needs zbarimg")),
@@ -1276,6 +1436,7 @@ impl App {
             return;
         }
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
+        let places = crate::snapbar::tools(&self.st);
         let qr_size = if matches!(e.keysym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down) {
             self.st.snap.as_ref().and_then(|s| s.sel.as_ref()).map(|(out, _)| self.snap_out_size(out))
         } else { None };
@@ -1296,8 +1457,11 @@ impl App {
         let raw = e.raw_code;
         match e.keysym {
             Keysym::Escape => {
-                self.snap_close();
-                return;
+                // открытое меню закрывается первым
+                if sn.menu.take().is_none() {
+                    self.snap_close();
+                    return;
+                }
             }
             // лупа у курсора: вкл/выкл (запоминается в конфиге)
             Keysym::space => self.st.set.shot_loupe = !self.st.set.shot_loupe,
@@ -1427,13 +1591,38 @@ impl App {
                     self.snap_finish(false, false, true);
                     return;
                 }
+                // ctrl+a — весь монитор под курсором
+                30 => {
+                    let out = sn.ptr.as_ref().map(|p| &p.0).or(sn.sel.as_ref().map(|s| &s.0)).cloned();
+                    self.snap_whole(out);
+                    return;
+                }
+                19 => {
+                    let fps = sn.record_fps;
+                    self.record_start(fps);
+                    return;
+                }
                 _ => {}
             },
             _ => {
-                // 1–8: инструменты
-                if (2..=(TOOLS.len() as u32 + 1)).contains(&raw) {
-                    sn.tool = TOOLS[(raw - 2) as usize].0;
-                } else if raw == 33 && sn.sel.is_none() {
+                // цифры — места в тулбаре, буквы — сами инструменты; убранный из тулбара молчит
+                let letter = TOOL_KEYS.iter().position(|k| *k == raw).map(|i| TOOLS[i].2);
+                let tool = match raw {
+                    2..=10 => places.get(raw as usize - 2),
+                    _ => places.iter().find(|s| Some(s.act) == letter),
+                };
+                if let Some(s) = tool {
+                    self.snap_btn(s.act);
+                    return;
+                }
+                match raw {
+                    26 => return self.snap_wheel(1),
+                    27 => return self.snap_wheel(-1),
+                    24 if sn.ocr => return self.snap_btn("ocr"),
+                    34 => return self.snap_btn("translate"),
+                    _ => {}
+                }
+                if raw == 33 && sn.sel.is_none() {
                     // f — весь монитор под курсором
                     sn.mode = Mode::Screen;
                 } else if raw == 17 {
@@ -1449,14 +1638,38 @@ impl App {
         self.dirty(&SKind::Snap);
     }
 
+    /// выделить монитор целиком; режим «окно» сменяется областью — иначе его нечем записать
+    fn snap_whole(&mut self, out: Option<String>) {
+        let out = out.unwrap_or_else(|| self.focus_out());
+        let (w, h) = self.snap_out_size(&out);
+        let tx = self.tx.clone();
+        let Some(sn) = self.st.snap.as_mut().filter(|s| s.imgs.contains_key(&out)) else {
+            return;
+        };
+        if sn.mode == Mode::Window {
+            sn.mode = Mode::Area;
+        }
+        (sn.drag, sn.menu, sn.bar) = (None, None, None);
+        sn.sel = Some((out, R::new(0, 0, w, h)));
+        sn.read_selected_qr((w, h), tx);
+        self.dirty(&SKind::Snap);
+    }
+
     /// Общие пиксели результата: масштаб выделения и все видимые метки (включая мозаику).
     pub(crate) fn snap_pixels(&mut self) -> Option<image::RgbaImage> {
         let sn = self.st.snap.as_ref()?;
         let (out, r) = sn.sel.clone()?;
-        let img = sn.imgs.get(&out)?.clone();
+        let all = sn.marks.len();
+        self.snap_area(&out, r, all)
+    }
+
+    /// область монитора с первыми upto метками, в пикселях снимка
+    pub(crate) fn snap_area(&mut self, out: &str, r: R, upto: usize) -> Option<image::RgbaImage> {
+        let sn = self.st.snap.as_ref()?;
+        let img = sn.imgs.get(out)?.clone();
         // снимок — в физических пикселях, выделение — в точках экрана; масштаб бывает дробным
         // (1.25, 1.5): целая часть отношения вырезала бы не тот кусок
-        let (ow, oh) = self.snap_out_size(&out);
+        let (ow, oh) = self.snap_out_size(out);
         let k = img.w as f32 / ow.max(1) as f32;
         // На дробном масштабе логические ширина и высота округлены независимо.
         let ky = if sn.mode.requires_window_hit() {
@@ -1475,26 +1688,34 @@ impl App {
         if w <= 0 || h <= 0 {
             return None;
         }
-        let mut buf = vec![0u32; (w * h) as usize];
+        // лупа берёт готовые пиксели вокруг себя, и за краем выделения тоже (под мозаикой там
+        // остаётся мозаика): рисуем монитор целиком, лишнее отрежем
+        let whole = sn.marks[..upto].iter().any(|m| m.tool == Tool::Zoom);
+        let (cx, cy, cw, ch) = if whole { (0, 0, img.w, img.h) } else { (x0, y0, w, h) };
+        let from = if whole { (0, 0) } else { (r.x, r.y) };
+        let mut buf = vec![0u32; (cw * ch) as usize];
         {
-            let mut cv = Canvas::new(&mut buf, w, h);
-            cv.blit(&img, -x0, -y0);
-            for m in &sn.marks {
+            let mut cv = Canvas::new(&mut buf, cw, ch);
+            cv.blit(&img, -cx, -cy);
+            for m in &sn.marks[..upto] {
                 paint(
                     &mut cv,
                     &mut self.res.fonts,
                     m,
                     &img,
-                    (r.x, r.y),
+                    from,
                     k,
                     ky,
                     self.st.t.on_accent,
                 );
             }
         }
-        let mut rgba = Vec::with_capacity(buf.len() * 4);
-        for p in &buf {
-            rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in y0 - cy..y0 - cy + h {
+            let i = (y * cw + x0 - cx) as usize;
+            for p in &buf[i..i + w as usize] {
+                rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
+            }
         }
         image::RgbaImage::from_raw(w as u32, h as u32, rgba)
     }
@@ -1598,6 +1819,9 @@ impl App {
             .as_ref()
             .is_some_and(|s| s.flash.is_some() || s.busy)
         {
+            return;
+        }
+        if self.snap_plug_busy() {
             return;
         }
         let Some((png, thumb)) = self.snap_render() else {
@@ -1725,6 +1949,7 @@ impl App {
     /// оверлея первое же движение мыши в углу открыло бы обзор — так и было в мгновенном режиме,
     /// когда выделение тянут до угла экрана (#15)
     pub fn snap_tick(&mut self) {
+        self.snap_plug_tick();
         let Some(sn) = &self.st.snap else { return };
         let Some(ms) = sn.flash.map(|f| f.elapsed().as_millis()) else {
             return;
@@ -1760,7 +1985,8 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
     let t = ui.t;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
-    let mut y = title(ui, b.x, b.y, b.w, select("снимок", "shot"));
+    let top = crate::snapbar::editor(ui, st, b);
+    let mut y = title(ui, b.x, top, b.w, select("снимок", "shot"));
     opt_btn(
         ui,
         R::new(lx, y + 8, half, 26),
@@ -1861,6 +2087,7 @@ pub fn tab(ui: &mut crate::ui::Ui, st: &crate::app::State, b: R) {
         );
     }
     crate::record_opts::tab(ui, st, R::new(b.x, y + if miss.is_empty() { 55 } else { 82 }, b.w, 0));
+    crate::snapbar::held(ui, st);
 }
 
 

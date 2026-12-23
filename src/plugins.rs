@@ -13,6 +13,8 @@
 //   [[bar]]      id = "temp"   name = "температура"      # модуль бара plugin:<папка>:<id>
 //   [[widget]]   id = "card"   name = "карточка"         # виджет стола
 //   [launcher]   prefix = "w " name = "погода"          # пусто — получает каждый запрос
+//   [[shot_tool]]   id, name, icon, drag = "rect" | "line" | "point"   # инструмент скриншотилки
+//   [[shot_action]] id, name, icon                                     # кнопка: готовый снимок
 //   [[param]]    key = "city"  name = "город"  type = "text" | "bool" | "choice"
 //                default = "Moscow"  choices = ["a", "b"]
 //
@@ -20,7 +22,8 @@
 //   {"bar":"temp","text":"−3°","icon":"snow","color":"accent|dim|warn|ok|#rrggbb"}
 //   {"widget":"card","title":"…","lines":["…"],"value":0.4}
 //   {"results":"запрос","items":[{"title":"…","sub":"…","copy":"…"|"open":"url"|"exec":["…"]|"id":"…"}]}
-//   {"notify":{"title":"…","body":"…"}}
+//   {"notify":{"title":"…","body":"…"}}      {"copy":"текст в буфер"}
+//   {"shot":7,"draw":[…],"image":"файл.png"}  или {"shot":7,"error":"…"}   # ответ на "shot"
 // Шелл → плагин:
 //   {"event":"start","lang":"ru","params":{…}}      {"event":"params","params":{…}}
 //   {"event":"click","bar":"temp","button":"left|right|middle"}   {"event":"scroll","bar":"temp","dir":"up|down"}
@@ -29,20 +32,31 @@
 //   {"event":"track","title":"…","artist":"…","status":"Playing"}
 //   {"event":"notify","app":"…","summary":"…","body":"…"}
 //   {"event":"workspace","idx":2,"name":"…"}
+//   {"event":"shot","shot":7,"tool":"…","image":"…png","w":…,"h":…,"from":[x,y],"to":[x,y],"color":"#…","size":4,"scale":1.0}
+//   {"event":"shot_action","action":"…","image":"…png","w":…,"h":…}
 
 use crate::app::{App, Msg, SKind, State};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// падений за минуту, после которых плагин больше не поднимаем сами
 const MAX_FAILS: usize = 3;
 const SCAN: Duration = Duration::from_secs(2);
+/// строка длиннее — не протокол, а мусор: пропускаем, чтобы не копить её в памяти
+const LINE_MAX: usize = 1 << 20;
+/// событий плагину в очереди: не читает stdin — лишние теряются, а не копятся
+const QUEUE: usize = 512;
+/// строк плагина, ждущих главную нить: дальше его stdout читаем не быстрее, чем шелл успевает
+const INFLIGHT: usize = 256;
+
+pub type Tx = mpsc::SyncSender<String>;
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -90,6 +104,21 @@ pub struct Param {
     pub choices: Vec<String>,
 }
 
+/// инструмент или кнопка для скриншотилки (snapplug.rs)
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ShotPart {
+    pub id: String,
+    pub name: String,
+    pub name_en: String,
+    pub icon: String,
+    /// чем метят: rect (по умолчанию), line, point
+    pub drag: String,
+    /// показывать ли в ряду параметров цвета и толщину (по умолчанию да)
+    pub color: Option<bool>,
+    pub size: Option<bool>,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Manifest {
@@ -102,7 +131,18 @@ pub struct Manifest {
     pub bar: Vec<Part>,
     pub widget: Vec<Part>,
     pub launcher: Option<Launch>,
+    pub shot_tool: Vec<ShotPart>,
+    pub shot_action: Vec<ShotPart>,
     pub param: Vec<Param>,
+}
+
+/// часть без подписи — под своим id
+fn or_id<'a>(name: &'a str, id: &'a str) -> &'a str {
+    if name.is_empty() {
+        id
+    } else {
+        name
+    }
 }
 
 /// подпись на языке шелла: английской нет — русская
@@ -148,8 +188,10 @@ pub enum Status {
 
 struct Proc {
     child: Child,
-    tx: mpsc::Sender<String>,
+    tx: Tx,
     err: Arc<Mutex<String>>,
+    /// сколько его строк ещё не разобрано; Arc исчез — плагин остановлен
+    load: Arc<AtomicUsize>,
 }
 
 pub struct Plugin {
@@ -169,11 +211,20 @@ pub struct Plugin {
 #[derive(Default)]
 pub struct Shared {
     /// папка → (префикс, куда писать)
-    pub senders: HashMap<String, (String, mpsc::Sender<String>)>,
+    pub senders: HashMap<String, (String, Tx)>,
     /// папка → (запрос, на который ответ, строки)
     pub results: HashMap<String, (String, Vec<hikari_launch::Item>)>,
     /// папка → последний отправленный запрос
     pub asked: HashMap<String, String>,
+}
+
+impl Shared {
+    /// строка id — ответ плагина, чьим непустым префиксом начинается запрос
+    pub fn addressed(&self, query: &str, id: &str) -> bool {
+        split(id)
+            .and_then(|(pid, _)| self.senders.get(pid))
+            .is_some_and(|(pre, _)| !pre.is_empty() && query.starts_with(pre.as_str()))
+    }
 }
 
 #[derive(Default)]
@@ -184,6 +235,27 @@ pub struct Hub {
     gen: u64,
     track: String,
     ws: Option<u64>,
+    /// снимки, отданные плагинам: папка (0700), файлы и когда их стереть
+    pub(crate) shots: Option<PathBuf>,
+    pub(crate) files: Vec<(PathBuf, Instant)>,
+    pub(crate) req: u32,
+    quiet: bool,
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        // перезапуск шелла — exec: PDEATHSIG не сработает, и плагины остались бы сиротами
+        for p in &self.list {
+            if let Some(pr) = &p.proc {
+                unsafe {
+                    libc::kill(-(pr.child.id() as i32), libc::SIGTERM);
+                }
+            }
+        }
+        if let Some(d) = &self.shots {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
 }
 
 pub fn dir() -> PathBuf {
@@ -204,6 +276,10 @@ fn sig_of(dir: &Path, exec: &str) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
 }
 
 fn read_manifest(dir: &Path) -> Result<Manifest, String> {
+    // «:» разделяет имя плагина и его части в настройках
+    if dir.file_name().is_some_and(|n| n.to_string_lossy().contains(':')) {
+        return Err(crate::tf!("в имени папки не должно быть «:»", "the folder name must not contain “:”").to_string());
+    }
     let s = std::fs::read_to_string(dir.join("plugin.toml")).map_err(|e| e.to_string())?;
     let m: Manifest = toml::from_str(&s).map_err(|e| e.message().to_string())?;
     if m.exec.trim().is_empty() {
@@ -267,7 +343,77 @@ fn command(dir: &Path, exec: &str) -> Command {
     c
 }
 
-fn color_of(t: &crate::theme::Theme, c: &str) -> crate::gfx::C {
+/// stdout и stderr плагина построчно: длинное пропускаем, испорченный UTF-8 не обрывает чтение
+fn read_lines(r: impl Read, id: &str, mut f: impl FnMut(String) -> bool) {
+    let mut r = BufReader::new(r);
+    let mut buf = vec![];
+    let mut long = false;
+    loop {
+        buf.clear();
+        match (&mut r).take(LINE_MAX as u64).read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let whole = buf.last() == Some(&b'\n') || buf.len() < LINE_MAX;
+        if !whole {
+            if !long {
+                hikari_px::logln!("plugin {id}: line is too long, skipped");
+            }
+            long = true;
+            continue;
+        }
+        // хвост длинной строки — тоже она
+        if std::mem::take(&mut long) {
+            continue;
+        }
+        if !f(String::from_utf8_lossy(&buf).trim_end().to_string()) {
+            return;
+        }
+    }
+}
+
+/// процесс завершился, но ещё не прибран: номер группы пока наш, и сигнал уйдёт только ей
+fn exited(pid: i32) -> bool {
+    unsafe {
+        let mut i: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        libc::waitid(libc::P_PID, pid as libc::id_t, &mut i, flags) != 0 || i.si_pid() != 0
+    }
+}
+
+/// EOF уже отправлен: 2 с на выход, потом SIGTERM и SIGKILL всей группе (скрипт мог завести детей)
+fn reap(mut child: Child) {
+    let pid = child.id() as i32;
+    let wait = |ms: u64| {
+        let t = Instant::now();
+        while !exited(pid) {
+            if t.elapsed() >= Duration::from_millis(ms) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait(2000);
+    unsafe {
+        libc::kill(-pid, libc::SIGTERM);
+    }
+    wait(1000);
+    std::thread::sleep(Duration::from_millis(200));
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+    let _ = child.wait();
+}
+
+/// текст плагина одной строкой не длиннее n знаков
+fn clip(s: String, n: usize) -> String {
+    if s.len() <= n && !s.contains(char::is_control) {
+        return s;
+    }
+    s.chars().take(n).map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+pub(crate) fn color_of(t: &crate::theme::Theme, c: &str) -> crate::gfx::C {
     match c {
         "accent" => t.red,
         "dim" => t.text_dim,
@@ -285,31 +431,20 @@ fn color_of(t: &crate::theme::Theme, c: &str) -> crate::gfx::C {
 impl Plugin {
     fn send(&self, v: Value) {
         if let Some(p) = &self.proc {
-            let _ = p.tx.send(v.to_string());
+            let _ = p.tx.try_send(v.to_string());
         }
+    }
+    pub(crate) fn tx(&self) -> Option<Tx> {
+        self.proc.as_ref().map(|p| p.tx.clone())
     }
     pub fn running(&self) -> bool {
         self.proc.is_some()
     }
     fn stop(&mut self) {
-        if let Some(mut p) = self.proc.take() {
-            // вся группа: скрипт мог запустить своих детей
-            let pid = p.child.id() as i32;
-            unsafe {
-                libc::kill(-pid, libc::SIGTERM);
-            }
-            std::thread::spawn(move || {
-                for _ in 0..20 {
-                    if let Ok(Some(_)) = p.child.try_wait() {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
-                let _ = p.child.wait();
-            });
+        if let Some(Proc { child, tx, .. }) = self.proc.take() {
+            // очередь закрыта — нить записи закроет stdin
+            drop(tx);
+            std::thread::spawn(move || reap(child));
         }
         self.bars.clear();
         self.widgets.clear();
@@ -325,6 +460,7 @@ impl App {
             self.plug_scan();
         }
         self.plug_events();
+        self.plug_shots_clean();
     }
 
     fn plug_scan(&mut self) {
@@ -454,7 +590,7 @@ impl App {
             let _ = child.kill();
             return;
         };
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::sync_channel::<String>(QUEUE);
         std::thread::spawn(move || {
             let mut w = stdin;
             for line in rx {
@@ -467,34 +603,53 @@ impl App {
             }
         });
         let id = p.id.clone();
+        let load = Arc::new(AtomicUsize::new(0));
+        let weak = Arc::downgrade(&load);
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if tx_main.send(Msg::Plug(id.clone(), gen, Some(line))).is_err() {
-                    return;
+            read_lines(stdout, &id, |line| {
+                while let Some(l) = weak.upgrade() {
+                    if l.load(Ordering::Acquire) < INFLIGHT {
+                        l.fetch_add(1, Ordering::AcqRel);
+                        return tx_main.send(Msg::Plug(id.clone(), gen, Some(line))).is_ok();
+                    }
+                    drop(l);
+                    std::thread::sleep(Duration::from_millis(5));
                 }
-            }
-            let _ = tx_main.send(Msg::Plug(id, gen, None));
+                // остановлен: дочитываем молча, чтобы он не застрял на записи
+                true
+            });
+            // последняя строка stderr объясняет падение: дать её дочитать
+            std::thread::sleep(Duration::from_millis(60));
+            let _ = tx_main.send(Msg::Plug(id.clone(), gen, None));
         });
         let err = Arc::new(Mutex::new(String::new()));
         {
             let err = err.clone();
             let id = p.id.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                read_lines(stderr, &id, |line| {
                     hikari_px::logln!("plugin {id}: {line}");
                     if !line.trim().is_empty() {
                         if let Ok(mut e) = err.lock() {
-                            *e = line;
+                            *e = clip(line, 200);
                         }
                     }
-                }
+                    true
+                });
             });
         }
-        p.proc = Some(Proc { child, tx, err });
-        // новенькому — нынешние трек и стол: события пошлются заново
-        self.st.plug.track.clear();
-        self.st.plug.ws = None;
+        p.proc = Some(Proc { child, tx, err, load });
+        // новенькому — нынешние трек и стол, остальные их уже знают
+        let now: Vec<Value> = [("track", Some(track_ev(&self.st))), ("workspace", ws_ev(&self.st))]
+            .into_iter()
+            .filter(|(k, _)| self.st.plug.list[i].man.events.iter().any(|e| e == k))
+            .filter_map(|(_, v)| v)
+            .collect();
+        if let Ok(mut sh) = self.st.plug.shared.lock() {
+            let id = &self.st.plug.list[i].id;
+            sh.asked.remove(id);
+            sh.results.remove(id);
+        }
         let p = &mut self.st.plug.list[i];
         p.gen = gen;
         p.status = Status::Running;
@@ -503,6 +658,17 @@ impl App {
             "lang": if crate::i18n::en() { "en" } else { "ru" },
             "params": prm,
         }));
+        for v in now {
+            p.send(v);
+        }
+    }
+
+    /// лаунчер открыт заново: прошлые ответы устарели, спросить ещё раз
+    pub fn plug_query_reset(&mut self) {
+        if let Ok(mut sh) = self.st.plug.shared.lock() {
+            sh.asked.clear();
+            sh.results.clear();
+        }
     }
 
     /// лаунчеру — кому слать запросы
@@ -556,14 +722,20 @@ impl App {
             self.dirty_panels();
             return;
         };
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+        // остановлен, но строка успела встать в очередь
+        let Some(pr) = &self.st.plug.list[i].proc else { return };
+        pr.load.fetch_sub(1, Ordering::AcqRel);
+        if line.trim().is_empty() {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
             hikari_px::logln!("plugin {id}: not JSON ({} bytes)", line.len());
             return;
         };
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
         if let Some(b) = v.get("bar").and_then(|x| x.as_str()) {
             let o = Out {
-                text: s("text"),
+                text: clip(s("text"), 80),
                 icon: s("icon"),
                 color: s("color"),
                 ..Default::default()
@@ -573,15 +745,15 @@ impl App {
         }
         if let Some(w) = v.get("widget").and_then(|x| x.as_str()) {
             let o = Out {
-                title: s("title"),
-                text: s("text"),
+                title: clip(s("title"), 200),
+                text: clip(s("text"), 200),
                 color: s("color"),
                 lines: v
                     .get("lines")
                     .and_then(|x| x.as_array())
                     .map(|a| {
                         a.iter()
-                            .filter_map(|l| l.as_str().map(String::from))
+                            .filter_map(|l| l.as_str().map(|l| clip(l.into(), 300)))
                             .take(12)
                             .collect()
                     })
@@ -605,7 +777,17 @@ impl App {
         }
         if let Some(n) = v.get("notify") {
             let g = |k: &str| n.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            // самим плагинам не пересылаем: подписанный на «notify» отвечал бы сам себе без конца
+            self.st.plug.quiet = true;
             self.toast_note(&g("title"), &g("body"));
+            self.st.plug.quiet = false;
+        }
+        if let Some(c) = v.get("copy").and_then(|x| x.as_str()) {
+            let c = c.to_string();
+            std::thread::spawn(move || crate::snap::copy_text(&c));
+        }
+        if v.get("shot").is_some() {
+            self.snap_plug_reply(&id, &v);
         }
     }
 
@@ -615,21 +797,22 @@ impl App {
         let track = format!("{}\u{1}{}\u{1}{}", m.title, m.artist, m.status);
         if track != self.st.plug.track {
             self.st.plug.track = track;
-            let ev = json!({"event": "track", "title": m.title, "artist": m.artist, "status": m.status});
-            self.plug_broadcast("track", ev);
+            self.plug_broadcast("track", track_ev(&self.st));
         }
         let ws = self.st.wm.ws.iter().find(|w| w.focused);
         let wid = ws.map(|w| w.id);
         if wid != self.st.plug.ws {
             self.st.plug.ws = wid;
-            if let Some(w) = ws {
-                let ev = json!({"event": "workspace", "idx": w.idx, "name": w.name.clone().unwrap_or_default()});
+            if let Some(ev) = ws_ev(&self.st) {
                 self.plug_broadcast("workspace", ev);
             }
         }
     }
 
     pub fn plug_notify(&mut self, app: &str, summary: &str, body: &str) {
+        if self.st.plug.quiet {
+            return;
+        }
         self.plug_broadcast(
             "notify",
             json!({"event": "notify", "app": app, "summary": summary, "body": body}),
@@ -816,6 +999,16 @@ impl App {
 
 }
 
+fn track_ev(st: &State) -> Value {
+    let m = &st.media;
+    json!({"event": "track", "title": m.title, "artist": m.artist, "status": m.status})
+}
+
+fn ws_ev(st: &State) -> Option<Value> {
+    let w = st.wm.ws.iter().find(|w| w.focused)?;
+    Some(json!({"event": "workspace", "idx": w.idx, "name": w.name.clone().unwrap_or_default()}))
+}
+
 /// гайд для ИИ-агентов и людей: лежит в папке плагинов, при новой версии — переписывается
 const GUIDE: &str = include_str!("../examples/plugins/AGENTS.md");
 
@@ -880,7 +1073,7 @@ impl hikari_launch::Provider for Provider {
             return vec![];
         };
         let mut out = vec![];
-        let targets: Vec<(String, String, mpsc::Sender<String>)> = sh
+        let targets: Vec<(String, String, Tx)> = sh
             .senders
             .iter()
             .map(|(k, (pre, tx))| (k.clone(), pre.clone(), tx.clone()))
@@ -894,7 +1087,7 @@ impl hikari_launch::Provider for Provider {
             }
             if sh.asked.get(&pid).map(String::as_str) != Some(q) {
                 sh.asked.insert(pid.clone(), q.to_string());
-                let _ = tx.send(json!({"event": "query", "text": q}).to_string());
+                let _ = tx.try_send(json!({"event": "query", "text": q}).to_string());
             }
             if let Some((rq, items)) = sh.results.get(&pid) {
                 if rq == q {
@@ -1144,7 +1337,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             crate::settings::opt_btn(
                 ui,
                 r,
-                &crate::tf!("бар: {}", "bar: {}", lang(&part.name, &part.name_en)),
+                &crate::tf!("бар: {}", "bar: {}", or_id(lang(&part.name, &part.name_en), &part.id)),
                 at,
                 Act::PlugBarPlace(m),
             );
@@ -1163,10 +1356,30 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             ui.text_in(
                 PX,
                 R::new(r.x + 8, r.y, r.w - 16, r.h),
-                &crate::tf!("+ на стол: {}", "+ to desktop: {}", lang(&part.name, &part.name_en)),
+                &crate::tf!("+ на стол: {}", "+ to desktop: {}", or_id(lang(&part.name, &part.name_en), &part.id)),
                 t.text,
             );
             ui.zone(r, Act::PlugWidgetAdd(format!("{}:{}", p.id, part.id)), Cur::Pointer);
+        }
+        if crate::features::SNAP {
+            for (part, pre) in p.man.shot_tool.iter().map(|x| (x, "t")).chain(p.man.shot_action.iter().map(|x| (x, "x"))) {
+                let id = format!("{pre}:plugin:{}:{}", p.id, part.id);
+                let on = crate::snapbar::placed(&st.set, &id);
+                let r = place(&mut y, &mut k);
+                crate::settings::opt_btn(
+                    ui,
+                    r,
+                    &crate::tf!("скриншот: {}", "screenshot: {}", or_id(lang(&part.name, &part.name_en), &part.id)),
+                    if on {
+                        crate::i18n::select("в панели", "in the toolbar")
+                    } else if pre == "x" {
+                        crate::i18n::select("в меню «ещё»", "in the “more” menu")
+                    } else {
+                        crate::i18n::select("нет", "off")
+                    },
+                    Act::SnapSlotPlace(crate::snapbar::intern(&id)),
+                );
+            }
         }
         let vals = params(st, p);
         for prm in &p.man.param {
@@ -1227,5 +1440,93 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         }
         ui.cv.fill(R::new(b.x, y, b.w, 1), t.border);
         y += 12;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_and_endless_lines_do_not_stop_reading() {
+        let mut raw = b"one\n\xff\xfe bad\n".to_vec();
+        raw.extend(vec![b'x'; LINE_MAX * 2 + 10]);
+        raw.extend(b"\ntwo\nlast");
+        let mut got = vec![];
+        read_lines(&raw[..], "t", |l| {
+            got.push(l);
+            true
+        });
+        assert_eq!(got.len(), 4, "{:?}", got.iter().map(|l| l.len()).collect::<Vec<_>>());
+        assert_eq!((got[0].as_str(), got[2].as_str(), got[3].as_str()), ("one", "two", "last"));
+        assert!(got[1].ends_with(" bad"));
+    }
+
+    #[test]
+    fn only_a_prefixed_query_is_addressed_to_the_plugin() {
+        let mut s = Shared::default();
+        let (tx, _rx) = mpsc::sync_channel(1);
+        s.senders.insert("w".into(), ("w ".into(), tx.clone()));
+        s.senders.insert("any".into(), (String::new(), tx));
+        assert!(s.addressed("w моск", "plugin:w:Москва"));
+        assert!(!s.addressed("моск", "plugin:w:Москва"));
+        assert!(!s.addressed("w моск", "plugin:any:Москва") && !s.addressed("w моск", "app:rio"));
+    }
+
+    #[test]
+    fn plugin_text_is_one_short_line() {
+        assert_eq!(clip("а\nб".into(), 10), "а б");
+        assert_eq!(clip("я".repeat(500), 80).chars().count(), 80);
+    }
+
+    #[test]
+    fn stop_lets_the_plugin_leave_by_itself_then_kills_the_group() {
+        use std::os::unix::process::CommandExt;
+        let run = |sh: &str| {
+            Command::new("sh")
+                .args(["-c", sh])
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        // вышел сам по EOF: успел написать прощание, SIGTERM не понадобился
+        let mut c = run("cat >/dev/null; echo bye");
+        let mut out = c.stdout.take().unwrap();
+        drop(c.stdin.take());
+        let t = Instant::now();
+        reap(c);
+        let mut s = String::new();
+        out.read_to_string(&mut s).unwrap();
+        assert_eq!(s, "bye\n");
+        assert!(t.elapsed() < Duration::from_millis(3000));
+        // не слушает ни EOF, ни SIGTERM, и завёл ребёнка: гасится вся группа
+        let mut c = run("trap '' TERM; sleep 60 & echo $!; sleep 60; sleep 60");
+        let mut line = String::new();
+        BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let kid: i32 = line.trim().parse().unwrap();
+        reap(c);
+        std::thread::sleep(Duration::from_millis(100));
+        let state = std::fs::read_to_string(format!("/proc/{kid}/stat")).unwrap_or_default();
+        assert!(state.is_empty() || state.contains(") Z"), "{state}");
+    }
+
+    #[test]
+    fn example_manifests_are_valid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+        let mut n = 0;
+        for e in std::fs::read_dir(root).unwrap().flatten() {
+            if !e.path().is_dir() {
+                continue;
+            }
+            let m = read_manifest(&e.path()).unwrap_or_else(|x| panic!("{:?}: {x}", e.path()));
+            assert!(e.path().join(&m.exec).is_file());
+            for x in m.shot_tool.iter().chain(&m.shot_action) {
+                assert!(!x.id.is_empty() && crate::gfx::icon7(&x.icon).is_some(), "{}", x.icon);
+            }
+            n += 1;
+        }
+        assert!(n >= 3);
     }
 }

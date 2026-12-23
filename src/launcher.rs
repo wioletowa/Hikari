@@ -1038,6 +1038,7 @@ impl App {
 
     /// перед показом: поиск по нынешним настройкам, пустой запрос, свежий список приложений
     fn launcher_prepare(&mut self) {
+        self.plug_query_reset();
         self.launcher_engine();
         let l = &mut self.st.launch;
         l.unfold.set(None);
@@ -1196,7 +1197,13 @@ impl App {
         let budget = self.st.launch.input_budget();
         let layout = Layout::new(&v, &self.st.launch.rows, budget);
         let l = &mut self.st.launch;
+        // запрос адресован плагину его префиксом: ответ пришёл позже строк программ, но ждали его
+        let asked = sel == 0
+            && l.rows.first().is_some_and(|r| {
+                self.st.plug.shared.lock().is_ok_and(|s| s.addressed(l.field.text(), &r.item.id))
+            });
         l.sel = id
+            .filter(|_| !asked)
             .and_then(|id| l.rows.iter().position(|r| r.item.id == id))
             .unwrap_or_else(|| sel.min(l.rows.len().saturating_sub(1)));
         l.scroll = layout.selected_scroll(scroll, l, &mut self.res.fonts, fw, budget);
