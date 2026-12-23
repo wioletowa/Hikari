@@ -9,6 +9,23 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.0.4 — 2026-12-23
+
+### Скриншоты · Screenshots
+- ru: Панель короче и в два ряда: сверху инструменты и кнопки, снизу — параметры только выбранного инструмента. «Сохранить как» и распознавание текста — в меню «ещё», рядом с «отменить» появилась «вернуть» | en: The toolbar is shorter and has two rows: tools and buttons on top, the chosen tool's options below. «Save as» and text recognition moved to the «more» menu, and «redo» now sits next to «undo»
+- ru: Тулбар настраивается: [в настройках скриншотов](tab.snap) инструменты и кнопки можно перетащить на другое место или убрать | en: The toolbar is customisable: drag tools and buttons to another place or remove them [in screenshot settings](tab.snap)
+- ru: Новый инструмент «лупа»: обведи место — и оно увеличится в 2, 3 или 4 раза прямо на снимке | en: New «magnifier» tool: outline a spot and it is enlarged 2, 3 or 4 times right on the shot
+- ru: Новые клавиши: буквы выбирают инструмент (V P R A M B N I Z), цифры 1–9 — место в тулбаре, [ и ] — толщину, O распознаёт текст, G переводит, ctrl+a выделяет весь экран, ctrl+r начинает запись. Буквы работают в любой раскладке | en: New keys: letters pick a tool (V P R A M B N I Z), digits 1–9 pick a place in the toolbar, [ and ] set the thickness, O recognises text, G translates, ctrl+a selects the whole screen, ctrl+r starts recording. Letters work in any keyboard layout
+- ru: Инструмент, цвет и толщина запоминаются до следующего снимка, а толщина действует и на маркер | en: The tool, colour and thickness are remembered for the next shot, and thickness now applies to the marker too
+- ru: Рамка записи появляется сразу и не пропадает, пока открыт запрос на запись экрана | en: The recording frame appears at once and stays while the screen recording request is open
+
+### Плагины · Plugins
+- ru: [Плагины](tab.plugins) добавляют в скриншотилку свои инструменты и кнопки. Снимок уходит плагину, только когда ты сам применил его инструмент или нажал его кнопку | en: [Plugins](tab.plugins) can add their own tools and buttons to the screenshot toolbar. A shot goes to a plugin only when you use its tool or press its button
+- ru: Новые примеры в examples/plugins: таймер «помодоро» для рабочего стола и инструменты скриншота — линейка, штамп, штриховка | en: New samples in examples/plugins: a pomodoro timer for the desktop and screenshot tools — ruler, stamp, hatching
+- ru: Плагины надёжнее: битый вывод не обрывает их работу, зависший или болтливый плагин не занимает память, ответ на своё же уведомление не зацикливается, а при выключении у плагина есть 2 секунды, чтобы закончить дела | en: Plugins are more robust: broken output no longer stops them, a stuck or chatty plugin does not eat memory, replying to its own notification does not loop, and a plugin gets 2 seconds to finish when it is turned off
+- ru: Плагины отмечены как эксперимент: о сбоях пиши на GitHub | en: Plugins are marked experimental: report bugs on GitHub
+- ru: В лаунчере запрос с префиксом плагина сразу выбирает его ответ, а повторный запрос не показывает старый | en: In the launcher a query with a plugin's prefix selects its answer right away, and repeating a query no longer shows an old one
+
 ## 2.0.3 — 2026-12-23
 
 ### Автоматизация · Automation
