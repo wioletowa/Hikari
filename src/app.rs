@@ -1754,6 +1754,21 @@ impl App {
             self.st.seek = None;
         }
     }
+    /// закрытие давно должно было доиграть, а ответа на кадр всё нет: поверхность не видна
+    /// (закрыта окном или ушла со столом). Убираем, иначе она всплывёт полурассыпанной
+    pub fn reap_closing(&mut self) {
+        let limit = std::time::Duration::from_secs_f32(1.5 * self.st.set.anim_speed.max(1.0));
+        let stuck: Vec<u32> = self
+            .surfs
+            .iter()
+            .filter(|(_, s)| s.closing && s.born.elapsed() > limit)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stuck {
+            self.destroy(id);
+        }
+    }
+
     pub fn close_kind(&mut self, k: &SKind) {
         for id in self.find(k) {
             self.close(id);
