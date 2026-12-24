@@ -9,6 +9,24 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.1.0 — 2026-12-24
+
+### Звук · Sound
+- ru: Новая вкладка [«звук»](tab.sound) вместо pavucontrol: громкость программ и устройств, режимы карт, уровень микрофона | en: A new [«sound»](tab.sound) tab replaces pavucontrol: volume of apps and devices, card profiles, microphone level
+- ru: У каждой программы свой выход и свой микрофон. Выбор запоминается; если устройство отключено, берётся основное | en: Each app can have its own output and microphone. The choice is remembered; if the device is unplugged, the default one is used
+- ru: Эквалайзер на 10 полос, свой у каждого устройства, с готовыми и своими пресетами. Нужен WirePlumber 0.5 или новее | en: A 10-band equalizer, separate for each device, with built-in and custom presets. Needs WirePlumber 0.5 or newer
+- ru: Можно послушать себя через микрофон, а если звук или bluetooth сломались — перезапустить их кнопкой | en: You can hear yourself through the microphone, and restart sound or bluetooth with a button if they break
+
+### Виджеты · Widgets
+- ru: Три готовые подложки с образцами: плитка (как у календаря 1×1, заряда Bluetooth и фото), стекло и рамка. Углы, заливка и тень — в «настроить вручную» | en: Three ready-made panels with previews: tile (like the 1×1 calendar, Bluetooth battery and photo), glass and frame. Corners, fill and shadow are under «customize»
+- ru: Часы, таймеры и секунды больше не прыгают от смены цифр, какой бы шрифт ни стоял | en: Clocks, timers and seconds no longer jump when digits change, whatever the font
+
+### Бар и док · Bar and dock
+- ru: С умным скрытием бар и док больше не застывают полурассыпанными над окном, развёрнутым на весь экран, и снова вызываются у края | en: With smart hiding, the bar and dock no longer freeze half-dissolved over a window maximized to the whole screen, and can be called back from the edge
+
+### Настройки · Settings
+- ru: Разделы собраны по смыслу: OSD теперь в «уведомлениях», плеер в обзоре — в «плеерах», копии — в «конфигурации» | en: Sections are grouped by meaning: OSD is now under «notifications», the overview player under «players», backups under «configuration»
+
 ## 2.0.4 — 2026-12-23
 
 ### Скриншоты · Screenshots
