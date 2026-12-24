@@ -14,6 +14,8 @@ pub enum Act {
     FlowBarRun(u32),
     FlowBarSettings,
     Flow(crate::flow_ui::UiAct),
+    /// вкладка «звук»
+    Sound(crate::soundtab::SndAct),
     /// глушит клики (фон панели)
     Block,
     /// кнопка оверлея скриншота (snap.rs): инструмент, цвет, толщина, действие
@@ -350,6 +352,8 @@ pub enum Act {
     NotifAct(u32, String),
     NotifClick(u32),
     Pavu,
+    /// всплывашка звука: вкладка «звук»
+    SoundTab,
     SysMon,
     /// заголовок окна настроек: тянуть — окно едет
     MDrag,
@@ -390,6 +394,7 @@ impl Act {
                 | Act::VolSlider
                 | Act::MicSlider
                 | Act::AppVol(_)
+                | Act::Sound(crate::soundtab::SndAct::Vol(..) | crate::soundtab::SndAct::AppVol(..) | crate::soundtab::SndAct::EqBand(_))
                 | Act::MediaSeek
                 | Act::MDrag
                 | Act::WDrag(_)

@@ -13,6 +13,7 @@ use std::sync::mpsc;
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Dev {
+    pub idx: u64,
     pub name: String,
     pub desc: String,
     pub vol: f64,
@@ -20,6 +21,34 @@ pub struct Dev {
     /// разъёмы карты, куда сейчас можно переключиться (колонки, наушники), и выбранный
     pub ports: Vec<Port>,
     pub port: String,
+    /// каналы по порядку, как их зовёт PulseAudio (front-left…)
+    pub channels: Vec<String>,
+}
+
+impl Dev {
+    pub fn bluetooth(&self) -> bool {
+        self.name.starts_with("bluez")
+    }
+}
+
+/// звуковая карта и её режимы (стерео, HDMI, гарнитура): только те, что сейчас доступны
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Card {
+    pub name: String,
+    pub desc: String,
+    pub profiles: Vec<Port>,
+    pub profile: String,
+}
+
+/// фильтр эквалайзера (soundfx.rs) среди выходов: в списках его нет, программы внутри него —
+/// на самом деле на устройстве dev
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct EqNode {
+    pub idx: u64,
+    pub dev: String,
+    /// номер узла PipeWire и метка запуска: номера достаются новым узлам повторно
+    pub id: u32,
+    pub run: String,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -31,6 +60,9 @@ pub struct Port {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Stream {
     pub idx: u32,
+    /// программа для запоминания маршрута (app_key) и номер устройства, где звук сейчас
+    pub key: String,
+    pub dev: u64,
     pub app: String,
     pub title: String,
     /// имена, по которым искать значок, — по порядку (icon_names)
@@ -55,6 +87,81 @@ pub struct AudioState {
     pub streams: Vec<Stream>,
     /// кто пишет с микрофона (записи не с мониторов: эквалайзер шелла, cava и пики — мимо)
     pub recorders: Vec<String>,
+    /// те же записи поштучно: вкладка «звук» меняет им микрофон
+    pub records: Vec<Stream>,
+    pub cards: Vec<Card>,
+    pub eq_nodes: Vec<EqNode>,
+    /// сервер — PipeWire: эквалайзер есть только у него
+    pub pipewire: bool,
+}
+
+/// узлы самого шелла (фильтры, индикатор уровня): людям их не показывать
+pub const OWN: &str = "hikari_";
+pub const EQ_NODE: &str = "hikari_eq.";
+
+impl AudioState {
+    /// на каком выходе играет программа; эквалайзер прозрачен — под ним его устройство
+    pub fn sink_of(&self, s: &Stream) -> &str {
+        self.sinks
+            .iter()
+            .find(|d| d.idx == s.dev)
+            .map(|d| d.name.as_str())
+            .or_else(|| self.eq_nodes.iter().find(|e| e.idx == s.dev).map(|e| e.dev.as_str()))
+            .unwrap_or("")
+    }
+
+    pub fn source_of(&self, s: &Stream) -> &str {
+        self.sources.iter().find(|d| d.idx == s.dev).map_or("", |d| &d.name)
+    }
+
+    /// громкость устройства под программой
+    pub fn dev_vol(&self, s: &Stream, mic: bool) -> f64 {
+        let (l, at) =
+            if mic { (&self.sources, self.source_of(s)) } else { (&self.sinks, self.sink_of(s)) };
+        l.iter().find(|d| d.name == at).map_or(1.0, |d| d.vol)
+    }
+}
+
+type Routes = std::collections::BTreeMap<String, String>;
+
+/// кого вернуть на запомненное место: программа только что зазвучала или её устройство только что
+/// подключили. Остальных не трогать — человек мог переставить их в другой программе
+fn returning(
+    routes: &Routes,
+    (was, now): (&[Stream], &[Stream]),
+    (had, have): (&[Dev], &[Dev]),
+    at: impl Fn(&Stream) -> String,
+) -> Vec<(u32, String)> {
+    now.iter()
+        .filter_map(|s| {
+            let to = routes.get(&s.key)?;
+            let there = |l: &[Dev]| l.iter().any(|d| d.name == *to);
+            let fresh = !was.iter().any(|o| o.idx == s.idx) || !there(had);
+            (there(have) && fresh && at(s) != *to).then(|| (s.idx, to.clone()))
+        })
+        .collect()
+}
+
+/// вернуть программам запомненные выходы и микрофоны
+pub fn apply_routes(set: &crate::config::Settings, old: &AudioState, new: &AudioState) {
+    let outs = returning(
+        &set.audio_routes,
+        (&old.streams, &new.streams),
+        (&old.sinks, &new.sinks),
+        |s| new.sink_of(s).into(),
+    );
+    for (idx, to) in outs {
+        move_stream(idx, &to);
+    }
+    let mics = returning(
+        &set.audio_mics,
+        (&old.records, &new.records),
+        (&old.sources, &new.sources),
+        |s| new.source_of(s).into(),
+    );
+    for (idx, to) in mics {
+        move_record(idx, &to);
+    }
 }
 
 fn pactl_json(args: &[&str]) -> Value {
@@ -94,12 +201,20 @@ fn vol_of(v: &Value) -> f64 {
 
 fn dev(v: &Value) -> Dev {
     Dev {
+        idx: v["index"].as_u64().unwrap_or(0),
         name: v["name"].as_str().unwrap_or("").into(),
         desc: v["description"].as_str().unwrap_or("").into(),
         vol: vol_of(v),
         muted: v["mute"].as_bool().unwrap_or(false),
         ports: ports(v),
         port: v["active_port"].as_str().unwrap_or("").into(),
+        channels: v["channel_map"]
+            .as_str()
+            .unwrap_or("")
+            .split(',')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect(),
     }
 }
 
@@ -157,7 +272,7 @@ fn flow_local_cookie(info: &Value, runtime: Option<&std::path::Path>) -> Option<
         }))
     .then(|| cookie.to_owned())
 }
-fn defaults() -> (String, String, Option<String>) {
+fn defaults() -> (String, String, Option<String>, bool) {
     let info = pactl_json(&["info"]);
     (
         info["default_sink_name"].as_str().unwrap_or("").to_string(),
@@ -171,13 +286,57 @@ fn defaults() -> (String, String, Option<String>) {
                 .as_deref()
                 .map(std::path::Path::new),
         ),
+        info["server_name"].as_str().is_some_and(|n| n.contains("PipeWire")),
     )
 }
-fn sinks() -> Vec<Dev> {
-    pactl_json(&["list", "sinks"])
+/// выходы и отдельно — фильтры эквалайзера
+fn sinks() -> (Vec<Dev>, Vec<EqNode>) {
+    split_sinks(&pactl_json(&["list", "sinks"]))
+}
+fn split_sinks(v: &Value) -> (Vec<Dev>, Vec<EqNode>) {
+    let (mut devs, mut eq) = (vec![], vec![]);
+    for x in v.as_array().into_iter().flatten() {
+        let d = dev(x);
+        let p = &x["properties"];
+        if let Some(real) = d.name.strip_prefix(EQ_NODE) {
+            eq.push(EqNode {
+                idx: d.idx,
+                dev: real.into(),
+                id: p["object.id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+                run: p["hikari.run"].as_str().unwrap_or("").into(),
+            });
+        } else if !d.name.starts_with(OWN) {
+            devs.push(d);
+        }
+    }
+    (devs, eq)
+}
+fn cards() -> Vec<Card> {
+    pactl_json(&["list", "cards"])
         .as_array()
-        .map(|a| a.iter().map(dev).collect())
+        .map(|a| a.iter().map(card).collect())
         .unwrap_or_default()
+}
+fn card(v: &Value) -> Card {
+    let name = v["name"].as_str().unwrap_or("").to_string();
+    let on = v["active_profile"].as_str().unwrap_or("");
+    let mut l: Vec<(u64, Port)> = v["profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, p)| *k == on || p["available"].as_bool() != Some(false))
+        .map(|(k, p)| {
+            let desc = p["description"].as_str().filter(|d| !d.is_empty()).unwrap_or(k);
+            (p["priority"].as_u64().unwrap_or(0), Port { name: k.clone(), desc: desc.into() })
+        })
+        .collect();
+    l.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    Card {
+        desc: v["properties"]["device.description"].as_str().unwrap_or(&name).into(),
+        profiles: l.into_iter().map(|x| x.1).collect(),
+        profile: on.into(),
+        name,
+    }
 }
 fn sources() -> Vec<Dev> {
     pactl_json(&["list", "sources"])
@@ -190,32 +349,60 @@ fn sources() -> Vec<Dev> {
         })
         .unwrap_or_default()
 }
-fn streams() -> Vec<Stream> {
-    pactl_json(&["list", "sink-inputs"])
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|x| {
-                    let p = &x["properties"];
-                    Stream {
-                        idx: x["index"].as_u64().unwrap_or(0) as u32,
-                        app: p["application.name"]
-                            .as_str()
-                            .or(p["application.process.binary"].as_str())
-                            .unwrap_or("?")
-                            .into(),
-                        title: p["media.name"].as_str().unwrap_or("").into(),
-                        icon: icon_names(p),
-                        vol: vol_of(x),
-                        muted: x["mute"].as_bool().unwrap_or(false),
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// по чему узнавать программу после перезапуска: бинарник, а у общих запускателей — имя
+fn app_key(p: &Value) -> String {
+    const SHARED: &[&str] = &["electron", "java", "python", "node", "wine", "bwrap", "gjs", "mono"];
+    let name = p["application.name"].as_str().unwrap_or("");
+    let bin = p["application.process.binary"].as_str().unwrap_or("");
+    if bin.is_empty() || (!name.is_empty() && SHARED.iter().any(|s| bin.starts_with(s))) {
+        name.into()
+    } else {
+        bin.into()
+    }
 }
 
-fn recorders() -> Vec<String> {
+/// потоки программ (play — `sink-inputs`, запись — `source-outputs`) без узлов самого шелла
+fn parse_streams(v: &Value, dev: &str) -> Vec<Stream> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            let p = &x["properties"];
+            let own = |k: &str| p[k].as_str().is_some_and(|n| n.starts_with(OWN));
+            if own("node.name") || own("application.name") {
+                return None;
+            }
+            Some(Stream {
+                idx: x["index"].as_u64().unwrap_or(0) as u32,
+                key: app_key(p),
+                dev: x[dev].as_u64().unwrap_or(u64::MAX),
+                app: p["application.name"]
+                    .as_str()
+                    .or(p["application.process.binary"].as_str())
+                    .unwrap_or("?")
+                    .into(),
+                title: p["media.name"].as_str().unwrap_or("").into(),
+                icon: icon_names(p),
+                vol: vol_of(x),
+                muted: x["mute"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+fn streams() -> Vec<Stream> {
+    parse_streams(&pactl_json(&["list", "sink-inputs"]), "sink")
+}
+
+/// пишет звук другой программы, а не микрофон (демонстрация экрана в Discord): цель — номер потока,
+/// источника у такой записи нет. Без цели — обычная запись, которую ещё не подключили
+fn taps_app(x: &Value) -> bool {
+    x["source"].as_u64().is_none_or(|s| s == u32::MAX as u64)
+        && x["properties"]["target.object"].as_str().is_some_and(|t| t.parse::<u64>().is_ok())
+}
+
+/// записи с микрофонов: те, что слушают мониторы выходов и другие программы, — мимо
+fn records() -> Vec<Stream> {
     let monitors: Vec<u64> = pactl_json(&["list", "sources"])
         .as_array()
         .map(|a| {
@@ -225,23 +412,22 @@ fn recorders() -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut out: Vec<String> = vec![];
-    for x in pactl_json(&["list", "source-outputs"])
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if x["source"].as_u64().is_some_and(|s| monitors.contains(&s)) {
-            continue;
+    let mut l = {
+        let mut v = pactl_json(&["list", "source-outputs"]);
+        if let Some(a) = v.as_array_mut() {
+            a.retain(|x| !taps_app(x));
         }
-        let p = &x["properties"];
-        let name: String = p["application.name"]
-            .as_str()
-            .or(p["application.process.binary"].as_str())
-            .unwrap_or("?")
-            .into();
-        if !out.contains(&name) {
-            out.push(name);
+        parse_streams(&v, "source")
+    };
+    l.retain(|s| !monitors.contains(&s.dev));
+    l
+}
+
+fn names_of(l: &[Stream]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for s in l {
+        if !out.contains(&s.app) {
+            out.push(s.app.clone());
         }
     }
     out
@@ -253,7 +439,20 @@ const SOURCE: u8 = 2;
 const STREAM: u8 = 4;
 const SERVER: u8 = 8;
 const REC: u8 = 16;
-const ALL: u8 = SINK | SOURCE | STREAM | SERVER | REC;
+const CARD: u8 = 32;
+const ALL: u8 = SINK | SOURCE | STREAM | SERVER | REC | CARD;
+
+/// открыта вкладка «звук»: ей нужны и перемены в записях (сменился микрофон), не только их начало
+static DETAIL: AtomicBool = AtomicBool::new(false);
+static REFRESH: std::sync::Mutex<Option<mpsc::Sender<u8>>> = std::sync::Mutex::new(None);
+
+pub fn detail(on: bool) {
+    if !DETAIL.swap(on, Ordering::SeqCst) && on {
+        if let Some(tx) = REFRESH.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.send(ALL);
+        }
+    }
+}
 
 /// «Event 'change' on sink-input #12» → что переспросить; записи программ (source-output) — для
 /// индикатора микрофона, только появление и уход; клиенты и модули шеллу не нужны
@@ -266,8 +465,9 @@ fn facility(l: &str) -> u8 {
         Some("sink") => SINK,
         Some("source") => SOURCE,
         Some("sink-input") => STREAM,
-        Some("server") | Some("card") => SERVER,
-        Some("source-output") if !l.contains("'change'") => REC,
+        Some("server") => SERVER,
+        Some("card") => SERVER | CARD,
+        Some("source-output") if !l.contains("'change'") || DETAIL.load(Ordering::SeqCst) => REC,
         _ => 0,
     }
 }
@@ -275,10 +475,10 @@ fn facility(l: &str) -> u8 {
 /// переспросить отмеченное, остальное взять из прошлого состояния
 fn refresh(mut a: AudioState, what: u8) -> AudioState {
     if what & SERVER != 0 {
-        (a.sink, a.source, a.flow_cookie) = defaults();
+        (a.sink, a.source, a.flow_cookie, a.pipewire) = defaults();
     }
     if what & (SINK | SERVER) != 0 {
-        a.sinks = sinks();
+        (a.sinks, a.eq_nodes) = sinks();
     }
     if what & (SOURCE | SERVER) != 0 {
         a.sources = sources();
@@ -287,7 +487,11 @@ fn refresh(mut a: AudioState, what: u8) -> AudioState {
         a.streams = streams();
     }
     if what & REC != 0 {
-        a.recorders = recorders();
+        a.records = records();
+        a.recorders = names_of(&a.records);
+    }
+    if what & CARD != 0 {
+        a.cards = cards();
     }
     let d = a
         .sinks
@@ -311,6 +515,68 @@ pub fn query() -> AudioState {
 
 static SET: OnceLock<mpsc::Sender<Vec<String>>> = OnceLock::new();
 
+/// громче не бывает — ни у устройства, ни у программы, ни у них вместе: программа на 150% в
+/// колонках на 150% звучала бы на 225%
+pub const MAX_VOL: f64 = 1.5;
+
+/// до скольки можно поднять программу на устройстве с такой громкостью
+pub fn stream_cap(dev: f64) -> f64 {
+    MAX_VOL / dev.clamp(1.0, MAX_VOL)
+}
+
+fn pct(v: f64) -> String {
+    format!("{}%", (v.clamp(0.0, MAX_VOL) * 100.0).round())
+}
+
+/// что громче потолка — команды вернуть вниз. Громкость могли поднять и не мы: клавиши
+/// компоновщика, сама программа, или её переставили на громкое устройство
+fn too_loud(a: &AudioState) -> Vec<Vec<String>> {
+    // запас на округление до процента: иначе поправка гонялась бы сама за собой
+    const SLACK: f64 = 0.011;
+    let mut out = vec![];
+    for (l, cmd) in [(&a.sinks, "set-sink-volume"), (&a.sources, "set-source-volume")] {
+        for d in l.iter().filter(|d| d.vol > MAX_VOL + SLACK) {
+            out.push(vec![cmd.into(), d.name.clone(), pct(MAX_VOL)]);
+        }
+    }
+    for (l, mic) in [(&a.streams, false), (&a.records, true)] {
+        for s in l {
+            let cap = stream_cap(a.dev_vol(s, mic));
+            if s.vol > cap + SLACK {
+                out.push(vec![stream_cmd(mic, "volume"), s.idx.to_string(), pct(cap)]);
+            }
+        }
+    }
+    out
+}
+
+pub fn limit(a: &AudioState) {
+    too_loud(a).into_iter().for_each(run_pactl);
+}
+
+fn stream_cmd(mic: bool, what: &str) -> String {
+    format!("set-{}-{what}", if mic { "source-output" } else { "sink-input" })
+}
+
+const STEP: &str = "step";
+
+/// «front-left: 39322 / 60% / …» и направление → новая громкость, %
+fn step_to(now: &str, up: bool) -> Option<i64> {
+    let v: i64 = now.split_whitespace().find_map(|w| w.strip_suffix('%')?.parse().ok())?;
+    Some((v + if up { 5 } else { -5 }).clamp(0, (MAX_VOL * 100.0) as i64))
+}
+
+fn exec(a: &[String]) {
+    if a[0] != STEP {
+        let _ = Command::new("pactl").args(a).status();
+        return;
+    }
+    let now = Command::new("pactl").args(["get-sink-volume", DEFAULT_SINK]).output();
+    if let Some(v) = now.ok().and_then(|o| step_to(&String::from_utf8_lossy(&o.stdout), a[1] == "+")) {
+        let _ = Command::new("pactl").args(["set-sink-volume", DEFAULT_SINK, &format!("{v}%")]).status();
+    }
+}
+
 /// команды pactl по очереди, подряд идущие одинаковые — схлопываются (ползунок)
 fn run_pactl(args: Vec<String>) {
     if let Some(tx) = SET.get() {
@@ -322,15 +588,12 @@ pub fn set_volume(v: f64) {
     run_pactl(vec![
         "set-sink-volume".into(),
         "@DEFAULT_SINK@".into(),
-        format!("{}%", (v.clamp(0.0, 1.5) * 100.0).round()),
+        pct(v),
     ]);
 }
 pub fn step_volume(d: i32) {
-    run_pactl(vec![
-        "set-sink-volume".into(),
-        "@DEFAULT_SINK@".into(),
-        format!("{}5%", if d > 0 { "+" } else { "-" }),
-    ]);
+    // «+5%» самого pactl потолка не знает: шаг считает нить команд (step_to)
+    run_pactl(vec![STEP.into(), if d > 0 { "+" } else { "-" }.into()]);
 }
 pub fn toggle_mute() {
     run_pactl(vec![
@@ -343,7 +606,7 @@ pub fn set_mic(v: f64) {
     run_pactl(vec![
         "set-source-volume".into(),
         "@DEFAULT_SOURCE@".into(),
-        format!("{}%", (v.clamp(0.0, 1.5) * 100.0).round()),
+        pct(v),
     ]);
 }
 pub fn toggle_mic() {
@@ -357,8 +620,15 @@ pub fn set_stream(idx: u32, v: f64) {
     run_pactl(vec![
         "set-sink-input-volume".into(),
         idx.to_string(),
-        format!("{}%", (v.clamp(0.0, 1.5) * 100.0).round()),
+        pct(v),
     ]);
+}
+/// то же для записи программы: её доля микрофона
+pub fn set_record(idx: u32, v: f64) {
+    run_pactl(vec![stream_cmd(true, "volume"), idx.to_string(), pct(v)]);
+}
+pub fn mute_record(idx: u32) {
+    run_pactl(vec![stream_cmd(true, "mute"), idx.to_string(), "toggle".into()]);
 }
 pub fn mute_stream(idx: u32) {
     run_pactl(vec![
@@ -377,6 +647,29 @@ pub fn set_source(name: &str) {
     run_pactl(vec!["set-default-source".into(), name.into()]);
 }
 
+/// «выход по умолчанию» для move_*: программа снова ходит за ним
+pub const DEFAULT_SINK: &str = "@DEFAULT_SINK@";
+pub const DEFAULT_SOURCE: &str = "@DEFAULT_SOURCE@";
+
+pub fn move_stream(idx: u32, sink: &str) {
+    run_pactl(vec!["move-sink-input".into(), idx.to_string(), sink.into()]);
+}
+pub fn move_record(idx: u32, source: &str) {
+    run_pactl(vec!["move-source-output".into(), idx.to_string(), source.into()]);
+}
+/// громкость и тишина любого устройства: mic — микрофон, иначе выход
+pub fn set_dev_volume(mic: bool, name: &str, v: f64) {
+    let cmd = if mic { "set-source-volume" } else { "set-sink-volume" };
+    run_pactl(vec![cmd.into(), name.into(), pct(v)]);
+}
+pub fn mute_dev(mic: bool, name: &str) {
+    let cmd = if mic { "set-source-mute" } else { "set-sink-mute" };
+    run_pactl(vec![cmd.into(), name.into(), "toggle".into()]);
+}
+pub fn set_card(card: &str, profile: &str) {
+    run_pactl(vec!["set-card-profile".into(), card.into(), profile.into()]);
+}
+
 pub fn spawn(tx: Sender<Msg>) {
     let (stx, srx) = mpsc::channel::<Vec<String>>();
     let _ = SET.set(stx);
@@ -385,11 +678,11 @@ pub fn spawn(tx: Sender<Msg>) {
             // ползунок: берём только последнюю из накопившихся похожих
             while let Ok(b) = srx.try_recv() {
                 if b.first() != a.first() || b.get(1) != a.get(1) {
-                    let _ = Command::new("pactl").args(&a).status();
+                    exec(&a);
                 }
                 a = b;
             }
-            let _ = Command::new("pactl").args(&a).status();
+            exec(&a);
         }
     });
     let tx2 = tx.clone();
@@ -420,6 +713,9 @@ pub fn spawn(tx: Sender<Msg>) {
                     continue;
                 };
                 let (ltx, lrx) = mpsc::channel::<u8>();
+                // вкладка «звук» просит свежее; свой конец снимаем, когда pactl уйдёт, — иначе
+                // цикл ниже ждал бы вечно
+                *REFRESH.lock().unwrap_or_else(|e| e.into_inner()) = Some(ltx.clone());
                 std::thread::spawn(move || {
                     for l in BufReader::new(out).lines() {
                         let Ok(l) = l else { break };
@@ -428,6 +724,7 @@ pub fn spawn(tx: Sender<Msg>) {
                             let _ = ltx.send(f);
                         }
                     }
+                    REFRESH.lock().unwrap_or_else(|e| e.into_inner()).take();
                 });
                 while let Ok(mut what) = lrx.recv() {
                     // пачка событий → один запрос того, что в ней задето
@@ -746,6 +1043,105 @@ fn icon_names(p: &serde_json::Value) -> Vec<String> {
 mod beat_finder {
     use super::*;
     /// бочка 120 ударов в минуту поверх ровного баса: по удару на каждую, между ними тихо
+    #[test]
+    fn eq_filters_are_hidden_and_transparent() {
+        let v = serde_json::json!([
+            {"index": 5, "name": "speakers", "channel_map": "front-left,front-right"},
+            {"index": 9, "name": "hikari_eq.speakers",
+             "properties": {"object.id": "77", "hikari.run": "3"}},
+        ]);
+        let (sinks, eq_nodes) = split_sinks(&v);
+        assert_eq!(sinks.len(), 1);
+        assert_eq!(sinks[0].channels, ["front-left", "front-right"]);
+        assert_eq!((eq_nodes[0].id, eq_nodes[0].run.as_str()), (77, "3"));
+        let a = AudioState { sinks, eq_nodes, ..Default::default() };
+        let at = |dev| a.sink_of(&Stream { dev, ..Default::default() }).to_string();
+        assert_eq!((at(5), at(9), at(1)), ("speakers".into(), "speakers".into(), String::new()));
+    }
+
+    #[test]
+    fn streams_skip_own_nodes_and_know_the_app() {
+        let v = serde_json::json!([
+            {"index": 1, "sink": 5, "properties": {"application.name": "WEBRTC VoiceEngine",
+             "application.process.binary": "Discord"}},
+            {"index": 2, "sink": 5, "properties": {"application.name": "Minecraft",
+             "application.process.binary": "java"}},
+            {"index": 3, "sink": 5, "properties": {"node.name": "hikari_eq_out.speakers"}},
+        ]);
+        let keys: Vec<String> = parse_streams(&v, "sink").into_iter().map(|s| s.key).collect();
+        assert_eq!(keys, ["Discord", "Minecraft"]);
+    }
+
+    #[test]
+    fn screen_share_audio_is_not_a_microphone() {
+        let x = |source: u64, target: Option<&str>| {
+            taps_app(&serde_json::json!({"source": source, "properties": {"target.object": target}}))
+        };
+        assert!(x(4294967295, Some("19160")));
+        assert!(!x(4294967295, None) && !x(4294967295, Some("alsa_input.usb")));
+        assert!(!x(12913, Some("12913")));
+    }
+
+    #[test]
+    fn nothing_gets_louder_than_the_limit() {
+        let mut a = AudioState {
+            sinks: vec![Dev { idx: 1, name: "s".into(), vol: 1.5, ..Default::default() }],
+            sources: vec![Dev { idx: 2, name: "m".into(), vol: 3.0, ..Default::default() }],
+            streams: vec![Stream { idx: 7, dev: 1, vol: 1.5, ..Default::default() }],
+            records: vec![Stream { idx: 8, dev: 2, vol: 0.9, ..Default::default() }],
+            ..Default::default()
+        };
+        let cmds: Vec<String> = too_loud(&a).iter().map(|c| c.join(" ")).collect();
+        assert_eq!(cmds, ["set-source-volume m 150%", "set-sink-input-volume 7 100%"]);
+        // после любой поправки повторной не нужно: округление не выходит за запас
+        a.sources[0].vol = 1.0;
+        for dev in 0..=150 {
+            a.sinks[0].vol = dev as f64 / 100.0;
+            a.streams[0].vol = (stream_cap(a.sinks[0].vol) * 100.0).round() / 100.0;
+            assert!(too_loud(&a).is_empty(), "{dev}");
+            assert!(a.sinks[0].vol.max(1.0) * a.streams[0].vol < 1.51);
+        }
+        assert_eq!(pct(9.0), "150%");
+        let now = |v| format!("Volume: front-left: 1 / {v}% / 0 dB");
+        assert_eq!(step_to(&now(148), true), Some(150));
+        assert_eq!(step_to(&now(300), true), Some(150));
+        assert_eq!(step_to(&now(3), false), Some(0));
+        assert_eq!(step_to("", true), None);
+    }
+
+    #[test]
+    fn routes_return_only_new_streams_and_devices() {
+        let dev = |idx, name: &str| Dev { idx, name: name.into(), ..Default::default() };
+        let app = |idx, dev| Stream { idx, dev, key: "Discord".into(), ..Default::default() };
+        let routes = Routes::from([("Discord".into(), "phones".into())]);
+        let both = [dev(1, "speakers"), dev(2, "phones")];
+        let at = |s: &Stream| if s.dev == 2 { "phones".into() } else { "speakers".to_string() };
+        let go = |was: &[Stream], now: &[Stream], had: &[Dev], have: &[Dev]| {
+            returning(&routes, (was, now), (had, have), at)
+        };
+        // новая программа и вернувшиеся наушники — на место
+        assert_eq!(go(&[], &[app(7, 1)], &both, &both), [(7, "phones".to_string())]);
+        assert_eq!(go(&[app(7, 1)], &[app(7, 1)], &both[..1], &both).len(), 1);
+        // уже там, устройства нет, переставлена руками — не трогать
+        assert!(go(&[], &[app(7, 2)], &both, &both).is_empty());
+        assert!(go(&[], &[app(7, 1)], &both, &both[..1]).is_empty());
+        assert!(go(&[app(7, 2)], &[app(7, 1)], &both, &both).is_empty());
+    }
+
+    #[test]
+    fn card_lists_only_available_profiles() {
+        let c = card(&serde_json::json!({
+            "name": "c", "active_profile": "off", "properties": {"device.description": "Card"},
+            "profiles": {
+                "off": {"description": "Off", "priority": 0, "available": true},
+                "hdmi": {"description": "HDMI", "priority": 10, "available": false},
+                "stereo": {"description": "Stereo", "priority": 50, "available": true},
+            }
+        }));
+        let l: Vec<&str> = c.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!((l, c.desc.as_str()), (vec!["stereo", "off"], "Card"));
+    }
+
     #[test]
     fn finds_every_kick_and_ignores_steady_bass() {
         let dt = 1.0 / 60.0;

@@ -678,12 +678,12 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
     }
     ui.button(
         R::new(b.x, b.bottom() - 28, b.w, 28),
-        "микшер pavucontrol",
+        "все настройки звука",
         "speaker",
         Tone::Plain,
         false,
         true,
-        Act::Pavu,
+        Act::SoundTab,
     );
 }
 

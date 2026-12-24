@@ -686,6 +686,12 @@ pub struct Settings {
     pub media_viz: String,
     /// свои имена звуковых устройств: имя PipeWire (`pactl list sinks`) → как показывать
     pub audio_names: std::collections::BTreeMap<String, String>,
+    /// вкладка «звук» (soundtab.rs): программа → её выход и её микрофон (имена PipeWire)
+    pub audio_routes: std::collections::BTreeMap<String, String>,
+    pub audio_mics: std::collections::BTreeMap<String, String>,
+    /// эквалайзеры устройств (ключ — soundfx::eq_key) и свои пресеты: полосы от 32 Гц до 16 кГц, дБ
+    pub audio_eq: std::collections::BTreeMap<String, crate::soundfx::Eq>,
+    pub audio_eq_presets: std::collections::BTreeMap<String, crate::soundfx::Gains>,
     /// буфер обмена (clipboard.rs): где панель (center top bottom left right), сколько хранить
     /// незакреплённых, непрозрачность фона, размытие под панелью, мозаика превью в приват режиме
     pub clip_pos: String,
@@ -1097,6 +1103,10 @@ impl Default for Settings {
             pip_windows: vec![],
             media_viz: "bars".into(),
             audio_names: Default::default(),
+            audio_routes: Default::default(),
+            audio_mics: Default::default(),
+            audio_eq: Default::default(),
+            audio_eq_presets: Default::default(),
             clip_pos: "center".into(),
             clip_limit: 100,
             clip_opacity: 0.94,
@@ -1178,6 +1188,8 @@ impl Settings {
             self.desk_size = 56;
         }
         self.desk_lines = self.desk_lines.clamp(1, 3);
+        self.audio_eq.values_mut().for_each(|e| crate::soundfx::clamp(&mut e.gains));
+        self.audio_eq_presets.values_mut().for_each(crate::soundfx::clamp);
         if self.weather_units != "f" {
             self.weather_units = "c".into();
         }

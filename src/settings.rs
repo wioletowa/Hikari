@@ -11,7 +11,7 @@ pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
 use crate::settabs::{
-    tab_about, tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif, tab_osd, tab_ovm,
+    tab_about, tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif,
     tab_place, tab_svc, tab_system,
 };
 use crate::setsearch;
@@ -66,7 +66,7 @@ const fn tab(
 // Вкладка стола общая, но эти слова относятся только к модулю значков файлов.
 const DESKTOP_KEYS: &[&str] = &["значки файлов", "скрытые файлы", "миниатюры", "строк в подписи"];
 
-/// группы по смыслу: как выглядит, что на столе, панели вокруг, отдельные инструменты, система
+/// группы по смыслу: как выглядит, что на экране, звук, отдельные инструменты, система, сам шелл
 pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "внешний вид",
@@ -74,50 +74,53 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("color", "тема и цвет", "drop", tab_color, "палитра, акцент, свой цвет, светлая тема, тёмная тема, оттенки, насыщенность фона, плотность панелей, без прозрачности, прозрачность, размытие, программы в цветах палитры, свои шаблоны, Ghostty, Hyprland, рамки окон, палитра из обоев"),
             tab("look", "шрифты и значки", "eye", tab_look, "шрифт шелла, размер шрифта, пиксельные значки, значки в цвет палитры, стиль значков, плитки, стекло, кольцо, курсор, размер курсора"),
             tab("anim", "анимации", "reboot", tab_anim, "анимации, анимация закрытия, скорость анимаций, появление, размер клеток, размытие под панелями, строки развёртки"),
-        ],
-    ),
-    (
-        "рабочий стол",
-        &[
             tab("wall", "обои", "image", crate::wall::tab, "обои, монитор, общие обои, картинка, папка обоев, подгонка, окраска, затемнение, пиксельные клетки, смена обоев, wallhaven, ключ"),
             tab("wallfx", "эффекты обоев", "snow", crate::wallfx::tab, "монитор, общие эффекты, осадки, снег, дождь, гроза, листья, сакура, туман, свет, объекты на обоях, вырезка, глубина, ореол, кадров в секунду"),
-            tab("desk", "рабочий стол", "screen", crate::desk::tab, "рабочий стол, виджеты, плотность сетки, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов"),
         ],
     ),
     (
-        "панели",
+        "экран",
         &[
             tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, карта экрана, бар слева, бар справа, бар сбоку, боковой бар, вертикальный бар, автоскрытие, поверх полноэкранного"),
             tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
             tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
-            tab("ovm", "плеер в обзоре", "play", tab_ovm, "плеер в обзоре, обложка, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
-            tab("notif", "уведомления", "bell", tab_notif, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, место, картинки"),
-            tab("osd", "OSD", "eye", tab_osd, "osd, громкость, микрофон, яркость, подсветка клавиш, kbd, раскладка, caps lock, num lock, тачпад, touchpad, отступ"),
+            tab("desk", "рабочий стол", "screen", crate::desk::tab, "рабочий стол, виджеты, плотность сетки, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов"),
+            tab("notif", "уведомления", "bell", tab_notif, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, место, картинки, osd, громкость, микрофон, яркость, подсветка клавиш, kbd, раскладка, caps lock, num lock, тачпад, touchpad, отступ"),
+        ],
+    ),
+    (
+        "звук и музыка",
+        &[
+            tab("sound", "звук", "speaker", crate::soundtab::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth"),
+            tab("media", "плееры", "play", tab_media, "плеер в обзоре, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки, обложки из сети, умная пауза, плееры, микшер, музыка, картинка в картинке, pip"),
         ],
     ),
     (
         "инструменты",
         &[
-            tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, расписание, Schedule, запуск программы"),
             tab("launcher", "лаунчер", "search", crate::launchset::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
             tab("clipboard", "буфер обмена", "copy", crate::clipboard::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
-            tab("plugins", "плагины", "puzzle", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
             tab("snap", "скриншоты", "camera", crate::snap::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
+            tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, расписание, Schedule, запуск программы"),
+            tab("plugins", "плагины", "puzzle", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
         ],
     ),
     (
         "система",
         &[
-            tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы, экранное время, screen time, учёт, приватность"),
-            tab("place", "место и погода", "snow", tab_place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
             tab("bt", "bluetooth", "bt", crate::bttab::tab, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
             #[cfg(feature = "connect-preview")]
             tab("connect", "телефон", "phone", crate::connect_ui::tab, "Hikari Connect, KDE Connect, Android, phone, телефон, сопряжение"),
-            tab("media", "звук и плееры", "speaker", tab_media, "обложки из сети, умная пауза, плееры, микшер, музыка, картинка в картинке, pip"),
+            tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы, экранное время, screen time, учёт, приватность"),
+            tab("place", "место и погода", "snow", tab_place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
             tab("games", "игры", "play", crate::games::tab, "игры, не беспокоить в играх, steam, gamescope, app-id"),
-            tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, файл настроек, перечитать"),
-            tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации"),
-            tab("backups", "копии", "save", crate::backups::tab, "копии, резервные, бэкап, сохранить, вернуть, восстановить"),
+            tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, перечитать"),
+        ],
+    ),
+    (
+        "hikari",
+        &[
+            tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации, копии, резервные, бэкап, сохранить, вернуть, восстановить, файл настроек, открыть в редакторе"),
             tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
         ],
     ),
@@ -169,6 +172,13 @@ pub fn visible(st: &State) -> Vec<&'static Tab> {
 
 /// вкладка по ключу (из IPC)
 pub fn find(id: &str) -> Option<&'static Tab> {
+    // вкладки, что влились в другие: старые имена из биндов и скриптов работают
+    let id = match id {
+        "ovm" => "media",
+        "osd" => "notif",
+        "backups" => "config",
+        _ => id,
+    };
     tabs().chain([&NEWS, &UPDATE]).find(|t| t.id == id)
 }
 
@@ -221,7 +231,7 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins"];
+const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
@@ -481,8 +491,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // подсказка красного значка — справа от него, поверх вкладки
     if let Some(m) = alert {
         let s = crate::i18n::select(
-            "эксперимент: о сбоях пиши на GitHub",
-            "experimental: report bugs on GitHub",
+            "Экспериментальная функция. Об ошибках сообщать на GitHub",
+            "Experimental feature. Report bugs on GitHub",
         );
         let r = R::new(m.right() + 8, m.cy() - 12, ui.f.width(PX, s) + 18, 24);
         ui.cv.pxbox(r, &BoxStyle::new(ALERT, ALERT.lerp(WHITE, 0.3)).shadow(3));
@@ -541,6 +551,7 @@ impl App {
         self.st.settings_shown = self
             .mk_window(SKind::Settings, "hikari-settings", "настройки", size)
             .is_some();
+        self.sound_sync();
         self.dirty(&SKind::Bar);
         self.fxprev_changed();
     }
@@ -554,6 +565,7 @@ impl App {
             self.destroy(id);
         }
         self.st.settings_shown = false;
+        self.sound_sync();
         self.st.screen_time.clear_pending = false;
         self.st.search_focus = None;
         self.st.search_seek.set(false);
@@ -706,7 +718,9 @@ pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
         .text_right(ui.f, PX, R::new(r.x, r.y, r.w - 24, r.h), &v, t.text);
     // список — стрелка вниз, переход (шрифты) — вправо
     ui.cv.icon(
-        if matches!(act, Act::Drop(k) if !crate::dropdown::pair(k)) {
+        if matches!(act, Act::Drop(k) if !crate::dropdown::pair(k))
+            || matches!(act, Act::Sound(crate::soundtab::SndAct::Pick(_)))
+        {
             "down"
         } else {
             "right"
@@ -724,6 +738,7 @@ impl App {
     /// при открытии вкладки: что ей нужно, читается с диска
     pub fn tab_probe(&mut self) {
         if self.st.stab != "flow" { self.st.flow_ui.leave_page(); }
+        self.sound_sync();
         if self.st.stab == "config" && self.st.set_search.text.is_empty() {
             // Ensure Configuration is visible when opened through the preview
             // overlay or selected by keyboard; do not reset scrolling on draws.
@@ -743,7 +758,7 @@ impl App {
                 y += shown.len() as i32 * ROW_H + 8;
             }
         }
-        if self.st.stab == "backups" {
+        if self.st.stab == "config" {
             self.bak_refresh();
         }
         if self.st.stab == "games" {
@@ -968,5 +983,23 @@ mod umbriel_window_tests {
             assert!(body_rect(w, h).h > WHEEL && list_rect(h).h > WHEEL);
         }
         assert_eq!(umbriel_window_size((1920, 1080), (0, 32)), SIZE);
+    }
+}
+
+#[cfg(test)]
+mod merged_tab_tests {
+    use super::*;
+
+    #[test]
+    fn old_names_open_the_tab_they_moved_to() {
+        for (old, new, word) in [
+            ("ovm", "media", "плеер в обзоре"),
+            ("osd", "notif", "caps lock"),
+            ("backups", "config", "бэкап"),
+        ] {
+            assert_eq!(find(old).map(|t| t.id), Some(new));
+            assert!(tabs().all(|t| t.id != old));
+            assert!(tabs().any(|t| t.id == new && search_hit(t, word).is_some()), "{word}");
+        }
     }
 }

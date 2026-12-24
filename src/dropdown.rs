@@ -48,6 +48,9 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
     if key == crate::flow_ui::DROP {
         return crate::flow_ui::drop_spec(st);
     }
+    if key == crate::soundtab::DROP {
+        return crate::soundtab::drop_spec(st);
+    }
     Some(match key {
         "osd_pos" => (list(crate::notif::OSD_POS), s.osd_pos.clone()),
         "notif_max" => (nums(&[1, 2, 3, 4, 5, 6, 8]), s.notif_max.to_string()),
@@ -397,6 +400,10 @@ impl App {
         let preview = self.notif_edit_capture(matches!(key, "notif_max" | "notif_history"));
         if key == crate::flow_ui::DROP {
             self.flow_pick(v);
+            return;
+        }
+        if key == crate::soundtab::DROP {
+            self.sound_pick(v);
             return;
         }
         if key == "wall_target" {

@@ -32,6 +32,7 @@ impl App {
         self.sync_atmo();
         self.sync_snow();
         self.smart_pause_sync();
+        self.sound_sync();
         self.sync_desk();
         self.sync_dock();
         self.sync_bar();

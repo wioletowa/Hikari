@@ -134,6 +134,8 @@ mod snaptranslate;
 mod snapniri;
 mod snow;
 mod sound;
+mod soundfx;
+mod soundtab;
 mod sys;
 mod tick;
 mod tmpltab;

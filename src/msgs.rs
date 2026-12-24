@@ -114,7 +114,8 @@ impl App {
                 let old = &self.st.audio;
                 let touched = old.ready && (a.volume != old.volume || a.muted != old.muted);
                 let mic = old.ready && (a.mic != old.mic || a.mic_muted != old.mic_muted);
-                self.st.audio = a;
+                let old = std::mem::replace(&mut self.st.audio, a);
+                self.sound_audio(&old);
                 self.st.flow_volume.audio_changed();
                 self.flow_refresh();
                 // первые секунды — состояние при старте, а не действие человека
@@ -128,6 +129,15 @@ impl App {
                 self.dirty_where(|k| {
                     matches!(k, SKind::Bar | SKind::Popup | SKind::Osd | SKind::OvMedia)
                 });
+            }
+            Msg::SoundFail(f) => {
+                self.st.sound.fail = f;
+                self.dirty(&SKind::Settings);
+            }
+            Msg::SoundRestart(bt, ok) => self.sound_restarted(bt, ok),
+            Msg::MicLevel(n) => {
+                self.st.sound.level = n;
+                self.dirty(&SKind::Settings);
             }
             Msg::Viz(v) => {
                 // ~30 раз в секунду: перерисовать только то, где эквалайзер (всплывашка с плеером,

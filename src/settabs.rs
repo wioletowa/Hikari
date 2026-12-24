@@ -758,7 +758,7 @@ pub(crate) fn tab_place(ui: &mut Ui, st: &State, b: R) {
     );
 }
 
-/// плееры: обложки, умная пауза, микшер
+/// плееры: обложки, умная пауза, плашка в обзоре, микшер, картинка в картинке
 pub(crate) fn tab_media(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let half = (b.w - 20) / 2;
@@ -771,6 +771,7 @@ pub(crate) fn tab_media(ui: &mut Ui, st: &State, b: R) {
         Act::SBool("media_art_net"),
     );
     y = smart_pause(ui, st, R::new(b.x, y, b.w, 0), half);
+    y = overview_player(ui, st, R::new(b.x, y + 6, b.w, 0)) + 14;
     y = title(ui, b.x, y, b.w, "звук");
     ui.button(
         R::new(b.x, y, half, 28),
@@ -850,18 +851,6 @@ pub(crate) fn tab_svc(ui: &mut Ui, st: &State, b: R) {
         "",
         s.agent_tray,
         Act::SBool("agent_tray"),
-    );
-    y += 36;
-    // для тех, кто правит руками: файл открывается в редакторе, справка — hikari config
-    y = title(ui, b.x, y, b.w, "файл настроек");
-    ui.button(
-        R::new(lx, y, half, 28),
-        "открыть в редакторе",
-        "pen",
-        Tone::Plain,
-        false,
-        true,
-        Act::SCycle("open_config"),
     );
 }
 
@@ -959,8 +948,9 @@ pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
         &s.notif_history.to_string(),
         Act::Drop("notif_history"),
     );
+    y += 36;
     if !s.notif_history_only.is_empty() {
-        y = title(ui, b.x, y + 36, b.w, "только в истории");
+        y = title(ui, b.x, y, b.w, "только в истории");
         for (key, name) in &s.notif_history_only {
             ui.text_in(PX, R::new(lx, y + 4, half, 18), name, ui.t.text);
             ui.button(R::new(rx, y, half, 26), "снова показывать", "bell",
@@ -968,14 +958,16 @@ pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
             y += 32;
         }
     }
+    osd(ui, st, R::new(b.x, y, b.w, 0));
 }
 
 /// OSD: на что отвечает, где и сколько висит
-pub(crate) fn tab_osd(ui: &mut Ui, st: &State, b: R) {
+/// индикаторы громкости, раскладки и прочего — под уведомлениями
+fn osd(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
-    let mut y = title(ui, b.x, b.y, b.w, "на что показывать");
+    let mut y = title(ui, b.x, b.y, b.w, "OSD: на что показывать");
     let cw = (b.w - 24) / 3;
     for (i, (k, name)) in crate::notif::OSD_KINDS.iter().enumerate() {
         let on = s.osd_kinds.iter().any(|x| x == k);
@@ -988,7 +980,7 @@ pub(crate) fn tab_osd(ui: &mut Ui, st: &State, b: R) {
         ui.toggle(r, name, "", on, Act::SOsd(k));
     }
     y += crate::notif::OSD_KINDS.len().div_ceil(3) as i32 * 32 + 6;
-    y = title(ui, b.x, y, b.w, "как");
+    y = title(ui, b.x, y, b.w, "OSD: место и время");
     ui.slider(
         R::new(lx, y, half, 40),
         "время на экране",
@@ -1233,7 +1225,7 @@ pub(crate) fn tab_dock(ui: &mut Ui, st: &State, b: R) {
 }
 
 /// плашка плеера в обзоре niri (ovmedia.rs)
-pub(crate) fn tab_ovm(ui: &mut Ui, st: &State, b: R) {
+fn overview_player(ui: &mut Ui, st: &State, b: R) -> i32 {
     let s = &st.set;
     let half = (b.w - 20) / 2;
     let mut y = title(ui, b.x, b.y, b.w, "плеер в обзоре");
@@ -1317,6 +1309,7 @@ pub(crate) fn tab_ovm(ui: &mut Ui, st: &State, b: R) {
         12,
         Act::SSlider("ovm_gap", 0.0, 120.0, 12),
     );
+    y + 40
 }
 
 pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {

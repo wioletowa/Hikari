@@ -418,7 +418,18 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         &format!("Hikari {}", env!("CARGO_PKG_VERSION")),
         t.text_dim,
     );
-    note(ui, R::new(b.x, y+56,b.w,60), "импорт сначала проверяет файл. Тест временно меняет внешний вид; если не сохранить, настройки вернутся.", t.text_dim, 3);
+    // для тех, кто правит руками: файл открывается в редакторе, справка — hikari config
+    ui.button(
+        R::new(r.right() - 188, r.y + 8, 180, 28),
+        "открыть в редакторе",
+        "pen",
+        Tone::Plain,
+        false,
+        true,
+        Act::SCycle("open_config"),
+    );
+    y = note(ui, R::new(b.x, y+56,b.w,60), "импорт сначала проверяет файл. Тест временно меняет внешний вид; если не сохранить, настройки вернутся.", t.text_dim, 3);
+    crate::backups::tab(ui, st, R::new(b.x, y + 8, b.w, b.h));
 }
 
 /// Separate layer surface, never part of the imported bar/dock layout.

@@ -523,6 +523,10 @@ impl App {
             }
             Act::MicSlider => audio::set_mic(frac as f64),
             Act::AppVol(i) => audio::set_stream(i, frac as f64),
+            Act::Sound(a) => {
+                self.sound_drag(&a, frac as f64, vfrac);
+                return;
+            }
             Act::MediaSeek => {
                 // остальные карточки плеера догонят при отпускании (on_drag_end)
                 if self.st.seek != Some(frac) {

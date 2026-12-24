@@ -64,6 +64,12 @@ impl App {
             }
             return;
         }
+        if let Act::Sound(a) = a {
+            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
+                self.sound_click(a, sid, zone);
+            }
+            return;
+        }
         if matches!(a, Act::Config(_)) {
             if button == LMB
                 && matches!(
@@ -634,6 +640,10 @@ impl App {
             }
             Act::DockItem(i) => self.dock_click(i, button, sid, zone),
             Act::DockTrash => App::open_dir("trash:///".into()),
+            Act::SoundTab => {
+                self.close_popup();
+                self.open_settings_tab("sound");
+            }
             Act::Pavu => {
                 self.close_all();
                 App::spawn(&["pavucontrol".into()]);

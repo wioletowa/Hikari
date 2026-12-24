@@ -223,6 +223,11 @@ pub enum Msg {
     Ipc(String),
     Audio(audio::AudioState),
     Viz(Vec<f32>),
+    /// обработка звука (soundfx.rs): что не запустилось; уровень микрофона, клеток
+    SoundFail(Option<&'static str>),
+    MicLevel(i32),
+    /// службы перезапущены: bluetooth или звук; вышло ли (None — отменили)
+    SoundRestart(bool, Option<bool>),
     Media(media::MediaState),
     MediaWidgetControls(String, media::WidgetControls),
     /// живые плееры MPRIS (имена без «org.mpris.MediaPlayer2.»)
@@ -377,6 +382,7 @@ pub struct State {
     pub(crate) connect_discovery: crate::connect_ui::Session,
     pub(crate) flow_when_facts: crate::flow_when_sources::Facts,
     pub(crate) flow_ui: crate::flow_ui::Editor,
+    pub sound: crate::soundtab::Tab,
     pub config_plan: Option<Box<crate::config_plan::ConfigPlan>>,
     pub config_test: Option<Box<crate::config_test::TestSession>>,
     pub config_message: String,
@@ -849,6 +855,7 @@ impl State {
             connect_discovery: Default::default(),
             flow_when_facts: Default::default(),
             flow_ui: Default::default(),
+            sound: Default::default(),
             config_plan: None,
             config_test: None,
             config_message: String::new(),
@@ -1276,6 +1283,7 @@ pub fn run() {
     app.clip_start();
     dbus::spawn(tx.clone(), app.st.set.agent_notif, app.st.set.agent_tray);
     audio::spawn(tx.clone());
+    crate::soundfx::spawn(tx.clone());
     media::spawn(tx.clone());
     // задачи: нить спит, пока модуля нет ни в баре, ни в островке
     crate::jobs::spawn(tx.clone(), app.st.jobs.want.clone());

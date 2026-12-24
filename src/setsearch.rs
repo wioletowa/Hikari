@@ -97,8 +97,6 @@ entries! {
         "notif_max" => "сколько карточек уведомлений" ; "maximum notification cards",
         "notif_history" => "размер истории уведомлений" ; "notification history length",
         "notif_images" => "картинки в уведомлениях" ; "notification images",
-    }
-    "osd"/"" {
         "osd_time" => "время на экране OSD" ; "OSD duration",
         "osd_pos" => "место OSD" ; "OSD position",
         "osd_offset" => "отступ OSD" ; "OSD offset",
@@ -167,8 +165,6 @@ entries! {
         "smart_pause" => "умная пауза" ; "smart pause",
         "smart_pause_delay" => "задержка умной паузы" ; "smart pause delay",
         "pip_follow" => "картинка в картинке на всех столах" ; "picture-in-picture on all workspaces",
-    }
-    "ovm"/"" {
         "ovm" => "показывать плеер в обзоре" ; "show overview player",
         "ovm_art" => "обложка плеера в обзоре" ; "overview player album cover",
         "ovm_side" => "место плеера в обзоре" ; "overview player position",
