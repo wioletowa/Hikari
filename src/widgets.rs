@@ -156,19 +156,36 @@ pub fn widget_color(t: &Theme, st: &State, w: &Widget) -> C {
 }
 
 /// чернила строки: сдвиг от верха строки до первого закрашенного ряда, высота, сдвиг слева и
-/// ширина закрашенного (без пустого хвоста последней буквы)
+/// ширина закрашенного (без пустого хвоста последней буквы). Цифры меряются общей рамкой всех
+/// цифр: часы не прыгают ни вбок, ни по высоте, когда одна цифра сменяет другую
 fn ink(f: &mut crate::font::Fonts, face: crate::font::Face, s: &str) -> (i32, i32, i32, i32) {
+    let digits = f.digit_box(face);
+    ink_with(f, face, s, digits)
+}
+
+/// чернила ровно этой строки — для чисел, которые не меняются на глазах
+fn ink_exact(f: &mut crate::font::Fonts, face: crate::font::Face, s: &str) -> (i32, i32, i32, i32) {
+    ink_with(f, face, s, None)
+}
+
+fn ink_with(
+    f: &mut crate::font::Fonts, face: crate::font::Face, s: &str,
+    digits: Option<(i32, i32, i32, i32)>,
+) -> (i32, i32, i32, i32) {
     let asc = f.ascent(face);
     let (mut top, mut bot, mut left, mut right, mut pen) =
         (i32::MAX, i32::MIN, i32::MAX, i32::MIN, 0);
     for ch in s.chars() {
-        if let Some(g) = f.glyph(face, ch) {
-            if g.w > 0 && g.h > 0 {
-                top = top.min(asc + g.top);
-                bot = bot.max(asc + g.top + g.h);
-                left = left.min(pen + g.left);
-                right = right.max(pen + g.left + g.w);
-            }
+        let own = f
+            .glyph(face, ch)
+            .filter(|g| g.w > 0 && g.h > 0)
+            .map(|g| (g.left, g.left + g.w, g.top, g.top + g.h));
+        let own = if ch.is_ascii_digit() { digits.or(own) } else { own };
+        if let Some((l, r, t, b)) = own {
+            top = top.min(asc + t);
+            bot = bot.max(asc + b);
+            left = left.min(pen + l);
+            right = right.max(pen + r);
         }
         pen += f.advance(face, ch);
     }
@@ -964,6 +981,14 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
                 w.tile_clock = d.tile_clock;
             }
         }
+        "plate" => {
+            if let Some((_, _, [shape, tone, shadow])) = PLATES.iter().find(|p| p.0 == val) {
+                w.plate_shape = (*shape).into();
+                w.plate_tone = (*tone).into();
+                w.plate_shadow = (*shadow).into();
+                w.frame = true;
+            }
+        }
         "plate_shape" => w.plate_shape = val.into(),
         "plate_tone" => w.plate_tone = val.into(),
         "plate_shadow" => w.plate_shadow = val.into(),
@@ -1112,13 +1137,18 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
     if w.kind != "wallclock" {
         items.push(tog("подложка", "frame", w.frame));
         if w.frame {
+            let presets: Vec<_> = PLATES.iter().map(|p| (p.0, p.1)).collect();
+            items.push(MItem::chips(
+                "вид подложки",
+                ch("plate", &presets, plate_preset(w).unwrap_or("")),
+            ));
             items.push(MItem::chips(
                 "углы",
                 ch("plate_shape", PLATE_SHAPES, plate_shape(w)),
             ));
             items.push(MItem::chips(
-                "тон",
-                ch("plate_tone", plate_tones(w), plate_tone(w)),
+                "заливка",
+                ch("plate_tone", PLATE_TONES, plate_tone(w)),
             ));
             items.push(MItem::chips(
                 "тень",
@@ -1332,7 +1362,7 @@ pub const PLATE_SHAPES: &[(&str, &str)] = &[
     ("step", "ступенька"),
     ("round", "круглые"),
 ];
-const PLATE_TONES: &[(&str, &str)] = &[
+pub const PLATE_TONES: &[(&str, &str)] = &[
     ("calendar", "фон темы"),
     ("glass", "стекло"),
     ("surface", "плотный"),
@@ -1345,6 +1375,20 @@ pub const PLATE_SHADOWS: &[(&str, &str)] = &[
     ("none", "без тени"),
 ];
 
+/// готовые подложки: ключ, название, (углы, тон, тень). «Плитка» — корпус календаря 1×1,
+/// заряда Bluetooth и фото: сплошной фон темы, гладкие углы, без рамки и тени
+pub const PLATES: &[(&str, &str, [&str; 3])] = &[
+    ("tile", "плитка", ["round", "calendar", "none"]),
+    ("glass", "стекло", ["square", "glass", "hard"]),
+    ("outline", "рамка", ["square", "clear", "none"]),
+];
+
+/// какая заготовка сейчас у виджета; None — настроено вручную
+pub(crate) fn plate_preset(w: &Widget) -> Option<&'static str> {
+    let now = [plate_shape(w), plate_tone(w), plate_shadow(w)];
+    PLATES.iter().find(|p| p.2 == now).map(|p| p.0)
+}
+
 fn or<'a>(v: &'a str, d: &'a str) -> &'a str {
     if v.is_empty() {
         d
@@ -1353,9 +1397,6 @@ fn or<'a>(v: &'a str, d: &'a str) -> &'a str {
     }
 }
 
-pub(crate) fn plate_tones(w: &Widget) -> &'static [(&'static str, &'static str)] {
-    if w.kind == "btbattery" { PLATE_TONES } else { &PLATE_TONES[1..] }
-}
 pub(crate) fn plate_shape(w: &Widget) -> &str {
     or(&w.plate_shape, if w.kind == "btbattery" { "round" } else { "square" })
 }
@@ -1364,6 +1405,11 @@ pub(crate) fn plate_tone(w: &Widget) -> &str {
 }
 pub(crate) fn plate_shadow(w: &Widget) -> &str {
     or(&w.plate_shadow, if w.kind == "btbattery" { "none" } else { "hard" })
+}
+
+/// гладкие углы, как у календаря 1×1, а не пиксельная лесенка
+pub(crate) fn plate_smooth(w: &Widget) -> bool {
+    plate_shape(w) == "round" && (w.kind == "btbattery" || plate_tone(w) == "calendar")
 }
 
 /// углы подложки: радиус в клетках и сторона клетки
@@ -1375,7 +1421,7 @@ pub fn plate_corner(w: &Widget) -> (i32, i32) {
     }
 }
 
-fn panel(ui: &mut Ui, w: &Widget, r: R) {
+pub(crate) fn panel(ui: &mut Ui, w: &Widget, r: R) {
     let t = ui.t;
     if !w.frame {
         return;
@@ -1383,13 +1429,13 @@ fn panel(ui: &mut Ui, w: &Widget, r: R) {
     let tone = plate_tone(w);
     let shadow = plate_shadow(w);
     let (fill, line) = match tone {
-        "calendar" if w.kind == "btbattery" => (t.bg, t.bg),
+        "calendar" => (t.bg, t.bg),
         "surface" => (t.surface, t.border),
         "accent" => (C(crate::gfx::over(t.surface.premul(), t.red.alpha(0.28).premul())), t.red),
         "clear" => (C(0), t.border),
         _ => (t.glass_bg(), t.border),
     };
-    if w.kind == "btbattery" && plate_shape(w) == "round" {
+    if plate_smooth(w) {
         // Even when a custom tone/shadow is selected, the named round shape
         // uses the same smooth geometry as the small calendar.
         let layers: &[(i32, f32)] = match shadow {
@@ -2220,7 +2266,7 @@ fn calendar_face(size: i32) -> font::Face {
     font::px(px)
 }
 
-fn compact_tile_radius(r: R) -> f32 {
+pub(crate) fn compact_tile_radius(r: R) -> f32 {
     (r.w.min(r.h) as f32 * 0.12).clamp(2.0, 28.0)
 }
 
@@ -2266,13 +2312,13 @@ fn calendar_day_tile(ui: &mut Ui, r: R, now: &hikari_px::time::Tm, english: bool
     let top = label_y + weekday_h + (side / 20).max(1);
     let bottom = r.bottom() - inset;
     let max_h = (r.h * 54 / 100).min(bottom - top);
-    let (_, h, _, w) = ink(ui.f, font::px(24), &day);
+    let (_, h, _, w) = ink_exact(ui.f, font::px(24), &day);
     let estimate = (24 * max_h / h.max(1)).min(24 * max_w / w.max(1));
     // Только конечный набор кеглей: окно не наполняет кеш на каждом пикселе Shift.
     let capped = (estimate.saturating_add(4).clamp(8, 192) / 4) * 4;
     for size in (8..=capped).rev().step_by(4) {
         let face = calendar_face(size);
-        let (it, ih, il, iw) = ink(ui.f, face, &day);
+        let (it, ih, il, iw) = ink_exact(ui.f, face, &day);
         if ih > 0 && ih <= max_h && iw > 0 && iw <= max_w {
             let x = r.x + (r.w - iw) / 2 - il;
             let y = (r.y + r.h * 57 / 100 - ih / 2).clamp(top, bottom - ih) - it;

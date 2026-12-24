@@ -2397,7 +2397,18 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     ui.cv.fill(R::new(cx - 2, y - 7, 4, 4), c);
                 }
                 for (i, p) in parts.iter().enumerate() {
-                    vtext(ui, st, y + i as i32 * 16, p, if hov { t.text_hi } else { t.text });
+                    // по общей рамке цифр: иначе «11» и «12» встают на разные места
+                    let r = R::new(vx(&st.set), y + i as i32 * 16, W, 14);
+                    let c = if hov { t.text_hi } else { t.text };
+                    match ui.f.ink_steady(PX, p) {
+                        Some((lo, w)) if w <= r.w => {
+                            let ty = r.y + (r.h - ui.f.line(PX)) / 2;
+                            ui.text(PX, r.x + (r.w - w) / 2 - lo, ty, p, c);
+                        }
+                        _ => {
+                            ui.text_center(PX, r, p, c);
+                        }
+                    }
                 }
                 if date {
                     let dy = y + lines * 16;

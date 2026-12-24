@@ -90,6 +90,8 @@ pub struct Fonts {
     chain_jp: Vec<usize>,
     cache: HashMap<(Face, char, u16), Option<Glyph>>,
     adv_cache: HashMap<(Face, char), i32>,
+    /// общая рамка цифр по начертаниям (digit_box)
+    digit_boxes: HashMap<Face, Option<(i32, i32, i32, i32)>>,
     pub ellipsis: &'static str,
     /// У каждого семейства виджета свой кэш; ограничиваем суммарный размер крупных растров.
     widget_bytes: Option<usize>,
@@ -280,6 +282,7 @@ impl Fonts {
             chain_jp,
             cache: HashMap::new(),
             adv_cache: HashMap::new(),
+            digit_boxes: HashMap::new(),
             ellipsis: "…",
             widget_bytes: widget.then_some(0),
         };
@@ -322,6 +325,7 @@ impl Fonts {
                 *bytes = self.cache.values().map(|g| Self::glyph_bytes(g.as_ref())).sum();
             }
             self.adv_cache.retain(|(face, _), _| *face != PX);
+            self.digit_boxes.remove(&PX);
         }
     }
 
@@ -378,15 +382,54 @@ impl Fonts {
         let a = match self.pick(face, ch) {
             Some((i, g)) => {
                 let src = &self.srcs[i];
-                src.font
+                let own = src
+                    .font
                     .as_scaled(Self::scale(&src.font, self.em(face) * src.k))
-                    .h_advance(g)
-                    .round() as i32
+                    .h_advance(g);
+                self.digit_cell(face, ch).unwrap_or(own).round() as i32
             }
             None => (face.px / 2) as i32,
         };
         self.adv_cache.insert((face, ch), a);
         a
+    }
+
+    /// Общий шаг цифр сглаженного шрифта — по самой широкой: во многих шрифтах «1» уже «8», и
+    /// время с секундами дёргалось на каждой смене цифры. Пиксельные шрифты не трогаем.
+    fn digit_cell(&self, face: Face, ch: char) -> Option<f32> {
+        if !ch.is_ascii_digit() || self.pick(face, ch).is_none_or(|(i, _)| self.srcs[i].pixel) {
+            return None;
+        }
+        ('0'..='9')
+            .filter_map(|d| {
+                let (i, g) = self.pick(face, d)?;
+                let src = &self.srcs[i];
+                let scale = Self::scale(&src.font, self.em(face) * src.k);
+                Some(src.font.as_scaled(scale).h_advance(g))
+            })
+            .reduce(f32::max)
+    }
+
+    /// Общая рамка чернил всех цифр: (слева от пера, справа от пера, верх от базовой, низ).
+    /// По ней ставятся меняющиеся числа, чтобы место не зависело от самих цифр.
+    pub fn digit_box(&mut self, face: Face) -> Option<(i32, i32, i32, i32)> {
+        if let Some(b) = self.digit_boxes.get(&face) {
+            return *b;
+        }
+        let mut b: Option<(i32, i32, i32, i32)> = None;
+        for ch in '0'..='9' {
+            let Some(g) = self.glyph(face, ch) else {
+                continue;
+            };
+            if g.w > 0 && g.h > 0 {
+                let n = (g.left, g.left + g.w, g.top, g.top + g.h);
+                b = Some(b.map_or(n, |b| {
+                    (b.0.min(n.0), b.1.max(n.1), b.2.min(n.2), b.3.max(n.3))
+                }));
+            }
+        }
+        self.digit_boxes.insert(face, b);
+        b
     }
 
     pub fn glyph(&mut self, face: Face, ch: char) -> Option<&Glyph> {
@@ -455,7 +498,11 @@ impl Fonts {
             return Some(g);
         }
         let scale = Self::scale(&src.font, self.em(face) * src.k * density);
-        let glyph = gid.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
+        // цифра уже общего шага — по середине своей клетки
+        let dx = self.digit_cell(face, ch).map_or(0.0, |cell| {
+            (cell * density - src.font.as_scaled(scale).h_advance(gid)) / 2.0
+        });
+        let glyph = gid.with_scale_and_position(scale, ab_glyph::point(dx, 0.0));
         let Some(og) = src.font.outline_glyph(glyph) else {
             // контура нет: цветные эмодзи (Noto Color Emoji) хранят картинку PNG
             return Some(
@@ -556,12 +603,34 @@ impl Fonts {
 
     /// где в строке нарисованное: отступ первой точки от пера и ширина до последней. У Tiny5
     /// справа от знака пустой столбец, а «1» уже остальных цифр — по шагу «11» уезжает влево
+    ///
+    /// У сглаженных шрифтов и у времени («12:41») вместо самой цифры берётся общая рамка цифр:
+    /// строка по центру не ездит при их смене.
     pub fn ink(&mut self, face: Face, s: &str) -> Option<(i32, i32)> {
+        let smooth = self.digit_cell(face, '0').is_some();
+        self.ink_with(face, s, smooth || s.contains(':'))
+    }
+
+    /// `ink` для меняющихся чисел в любом шрифте: цифры — всегда по общей рамке
+    pub fn ink_steady(&mut self, face: Face, s: &str) -> Option<(i32, i32)> {
+        self.ink_with(face, s, true)
+    }
+
+    fn ink_with(&mut self, face: Face, s: &str, steady: bool) -> Option<(i32, i32)> {
+        let digits = if steady && s.contains(|c: char| c.is_ascii_digit()) {
+            self.digit_box(face)
+        } else {
+            None
+        };
         let (mut pen, mut lo, mut hi) = (0, i32::MAX, i32::MIN);
         for ch in s.chars().filter(|c| *c != '\n') {
             let (left, w, adv) = match self.glyph(face, ch) {
                 Some(g) => (g.left, g.w, g.adv),
                 None => (0, 0, self.advance(face, ch)),
+            };
+            let (left, w) = match digits {
+                Some((l, r, ..)) if ch.is_ascii_digit() => (l, r - l),
+                _ => (left, w),
             };
             if w > 0 {
                 lo = lo.min(pen + left);
@@ -706,6 +775,23 @@ mod tests {
                 assert_eq!(*pixel, 0);
             } else if (30..42).contains(&x) && i / 145 >= 3 {
                 assert_eq!(*pixel, cover.premul());
+            }
+        }
+    }
+
+    #[test]
+    fn changing_digits_never_move_the_text() {
+        for family in ["", "sans-serif", "serif"] {
+            let mut f = Fonts::with(family);
+            for face in [PX, PX24, px(96)] {
+                let (w, ink) = (f.width(face, "00:00:00"), f.ink(face, "00:00:00"));
+                for d in '0'..='9' {
+                    let s = "00:00:00".replace('0', &d.to_string());
+                    assert_eq!(f.width(face, &s), w, "{family} {s}");
+                    assert_eq!(f.ink(face, &s), ink, "{family} {s}");
+                    let two = format!("0{d}");
+                    assert_eq!(f.ink_steady(face, &two), f.ink_steady(face, "00"));
+                }
             }
         }
     }

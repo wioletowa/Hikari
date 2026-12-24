@@ -575,6 +575,12 @@ fn progress(ui: &mut Ui, st: &State, id: u32, r: R, zone: Option<R>, c: C, look:
 
 /// стереть левые углы обложки снаружи скругления подложки (widgets::plate_corner)
 fn cut_corners(ui: &mut Ui, w: &Widget, a: R) {
+    if crate::widgets::plate_smooth(w) {
+        crate::widget_media_styles::fade_left_corners(
+            &mut ui.cv, a, crate::widgets::compact_tile_radius(a),
+        );
+        return;
+    }
     let (rad, cell) = crate::widgets::plate_corner(w);
     if rad == 0 {
         return;

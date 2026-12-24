@@ -6,7 +6,7 @@ use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 use crate::widgets::{
     color, kind_icon, name_of, widget_color, ANIMS, CLOCK_STYLES, COLORS, KINDS,
-    plate_shadow, plate_shape, plate_tone, plate_tones, PLATE_SHADOWS, PLATE_SHAPES, SOURCES, STYLES,
+    plate_preset, plate_shadow, plate_shape, plate_tone, PLATES, PLATE_SHADOWS, PLATE_SHAPES, PLATE_TONES, SOURCES, STYLES,
 };
 
 const PAD: i32 = 18;
@@ -35,6 +35,10 @@ enum Row {
     StyleLink,
     InkLink(&'static str, &'static str),
     PlateLink,
+    /// готовые подложки с образцами
+    Plates,
+    /// раскрыть углы, заливку и тень
+    PlateMore,
     ChoiceLink(&'static str,&'static str),
     Opt(&'static str,&'static str,&'static str),
     Face(&'static str),
@@ -72,8 +76,10 @@ fn plate_rows(v: &mut Vec<Row>, w: &Widget, contrast_def: bool) {
     v.push(Row::Sec("подложка"));
     v.push(Row::Switch("подложка", "frame", w.frame));
     if w.frame {
+        v.push(Row::Plates);
+        v.push(Row::PlateMore);
         v.push(Row::Seg("углы", "plate_shape", PLATE_SHAPES));
-        v.push(Row::Seg("тон", "plate_tone", plate_tones(w)));
+        v.push(Row::Seg("заливка", "plate_tone", PLATE_TONES));
         v.push(Row::Seg("тень", "plate_shadow", PLATE_SHADOWS));
     } else {
         v.push(Row::Switch(
@@ -242,12 +248,12 @@ fn ink_key(r: &Row) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn choices(key:&str,w:&Widget)->(&'static str,&'static str,&'static [(&'static str,&'static str)]) {
+fn choices(key:&str)->(&'static str,&'static str,&'static [(&'static str,&'static str)]) {
     match key {
         "look_media"=>("стиль плеера","look",crate::widgets::MEDIA_LOOKS),
         "progress"=>("полоса прогресса","progress",crate::widgets::PROGRESS),
         "plate_shape"=>("углы","plate_shape",PLATE_SHAPES),
-        "plate_tone"=>("тон","plate_tone",plate_tones(w)),
+        "plate_tone"=>("заливка","plate_tone",PLATE_TONES),
         "plate_shadow"=>("тень","plate_shadow",PLATE_SHADOWS),
         _=>("слева","disc",crate::widgets::DISCS),
     }
@@ -274,7 +280,7 @@ fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
             }
         }
         Page::Choice(key) => {
-            let (_,key,list)=choices(key,w);
+            let (_,key,list)=choices(key);
             body.extend(list.iter().map(|(value,name)|Row::Opt(key,value,name)));
         }
         Page::Cover => {
@@ -368,6 +374,8 @@ fn row_h(r: &Row, _w: &Widget) -> i32 {
         Row::Sec(_) => 28,
         Row::Tabs(_) => 44,
         Row::StyleLink => 82,
+        Row::Plates => 72,
+        Row::ChoiceLink(_, "plate_shape" | "plate_tone" | "plate_shadow") => 34,
         Row::Pager(..) => 32,
         Row::Face(_) => 40,
         Row::FontOption(_) | Row::FontEmpty => 30,
@@ -440,7 +448,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let nav = st.menu.as_ref()?.nav;
                 let title = match nav.page {
                     Page::Faces(_) => "циферблат", Page::Ink(_) => "цвет", Page::Font => "шрифт",
-                    Page::Cover => "оформление слева", Page::Choice(key)=>choices(key,&w).0, _ => name_of(KINDS,&w.kind),
+                    Page::Cover => "оформление слева", Page::Choice(key)=>choices(key).0, _ => name_of(KINDS,&w.kind),
                 };
                 let head=R::new(1,1,fr.w-2,h-1);
                 ui.cv.fill(head,t.surface);
@@ -570,20 +578,52 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             }
             Row::PlateLink => {
                 let r=R::new(x0,y+2,LW,h-3);
-                let open=st.menu.as_ref()?.nav.plate_open && w.frame;
                 ui.cv.pxbox(r,&BoxStyle::new(t.surface,t.border));
                 ui.text_in(PX,R::new(x0+10,y,LW/2,h),"подложка",t.text_hi);
-                if w.frame {
-                    ui.cv.icon_in(if open{"up"}else{"down"},R::new(r.right()-34,y,30,h),2,t.text_dim);
-                    ui.zone(r,set("_panel","plate"),Cur::Pointer);
+                switch(ui,R::new(r.right()-46,r.cy()-10,36,20),w.frame);
+                ui.zone(r,set("frame",""),Cur::Pointer);
+            }
+            Row::Plates => {
+                let now=plate_preset(&w);
+                let (gap,n)=(8,PLATES.len() as i32);
+                let bw=(LW-gap*(n-1))/n;
+                for (i,&(key,name,[shape,tone,shadow])) in PLATES.iter().enumerate() {
+                    let r=R::new(x0+i as i32*(bw+gap),y+6,bw,h-12);
+                    let (on,hov)=(now==Some(key),ui.hover(r));
+                    ui.cv.pxbox(r,&BoxStyle::new(if on||hov{t.surface_hi}else{t.surface},
+                        if on{t.red}else if hov{t.text_dim}else{t.border}));
+                    // образец рисует сам виджет: подложка на пёстром фоне, чтобы стекло было видно
+                    let back=R::new(r.x+6,r.y+6,r.w-12,r.h-28);
+                    ui.cv.push_clip(back);
+                    for j in 0..=back.h/6 { for k in 0..=back.w/6 {
+                        let c=if (j+k)%2==0 {t.text_faint} else {t.text_dim};
+                        ui.cv.fill(R::new(back.x+k*6,back.y+j*6,6,6),c.fade(0.55));
+                    }}
+                    let mut sample=Widget::new(id,"clock");
+                    sample.frame=true;
+                    sample.plate_shape=shape.into();
+                    sample.plate_tone=tone.into();
+                    sample.plate_shadow=shadow.into();
+                    crate::widgets::panel(ui,&sample,R::new(back.x+back.w/2-32,back.y+5,64,back.h-12));
+                    ui.cv.pop_clip();
+                    ui.text_center(PX,R::new(r.x,r.bottom()-22,r.w,21),name,if on{t.text_hi}else{t.text});
+                    ui.zone(r,set("plate",key),Cur::Pointer);
                 }
-                let chk=R::new(r.right()-83,r.cy()-10,36,20);
-                switch(ui,chk,w.frame);
-                ui.zone(R::new(chk.x-4,r.y,44,r.h),set("frame",""),Cur::Pointer);
+            }
+            Row::PlateMore => {
+                let r=R::new(x0,y,LW,h);
+                let open=menu.nav.plate_open;
+                if ui.hover(r){ui.cv.fill(r,t.surface_hi);}
+                ui.text_in(PX,R::new(x0,y,LW-150,h),"настроить вручную",t.text);
+                if plate_preset(&w).is_none() {
+                    ui.text_right(PX,R::new(r.right()-150,y,112,h),"своя",t.text_hi);
+                }
+                ui.cv.icon_in(if open{"up"}else{"down"},R::new(r.right()-19,y,18,h),2,t.text_dim);
+                ui.zone(r,set("_panel","plate"),Cur::Pointer);
             }
             Row::ChoiceLink(label,key) => {
                 let r=R::new(x0,y,LW,h);
-                let (_,kk,list)=choices(key,&w);
+                let (_,kk,list)=choices(key);
                 let label2=crate::i18n::tr(name_of(list,cur(&w,kk)));
                 let sub=key.starts_with("plate_");
                 let ind=if sub{10}else{0};
@@ -1170,7 +1210,8 @@ mod presentation_tests {
                     "analog"=>{for &face in ANALOG{assert!(has("style",face));}}
                     "color"=>{for &(key,_) in COLORS{assert!(has("color",key));}assert!(has("hex_focus","")&&has("hex_apply","")&&has("color","wall"));}
                     "place"=>{assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));assert!(ui.zones.iter().any(|z|matches!(z.act,Act::GridSizeMenu(_))));}
-                    "player"=>{for cmd in ["look_media","disc","progress","color","plate","plate_shape","plate_shadow","plate_tone"]{assert!(has("_panel",cmd),"{cmd}");}assert!(has("frame","")&&has("label",""));}
+                    "player"=>{assert!(PLATES.iter().all(|p|has("plate",p.0)));
+                        for cmd in ["look_media","disc","progress","color","plate","plate_shape","plate_shadow","plate_tone"]{assert!(has("_panel",cmd),"{cmd}");}assert!(has("frame","")&&has("label",""));}
                     "art"=>assert!(has("disc","big")&&has("pixel_art","")),
                     "playerstyle"=>{for &(kind,_) in crate::widgets::MEDIA_LOOKS{assert!(has("look",kind));}}
                     _=>{}

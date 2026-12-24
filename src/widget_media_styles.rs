@@ -608,6 +608,26 @@ fn save_corners(cv: &Canvas<'_>, r: R, radius: i32) -> Vec<(usize, u32, u32)> {
     previous
 }
 
+/// Стереть снаружи гладкого скругления левые углы r; край — с полупрозрачным переходом.
+pub(crate) fn fade_left_corners(cv: &mut Canvas<'_>, r: R, radius: f32) {
+    let clip = cv.clip_rect();
+    let n = radius.ceil() as i32;
+    for dy in 0..n {
+        for dx in 0..n {
+            let d = (radius - dx as f32 - 0.5).hypot(radius - dy as f32 - 0.5);
+            let a = ((radius + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u32;
+            for y in [r.y + dy, r.bottom() - 1 - dy] {
+                let (x, y) = (r.x + dx + cv.ox, y + cv.oy);
+                if a < 255 && x >= clip.x && y >= clip.y && x < clip.right() && y < clip.bottom() {
+                    let p = &mut cv.buf[y as usize * cv.w as usize + x as usize];
+                    let mul = |s: u32| ((((*p >> s) & 255) * a + 127) / 255) << s;
+                    *p = mul(24) | mul(16) | mul(8) | mul(0);
+                }
+            }
+        }
+    }
+}
+
 fn restore_corners(cv: &mut Canvas<'_>, previous: Vec<(usize, u32, u32)>) {
     for (i, before, a) in previous {
         let after = cv.buf[i];

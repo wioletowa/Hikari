@@ -614,7 +614,7 @@ mod tests {
     fn old_empty_values_are_calendar_defaults_but_explicit_choices_stay() {
         use crate::{
             config::Widget,
-            widgets::{plate_shadow, plate_shape, plate_tone, plate_tones},
+            widgets::{plate_preset, plate_shadow, plate_shape, plate_tone},
         };
         let new = Widget::new(1, "btbattery");
         let saved: Widget = serde_json::from_str(
@@ -626,7 +626,7 @@ mod tests {
                 (plate_shape(&w), plate_tone(&w), plate_shadow(&w)),
                 ("round", "calendar", "none")
             );
-            assert!(plate_tones(&w).iter().any(|&(v, _)| v == "calendar"));
+            assert_eq!(plate_preset(&w), Some("tile"));
         }
         let custom: Widget = serde_json::from_str(
             r#"{"id":1,"kind":"btbattery","frame":false,"plateShape":"square","plateTone":"glass","plateShadow":"hard"}"#,
@@ -640,8 +640,11 @@ mod tests {
             ),
             ("square", "glass", "hard")
         );
-        let cal = Widget::new(2, "cal");
-        assert!(!plate_tones(&cal).iter().any(|&(v, _)| v == "calendar"));
+        // заготовки открыты и остальным виджетам; вид по умолчанию у них — стекло
+        let mut cal = Widget::new(2, "cal");
+        assert_eq!(plate_preset(&cal), Some("glass"));
+        crate::widgets::set_opt(&mut cal, "plate", "tile");
+        assert_eq!((plate_preset(&cal), cal.frame), (Some("tile"), true));
     }
 
     #[test]
