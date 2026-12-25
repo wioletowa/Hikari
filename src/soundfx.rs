@@ -211,6 +211,50 @@ pub fn restart(bluetooth: bool, tx: Sender<Msg>) {
     });
 }
 
+/// Запрет программам менять громкость микрофона. Браузеры и Discord крутят её сами (автоусиление
+/// WebRTC) через pipewire-pulse, и тот по этому правилу им отказывает. Микшеры и pactl, которым
+/// ходит шелл, — исключение: иначе громкость не сменил бы и сам человек.
+const MIC_LOCK: &str = r#"# hikari: программы не меняют громкость микрофона (настройки → звук → микрофон)
+pulse.rules = [
+    {
+        matches = [ { application.process.binary = "!~^(pactl|pamixer|pulsemixer|ncpamixer|pavucontrol|pavucontrol-qt)$" } ]
+        actions = { quirks = [ block-source-volume ] }
+    }
+]
+"#;
+
+fn mic_lock_file() -> std::path::PathBuf {
+    hikari_px::paths::config_dir().join("pipewire/pipewire-pulse.conf.d/90-hikari-mic-volume.conf")
+}
+
+/// включён ли запрет: сам файл и есть настройка, отдельной нет — разойтись им негде
+pub fn mic_locked() -> bool {
+    mic_lock_file().exists()
+}
+
+/// включить или снять запрет. Правила pipewire-pulse читает только при запуске, поэтому он
+/// перезапускается (сам PipeWire — нет). Ответ — Msg::SoundRestart
+pub fn lock_mic(on: bool, tx: Sender<Msg>) -> std::io::Result<()> {
+    let p = mic_lock_file();
+    if on {
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&p, MIC_LOCK)?;
+    } else {
+        std::fs::remove_file(&p)?;
+    }
+    std::thread::spawn(move || {
+        let ok = Command::new("systemctl")
+            .args(["--user", "restart", "pipewire-pulse.service"])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success());
+        let _ = tx.send(Msg::SoundRestart(false, Some(ok)));
+    });
+    Ok(())
+}
+
 pub fn sync(w: Want) {
     if let Some(tx) = WANT.get() {
         let _ = tx.send(w);

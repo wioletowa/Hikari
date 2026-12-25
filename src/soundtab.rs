@@ -38,6 +38,8 @@ pub enum SndAct {
     Default(bool, String),
     Forget(bool, String),
     Hear,
+    /// запрет программам менять громкость микрофона
+    LockMic,
     /// перезапустить службы: false — звук, true — bluetooth
     Restart(bool),
     EqOn,
@@ -55,6 +57,9 @@ pub struct Tab {
     /// уровень микрофона, клеток
     pub level: i32,
     hear: bool,
+    /// запрет менять громкость микрофона: включён ли и переспросили ли (рвёт звук на секунду)
+    lock: bool,
+    lock_armed: bool,
     pub fail: Option<&'static str>,
     /// перезапуск: о каком переспросили и какой идёт
     armed: Option<bool>,
@@ -428,6 +433,24 @@ fn mic(ui: &mut Ui, st: &State, b: R) {
         st.sound.hear,
         act(SndAct::Hear),
     );
+    if !st.audio.pipewire {
+        return;
+    }
+    y += 48;
+    let hint = if st.sound.busy.is_some() {
+        "перезапускаю…"
+    } else if st.sound.lock_armed {
+        "точно? звук и звонки прервутся на секунду — щёлкни ещё раз"
+    } else {
+        ""
+    };
+    ui.toggle(
+        R::new(b.x, y, b.w, 40),
+        "запрет авто снижения громкости",
+        hint,
+        st.sound.lock,
+        act(SndAct::LockMic),
+    );
 }
 
 /// 250 → «250», 4000 → «4k»
@@ -506,8 +529,11 @@ impl App {
         let open = self.st.settings_shown && self.st.stab == "sound";
         audio::detail(open);
         let on_mic = shown(&self.st, "mic");
-        if !on_mic {
+        if on_mic {
+            self.st.sound.lock = soundfx::mic_locked();
+        } else {
             self.st.sound.hear = false;
+            self.st.sound.lock_armed = false;
         }
         if !open {
             self.st.sound.armed = None;
@@ -556,6 +582,7 @@ impl App {
 
     pub fn sound_click(&mut self, a: SndAct, sid: u32, zone: R) {
         let armed = self.st.sound.armed.take();
+        let lock_armed = std::mem::take(&mut self.st.sound.lock_armed);
         match a {
             SndAct::Page(p) => {
                 self.st.sound.page = p;
@@ -575,6 +602,15 @@ impl App {
             SndAct::Forget(true, k) => drop(self.st.set.audio_mics.remove(&k)),
             SndAct::Forget(false, k) => drop(self.st.set.audio_routes.remove(&k)),
             SndAct::Hear => self.st.sound.hear ^= true,
+            SndAct::LockMic if self.st.sound.busy.is_some() => return,
+            SndAct::LockMic if lock_armed => match soundfx::lock_mic(!soundfx::mic_locked(), self.tx.clone()) {
+                Ok(()) => self.st.sound.busy = Some(false),
+                Err(e) => {
+                    eprintln!("запрет громкости микрофона: {e}");
+                    self.toast_note(crate::i18n::tr("микрофон"), crate::i18n::tr("не удалось записать настройку PipeWire"));
+                }
+            },
+            SndAct::LockMic => self.st.sound.lock_armed = true,
             SndAct::Restart(bt) if armed == Some(bt) => {
                 self.st.sound.busy = Some(bt);
                 soundfx::restart(bt, self.tx.clone());
@@ -785,7 +821,7 @@ mod tests {
         let want = [
             ("apps", vec![SndAct::Pick(Pick::Out("Discord".into())), SndAct::Pick(Pick::Mic("Discord".into())), SndAct::AppVol(true, 21), SndAct::AppMute(true, 21), SndAct::Forget(false, "mpv".into())]),
             ("devs", vec![SndAct::Default(false, "bluez_output.1".into()), SndAct::Pick(Pick::Port("card".into())), SndAct::Pick(Pick::Card("c".into())), SndAct::Restart(false), SndAct::Restart(true)]),
-            ("mic", vec![SndAct::Vol(true, "mic".into()), SndAct::Hear]),
+            ("mic", vec![SndAct::Vol(true, "mic".into()), SndAct::Hear, SndAct::LockMic]),
             ("eq", vec![SndAct::EqOn, SndAct::EqBand(0), SndAct::EqBand(9), SndAct::Pick(Pick::EqPreset)]),
             ("players", vec![]),
             ("notif", vec![]),
