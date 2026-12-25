@@ -19,6 +19,8 @@ use std::time::Instant;
 
 /// место над панелью: подсказка и подъём значка
 pub const SPARE: i32 = 34;
+/// на сколько холст дока сдвинут вниз под всплытие (render.rs): на столько меньше высота рисования
+pub const RISE: i32 = 8;
 /// щель между соседями раскрывается и закрывается за столько мс
 const GAP_MS: f32 = 170.0;
 
@@ -320,7 +322,9 @@ fn grow_room(st: &State) -> (i32, i32) {
 /// размер поверхности (длина вдоль края, толщина поперёк)
 pub fn size(st: &State) -> (i32, i32) {
     let (along, across) = grow_room(st);
-    let len = base_len(st, &st.dock_items) + along;
+    // запас нужен и без увеличения: холст сдвинут на всплытие (RISE), и у дока сбоку, стоящего
+    // впритык, срезало бы нижний край; остаток — под тень
+    let len = base_len(st, &st.dock_items) + along.max(3 * RISE);
     let thick = self::thick(st) + SPARE + across;
     if vertical(st) {
         (thick + 140, len)
@@ -1983,6 +1987,40 @@ impl App {
 #[cfg(test)]
 mod mag_tests {
     use super::*;
+
+    /// Без увеличения запаса на рост нет: док сбоку, сдвинутый всплытием, терял нижнюю рамку.
+    #[test]
+    fn panel_fits_surface_on_each_edge_with_and_without_magnify() {
+        for side in ["left", "right", "top", "bottom"] {
+            for anim in ["none", "magnify"] {
+                let mut set = crate::config::Settings::default();
+                set.dock_side = side.into();
+                set.dock_anim = anim.into();
+                let mut st = State::new(set, crate::wm::Wm::default());
+                for n in [1, 4, 12] {
+                    st.dock_items = (0..n)
+                        .map(|i| Item {
+                            id: format!("app{i}"),
+                            name: String::new(),
+                            icon: String::new(),
+                            pinned: true,
+                            wins: vec![],
+                            exec: String::new(),
+                            terminal: false,
+                        })
+                        .collect();
+                    let (w, h) = size(&st);
+                    // как в render.rs: высота без всплытия, холст ниже на него
+                    let p = panel(&st, w, h - RISE);
+                    let (top, bottom) = (p.y + RISE, p.bottom() + RISE);
+                    assert!(
+                        p.x >= 0 && p.right() <= w && top >= 0 && bottom <= h,
+                        "{side} {anim} {n}: {p:?} в {w}x{h}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn hidden_dock_keeps_trigger_until_pointer_reaches_panel() {

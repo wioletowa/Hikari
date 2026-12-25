@@ -319,7 +319,8 @@ impl App {
             _ if island || s.anchor_side.starts_with("launcher") => 0,
             SKind::Modal | SKind::Popup => 12,
             SKind::Widget(_) => crate::widgets::RISE,
-            SKind::Osd | SKind::EditBar | SKind::Dock | SKind::OvMedia => 8,
+            SKind::Osd | SKind::EditBar | SKind::OvMedia => 8,
+            SKind::Dock => crate::dock::RISE,
             SKind::Menu => 4,
             _ => 0,
         };
