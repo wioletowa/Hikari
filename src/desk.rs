@@ -10,7 +10,7 @@
 
 use crate::app::{App, Msg, SKind, State};
 use crate::font::PX;
-use crate::gfx::{BoxStyle, Img, C, R};
+use crate::gfx::{self, BoxStyle, Canvas, Img, C, R};
 use crate::menu::{MAct, MItem, MenuState};
 use crate::ui::{Act, Cur, Field, Tone, Ui};
 use calloop::channel::Sender;
@@ -295,8 +295,66 @@ pub fn desktop_dir() -> PathBuf {
     hikari_px::paths::xdg_dir("DESKTOP").unwrap_or_else(|| hikari_px::paths::home().join("Desktop"))
 }
 
+/// удалённый в корзину значок: рассыпается там, где стоял
+struct Ghost {
+    item: Item,
+    cell: (i32, i32),
+    at: Instant,
+}
+
+const DISSOLVE: f32 = 0.7;
+
+/// Растворение нарисованного значка: клетки 4 px гаснут вразнобой, сверху раньше, и крошками
+/// улетают вверх. k: 0 — целый, 1 — не осталось ничего.
+fn dissolve(cv: &mut Canvas, r: R, k: f32) {
+    const P: i32 = 4;
+    /// сколько живёт крошка (в долях k)
+    const LIFE: f32 = 0.35;
+    let hash = |x: i32, y: i32, salt: u32| {
+        let n = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ salt;
+        let n = (n ^ (n >> 13)).wrapping_mul(0x5bd1_e995);
+        ((n ^ (n >> 15)) & 0xffff) as f32 / 65536.0
+    };
+    let (w, h) = (cv.w, cv.h);
+    let at = |x: i32, y: i32| (x >= 0 && y >= 0 && x < w && y < h).then(|| (y * w + x) as usize);
+    let (cols, rows) = ((r.w + P - 1) / P, (r.h + P - 1) / P);
+    let mut bits = vec![];
+    for by in 0..rows {
+        for bx in 0..cols {
+            let age = k * (1.0 + LIFE) - (0.65 * hash(bx, by, 1) + 0.35 * by as f32 / rows as f32);
+            if age <= 0.0 {
+                continue;
+            }
+            let (x, y) = (r.x + bx * P, r.y + by * P);
+            let px = at(x + cv.ox + P / 2, y + cv.oy + P / 2).map_or(0, |i| cv.buf[i]);
+            cv.set(R::new(x, y, P, P), C::hex(0).alpha(0.0));
+            if age < LIFE && px >> 24 != 0 {
+                let drift = (hash(bx, by, 2) - 0.5) * age * 40.0;
+                bits.push((x + drift as i32, y - (age * 60.0) as i32, 1.0 - age / LIFE, px));
+            }
+        }
+    }
+    // крошки — после всех дыр, чтобы соседняя клетка их не стёрла
+    for (x, y, f, px) in bits {
+        // пиксель уже с умноженной прозрачностью: гасим все четыре канала разом
+        let c = px.to_le_bytes().map(|b| (b as f32 * f) as u8);
+        let c = u32::from_le_bytes(c);
+        let n = if f > 0.5 { P } else { P / 2 };
+        for y in y + cv.oy..y + cv.oy + n {
+            for x in x + cv.ox..x + cv.ox + n {
+                if let Some(i) = at(x, y) {
+                    cv.buf[i] = gfx::over(cv.buf[i], c);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Desk {
+    /// что отправили в корзину и ещё не пропало из папки
+    trashing: std::collections::HashSet<PathBuf>,
+    ghosts: Vec<Ghost>,
     pub dir: PathBuf,
     pub items: Vec<Item>,
     pub loaded: bool,
@@ -875,6 +933,22 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             }
         }
     }
+    let base = if st.editing { 0.35 } else { 1.0 };
+    let now = Instant::now();
+    // растворяющиеся — первыми: живые значки и рамка рисуются поверх крошек
+    for gh in &d.ghosts {
+        let k = now.duration_since(gh.at).as_secs_f32() / DISSOLVE;
+        if k >= 1.0 {
+            continue;
+        }
+        let nl = label_lines(ui, &gh.item, g.cw - 16, false, lines(st)).len().max(1) as i32;
+        let r = tile_rect(&g, gh.cell, size, nl, false);
+        ui.cv.opacity = base;
+        draw_tile(ui, st, &gh.item, r, 0.0, false, false, false);
+        dissolve(&mut ui.cv, r, k);
+        ui.anim = true;
+    }
+    ui.cv.opacity = 1.0;
     for c in &drop_cells {
         let r = g.rect(*c);
         ui.cv.pxbox(
@@ -882,8 +956,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             &BoxStyle::new(t.red.alpha(0.18), t.red.alpha(0.7)),
         );
     }
-    let base = if st.editing { 0.35 } else { 1.0 };
-    let now = Instant::now();
     let mut fades = d.fades.borrow_mut();
     let mut moving = false;
     // яркость плашки: от прежней к цели за FADE_IN (появление) или FADE_OUT (исчезание)
@@ -1063,6 +1135,16 @@ impl App {
         if !items.is_empty() {
             d.cells().retain(|n, _| items.iter().any(|i| &i.name == n));
         }
+        // пропавшие по нашей же просьбе — растворяются; перенесённые и переименованные — нет
+        d.ghosts.retain(|g| g.at.elapsed().as_secs_f32() < DISSOLVE);
+        for it in &d.items {
+            if items.iter().any(|i| i.name == it.name) || !d.trashing.remove(&it.path) {
+                continue;
+            }
+            if let Some(&cell) = d.placement.get(&it.name) {
+                d.ghosts.push(Ghost { item: it.clone(), cell, at: Instant::now() });
+            }
+        }
         d.items = items;
         d.loaded = true;
         if let Some(n) = d.rename_next.take() {
@@ -1114,7 +1196,10 @@ impl App {
     fn desk_thumbs(&mut self) {
         let all = self.desk_thumb_keys();
         let keep: std::collections::HashSet<&String> = all.iter().map(|(k, _)| k).collect();
-        self.st.desk.thumbs.retain(|k, _| keep.contains(k));
+        // у растворяющихся миниатюра нужна до конца
+        let size = icon_size(&self.st);
+        let gone: Vec<String> = self.st.desk.ghosts.iter().map(|g| thumb_key(&g.item, size)).collect();
+        self.st.desk.thumbs.retain(|k, _| keep.contains(k) || gone.contains(k));
         let want: Vec<(String, Item)> = all
             .iter()
             .filter(|(k, _)| !self.st.desk.thumbs.contains_key(k))
@@ -1550,6 +1635,7 @@ impl App {
     }
 
     fn desk_trash(&mut self, paths: Vec<PathBuf>) {
+        self.st.desk.trashing.extend(paths.iter().cloned());
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let err = crate::fileops::trash(&paths).err().unwrap_or_default();
@@ -2285,6 +2371,21 @@ mod tests {
         assert_eq!(band_alpha(end, true), (1.0, false));
         assert_eq!(band_alpha(Duration::ZERO, false), (1.0, true));
         assert_eq!(band_alpha(end, false), (0.0, false));
+    }
+
+    #[test]
+    fn dissolve_starts_whole_and_leaves_nothing() {
+        let mut buf = vec![0xff80_4020u32; 64 * 96];
+        let mut cv = Canvas::new(&mut buf, 64, 96);
+        let r = R::new(8, 40, 48, 48);
+        dissolve(&mut cv, r, 0.0);
+        assert!(cv.buf.iter().all(|&p| p == 0xff80_4020));
+        dissolve(&mut cv, r, 1.0);
+        for y in r.y..r.bottom() {
+            for x in r.x..r.right() {
+                assert_eq!(cv.buf[(y * 64 + x) as usize], 0, "остался пиксель {x} {y}");
+            }
+        }
     }
 
     #[test]
