@@ -511,6 +511,7 @@ impl App {
     }
 
     pub(crate) fn record_note(&mut self, path: PathBuf) {
+        self.shelf_clip(&path);
         let id = 10_400_000 + (self.st.started.elapsed().as_millis() % 90_000) as u32;
         // Используем то же локальное действие уведомления, что у снимков.
         let live: Vec<u32> = self.st.notifs.history.iter().map(|n| n.id).collect();
@@ -804,6 +805,43 @@ mod tests {
             .unwrap();
     }
 
+    /// хранилка открыта — «стопа» в островке нет, как и остальных модулей; закрылась — вернулся
+    #[test]
+    fn recording_button_leaves_while_the_shelf_is_open() {
+        use crate::shelf_liquid::H as DEEP;
+        const W: i32 = 720;
+        let h = DEEP + crate::bar::SHADE;
+        let mut fonts = crate::font::Fonts::with("Inter");
+        let mut icons = crate::icons::Icons::new("");
+        for (edge, hang) in [("top", true), ("top", false), ("bottom", true), ("bottom", false)] {
+            let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            (st.set.bar_island, st.set.island_hang, st.set.island_edge) = (true, hang, edge.into());
+            let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
+            let phase = Phase::Running { since: Instant::now(), seconds: 65 };
+            st.record = Some(Session { cap, flag: Arc::new(AtomicU8::new(0)), phase });
+            let mut px = vec![0; (W * h) as usize];
+            // первый кадр сообщает хранилке размер островка, второй — уже по нему
+            for pass in 0..3 {
+                if pass < 2 {
+                    st.shelf.opened("test");
+                } else {
+                    st.shelf.shelf_shut();
+                }
+                px.fill(0);
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut px, W, h), f: &mut fonts, ic: &mut icons, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                crate::shelf::draw_bar(&mut ui, &st, "test", W, h);
+                let stop = ui.zones.iter().any(|z| z.act == Act::RecordStop);
+                assert_eq!(stop, pass == 2, "{edge} {hang}: проход {pass}");
+                if pass > 0 {
+                    preview(&format!("recording-shelf-{edge}-{hang}-{pass}.png"), &ui, W, h);
+                }
+            }
+        }
+    }
+
     #[test]
     fn recording_button_in_bar_and_both_island_states() {
         const W: i32 = 720;
@@ -863,6 +901,53 @@ mod tests {
         ui.zones.clear();
         crate::island::draw_panel(&mut ui, &st, "test", w, h);
         assert!(!ui.zones.iter().any(|z| z.act == Act::RecordStop));
+    }
+
+    /// «Стоп» — в начале правой (у бокового бара — нижней) группы, её модули с места не сдвигаются.
+    #[test]
+    fn recording_button_leads_the_right_group() {
+        const LONG: i32 = 1280;
+        const THICK: i32 = crate::app::BAR_H + crate::bar::SHADE;
+        let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("");
+        for pos in ["top", "left"] {
+            let (w, h) = if pos == "top" { (LONG, THICK) } else { (THICK, LONG) };
+            let mut set = crate::config::Settings::default();
+            set.bar_pos = pos.into();
+            (set.bar_left, set.bar_center) = (vec![], vec![]);
+            set.bar_right = ["cpu", "ram", "clock"].map(String::from).into();
+            let mut st = State::new(set, crate::wm::Wm::default());
+            let mut pixels = vec![0; (w * h) as usize];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut pixels, w, h),
+                f: &mut fonts,
+                ic: &mut icons,
+                t: st.t,
+                zones: vec![],
+                ptr: None,
+                down: false,
+                anim: false,
+                blink: false,
+                tr: crate::i18n::tr,
+            };
+            let along = |r: R| if pos == "top" { (r.x, r.right()) } else { (r.y, r.bottom()) };
+            let mut modules = |st: &State| -> (Vec<(i32, i32)>, Option<(i32, i32)>) {
+                ui.zones.clear();
+                crate::bar::draw(&mut ui, st, "test", w, h);
+                let stop = ui.zones.iter().find(|z| z.act == Act::RecordStop).map(|z| along(z.r));
+                let rest = ui.zones.iter().filter(|z| !matches!(z.act, Act::BarBg | Act::RecordStop));
+                (rest.map(|z| along(z.r)).collect(), stop)
+            };
+            let (calm, none) = modules(&st);
+            assert!(!calm.is_empty() && none.is_none());
+            let phase = Phase::Running { since: Instant::now(), seconds: 65 };
+            st.record = Some(Session { cap: cap.clone(), flag: Arc::new(AtomicU8::new(0)), phase });
+            let (busy, stop) = modules(&st);
+            assert_eq!(calm, busy, "{pos}: модули сдвинулись");
+            let first = calm.iter().map(|z| z.0).min().unwrap();
+            assert!(stop.unwrap().1 <= first, "{pos}: {stop:?} не перед {first}");
+        }
     }
 
     #[test]

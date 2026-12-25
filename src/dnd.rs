@@ -47,6 +47,10 @@ pub struct Dnd {
     offer: Option<DragOffer>,
     /// Отдельно от предложения столу: позднее завершение копии на стол не должно забрать фото.
     photo_offer: Option<DragOffer>,
+    /// файл держат над хранилкой или баром
+    shelf_offer: Option<DragOffer>,
+    /// тянут из хранилки: примут — уберём оттуда
+    from_shelf: Option<PathBuf>,
     /// наш буфер: источник и что в нём
     clip: Option<(CopyPasteSource, Clip)>,
 }
@@ -237,6 +241,41 @@ impl App {
         Some(((surf, pool, buf), (hx, hy, w, h)))
     }
 
+    /// вытянуть файл из хранилки. Только копией: исходник остаётся на месте
+    pub fn shelf_dnd_start(&mut self, p: PathBuf) {
+        let n = crate::shelf::ICON;
+        let mut px = vec![0u32; (n * n) as usize];
+        crate::shelf::drag_icon(&mut px, &self.st, &p);
+        let icon = SlotPool::new((n * n * 4) as usize, &self.shm).ok().and_then(|mut pool| {
+            let fmt = wayland_client::protocol::wl_shm::Format::Argb8888;
+            let (buf, mem) = pool.create_buffer(n, n, n * 4, fmt).ok()?;
+            for (dst, s) in mem.chunks_exact_mut(4).zip(&px) {
+                dst.copy_from_slice(&s.to_le_bytes());
+            }
+            Some((self.compositor.create_surface(&self.qh), pool, buf))
+        });
+        let origin = self.surfs.values().find(|s| self.st.shelf.at(s));
+        let (Some(origin), Some(mgr), Some(dev)) = (origin, self.dd_mgr.as_ref(), self.data_dev.as_ref()) else {
+            return;
+        };
+        let src = mgr.create_drag_and_drop_source(&self.qh, [URIS, GNOME, TEXT], DndAction::Copy);
+        src.start_drag(dev, origin.layer.wl_surface(), icon.as_ref().map(|i| &i.0), self.press_serial);
+        if let Some((surf, _, buf)) = &icon {
+            let _ = buf.attach_to(surf);
+            surf.damage_buffer(0, 0, n, n);
+            surf.commit();
+        }
+        self.dnd.paths = vec![p.clone()];
+        (self.dnd.src, self.dnd.icon, self.dnd.from_shelf) = (Some(src), icon, Some(p));
+        self.press = None;
+    }
+
+    fn dnd_over_shelf(&self, s: &WlSurface) -> bool {
+        self.surfs.values().any(|x| {
+            x.kind == SKind::Bar && !x.closing && x.layer.wl_surface() == s
+        })
+    }
+
     fn dnd_over_desk(&self, s: &WlSurface) -> bool {
         self.surfs
             .values()
@@ -248,6 +287,7 @@ impl App {
         self.dnd.src = None;
         self.dnd.icon = None;
         self.dnd.paths.clear();
+        self.dnd.from_shelf = None;
         self.st.desk.drag = None;
         self.dirty(&SKind::Desk);
     }
@@ -400,6 +440,8 @@ impl DataDeviceHandler for App {
             return;
         };
         let files = offer.with_mime_types(|m| m.iter().any(|t| t == URIS));
+        // хранилка берёт и картинки из браузера: файла за ними нет, она его скачает (shelf_web.rs)
+        let wanted = offer.with_mime_types(crate::shelf_web::wanted);
         // Стопка принимает только копию: не папка и не клетка рабочего стола.
         self.dnd.photo_offer=None;
         if let Some(id) = self.photo_drop_surface(s) {
@@ -412,12 +454,35 @@ impl DataDeviceHandler for App {
             }
             return;
         }
+        // бар спрятан: файл у края поднимает его, как и курсор
+        let edge = |x: &crate::app::Surf| x.kind == SKind::PeekEdge && x.layer.wl_surface() == s;
+        if wanted.is_some() && self.surfs.values().any(edge) {
+            offer.accept_mime_type(offer.serial, None);
+            self.peek_edge(true);
+            return;
+        }
+        if self.dnd_over_shelf(s) {
+            let bar = self.surfs.values().find(|b| b.layer.wl_surface() == s);
+            let at = bar.map(|b| crate::shelf::View::new(&self.st.set, b.w, b.h).back(x, y).0);
+            let shut = bar.is_some_and(|b| !self.st.shelf.at(b));
+            let out = bar.map(|b| b.output.clone()).unwrap_or_default();
+            let open = at.is_some() && self.st.set.shelf && (!shut || self.st.set.shelf_drag);
+            if open && wanted.is_some() && self.dnd.from_shelf.is_none() {
+                offer.accept_mime_type(offer.serial, wanted);
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                self.dnd.shelf_offer = Some(offer);
+                self.shelf_drag_over(Some(out), at.unwrap_or(0.0) as f32);
+            } else {
+                offer.accept_mime_type(offer.serial, None);
+            }
+            return;
+        }
         if !self.dnd_over_desk(s) || self.st.editing || !files {
             offer.accept_mime_type(offer.serial, None);
             return;
         }
         offer.accept_mime_type(offer.serial, Some(URIS.into()));
-        if self.dnd.src.is_some() {
+        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() {
             offer.set_actions(DndAction::Move | DndAction::Copy, DndAction::Move);
         } else {
             // чужие — копией, с Shift (композитор) — переносом
@@ -430,6 +495,12 @@ impl DataDeviceHandler for App {
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
         self.dnd.photo_offer=None;
+        if self.dnd.shelf_offer.take().is_some() {
+            self.shelf_drag_over(None, 0.0);
+        }
+        if self.ptr.is_none() {
+            self.peek_edge(false);
+        }
         if self.dnd.offer.as_ref().is_some_and(|o| !o.dropped) {
             self.dnd.offer = None;
         }
@@ -470,13 +541,46 @@ impl DataDeviceHandler for App {
             } else { offer.destroy(); }
             return;
         }
+        if self.dnd.shelf_offer.as_ref() == Some(&offer) {
+            self.dnd.shelf_offer = None;
+            // не взялось — закроется сама; взялось — срок продлит shelf_add
+            self.shelf_drag_over(None, 0.0);
+            // без выбранного действия finish() — ошибка протокола
+            if offer.inner().version() >= 3 && offer.selected_action != DndAction::Copy {
+                offer.destroy();
+                return;
+            }
+            self.shelf_loading();
+            let (tx, conn, set) = (self.tx.clone(), self.conn.clone(), self.st.set.clone());
+            std::thread::spawn(move || {
+                let mimes = offer.with_mime_types(|m| m.to_vec());
+                // виды данных — по одному: непрочитанное источнику писать незачем
+                let get = |mime: &str, max: u64| {
+                    use std::io::Read;
+                    let mut b = vec![];
+                    if let Ok(pipe) = offer.receive(mime.into()) {
+                        let _ = conn.flush();
+                        let _ = pipe.take(max).read_to_end(&mut b);
+                    }
+                    b
+                };
+                let done = || {
+                    offer.finish();
+                    offer.destroy();
+                    let _ = conn.flush();
+                };
+                let r = crate::shelf_web::take(&mimes, get, done, || crate::shelf::web_dir(&set));
+                let _ = tx.send(Msg::Shelf(crate::shelf::ShelfMsg::Drop(r)));
+            });
+            return;
+        }
         if self.dnd.offer.as_ref()!=Some(&offer) {return;}
         // Не превращать поздний drop в перенос значка на стол, если виджет уже убрали.
         if !self.dnd_over_desk(&offer.surface) {
             offer.destroy(); self.dnd.offer = None; return;
         }
         // свои значки: перестановка, перенос в папку, открыть ярлыком
-        if self.dnd.src.is_some() {
+        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() {
             self.desk_drag_end();
             offer.finish();
             offer.destroy();
@@ -613,6 +717,11 @@ impl DataSourceHandler for App {
 
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, src: &WlDataSource) {
         if self.dnd.src.as_ref().is_some_and(|s| s.inner() == src) {
+            // снятое — список роликов сеанса: вытащенный в нём остаётся
+            let take = self.st.set.shelf_take && !self.st.shelf.on_clips();
+            if let Some(p) = self.dnd.from_shelf.take().filter(|_| take) {
+                self.shelf_remove(&p);
+            }
             self.dnd_out_done();
         }
     }

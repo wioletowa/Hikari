@@ -122,6 +122,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         &[
             tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации, копии, резервные, бэкап, сохранить, вернуть, восстановить, файл настроек, открыть в редакторе"),
             tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
+            tab("shelf", "хранилка", "save", crate::shelf::tab, "хранилка, файлы, конвертер, конвертация, снятое, записи, видео, превью, качество, браузер, картинки, скачать, загрузки"),
         ],
     ),
 ];
@@ -231,7 +232,7 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
+const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound", "shelf"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);

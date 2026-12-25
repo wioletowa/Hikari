@@ -453,7 +453,7 @@ impl App {
                     }
                 }
                 SKind::Bar => {
-                    s.input = crate::bar::draw(&mut ui, st, &s.output, w, h).map(|r| vec![r])
+                    s.input = crate::shelf::draw_bar(&mut ui, st, &s.output, w, h)
                 }
                 SKind::Dim => {
                     // затемнение цветом фона темы, а не чёрным: стол остаётся виден
@@ -678,6 +678,9 @@ impl App {
                 scratch
             };
             self.surfs.insert(id, s);
+            if self.st.shelf.gone() {
+                self.shelf_shrink();
+            }
             return;
         }
         s.drawn = hash;
@@ -808,6 +811,10 @@ impl App {
                 self.destroy(old);
             }
             self.dirty(&SKind::WallObj);
+        }
+        // жидкость вернулась в бар — он снова обычной толщины
+        if self.st.shelf.gone() {
+            self.shelf_shrink();
         }
         if done_closing {
             // Как и при немедленном закрытии, освободить Wayland-объекты и захват мыши.

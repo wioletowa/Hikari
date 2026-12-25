@@ -1427,6 +1427,24 @@ impl App {
         }
     }
 
+    /// Хранилка растёт из бара у того же края — док на это время слоем ниже: иначе он лежал бы поверх
+    /// неё. Прятать его нельзя: место, что он держит, двинуло бы окна
+    fn dock_layer(&self, out: &str) -> Layer {
+        if self.st.shelf.extra(out) > 0 && crate::bar::edge(&self.st.set) == self.st.set.dock_side {
+            Layer::Bottom
+        } else {
+            Layer::Top
+        }
+    }
+
+    /// хранилка открылась или ушла — док на свой слой
+    pub fn dock_relayer(&mut self) {
+        for (_, s) in self.surfs.iter().filter(|(_, s)| matches!(s.kind, SKind::Dock | SKind::DockEdge)) {
+            s.layer.set_layer(self.dock_layer(&s.output));
+            s.layer.commit();
+        }
+    }
+
     /// поверхности дока и полоски-ловца у края — по настройкам и окнам
     pub fn sync_dock(&mut self) {
         let out = self.focus_out();
@@ -1532,7 +1550,7 @@ impl App {
                 let id = self.mk(
                     SKind::DockEdge,
                     &out,
-                    Layer::Top,
+                    self.dock_layer(&out),
                     "hikari-dock-edge",
                     anchor,
                     (ew, eh),
@@ -1581,7 +1599,7 @@ impl App {
                     let id = self.mk(
                         SKind::Dock,
                         &out,
-                        Layer::Top,
+                        self.dock_layer(&out),
                         "hikari-dock",
                         anchor,
                         (w, h),

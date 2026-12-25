@@ -319,6 +319,8 @@ pub fn msg_ok(cmd: &str) -> bool {
         "hide" => crate::features::PRIVACY && one(&mut w),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
         | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),
+        // хранилка (прототип); проверка без мыши: shelf add ПУТЬ, shelf next, shelf tap
+        "shelf" => w.next().is_none_or(|a| matches!(a, "add" | "next" | "tap" | "leaf" | "page")),
         // лаунчер; проверка без клавиатуры: launcher query ТЕКСТ, launcher key down|up|enter|shift-enter|esc
         "launcher" => match w.next() {
             None => true,

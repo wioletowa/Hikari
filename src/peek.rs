@@ -172,7 +172,7 @@ impl App {
         }
         // открыта всплывашка, меню или раскрытый островок — держать: им отдан фокус клавиатуры, и
         // niri на это время не видит окна в фокусе (game.fullscreen падает), хотя оно на месте
-        let busy = self.st.popup.is_some() || self.st.menu.is_some() || self.st.modal.is_some();
+        let busy = self.st.popup.is_some() || self.st.menu.is_some() || self.st.modal.is_some() || self.shelf_busy();
         let gone = self.st.peek.leave.is_some_and(|t| t.elapsed() >= LEAVE);
         if !busy && gone {
             self.peek_set(false);
@@ -180,7 +180,7 @@ impl App {
     }
 
     /// бар на Overlay (поверх полноэкранного) или обратно на Top
-    fn peek_set(&mut self, on: bool) {
+    pub(crate) fn peek_set(&mut self, on: bool) {
         self.st.peek.on = on;
         // поднят: если курсор так и не придёт на бар — спрятать, как если бы он ушёл
         self.st.peek.leave = on.then(Instant::now);

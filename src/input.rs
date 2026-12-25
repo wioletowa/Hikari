@@ -122,6 +122,10 @@ impl App {
             self.snap_on_pointer(sid, e);
             return;
         }
+        // хранилка — часть бара: своё место в нём она разбирает сама
+        if self.shelf_pointer(sid, e) {
+            return;
+        }
         let (x, y) = e.position;
         match e.kind {
             PointerEventKind::Enter { serial } => {
@@ -750,6 +754,7 @@ impl App {
                 self.notes_key(id, e);
             }
             Some(SKind::Desk) => self.desk_key(e),
+            Some(SKind::Bar) => self.shelf_key(e),
             Some(SKind::Annotate) => self.annotate_key(e),
             Some(SKind::Snap) => {
                 self.snap_key(e);

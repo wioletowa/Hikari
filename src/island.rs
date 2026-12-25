@@ -730,6 +730,9 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     if st.popup_is("island") && st.island.closing.is_none() {
         target = target.min(panel_wh(st).0);
     }
+    if let Some(r) = shelf_open(ui, st, out, target, w, h) {
+        return r;
+    }
     let (pw, build) = width_build(st, target, ui);
     let ear = if st.set.island_hang { EAR } else { 0 };
     let sh = if st.set.island_hang {
@@ -780,6 +783,43 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     }
     holes.punch(ui);
     area
+}
+
+/// Хранилка (shelf.rs): островок целиком — плашка, что раздувается. Пока она открыта, саму плашку
+/// рисует жидкость, а модули и «стоп» записи уезжают и возвращаются, когда закроется.
+/// None — хранилки сейчас нет, рисовать как обычно
+fn shelf_open(ui: &mut Ui, st: &State, out: &str, target: i32, w: i32, h: i32) -> Option<R> {
+    let hang = st.set.island_hang;
+    let c = (w - crate::bar::SHADE) / 2;
+    st.shelf.seated(out, crate::shelf_liquid::Seat {
+        mid: 0,
+        half: target / 2,
+        room: c.min(crate::shelf_liquid::W / 2) - EAR - 4,
+        // как у plate
+        round: (st.set.bar_radius.max(3) * 2).min(H / 2),
+        ears: if hang { EAR } else { 0 },
+    });
+    st.shelf.hole(out)?;
+    // закрылась — ширина уже своя, без второй анимации
+    st.island.wid.set((target, target, None));
+    let y = match edge(&st.set) {
+        Edge::Top => 0,
+        Edge::Bottom => h - H - if hang { 0 } else { crate::bar::SHADE },
+    };
+    let r = R::new(c - target / 2, y, target, H);
+    if let Some(dy) = st.shelf.lift(out) {
+        let dy = if edge(&st.set) == Edge::Bottom { -dy } else { dy };
+        // въезжают они из глубины плашки: видны во всей её толщине
+        let deep = st.shelf.floor(out);
+        let top = if edge(&st.set) == Edge::Bottom { r.bottom() - deep } else { r.y };
+        ui.cv.push_clip(R::new(r.x + 2, top, r.w - 4, deep));
+        ui.cv.oy += r.y + dy;
+        content(ui, st, out, R::new(r.x, 0, r.w, H));
+        ui.cv.oy -= r.y + dy;
+        ui.cv.pop_clip();
+    }
+    ui.anim |= st.shelf.live(out);
+    Some(r)
 }
 
 /// полоса свёрнутого: живое событие или модули; щелчок по ним раскрывает островок (столы —

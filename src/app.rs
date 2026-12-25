@@ -301,6 +301,7 @@ pub enum Msg {
     PhotoImported(u32, u64, Vec<String>, usize),
     PhotoPreview(u32, crate::widget_photo::PreviewKey, Option<crate::gfx::Img>),
     /// на стол бросили файлы из другого окна: пути, куда, перенос ли (dnd.rs)
+    Shelf(crate::shelf::ShelfMsg),
     DeskDropped(Vec<std::path::PathBuf>, crate::dnd::DropAt, bool),
     /// переименовали снаружи: пары (было, стало) — место за новым именем
     DeskRenamed(std::path::PathBuf, Vec<(String, String)>),
@@ -527,6 +528,7 @@ pub struct State {
     pub procs: crate::sys::Procs,
     /// рабочий стол (desk.rs)
     pub desk: crate::desk::Desk,
+    pub shelf: crate::shelf::Shelf,
     /// виджеты-таймеры (timer.rs): состояние по id и когда крутили колесо (разгон шага)
     pub timers: HashMap<u32, crate::timer::Timer>,
     /// вкладка калькулятора (calc.rs): выражение и история
@@ -969,6 +971,7 @@ impl State {
             bt_scroll_max: Default::default(),
             bt_shown: Default::default(),
             procs: Default::default(),
+            shelf: Default::default(),
             desk: Default::default(),
             timers: crate::timer::load(),
             calc: crate::calc::Calc::load(),
@@ -1323,6 +1326,7 @@ pub fn run() {
     app.icons_sync();
     app.record_forget_if_disabled();
     app.record_find_drafts();
+    crate::shelf::sweep();
     if std::env::var_os("HIKARI_RESTARTED").is_some() {
         if let Some(path) = std::env::var_os("HIKARI_RECORDED_ON_RESTART").map(std::path::PathBuf::from) {
             if path.is_absolute() && path.is_file() {

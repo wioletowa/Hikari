@@ -276,6 +276,18 @@ impl App {
                     "media_art_net" => s.media_art_net = !s.media_art_net,
                     "smart_pause" => s.smart_pause = !s.smart_pause,
                     "pip_follow" => s.pip_follow = !s.pip_follow,
+                    "shelf" => {
+                        s.shelf = !s.shelf;
+                        self.shelf_follow();
+                    }
+                    "shelf_drag" => s.shelf_drag = !s.shelf_drag,
+                    "shelf_take" => s.shelf_take = !s.shelf_take,
+                    "shelf_autoclose" => s.shelf_autoclose = !s.shelf_autoclose,
+                    "shelf_clips" => {
+                        s.shelf_clips = !s.shelf_clips;
+                        self.shelf_page(false);
+                    }
+                    "shelf_clip_open" => s.shelf_clip_open = !s.shelf_clip_open,
                     "clip_blur" => s.clip_blur = !s.clip_blur,
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,
@@ -369,6 +381,7 @@ impl App {
                     self.settings_changed();
                 }
                 "record_dir_choose" => self.record_choose_dir(),
+                "shelf_web_choose" => self.shelf_choose_dir(),
                 "record_dir_reset" if !self.st.record_dir_picking => {
                     self.st.set.record_settings.directory.clear();
                     self.settings_changed();

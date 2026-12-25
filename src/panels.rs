@@ -206,6 +206,10 @@ impl App {
             return;
         }
         self.close_modal();
+        // всплывашка встаёт на место хранилки и забрала бы её щелчки
+        if self.st.shelf.open_on(out) {
+            self.shelf_close();
+        }
         self.st.popup = Some(Popup {
             kind,
             out: out.into(),

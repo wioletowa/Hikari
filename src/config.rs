@@ -680,6 +680,19 @@ pub struct Settings {
     pub smart_pause_delay: f32,
     /// PiP на всех столах (pip.rs): окно «картинка в картинке» переезжает на стол в фокусе
     pub pip_follow: bool,
+    /// хранилка под баром (shelf.rs): включена, открывать от поднесённого файла, убирать вытащенное,
+    /// страница снятого, показывать после записи, качество конвертации (low|mid|high)
+    pub shelf: bool,
+    pub shelf_drag: bool,
+    pub shelf_take: bool,
+    /// закрывается сама, когда курсор ушёл
+    pub shelf_autoclose: bool,
+    pub shelf_clips: bool,
+    pub shelf_clip_open: bool,
+    pub shelf_quality: String,
+    /// куда складывать картинки, брошенные из браузера (downloads|desktop|folder), и своя папка
+    pub shelf_web: String,
+    pub shelf_web_dir: String,
     /// свои окна PiP, пойманные прицелом: app-id и заголовок
     pub pip_windows: Vec<PipWin>,
     /// эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или "off" (#13)
@@ -1099,6 +1112,15 @@ impl Default for Settings {
             smart_pause: false,
             smart_pause_delay: 0.6,
             pip_follow: false,
+            shelf: true,
+            shelf_drag: true,
+            shelf_take: true,
+            shelf_autoclose: true,
+            shelf_clips: true,
+            shelf_clip_open: false,
+            shelf_quality: "mid".into(),
+            shelf_web: "downloads".into(),
+            shelf_web_dir: String::new(),
             pip_windows: vec![],
             media_viz: "bars".into(),
             audio_names: Default::default(),
@@ -1352,6 +1374,8 @@ impl Settings {
         pick(&mut self.jobs_speed, &["normal", "slow", "fast"]);
         pick(&mut self.jobs_color, &["accent", "accent2", "text"]);
         pick(&mut self.dock_anim, &["magnify", "none"]);
+        pick(&mut self.shelf_quality, &["mid", "low", "high"]);
+        pick(&mut self.shelf_web, &["downloads", "desktop", "folder"]);
         pick(&mut self.dock_dot_style, &["squares", "dot", "line"]);
         pick(&mut self.dock_bg, &["glass", "solid", "none"]);
         pick(&mut self.dock_shape, &["pixel", "steps", "round"]);
