@@ -710,10 +710,9 @@ pub struct Settings {
     pub shot_notify: bool,
     pub shot_pointer: bool,
     pub shot_recent: Vec<String>,
-    /// что было выбрано в прошлый раз: инструмент («t:pen»), цвет («c:0» — кнопка панели или
+    /// что было выбрано в прошлый раз: цвет («c:0» — кнопка панели или
     /// «#rrggbb» из меню), толщина и вид размытия (2, 4, 8),
     /// кратность лупы (2, 3, 4)
-    pub shot_tool: String,
     pub shot_color: String,
     pub shot_size: i32,
     pub shot_blur: i32,
@@ -1119,7 +1118,6 @@ impl Default for Settings {
             shot_notify: true,
             shot_pointer: true,
             shot_recent: vec![],
-            shot_tool: "t:select".into(),
             shot_color: "c:0".into(),
             shot_size: 4,
             shot_blur: 4,

@@ -199,13 +199,9 @@ impl Snap {
         }
     }
 
-    /// инструмент, цвет, толщина и размытие прошлого снимка
+    /// цвет, толщина и размытие прошлого снимка. Инструмент — нет: каждый раз начинаем с «выделения»
     fn recall(&mut self, st: &crate::app::State) {
         let (s, t) = (&st.set, &st.t);
-        // убранный из тулбара не возвращаем: выйти из него было бы нечем
-        if crate::snapbar::tools(st).iter().any(|x| x.act == s.shot_tool) {
-            self.tool = tool_of(st, &s.shot_tool).unwrap_or(Tool::Select);
-        }
         let colors = Self::colors(t);
         if let Some(i) = COLOR_ACTS.iter().position(|a| *a == s.shot_color) {
             (self.color, self.cur) = (i, colors[i]);
@@ -1337,10 +1333,6 @@ impl App {
         if let Some(t) = tool {
             sn.tool = t;
             sn.menu = None;
-            // пипетку не запоминаем: с ней следующий снимок не начать — щелчок берёт цвет
-            if t != Tool::Pick {
-                self.st.set.shot_tool = a.into();
-            }
         } else if let Some(c) = a.strip_prefix("c:") {
             let colors = Snap::colors(&self.st.t);
             sn.color = c.parse::<usize>().unwrap_or(0).min(colors.len() - 1);
@@ -1349,7 +1341,6 @@ impl App {
             self.st.set.shot_color = COLOR_ACTS[sn.color].into();
             if sn.tool == Tool::Select || sn.tool == Tool::Mosaic || sn.tool == Tool::Pick {
                 sn.tool = Tool::Pen;
-                self.st.set.shot_tool = "t:pen".into();
             }
         } else if let Some(c) = a
             .strip_prefix("p:")
@@ -1366,7 +1357,6 @@ impl App {
             self.st.set.shot_color = format!("#{:06x}", c.0 & 0xffffff);
             if sn.tool == Tool::Select || sn.tool == Tool::Mosaic || sn.tool == Tool::Pick {
                 sn.tool = Tool::Pen;
-                self.st.set.shot_tool = "t:pen".into();
             }
             remember(&mut self.st.set, c);
         } else if let Some(s) = a.strip_prefix("s:") {
