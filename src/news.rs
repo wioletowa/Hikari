@@ -77,6 +77,7 @@ pub const TARGETS: &[Target] = &[
     t("bar.battery.time", "bar", Some("bat"), Some("bat_time"), "бар › батарея › время вместо процентов", "bar › battery › time instead of percent"),
     t("bar.battery", "bar", Some("bat"), None, "бар › батарея", "bar › battery"),
     t("tab.bar", "bar", None, None, "настройки › бар", "settings › bar"),
+    t("bar.shelf", "bar", None, None, "бар › полка", "bar › shelf"),
     t("bar.pos", "bar", None, Some("bar_pos"), "бар › край экрана", "bar › screen edge"),
     t("tab.flow", "flow", None, None, "настройки › автоматизация", "settings › automation"),
     t("tab.notif", "notif", None, None, "настройки › уведомления", "settings › notifications"),
@@ -508,7 +509,8 @@ impl App {
         self.st.stab = tg.tab;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
-        self.st.bar_ed.shelf = false;
+        // у полки своя страница на месте вкладки «бар»
+        self.st.bar_ed.shelf = addr == "bar.shelf";
         self.st.bar_ed.gear = tg.module.map(String::from);
         self.st.bar_ed.gear_at = None;
         self.st.sscroll = (0, tg.tab);

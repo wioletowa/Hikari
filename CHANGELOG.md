@@ -9,6 +9,24 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.2.0 — 2026-12-26
+
+### Полка · Shelf
+- ru: Новая [полка](bar.shelf) под баром: поднеси файл к бару — он растечётся вниз и подержит файл под рукой. Колесо листает, а чтобы забрать файл, потяни его вниз, в любое окно. Без мыши — «hikari msg shelf» | en: A new [shelf](bar.shelf) under the bar: drag a file to the bar and it flows down and keeps the file at hand. The wheel scrolls; to take a file out, pull it down into any window. Without a mouse: «hikari msg shelf»
+- ru: Щелчок по файлу на полке выпускает капли форматов: видео, звук и картинки конвертируются на месте, а исходный файл остаётся. Нужны ffmpeg и ImageMagick | en: Click a file on the shelf to release drops with formats: video, sound and pictures are converted right there, and the original stays. Needs ffmpeg and ImageMagick
+- ru: Картинку можно бросить на полку прямо из браузера: она скачается в «Загрузки» или в папку из настроек | en: Drop a picture on the shelf straight from the browser: it is saved to Downloads or to the folder from settings
+- ru: Видео, снятые за сеанс, собираются на второй странице полки | en: Videos recorded this session are collected on the shelf's second page
+
+### Бар и док · Bar and dock
+- ru: Кнопка «стоп» записи экрана стоит в начале правой группы, и модули от неё больше не сдвигаются | en: The screen recording «stop» button sits at the start of the right group, so modules no longer shift
+- ru: Бар, появившийся заново, больше не укорачивается из-за дока у соседнего края | en: A bar that reappears is no longer shortened by a dock at the adjacent edge
+
+### Рабочий стол · Desktop
+- ru: Значок, удалённый в корзину, рассыпается на месте | en: An icon moved to the trash crumbles where it stood
+
+### Скриншоты · Screenshots
+- ru: Каждый снимок начинается с «выделения»: прошлый инструмент больше не запоминается, а цвет и толщина — по-прежнему да | en: Every shot starts with «select»: the last tool is no longer remembered, colour and thickness still are
+
 ## 2.1.1 — 2026-12-25
 
 ### Звук · Sound
