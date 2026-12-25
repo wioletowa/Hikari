@@ -9,6 +9,14 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 2.1.1 — 2026-12-25
+
+### Звук · Sound
+- ru: «Запрет авто снижения громкости» [в настройках звука](tab.sound), на странице «микрофон»: браузеры и Discord больше не убавляют микрофон сами. Нужен PipeWire | en: «Block automatic volume lowering» [in sound settings](tab.sound), on the «microphone» page: browsers and Discord no longer turn the microphone down by themselves. Needs PipeWire
+
+### Док · Dock
+- ru: Док слева или справа с выключенным увеличением больше не обрезан снизу | en: A dock on the left or right with magnification off is no longer cut off at the bottom
+
 ## 2.1.0 — 2026-12-24
 
 ### Звук · Sound
