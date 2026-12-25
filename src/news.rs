@@ -508,6 +508,7 @@ impl App {
         self.st.stab = tg.tab;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
+        self.st.bar_ed.shelf = false;
         self.st.bar_ed.gear = tg.module.map(String::from);
         self.st.bar_ed.gear_at = None;
         self.st.sscroll = (0, tg.tab);

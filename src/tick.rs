@@ -61,7 +61,7 @@ impl App {
             Some((step, _)) => ms.min(step),
             None => ms,
         };
-        // хранилка наливает файл, пока идёт конвертация: рябь и уровень — той же дюжиной кадров
+        // полка наливает файл, пока идёт конвертация: рябь и уровень — той же дюжиной кадров
         let ms = if self.shelf_pours() { ms.min(80) } else { ms };
         Duration::from_millis(self.st.photo.next_ms(ms))
     }

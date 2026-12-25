@@ -785,9 +785,9 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     area
 }
 
-/// Хранилка (shelf.rs): островок целиком — плашка, что раздувается. Пока она открыта, саму плашку
+/// Полка (shelf.rs): островок целиком — плашка, что раздувается. Пока она открыта, саму плашку
 /// рисует жидкость, а модули и «стоп» записи уезжают и возвращаются, когда закроется.
-/// None — хранилки сейчас нет, рисовать как обычно
+/// None — полки сейчас нет, рисовать как обычно
 fn shelf_open(ui: &mut Ui, st: &State, out: &str, target: i32, w: i32, h: i32) -> Option<R> {
     let hang = st.set.island_hang;
     let c = (w - crate::bar::SHADE) / 2;
@@ -2717,6 +2717,9 @@ fn mod_name(m: &str) -> &str {
 pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     let t = ui.t;
     let s = &st.set;
+    // полка — часть бара: её настройки открывает кнопка в углу напротив
+    let sw = ui.w(PX, "полка") + 24;
+    let mut corner = R::new(b.right() - sw, y, sw, 26);
     ui.text_in(PX, R::new(b.x, y, 60, 26), "форма", t.text_dim);
     let mut x = b.x + 60;
     // островок — только у верхнего или нижнего края: при боковом баре недоступен
@@ -2741,7 +2744,7 @@ pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     if side {
         ui.text_in(
             PX,
-            R::new(x + 10, y, (b.right() - x - 10).max(0), 26),
+            R::new(x + 10, y, (corner.x - x - 20).max(0), 26),
             "островок — только у верхнего или нижнего края",
             t.text_faint,
         );
@@ -2764,7 +2767,14 @@ pub fn mode_row(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
             x += w + 2;
         }
     }
-    y + 40
+    // узкое окно: в одну строку не встаёт
+    let wrap = x + 8 > corner.x;
+    if wrap {
+        corner.y += 32;
+    }
+    let tone = if st.bar_ed.shelf { Tone::Primary } else { Tone::Plain };
+    ui.button(corner, "полка", "", tone, false, true, Act::SCycle("shelf_page"));
+    corner.y + 40
 }
 
 /// редактор островка вместо колонок бара; возвращает, где он кончился
@@ -3618,6 +3628,8 @@ impl App {
             // островок — только сверху или снизу: при боковом баре кнопка выключена
             Act::SIsland(true) if matches!(s.bar_pos.as_str(), "left" | "right") => {}
             Act::SIsland(on) => {
+                // со страницы полки «бар» и «островок» — и дорога назад
+                self.st.bar_ed.shelf = false;
                 if s.bar_island != *on {
                     s.bar_island = *on;
                     // прежний бар рассыпается, новый проявляется — а не перекраивается на месте

@@ -361,9 +361,12 @@ impl crate::app::App {
 
     /// настройки на вкладке (`hikari msg settings color`)
     pub fn open_settings_tab(&mut self, tab: &str) {
-        let Some(t) = crate::settings::find(tab).map(|x| x.id) else {
+        // у полки своей вкладки нет: её настройки — страница «бара»
+        let shelf = tab == "shelf";
+        let Some(t) = crate::settings::find(if shelf { "bar" } else { tab }).map(|x| x.id) else {
             return;
         };
+        self.st.bar_ed.shelf = shelf;
         self.st.stab = t;
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if t != "connect" && self.st.stab == "connect" {

@@ -437,7 +437,6 @@ impl App {
             "island_edge" => s.island_edge = v,
             "dock_anim" => s.dock_anim = v,
             "shelf_quality" => s.shelf_quality = v,
-            "shelf_web" => s.shelf_web = v,
             "dock_bg" => s.dock_bg = v,
             "dock_label_style" => s.dock_label_style = v,
             "bar_center_align" => s.bar_center_align = v,

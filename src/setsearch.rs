@@ -385,6 +385,7 @@ impl App {
         }
         self.settings_click(&Act::STab(e.tab));
         self.drop_close();
+        self.st.bar_ed.shelf = false;
         self.st.sscroll = (0, e.tab);
         self.st.flash = None;
         self.st.flash_seek.set(false);

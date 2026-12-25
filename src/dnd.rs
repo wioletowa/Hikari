@@ -47,9 +47,9 @@ pub struct Dnd {
     offer: Option<DragOffer>,
     /// Отдельно от предложения столу: позднее завершение копии на стол не должно забрать фото.
     photo_offer: Option<DragOffer>,
-    /// файл держат над хранилкой или баром
+    /// файл держат над полкой или баром
     shelf_offer: Option<DragOffer>,
-    /// тянут из хранилки: примут — уберём оттуда
+    /// тянут из полки: примут — уберём оттуда
     from_shelf: Option<PathBuf>,
     /// наш буфер: источник и что в нём
     clip: Option<(CopyPasteSource, Clip)>,
@@ -241,7 +241,7 @@ impl App {
         Some(((surf, pool, buf), (hx, hy, w, h)))
     }
 
-    /// вытянуть файл из хранилки. Только копией: исходник остаётся на месте
+    /// вытянуть файл из полки. Только копией: исходник остаётся на месте
     pub fn shelf_dnd_start(&mut self, p: PathBuf) {
         let n = crate::shelf::ICON;
         let mut px = vec![0u32; (n * n) as usize];
@@ -440,7 +440,7 @@ impl DataDeviceHandler for App {
             return;
         };
         let files = offer.with_mime_types(|m| m.iter().any(|t| t == URIS));
-        // хранилка берёт и картинки из браузера: файла за ними нет, она его скачает (shelf_web.rs)
+        // полка берёт и картинки из браузера: файла за ними нет, она его скачает (shelf_web.rs)
         let wanted = offer.with_mime_types(crate::shelf_web::wanted);
         // Стопка принимает только копию: не папка и не клетка рабочего стола.
         self.dnd.photo_offer=None;
@@ -464,9 +464,8 @@ impl DataDeviceHandler for App {
         if self.dnd_over_shelf(s) {
             let bar = self.surfs.values().find(|b| b.layer.wl_surface() == s);
             let at = bar.map(|b| crate::shelf::View::new(&self.st.set, b.w, b.h).back(x, y).0);
-            let shut = bar.is_some_and(|b| !self.st.shelf.at(b));
             let out = bar.map(|b| b.output.clone()).unwrap_or_default();
-            let open = at.is_some() && self.st.set.shelf && (!shut || self.st.set.shelf_drag);
+            let open = at.is_some() && self.st.set.shelf;
             if open && wanted.is_some() && self.dnd.from_shelf.is_none() {
                 offer.accept_mime_type(offer.serial, wanted);
                 offer.set_actions(DndAction::Copy, DndAction::Copy);
@@ -718,7 +717,7 @@ impl DataSourceHandler for App {
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, src: &WlDataSource) {
         if self.dnd.src.as_ref().is_some_and(|s| s.inner() == src) {
             // снятое — список роликов сеанса: вытащенный в нём остаётся
-            let take = self.st.set.shelf_take && !self.st.shelf.on_clips();
+            let take = !self.st.shelf.on_clips();
             if let Some(p) = self.dnd.from_shelf.take().filter(|_| take) {
                 self.shelf_remove(&p);
             }

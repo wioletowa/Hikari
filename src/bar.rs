@@ -198,7 +198,7 @@ fn plate(ui: &mut Ui, set: &Settings, r: R) {
     }
 }
 
-/// скругление плашки, px: из него раздувается хранилка и в него же садится
+/// скругление плашки, px: из него раздувается полка и в него же садится
 fn rest_round(s: &Settings) -> i32 {
     (s.num("bar_radius") * 2).clamp(2, H / 2)
 }
@@ -207,7 +207,7 @@ fn rest_round(s: &Settings) -> i32 {
 pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let t = ui.t;
     let set = &st.set;
-    // нижний бар с хранилкой лежит у дна поверхности, а не у её верха (shelf.rs)
+    // нижний бар с полкой лежит у дна поверхности, а не у её верха (shelf.rs)
     let by = ui.cv.oy;
     if crate::island::on(set) {
         return Some(crate::island::draw_bar(ui, st, out, w, h));
@@ -405,7 +405,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let plate_r = (cx + gw + pc).min(if right_start < w - pad_r { right_start - pad_r - 2 } else { w });
     let middle = if gw > 0 { (plate_l, plate_r) } else { (w / 2, w / 2) };
     st.shelf.sit(out, middle, w, w / 2 - ends - rec - 4, rest_round(set));
-    // открыта хранилка: модули, что заходят на её место, уезжают вместе со средними
+    // открыта полка: модули, что заходят на её место, уезжают вместе со средними
     let (left_all, right_all) = (left_end, right_modules);
     let (mut left_end, mut right_modules, mut right_start) = (left_end, right_modules, right_start);
     if let Some(hole) = st.shelf.hole(out) {
@@ -442,7 +442,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         if left_vis > pad_l {
             parts.push(R::new(0, 0, left_vis + pad_l, H));
         }
-        // место средней плашки — хранилке: открытая раздувает её сама (shelf.rs)
+        // место средней плашки — полке: открытая раздувает её сама (shelf.rs)
         if gw > 0 && st.shelf.hole(out).is_none() {
             parts.push(R::new(plate_l, 0, (plate_r - plate_l).max(0), H));
         }
@@ -458,7 +458,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         }
         ui.cv.oy = oy;
     }
-    // ряд целиком; ушедшая под хранилку часть — отдельно, со сдвигом
+    // ряд целиком; ушедшая под полку часть — отдельно, со сдвигом
     let mut side = |keep: R, gone: R, cut: bool, right: bool| {
         let draw = |ui: &mut Ui| {
             if right {
@@ -494,7 +494,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     }
     let deep = st.shelf.floor(out);
     ui.cv.push_clip(R::new(x0, if low(set) { H - deep } else { 0 }, (x1 - x0).max(0), deep));
-    // открыта хранилка — середина уезжает за край экрана, уступая место файлам
+    // открыта полка — середина уезжает за край экрана, уступая место файлам
     if let Some(dy) = st.shelf.lift(out) {
         let dy = if low(set) { -dy } else { dy };
         ui.cv.oy += dy;
@@ -1841,7 +1841,7 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let plate_b = (cy + gh + pc).min(if bot_start < len - pad_b { bot_start - pad_b - 2 } else { len });
     let middle = if gh > 0 { (plate_a, plate_b) } else { (len / 2, len / 2) };
     st.shelf.sit(out, middle, len, len / 2 - ends - rec_h - 4, rest_round(set));
-    // открыта хранилка: модули, что заходят на её место, уезжают вместе со средними
+    // открыта полка: модули, что заходят на её место, уезжают вместе со средними
     let (top_all, bot_all) = (top_end, bottom_edge - rh);
     let (mut top_end, mut bot_modules, mut bot_start) = (top_end, bot_all, bot_start);
     if let Some(hole) = st.shelf.hole(out) {
@@ -2833,7 +2833,7 @@ impl App {
             // mk считает верх по отступу сверху, а у нижнего бара он снизу
             s.margin = p.origin;
             s.applied = p.origin;
-            // бар пересоздан (поднят над полноэкранным) при открытой хранилке
+            // бар пересоздан (поднят над полноэкранным) при открытой полке
             if p.extra > 0 {
                 s.layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
                 s.layer.commit();
@@ -2848,7 +2848,7 @@ impl App {
         let s = &self.st.set;
         let (m, side, th) = geo_on(s, ow, oh);
         let edge = edge(s);
-        // открыта хранилка: бар толще вглубь экрана, место у окон при этом прежнее (bar_excl)
+        // открыта полка: бар толще вглубь экрана, место у окон при этом прежнее (bar_excl)
         let extra = self.st.shelf.extra(out);
         let th = th + extra;
         let key = format!(
@@ -2919,7 +2919,7 @@ impl App {
                 moved = true;
                 continue;
             }
-            // только наросла или убралась хранилка: сам бар на месте, соседям двигаться незачем
+            // только наросла или убралась полка: сам бар на месте, соседям двигаться незачем
             let base = |k: &str| k.rsplit_once(" +").map(|x| x.0.to_string());
             let only_shelf = base(&s.anchor_side) == base(&p.key);
             s.layer.set_keyboard_interactivity(if p.extra > 0 {
@@ -3106,7 +3106,7 @@ struct BarPlace {
     size: (i32, i32),
     origin: (i32, i32),
     key: String,
-    /// на сколько бар толще обычного из-за хранилки
+    /// на сколько бар толще обычного из-за полки
     extra: i32,
 }
 

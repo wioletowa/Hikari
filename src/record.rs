@@ -805,7 +805,7 @@ mod tests {
             .unwrap();
     }
 
-    /// хранилка открыта — «стопа» в островке нет, как и остальных модулей; закрылась — вернулся
+    /// полка открыта — «стопа» в островке нет, как и остальных модулей; закрылась — вернулся
     #[test]
     fn recording_button_leaves_while_the_shelf_is_open() {
         use crate::shelf_liquid::H as DEEP;
@@ -820,7 +820,7 @@ mod tests {
             let phase = Phase::Running { since: Instant::now(), seconds: 65 };
             st.record = Some(Session { cap, flag: Arc::new(AtomicU8::new(0)), phase });
             let mut px = vec![0; (W * h) as usize];
-            // первый кадр сообщает хранилке размер островка, второй — уже по нему
+            // первый кадр сообщает полке размер островка, второй — уже по нему
             for pass in 0..3 {
                 if pass < 2 {
                     st.shelf.opened("test");

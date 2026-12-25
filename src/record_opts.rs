@@ -294,7 +294,7 @@ pub enum PickError {
     BadPath,
 }
 
-pub(crate) fn pick_dir(start: &Path) -> Result<Option<String>, PickError> {
+fn pick_dir(start: &Path) -> Result<Option<String>, PickError> {
     let title = crate::i18n::tr("Папка сохранения");
     let mut cmd = if crate::proc::which("zenity") {
         let mut c = Command::new("zenity");
@@ -357,17 +357,14 @@ impl App {
                 self.settings_changed();
             }
             Ok(None) => (),
-            Err(e) => self.pick_failed(e),
+            Err(PickError::NoDialog) => {
+                self.toast_note("папку не выбрали", "нужен zenity или kdialog")
+            }
+            Err(PickError::BadPath) => {
+                self.toast_note("папку не выбрали", "выбранная папка недоступна")
+            }
         }
         self.dirty(&SKind::Settings);
-    }
-
-    pub(crate) fn pick_failed(&mut self, e: PickError) {
-        let why = match e {
-            PickError::NoDialog => "нужен zenity или kdialog",
-            PickError::BadPath => "выбранная папка недоступна",
-        };
-        self.toast_note("папку не выбрали", why);
     }
 }
 

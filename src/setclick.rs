@@ -58,6 +58,7 @@ impl App {
                 self.st.field_focus = None;
                 self.st.bar_ed.gear = None;
                 self.st.bar_ed.add = None;
+                self.st.bar_ed.shelf = false;
                 self.tab_probe();
                 self.st.news_ask = None;
                 if *id == "news" {
@@ -280,13 +281,7 @@ impl App {
                         s.shelf = !s.shelf;
                         self.shelf_follow();
                     }
-                    "shelf_drag" => s.shelf_drag = !s.shelf_drag,
-                    "shelf_take" => s.shelf_take = !s.shelf_take,
                     "shelf_autoclose" => s.shelf_autoclose = !s.shelf_autoclose,
-                    "shelf_clips" => {
-                        s.shelf_clips = !s.shelf_clips;
-                        self.shelf_page(false);
-                    }
                     "shelf_clip_open" => s.shelf_clip_open = !s.shelf_clip_open,
                     "clip_blur" => s.clip_blur = !s.clip_blur,
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
@@ -381,7 +376,14 @@ impl App {
                     self.settings_changed();
                 }
                 "record_dir_choose" => self.record_choose_dir(),
-                "shelf_web_choose" => self.shelf_choose_dir(),
+                // настройки полки на месте вкладки «бар» и обратно
+                "shelf_page" => {
+                    self.st.bar_ed.shelf = !self.st.bar_ed.shelf;
+                    self.st.bar_ed.gear = None;
+                    self.st.bar_ed.add = None;
+                    self.st.field_focus = None;
+                    self.st.sscroll = (0, "bar");
+                }
                 "record_dir_reset" if !self.st.record_dir_picking => {
                     self.st.set.record_settings.directory.clear();
                     self.settings_changed();
@@ -573,6 +575,10 @@ impl App {
                 if *k == "shot_path" && self.st.shot_path_field.text.is_empty() {
                     let p = self.st.set.shot_path.clone();
                     self.st.shot_path_field.set(&p);
+                }
+                if *k == "shelf_dir" {
+                    let p = self.st.set.shelf_dir.clone();
+                    self.st.shelf_dir_field.set(&p);
                 }
                 if *k == "wh_dir" && self.st.wh_dir_field.text.is_empty() {
                     let p = self.st.set.wallhaven_dir.clone();

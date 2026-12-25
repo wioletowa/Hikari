@@ -122,7 +122,7 @@ impl App {
             self.snap_on_pointer(sid, e);
             return;
         }
-        // хранилка — часть бара: своё место в нём она разбирает сама
+        // полка — часть бара: своё место в нём она разбирает сама
         if self.shelf_pointer(sid, e) {
             return;
         }

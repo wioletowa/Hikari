@@ -1427,7 +1427,7 @@ impl App {
         }
     }
 
-    /// Хранилка растёт из бара у того же края — док на это время слоем ниже: иначе он лежал бы поверх
+    /// Полка растёт из бара у того же края — док на это время слоем ниже: иначе он лежал бы поверх
     /// неё. Прятать его нельзя: место, что он держит, двинуло бы окна
     fn dock_layer(&self, out: &str) -> Layer {
         if self.st.shelf.extra(out) > 0 && crate::bar::edge(&self.st.set) == self.st.set.dock_side {
@@ -1437,7 +1437,7 @@ impl App {
         }
     }
 
-    /// хранилка открылась или ушла — док на свой слой
+    /// полка открылась или ушла — док на свой слой
     pub fn dock_relayer(&mut self) {
         for (_, s) in self.surfs.iter().filter(|(_, s)| matches!(s.kind, SKind::Dock | SKind::DockEdge)) {
             s.layer.set_layer(self.dock_layer(&s.output));

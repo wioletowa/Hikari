@@ -1,11 +1,11 @@
-// ПРОТОТИП. Хранилка файлов: бар растекается вниз пиксельной жидкостью (shelf_liquid.rs), средние
+// ПРОТОТИП. Полка файлов: бар растекается вниз пиксельной жидкостью (shelf_liquid.rs), средние
 // модули уступают место файлам (превью). Колесо и протяжка в стороны листают, вниз — вытаскивают
 // файл наружу. Щелчок по текущему — капли форматов; выбранная влетает в файл, он наполняется, пока
 // идёт конвертация рядом с исходным (ffmpeg, magick), и делится на два. Хранятся ссылки, а не копии,
 // и только до перезапуска шелла. Перетаскивание — dnd.rs.
 // Вторая страница — «снятое»: ролики, записанные шеллом за этот сеанс (список — в XDG_RUNTIME_DIR,
 // выход из сеанса его стирает).
-// Хранилка — часть бара, а не окошко над ним: пока открыта, поверхность бара толще вглубь экрана
+// Полка — часть бара, а не окошко над ним: пока открыта, поверхность бара толще вглубь экрана
 // (bar_place), рисуются они одним кадром. Поэтому она у любого края и прячется вместе с баром.
 
 use crate::app::{App, Msg, SKind, State, BAR_H};
@@ -107,13 +107,13 @@ pub struct Shelf {
     out: String,
     grown: bool,
     seat: RefCell<HashMap<String, Seat>>,
-    /// рисуется сам бар, а не его предпросмотр в настройках: у того свои размеры, и хранилка,
+    /// рисуется сам бар, а не его предпросмотр в настройках: у того свои размеры, и полка,
     /// слушая оба, металась бы между ними и не отпускала бар
     own: Cell<bool>,
-    /// поверхность бара уже выросла под хранилку. Композитор меняет размер не сразу: до того бар
+    /// поверхность бара уже выросла под полку. Композитор меняет размер не сразу: до того бар
     /// рисуется обычным
     wide: Cell<bool>,
-    /// курсор над хранилкой; ушёл — когда ей закрыться самой
+    /// курсор над полкой; ушёл — когда ей закрыться самой
     inside: bool,
     leave: Option<Instant>,
     /// сколько файлов видно (для мыши)
@@ -131,12 +131,12 @@ pub struct Shelf {
     done: Option<(Instant, Outcome)>,
     /// капля под курсором или выбранная стрелками
     hot: Option<usize>,
-    /// курсор над хранилкой (x — от её левого края, y — вглубь): какой файл под ним, решает каждый
+    /// курсор над полкой (x — от её левого края, y — вглубь): какой файл под ним, решает каждый
     /// кадр — ряд ездит и меняется и без движения мыши
     ptr: Option<(f64, f64)>,
     /// превью: TH×TH; пусто — снять не вышло, рисуем значок
     thumbs: HashMap<PathBuf, Vec<C>>,
-    /// над хранилкой держат файл
+    /// над полкой держат файл
     pub over: bool,
     /// сколько брошенного ещё читается или качается: место под него в ряду уже есть
     loading: usize,
@@ -152,8 +152,6 @@ pub struct Shelf {
 pub enum ShelfMsg {
     /// брошенное: файлы (картинка из браузера — уже скачанная) или почему не вышло
     Drop(Result<Vec<PathBuf>, &'static str>),
-    /// своя папка для картинок из браузера выбрана
-    WebDir(Result<Option<String>, crate::record_opts::PickError>),
     AutoClose,
     Prog(f32),
     Thumb(PathBuf, Vec<C>),
@@ -212,7 +210,7 @@ impl Shelf {
     pub fn pouring(&self) -> bool {
         self.open && self.busy && self.liquid.borrow().pouring()
     }
-    /// монитор, в чьём баре хранилка открыта
+    /// монитор, в чьём баре полка открыта
     pub fn open_on(&self, out: &str) -> bool {
         self.open && self.out == out
     }
@@ -250,7 +248,7 @@ impl Shelf {
     pub fn extra(&self, out: &str) -> i32 {
         if self.grown && self.out == out { H - BAR_H } else { 0 }
     }
-    /// Сколько от середины бара занято хранилкой: модулей, которые сюда заходят, пока не видно
+    /// Сколько от середины бара занято полкой: модулей, которые сюда заходят, пока не видно
     pub fn hole(&self, out: &str) -> Option<i32> {
         (self.own.get() && self.wide.get() && self.extra(out) > 0).then(|| self.liquid.borrow().taken(self.items.len(), self.room()).ceil() as i32 + 4)
     }
@@ -272,7 +270,7 @@ impl Shelf {
     }
 }
 
-/// Как место хранилки (x — вдоль бара, y — вглубь экрана от его внешнего края) ложится на поверхность
+/// Как место полки (x — вдоль бара, y — вглубь экрана от его внешнего края) ложится на поверхность
 /// бара у этого края экрана.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
@@ -333,7 +331,7 @@ impl View {
             _ => (x - mid, y),
         }
     }
-    /// сдвиг самого бара: у нижнего и правого он за хранилкой
+    /// сдвиг самого бара: у нижнего и правого он за полкой
     fn shift(&self) -> (i32, i32) {
         match self.edge {
             "bottom" => (0, self.extra),
@@ -352,7 +350,7 @@ fn wipe(cv: &mut Canvas, r: R) {
     }
 }
 
-/// Бар вместе с хранилкой; возвращает, где он ловит мышь (None — всей поверхностью).
+/// Бар вместе с полкой; возвращает, где он ловит мышь (None — всей поверхностью).
 pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<Vec<R>> {
     st.shelf.own.set(true);
     let input = bar_and_shelf(ui, st, out, w, h);
@@ -364,7 +362,7 @@ fn bar_and_shelf(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<V
     let v = View::new(&st.set, w, h);
     st.shelf.wide.set(v.extra > 0 && st.shelf.extra(out) > 0);
     if !st.shelf.wide.get() {
-        // хранилка уже ушла, а поверхность ещё не сжалась: бар — у своего края
+        // полка уже ушла, а поверхность ещё не сжалась: бар — у своего края
         let ((dx, dy), side) = (v.shift(), v.side());
         let (w, h) = if side { (w - v.extra, h) } else { (w, h - v.extra) };
         (ui.cv.ox, ui.cv.oy) = (dx, dy);
@@ -565,7 +563,7 @@ fn files(ui: &mut Ui, st: &State, v: &View) -> Vec<R> {
     }
     ui.cv.pop_clip();
     // две страницы: точки у дна, яркая — открытая
-    if st.set.shelf_clips && s.open && l.deep.v > 28.0 {
+    if s.open && l.deep.v > 28.0 {
         for (x, clips) in [(mid - 8, false), (mid + 4, true)] {
             ui.cv.fill(v.r(x, 56, 4, 4), if s.clips == clips { t.text } else { t.text_faint });
         }
@@ -580,7 +578,7 @@ fn files(ui: &mut Ui, st: &State, v: &View) -> Vec<R> {
         let text = shorten(ui, &p.file_name().unwrap_or_default().to_string_lossy(), max);
         let w = (ui.w(PX, &text) + 20 + P - 1) / P * P;
         let (long, deep) = if v.side() { (5 * P, w) } else { (w, 5 * P) };
-        // короткий бар кончается раньше самой хранилки
+        // короткий бар кончается раньше самой полки
         let lo = (W / 2 - v.mid).max(0);
         let x = (l.place(p, n).0.round() as i32 - long / 2).clamp(lo, (W - lo - long).max(lo));
         let r = v.r(x, BAR_H + 48, long, deep);
@@ -751,22 +749,20 @@ fn target_dir(src: &Path) -> PathBuf {
 }
 
 /// «Загрузки» могут зваться иначе
+fn downloads_path() -> PathBuf {
+    hikari_px::paths::xdg_dir("DOWNLOAD").unwrap_or_else(|| crate::config::home().join("Downloads"))
+}
+
 fn downloads() -> PathBuf {
-    use std::os::unix::ffi::OsStringExt;
-    let d = Command::new("xdg-user-dir").arg("DOWNLOAD").stderr(Stdio::null()).output().ok();
-    let d = d.map(|o| PathBuf::from(std::ffi::OsString::from_vec(o.stdout.trim_ascii_end().to_vec())));
-    let d = d.filter(|d| d.is_absolute()).unwrap_or_else(|| crate::config::home().join("Downloads"));
+    let d = downloads_path();
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
-/// куда складывать картинки из браузера; своей папки больше нет — «Загрузки»
+/// куда складывать картинки из браузера: путь из настроек, а пустой или непонятный — «Загрузки»
 pub fn web_dir(s: &crate::config::Settings) -> PathBuf {
-    match s.shelf_web.as_str() {
-        "desktop" => crate::desk::desktop_dir(),
-        "folder" if Path::new(&s.shelf_web_dir).is_dir() => PathBuf::from(&s.shelf_web_dir),
-        _ => downloads(),
-    }
+    let p = hikari_px::paths::expand(&s.shelf_dir);
+    if p.is_absolute() { p } else { downloads() }
 }
 
 /// имя результата, которого в папке ещё нет: «клип.mp4», «клип (1).mp4»…
@@ -807,7 +803,7 @@ fn convert(src: &Path, to: &str, q: Quality, prog: impl Fn(f32)) -> Result<PathB
     // шелл закроют посреди работы — убрать недоделанное будет некому, кроме следующего запуска (sweep)
     let note = part_note();
     if let Err(e) = std::fs::write(&note, part.as_os_str().as_encoded_bytes()) {
-        eprintln!("хранилка: {e}");
+        eprintln!("полка: {e}");
     }
     let r = run(src, to, &part, q, prog).and_then(|()| {
         let out = free_name(&dir, src, to);
@@ -938,7 +934,7 @@ impl App {
         if self.st.shelf.open || self.st.locked {
             return;
         }
-        // без бара хранилки нет: спрятанный или закрытый окном — сначала поднять
+        // без бара полки нет: спрятанный или закрытый окном — сначала поднять
         if self.st.bar_hidden || !self.bar_on(&out) || !self.st.set.shelf {
             return;
         }
@@ -990,7 +986,7 @@ impl App {
             l.suck();
             l.turn();
             self.shelf_wake();
-            // подняли бар над полноэкранным ради хранилки, а курсора на нём нет — пусть прячется
+            // подняли бар над полноэкранным ради полки, а курсора на нём нет — пусть прячется
             let on_bar = self.ptr.is_some_and(|p| self.surfs.get(&p.0).is_some_and(|s| s.kind == SKind::Bar));
             if self.st.peek.on && self.st.peek.leave.is_none() && !on_bar {
                 self.st.peek.leave = Some(Instant::now());
@@ -998,7 +994,7 @@ impl App {
         }
     }
 
-    /// бар спрятался или ушёл с монитора — хранилка вместе с ним
+    /// бар спрятался или ушёл с монитора — полка вместе с ним
     pub fn shelf_follow(&mut self) {
         let s = &self.st.shelf;
         if !s.grown {
@@ -1020,21 +1016,10 @@ impl App {
         *s.liquid.get_mut() = Liquid::default();
     }
 
-    /// бросок принят: пока он читается и качается, хранилка не закрывается сама
+    /// бросок принят: пока он читается и качается, полка не закрывается сама
     pub(crate) fn shelf_loading(&mut self) {
         self.st.shelf.loading += 1;
         self.shelf_wake();
-    }
-
-    /// своя папка для картинок из браузера: системный диалог
-    pub(crate) fn shelf_choose_dir(&mut self) {
-        if std::mem::replace(&mut self.st.record_dir_picking, true) {
-            return;
-        }
-        let (set, tx) = (self.st.set.clone(), self.tx.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(Msg::Shelf(ShelfMsg::WebDir(crate::record_opts::pick_dir(&web_dir(&set)))));
-        });
     }
 
     /// идёт конвертация, и её рисуют; без анимаций хватает кадра на каждую новую долю (ShelfMsg::Prog)
@@ -1042,7 +1027,7 @@ impl App {
         self.st.shelf.pouring() && self.st.animations()
     }
 
-    /// бар не прятать: над хранилкой держат файл
+    /// бар не прятать: над полкой держат файл
     pub fn shelf_busy(&self) -> bool {
         self.st.shelf.over || self.st.shelf.grab.is_some()
     }
@@ -1058,11 +1043,10 @@ impl App {
         *(if s.clips { &mut s.items } else { &mut s.other }) = l;
     }
 
-    /// превью — когда их есть кому показать: снятое не трогаем, пока его страница выключена
+    /// превью обеих страниц — только открытой: выключенной показывать их некому
     fn shelf_thumbs(&mut self) {
-        let (s, clips) = (&self.st.shelf, self.st.set.shelf_clips);
-        let l = [(&s.items, s.clips), (&s.other, !s.clips)];
-        let l: Vec<PathBuf> = l.into_iter().filter(|x| clips || !x.1).flat_map(|x| x.0.clone()).collect();
+        let s = &self.st.shelf;
+        let l: Vec<PathBuf> = s.items.iter().chain(&s.other).cloned().collect();
         for p in &l {
             self.shelf_thumb(p);
         }
@@ -1086,7 +1070,7 @@ impl App {
         if let Some(f) = clips_file().filter(|_| s.loaded) {
             let l: Vec<_> = l.iter().map(|p| p.to_string_lossy()).collect();
             if let Err(e) = std::fs::write(f, l.join("\n")) {
-                eprintln!("хранилка: {e}");
+                eprintln!("полка: {e}");
             }
         }
     }
@@ -1094,7 +1078,7 @@ impl App {
     /// шелл записал ролик: ссылка на него — в начало снятого
     pub fn shelf_clip(&mut self, p: &Path) {
         self.shelf_load();
-        let show = self.st.set.shelf && self.st.set.shelf_clips;
+        let show = self.st.set.shelf;
         if show {
             self.shelf_thumb(p);
         }
@@ -1131,9 +1115,6 @@ impl App {
         (l.up.v, l.up.s) = (-70.0, 0.0);
         l.splash(60.0);
         self.shelf_leaves(false);
-        if self.st.shelf.open {
-            self.shelf_thumbs();
-        }
     }
 
     /// закрыться самой через ms, если за это время не вернутся. Открылась от пронесённого мимо файла
@@ -1206,7 +1187,7 @@ impl App {
         let (files, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_file());
         if files.is_empty() {
             if !rest.is_empty() {
-                self.toast_note("в хранилку не положить", "папки она не берёт, только файлы");
+                self.toast_note("на полку не положить", "папки она не берёт, только файлы");
             }
             // открылась ради этого — сама и закроется
             self.shelf_leave(1500);
@@ -1328,19 +1309,6 @@ impl App {
                     }
                 }
             }
-            ShelfMsg::WebDir(r) => {
-                self.st.record_dir_picking = false;
-                match r {
-                    Ok(Some(p)) => {
-                        self.st.set.shelf_web = "folder".into();
-                        self.st.set.shelf_web_dir = p;
-                        self.settings_changed();
-                    }
-                    Ok(None) => {}
-                    Err(e) => self.pick_failed(e),
-                }
-                self.dirty(&SKind::Settings);
-            }
             ShelfMsg::AutoClose => {
                 let s = &self.st.shelf;
                 let idle = !s.room() && !s.busy && s.grab.is_none() && !s.inside;
@@ -1368,7 +1336,7 @@ impl App {
         self.dirty(&SKind::Bar);
     }
 
-    /// файл держат над хранилкой или баром / унесли
+    /// файл держат над полкой или баром / унесли
     /// x — от середины бара: там он и вспухнет
     pub fn shelf_drag_over(&mut self, on: Option<String>, x: f32) {
         self.st.shelf.over = on.is_some();
@@ -1383,14 +1351,14 @@ impl App {
             }
             self.shelf_leaves(false);
         } else {
-            // между баром и хранилкой поверхность меняется: закрываемся не сразу
+            // между баром и полкой поверхность меняется: закрываемся не сразу
             let ms = if self.st.shelf.auto { 700 } else { 1500 };
             self.shelf_leave(ms);
         }
         self.dirty(&SKind::Bar);
     }
 
-    /// мышь на баре: true — это место хранилки, модулям события не нужны
+    /// мышь на баре: true — это место полки, модулям события не нужны
     pub(crate) fn shelf_pointer(&mut self, sid: u32, e: &PointerEvent) -> bool {
         let Some(s) = self.surfs.get(&sid).filter(|s| self.st.shelf.at(s)) else { return false };
         let v = View::new(&self.st.set, s.w, s.h);
@@ -1415,7 +1383,7 @@ impl App {
         }
         (self.st.shelf.inside, self.st.shelf.leave) = (true, None);
         self.st.shelf.ptr = Some((x, y));
-        // с модуля — прямо в хранилку: поверхность та же, и ухода курсора его подсказка не дождётся
+        // с модуля — прямо в полку: поверхность та же, и ухода курсора его подсказка не дождётся
         if self.st.tip.is_some() {
             self.privacy_tip_close();
         }
@@ -1434,11 +1402,10 @@ impl App {
             PointerEventKind::Motion { .. } => {
                 self.ptr = Some((sid, raw.0, raw.1));
                 self.st.shelf.auto = false;
-                let pages = self.st.set.shelf_clips;
                 let s = &mut self.st.shelf;
                 s.hot = s.liquid.get_mut().drop_at(x as f32, y as f32);
                 let hover = s.hit(x, y);
-                let over = s.hot.is_some() || hover.is_some() || (pages && page_at(x, y).is_some());
+                let over = s.hot.is_some() || hover.is_some() || page_at(x, y).is_some();
                 self.set_cursor(if over { Cur::Pointer } else { Cur::Default });
                 self.mark(sid);
                 let s = &mut self.st.shelf;
@@ -1462,7 +1429,7 @@ impl App {
             }
             PointerEventKind::Release { button: 0x110, .. } => match self.st.shelf.grab.take() {
                 Some(g) if g.pan => {}
-                Some(_) if self.st.set.shelf_clips && page_at(x, y).is_some() => {
+                Some(_) if page_at(x, y).is_some() => {
                     self.shelf_page(page_at(x, y) == Some(true))
                 }
                 Some(Grab { hit: Some(i), .. }) => self.shelf_tap(i),
@@ -1509,7 +1476,7 @@ impl App {
         match e.keysym {
             Keysym::Escape if spilled => self.shelf_leaves(false),
             Keysym::Escape => self.shelf_close(),
-            Keysym::Tab if self.st.set.shelf_clips => self.shelf_page(!clips),
+            Keysym::Tab => self.shelf_page(!clips),
             // капли выпущены — стрелки ходят по ним
             Keysym::Left | Keysym::Up if spilled => s.hot = Some(hot.map_or(drops / 2, |h| h.saturating_sub(1))),
             Keysym::Right | Keysym::Down if spilled => s.hot = Some(hot.map_or(drops / 2, |h| (h + 1).min(drops - 1))),
@@ -1537,47 +1504,36 @@ fn page_at(x: f64, y: f64) -> Option<bool> {
     ((52.0..66.0).contains(&y) && d.abs() < 22.0).then_some(d > 0.0)
 }
 
-/// Настройки → хранилка (черновая вкладка)
-pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    use crate::ui::{Act, Tone};
+/// Настройки → бар → полка: страница на месте вкладки (кнопка — island::mode_row)
+pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) {
+    use crate::ui::{Act, Field, Tone};
     let s = &st.set;
-    let mut y = crate::settings::title(ui, b.x, b.y, b.w, "хранилка");
-    let row = |ui: &mut Ui, y: &mut i32, text, hint, on, key| {
-        ui.toggle(R::new(b.x, *y, b.w, 40), text, hint, on, Act::SBool(key));
-        *y += 48;
+    let mut y = crate::settings::title(ui, b.x, y, b.w, "полка");
+    let row = |ui: &mut Ui, y: &mut i32, text, on, key| {
+        ui.toggle(R::new(b.x, *y, b.w, 26), text, "", on, Act::SBool(key));
+        *y += 32;
     };
-    row(ui, &mut y, "хранилка под баром", "файлы под рукой и конвертер; прячется вместе с баром", s.shelf, "shelf");
+    row(ui, &mut y, "полка под баром", s.shelf, "shelf");
     if !s.shelf {
         return;
     }
-    row(ui, &mut y, "открывать, когда файл поднесли к бару", "", s.shelf_drag, "shelf_drag");
-    row(ui, &mut y, "закрывать, когда курсор ушёл", "через полторы секунды", s.shelf_autoclose, "shelf_autoclose");
-    row(ui, &mut y, "убирать файл, когда его вытащили", "сам файл остаётся на месте", s.shelf_take, "shelf_take");
-    y = crate::settings::title(ui, b.x, y + 6, b.w, "картинки из браузера");
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), "куда сохранять брошенное на хранилку", ui.t.text_dim);
-    y += 26;
-    let w = (b.w - 12) / 3;
-    for (i, (id, name)) in [("downloads", "загрузки"), ("desktop", "рабочий стол"), ("folder", "своя папка…")].into_iter().enumerate() {
-        let on = s.shelf_web == id;
-        let r = R::new(b.x + i as i32 * (w + 6), y, w, 28);
-        // папку выбирают в окне: щелчок открывает его и у уже выбранной
-        let act = if id == "folder" { Act::SCycle("shelf_web_choose") } else { Act::SPick("shelf_web", id) };
-        let free = id != "folder" || !st.record_dir_picking;
-        ui.button(r, name, "", if on { Tone::Primary } else { Tone::Plain }, false, free, act);
-    }
+    row(ui, &mut y, "закрывать автоматически", s.shelf_autoclose, "shelf_autoclose");
+    row(ui, &mut y, "открывать после записи видео", s.shelf_clip_open, "shelf_clip_open");
+    y = crate::settings::title(ui, b.x, y + 6, b.w, "папка для картинок из браузера");
+    // набранное действует сразу; не в фокусе — то, что в настройках
+    let focus = st.field_focus == Some("shelf_dir");
+    let mut now = Field::default();
+    now.set(&s.shelf_dir);
+    let hint = hikari_px::paths::pretty(&downloads_path());
+    ui.field(R::new(b.x, y, b.w, 28), if focus { &st.shelf_dir_field } else { &now }, &hint, focus, false, Act::SField("shelf_dir"));
     y += 34;
-    if s.shelf_web == "folder" {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), &hikari_px::paths::pretty(Path::new(&s.shelf_web_dir)), ui.t.text_dim);
-        y += 26;
-    }
-    y = crate::settings::title(ui, b.x, y + 6, b.w, "снятое");
-    row(ui, &mut y, "страница «снятое»", "видео, записанные за этот сеанс", s.shelf_clips, "shelf_clips");
-    if s.shelf_clips {
-        row(ui, &mut y, "показывать, когда видео снято", "откроется на 4 секунды", s.shelf_clip_open, "shelf_clip_open");
+    if !s.shelf_dir.is_empty() && !hikari_px::paths::expand(&s.shelf_dir).is_absolute() {
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), "путь начинается с / или ~, пока сохраняю в загрузки", ui.t.text_dim);
+        y += 24;
     }
     y = crate::settings::title(ui, b.x, y + 6, b.w, "качество конвертации");
     let w = (b.w - 12) / 3;
-    for (i, (id, name)) in [("low", "лёгкое"), ("mid", "обычное"), ("high", "высокое")].into_iter().enumerate() {
+    for (i, (id, name)) in [("low", "низкое"), ("mid", "среднее"), ("high", "высокое")].into_iter().enumerate() {
         let tone = if s.shelf_quality == id { Tone::Primary } else { Tone::Plain };
         let r = R::new(b.x + i as i32 * (w + 6), y, w, 28);
         ui.button(r, name, "", tone, false, true, Act::SPick("shelf_quality", id));
@@ -1654,7 +1610,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// сколько стоит кадр бара с хранилкой, пока идёт конвертация: --ignored --nocapture
+    /// сколько стоит кадр бара с полкой, пока идёт конвертация: --ignored --nocapture
     #[test]
     #[ignore]
     fn frame_cost() {
@@ -1718,12 +1674,24 @@ mod tests {
     }
 
     #[test]
+    fn browser_pictures_go_where_asked() {
+        let mut set = crate::config::Settings::default();
+        for (typed, dir) in [("/media/фото", Some("/media/фото".into())), (" ~/web ", Some(crate::config::home().join("web"))), ("web", None), ("", None)] {
+            set.shelf_dir = typed.into();
+            let p = hikari_px::paths::expand(&set.shelf_dir);
+            // пустой и непонятный путь — «Загрузки»; саму папку тут не создаём
+            assert_eq!(p.is_absolute().then(|| web_dir(&set)), dir, "{typed}");
+        }
+        assert!(downloads_path().is_absolute());
+    }
+
+    #[test]
     fn own_format_is_not_offered() {
         assert!(!formats(Path::new("/a.JPEG")).contains(&"jpg"));
         assert!(formats(Path::new("/a.pdf")).is_empty());
     }
 
-    /// место хранилки переводится на поверхность бара и обратно у каждого края
+    /// место полки переводится на поверхность бара и обратно у каждого края
     #[test]
     fn view_maps_every_edge_both_ways() {
         for edge in ["top", "bottom", "left", "right"] {
@@ -1747,7 +1715,7 @@ mod tests {
         }
     }
 
-    /// предпросмотр бара в настройках рисуется тем же кодом, но хранилку не трогает
+    /// предпросмотр бара в настройках рисуется тем же кодом, но полку не трогает
     #[test]
     fn preview_does_not_disturb_the_shelf() {
         let mut set = crate::config::Settings::default();
@@ -1766,7 +1734,7 @@ mod tests {
                 draw_bar(&mut ui, st, "t", w, H);
             } else {
                 crate::bar::draw(&mut ui, st, "t", w, BAR_H);
-                assert!(!ui.anim, "предпросмотр просит кадры из-за хранилки");
+                assert!(!ui.anim, "предпросмотр просит кадры из-за полки");
             }
         };
         paint(&st, 1600, true);
@@ -1775,7 +1743,7 @@ mod tests {
         assert_eq!(st.shelf.seat.borrow()["t"], seat);
     }
 
-    /// Размер поверхности меняет композитор, и не сразу. Хранилка уже открыта, а поверхность прежняя —
+    /// Размер поверхности меняет композитор, и не сразу. Полка уже открыта, а поверхность прежняя —
     /// бар рисуется обычным; уже закрыта, а поверхность ещё толстая — он на своём месте у края.
     #[test]
     fn bar_does_not_blink_while_the_surface_changes_size() {
@@ -1817,7 +1785,7 @@ mod tests {
         }
     }
 
-    /// Бар с хранилкой у каждого края. HIKARI_SHELF_QA=папка с файлами: снимки — в неё.
+    /// Бар с полкой у каждого края. HIKARI_SHELF_QA=папка с файлами: снимки — в неё.
     #[test]
     fn qa_bar_with_shelf_on_each_edge() {
         let Some(dir) = std::env::var_os("HIKARI_SHELF_QA").map(PathBuf::from) else { return };
@@ -1873,7 +1841,7 @@ mod tests {
                     ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
                 };
                 let input = draw_bar(&mut ui, st, "test", w, h);
-                // мышь ловится только внутри поверхности и не вся: под хранилкой живут окна
+                // мышь ловится только внутри поверхности и не вся: под полкой живут окна
                 for r in input.iter().flatten() {
                     assert!(r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h, "{edge} {look}: {r:?} в {w}x{h}");
                 }

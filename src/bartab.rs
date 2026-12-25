@@ -37,6 +37,8 @@ pub struct BarEd {
     pub add: Option<usize>,
     /// открытая вкладка зоны: 0 — начало, 1 — центр, 2 — конец
     pub zone: usize,
+    /// вместо бара — настройки полки (кнопка в правом углу)
+    pub shelf: bool,
 }
 
 pub struct BDrag {
@@ -170,6 +172,10 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
     let ed = &st.bar_ed;
     let drag = ed.drag.as_ref();
     let y = crate::island::mode_row(ui, st, b, b.y);
+    if ed.shelf {
+        crate::shelf::tab(ui, st, b, y);
+        return;
+    }
     if crate::island::on(s) {
         crate::island::tab(ui, st, b, y);
         return;

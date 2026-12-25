@@ -319,7 +319,7 @@ pub fn msg_ok(cmd: &str) -> bool {
         "hide" => crate::features::PRIVACY && one(&mut w),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
         | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),
-        // хранилка (прототип); проверка без мыши: shelf add ПУТЬ, shelf next, shelf tap
+        // полка (прототип); проверка без мыши: shelf add ПУТЬ, shelf next, shelf tap
         "shelf" => w.next().is_none_or(|a| matches!(a, "add" | "next" | "tap" | "leaf" | "page")),
         // лаунчер; проверка без клавиатуры: launcher query ТЕКСТ, launcher key down|up|enter|shift-enter|esc
         "launcher" => match w.next() {
@@ -344,7 +344,7 @@ pub fn msg_ok(cmd: &str) -> bool {
                 .is_none_or(|k| crate::island::big_kind(k).is_some())
                 && one(&mut w)
         }
-        "settings" => w.next().is_none_or(|t| crate::settings::find(t).is_some()) && one(&mut w),
+        "settings" => w.next().is_none_or(|t| t == "shelf" || crate::settings::find(t).is_some()) && one(&mut w),
         "popup" => {
             w.next()
                 .is_some_and(|k| crate::popups::KINDS.contains(&k) && crate::features::popup_on(k))

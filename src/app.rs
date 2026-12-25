@@ -466,6 +466,8 @@ pub struct State {
     /// поля ключа Wallhaven и его папки во вкладке «обои»
     pub wh_key_field: Field,
     pub wh_dir_field: Field,
+    /// папка для картинок полки
+    pub shelf_dir_field: Field,
     /// шаблон пути скриншотов во вкладке «скриншоты»
     pub shot_path_field: Field,
     /// подсказка индикатора приватности: что и над какой зоной
@@ -929,6 +931,7 @@ impl State {
             wall_cands_job: 0,
             wh_key_field: Field::default(),
             wh_dir_field: Field::default(),
+            shelf_dir_field: Field::default(),
             shot_path_field: Field::default(),
             tip: None,
             audio: audio::AudioState::default(),

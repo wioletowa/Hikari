@@ -81,7 +81,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "экран",
         &[
-            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, карта экрана, бар слева, бар справа, бар сбоку, боковой бар, вертикальный бар, автоскрытие, поверх полноэкранного"),
+            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, карта экрана, бар слева, бар справа, бар сбоку, боковой бар, вертикальный бар, автоскрытие, поверх полноэкранного, полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
             tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
             tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
             tab("desk", "рабочий стол", "screen", crate::desk::tab, "рабочий стол, виджеты, плотность сетки, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов"),
@@ -122,7 +122,6 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         &[
             tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации, копии, резервные, бэкап, сохранить, вернуть, восстановить, файл настроек, открыть в редакторе"),
             tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
-            tab("shelf", "хранилка", "save", crate::shelf::tab, "хранилка, файлы, конвертер, конвертация, снятое, записи, видео, превью, качество, браузер, картинки, скачать, загрузки"),
         ],
     ),
 ];
@@ -232,7 +231,7 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound", "shelf"];
+const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
@@ -830,6 +829,8 @@ impl App {
                         self.settings_click(&Act::SCycle("weather_apply"));
                     } else if f == "wh_key" {
                         self.settings_click(&Act::SCycle("wh_key_apply"));
+                    } else if f == "shelf_dir" {
+                        self.st.field_focus = None;
                     } else if f == "wh_dir" {
                         self.settings_click(&Act::SCycle("wh_dir_apply"));
                     } else if f == "shot_path" {
@@ -863,10 +864,15 @@ impl App {
                         "wh_key" => &mut self.st.wh_key_field,
                         "wh_dir" => &mut self.st.wh_dir_field,
                         "shot_path" => &mut self.st.shot_path_field,
+                        "shelf_dir" => &mut self.st.shelf_dir_field,
                         "config_path" => &mut self.st.config_path,
                         _ => &mut self.st.wall_field,
                     };
                     App::edit_field(field, e, &mods);
+                    // кнопки «применить» у этой строки нет: набранное действует сразу
+                    if f == "shelf_dir" {
+                        self.st.set.shelf_dir = self.st.shelf_dir_field.text.trim().into();
+                    }
                     // поиск сменился — список с начала
                     if f == "game_search" {
                         self.st.sscroll = (0, "games");
