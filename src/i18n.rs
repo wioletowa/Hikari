@@ -287,6 +287,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("язык и службы", "language & services"),
     ("поиск настроек", "search settings"),
     ("поиск виджетов", "search widgets"),
+    ("графики", "graphs"),
     ("на что показывать", "show for"),
     ("как", "how"),
     ("плееры", "players"),

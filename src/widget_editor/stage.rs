@@ -132,18 +132,93 @@ fn fit(ui: &mut Ui, img: &Img, r: R) {
     ui.cv.image_smooth_at(img, r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + (r.h as f32 - h) / 2.0, w, h, 1.0);
 }
 
-/// Содержимое карточки вида: виджет без подложки и подписей. None — рисовать нечего, будет значок
+/// Виды в списке: название, значок и какие виджеты внутри
+pub const GROUPS: &[(&str, &str, &[&str])] = &[
+    ("папка", "folder", &["folder"]),
+    ("часы", "clock", &["clock", "tileclock"]),
+    ("графики", "chart", &["graph", "net"]),
+    ("музыка", "music", &["media"]),
+    ("календарь", "cal", &["cal"]),
+    ("заметки", "pen", &["notes"]),
+    ("фото", "image", &["photo"]),
+    ("экранное время", "screen", &[crate::screen_time_ui::KIND]),
+    ("заряд Bluetooth", "bt", &["btbattery"]),
+];
+
+/// сторона виджета в карточке: он крупнее окошка и уходит за его край
+const BIG: i32 = 192;
+
+/// Готовая картинка для карточки, если содержимое рисует сам виджет
 pub fn thumb(ui: &mut Ui, st: &State, kind: &str) -> Option<Img> {
     let mut w = Widget::new(0, kind);
     (w.frame, w.label, w.seconds, w.date, w.contrast) = (false, false, false, Some(false), Some(false));
     let size = match kind {
-        "clock" => (170, 352),
-        "tileclock" => (352, 170),
-        "cal" => (170, 170),
-        "graph" | "net" => (110, 92),
+        "clock" => {
+            w.style = "standby".into();
+            (420, 150)
+        }
+        "graph" => (BIG, 130),
+        "cal" => (BIG, BIG),
         _ => return None,
     };
-    Some(trim(picture(ui, st, &w, size)))
+    let img = picture(ui, st, &w, size);
+    Some(if kind == "clock" { trim(img) } else { img })
+}
+
+/// содержимое крупного виджета; b — весь виджет, видна только его часть
+fn big(ui: &mut Ui, card: &Card, b: R) {
+    let t = ui.t;
+    let dark = t.bg.alpha(1.0);
+    let lit = t.surface_hi.alpha(1.0);
+    let round = card.kind == "folder";
+    blob(ui, b, if round { b.w / 2 } else { 26 }, dark);
+    let at = |x: i32, y: i32, w: i32, h: i32| R::new(b.x + x, b.y + y, w, h);
+    match (card.kind, card.img) {
+        // цифры во весь виджет, вторая половина за краем
+        ("clock", Some(img)) => {
+            let h = 92.0;
+            ui.cv.image_smooth_at(img, (b.x + 22) as f32, (b.y + 40) as f32, img.w as f32 * h / img.h as f32, h, 1.0);
+        }
+        ("graph", Some(img)) => ui.cv.image_smooth_at(img, (b.x + 20) as f32, (b.y - 22) as f32, img.w as f32, img.h as f32, 1.0),
+        ("cal", Some(img)) => ui.cv.image_smooth_at(img, (b.x + 14) as f32, (b.y + 12) as f32, img.w as f32, img.h as f32, 1.0),
+        ("folder", Some(img)) => ui.cv.image_smooth(img, at(40, 32, 112, 112), 1.0),
+        (_, Some(img)) => ui.cv.image_smooth_at(img, b.x as f32, b.y as f32, img.w as f32, img.h as f32, 1.0),
+        ("media", _) => {
+            blob(ui, at(18, 18, 74, 74), 16, lit);
+            icon_mid(ui, at(18, 18, 74, 74), "music", 38, t.text_hi);
+            blob(ui, at(106, 34, 90, 12), 6, t.text_hi);
+            blob(ui, at(106, 58, 60, 10), 5, t.text_faint);
+            blob(ui, at(18, 106, 200, 6), 3, t.text_faint);
+            blob(ui, at(18, 106, 64, 6), 3, t.text_hi);
+        }
+        ("notes", _) => {
+            for (i, w) in [150, 90, 170, 120].into_iter().enumerate() {
+                let y = 22 + i as i32 * 30;
+                blob(ui, at(20, y, 16, 16), 8, if i == 0 { t.text_hi } else { lit });
+                blob(ui, at(48, y + 3, w, 10), 5, if i == 0 { t.text_faint } else { t.text });
+            }
+        }
+        // солнце над холмами
+        ("photo", _) => {
+            blob(ui, at(26, 22, 34, 34), 17, t.text_hi);
+            blob(ui, at(58, 48, 170, 170), 85, t.text_faint);
+            blob(ui, at(-34, 74, 150, 150), 75, lit);
+        }
+        // часы по дням, сегодняшний светлый
+        (crate::screen_time_ui::KIND, _) => {
+            for (i, h) in [54, 96, 72, 118, 84].into_iter().enumerate() {
+                blob(ui, at(20 + i as i32 * 32, 140 - h, 22, h + 20), 11, if i == 1 { t.text_hi } else { lit });
+            }
+        }
+        // круги устройств, как в самом виджете: следующие видны краешком
+        ("btbattery", _) => {
+            for (x, y, icon) in [(14, 14, "dev_headphones"), (106, 14, "dev_mouse"), (14, 106, "dev_kbd")] {
+                blob(ui, at(x, y, 82, 82), 41, lit);
+                icon_mid(ui, at(x, y, 82, 82), icon, 40, t.text_hi);
+            }
+        }
+        _ => icon_mid(ui, at(6, 6, BIG, BIG), card.icon, 124, t.text_hi),
+    }
 }
 
 /// виджет, который ведут мышью: рамка на столе и место, куда он встанет
@@ -252,9 +327,10 @@ pub fn lifted(ui: &mut Ui, s: &Stage, at: R, img: &Img, over: bool) {
 
 /// вид виджета в списке
 pub struct Card<'a> {
+    pub kind: &'a str,
     pub name: &'a str,
     pub icon: &'static str,
-    /// None — показать нечего (нет устройств, заметок): вместо картинки значок
+    /// см. thumb; без картинки содержимое рисует big
     pub img: Option<&'a Img>,
     pub act: Act,
 }
@@ -408,16 +484,14 @@ fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
         let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
         blob(ui, r, 26, plate.alpha(1.0));
         ui.cv.icon_px(card.icon, r.x + 16, r.y + 16, 22, t.text_hi);
-        // окошко у всех одно: прижато к правому нижнему углу, скруглено слева сверху и по углу карточки
+        // окошко у всех одно, прижато к правому нижнему углу; что не влезло, уходит за край
         let win = R::new(r.x + 50, r.y + 50, r.w - 54, r.h - 54);
-        let dark = t.bg.alpha(1.0);
-        blob(ui, win, 22, dark);
-        ui.cv.fill(R::new(win.right() - 24, win.y, 24, 24), dark);
-        ui.cv.fill(R::new(win.x, win.bottom() - 24, 24, 24), dark);
-        match card.img {
-            Some(img) => fit(ui, img, win.inset(16)),
-            None => icon_mid(ui, win, card.icon, 44, t.text),
-        }
+        let under = ui.cv.snap(win);
+        ui.cv.push_clip(win);
+        big(ui, card, R::new(win.x, win.y, BIG, BIG));
+        ui.cv.pop_clip();
+        // срезать только угол карточки: остальные углы рамки лежат в стороне от окошка
+        ui.cv.unsnap_corners(&under, R::new(win.x - 40, win.y - 40, win.w + 40, win.h + 40), 22);
         ui.text_center(PX, R::new(r.x, r.bottom() + 6, r.w, 24), card.name, t.text);
         ui.zone(seen, card.act.clone(), Cur::Pointer);
     }
@@ -507,7 +581,7 @@ mod tests {
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
-            for shot in ["still", "plugins", "looks", "drag", "drop", "folder"] {
+            for shot in ["still", "plugins", "looks", "graphs", "drag", "drop", "folder"] {
                 let mut buf = vec![0u32; (w * h) as usize];
                 let mut ui = Ui {
                     cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
@@ -566,44 +640,49 @@ mod tests {
                         (img, format!("{}×{}", span.w, span.h))
                     };
                     let pic = folder::thumb(&mut ui, &apps[..4]);
-                    let list: Vec<(&str, &str, Option<Img>)> = crate::widgets::KINDS
+                    let mut imgs: Vec<Option<Img>> = GROUPS.iter().map(|g| thumb(&mut ui, &st, g.2[0])).collect();
+                    imgs[0] = Some(pic);
+                    let cards: Vec<Card> = GROUPS
                         .iter()
-                        .filter(|k| !["wallclock", "plugin"].contains(&k.0))
-                        .map(|(kind, name)| (*kind, *name, thumb(&mut ui, &st, kind)))
+                        .zip(&imgs)
+                        .map(|(g, img)| Card { kind: g.2[0], name: g.0, icon: g.1, img: img.as_ref(), act: Act::EditAdd })
                         .collect();
-                    let mut cards = vec![Card { name: "папка", img: Some(&pic), icon: "folder", act: Act::EditAdd }];
-                    cards.extend(list.iter().map(|(kind, name, img)| Card {
-                        name,
-                        img: img.as_ref(),
-                        icon: match *kind {
-                            "tileclock" => "tile",
-                            crate::screen_time_ui::KIND => "screen",
-                            k => crate::widgets::kind_icon(k),
-                        },
-                        act: Act::EditAdd,
-                    }));
-                    let clocks: Vec<(&str, Img, String)> = crate::widgets::CLOCK_STYLES
-                        .iter()
-                        .map(|(style, name)| {
+                    // часы вместе с плиточными, графики вместе с сетью
+                    let mut inside: Vec<(&str, Widget)> = vec![];
+                    if shot == "graphs" {
+                        inside.extend(crate::widgets::STYLES.iter().map(|(style, name)| {
+                            let mut x = Widget::new(0, "graph");
+                            x.style = style.to_string();
+                            (*name, x)
+                        }));
+                        inside.push(("сеть", Widget::new(0, "net")));
+                    } else {
+                        inside.extend(crate::widgets::CLOCK_STYLES.iter().map(|(style, name)| {
                             let mut x = Widget::new(0, "clock");
                             x.style = style.to_string();
                             // белые точки рассчитаны на тёмную подложку, на светлой карточке нужны чёрные
                             x.terminal_black = light;
-                            let (img, size) = shown(&mut ui, &x);
-                            (*name, img, size)
-                        })
-                        .collect();
+                            (*name, x)
+                        }));
+                        inside.push(("плиточные часы", Widget::new(0, "tileclock")));
+                    }
+                    let made_looks: Vec<(&str, (Img, String))> = inside.iter().map(|(name, x)| (*name, shown(&mut ui, x))).collect();
                     let looks: Vec<Look> =
-                        clocks.iter().map(|(name, img, size)| Look { name, size, img, act: Act::EditAdd }).collect();
+                        made_looks.iter().map(|(name, (img, size))| Look { name, size, img, act: Act::EditAdd }).collect();
                     let page = match shot {
                         "looks" => Page::Looks { name: "часы", looks: &looks },
+                        "graphs" => Page::Looks { name: "графики", looks: &looks },
                         "drop" => Page::Drop(true),
                         "drag" => Page::Drop(false),
                         // виджеты плагинов здесь изображает музыка
-                        "plugins" => Page::Kinds { cards: &cards[6..7], find: &st.set_search, plugins: Some(true) },
+                        "plugins" => Page::Kinds { cards: &cards[3..4], find: &st.set_search, plugins: Some(true) },
                         _ => Page::Kinds { cards: &cards, find: &st.set_search, plugins: None },
                     };
-                    side(&mut ui, &st, &s, &page, 0, Preset::Medium);
+                    side(&mut ui, &st, &s, &page, match shot {
+                        "graphs" => 420,
+                        "still" if light => 240,
+                        _ => 0,
+                    }, Preset::Medium);
                     match shot {
                         "drag" => lifted(&mut ui, &s, held.at, &made[1].1, false),
                         "drop" => lifted(&mut ui, &s, R::new(-540, 560, to.w, to.h), &made[1].1, true),
