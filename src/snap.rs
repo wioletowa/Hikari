@@ -1895,6 +1895,7 @@ impl App {
                     "default".to_string(),
                     crate::i18n::tr("открыть").to_string(),
                 ),
+                ("open".to_string(), crate::i18n::tr("открыть").to_string()),
                 ("folder".to_string(), crate::i18n::tr("в папке").to_string()),
             ]
         } else {
@@ -1929,8 +1930,9 @@ impl App {
             return false;
         };
         match key {
-            "folder" => App::open_dir(p.display().to_string()),
-            _ => App::spawn(&["xdg-open".into(), p.display().to_string()]),
+            // у записи экрана здесь сама папка
+            _ if key == "folder" || p.is_dir() => App::open_dir(p.display().to_string()),
+            _ => App::open_image(p),
         }
         true
     }
