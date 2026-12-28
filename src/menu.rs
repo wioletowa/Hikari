@@ -1,9 +1,11 @@
-// Пиксельное меню у курсора: меню трея (dbusmenu, по уровням), меню окна (свернуть,
+// Меню у курсора: меню трея (dbusmenu, по уровням), меню окна (свернуть,
 // во весь экран, плавающим, поверх всех…), меню виджета в режиме расстановки.
 
 use crate::app::{App, SKind, State};
-use crate::font::{Fonts, PX};
+use crate::font::{px, Fonts, PX};
 use crate::gfx::{BoxStyle, R};
+use crate::ctlpanel::{blob, icon_mid};
+use crate::theme::{CLEAR, WHITE};
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
@@ -150,7 +152,7 @@ impl MenuState {
         if self.stack.len() > 1 {
             v.push(MItem {
                 label: "назад".into(),
-                icon: "up".into(),
+                icon: "left".into(),
                 enabled: true,
                 ..Default::default()
             });
@@ -161,17 +163,30 @@ impl MenuState {
 }
 
 const W_MIN: i32 = 230;
+/// поля рамки; строка внутри — капсула со своими полями
+const PAD: i32 = 8;
+const SIDE: i32 = 12;
+/// место под значок слева и стрелку справа
+const ICON: i32 = 30;
+const ARROW: i32 = 26;
+/// подпись меню и раздела
+const HEAD: i32 = 26;
 
-fn row_h(r: &MItem) -> i32 {
-    if r.sep {
-        7
-    } else if r.head {
-        20
-    } else if !r.chips.is_empty() {
-        26
-    } else {
-        22
+/// высота строки; n — сколько их всего: длинное меню программы стоит плотнее, чтобы влезть в экран
+fn row_h(r: &MItem, n: usize) -> i32 {
+    match r {
+        _ if r.sep => 11,
+        _ if r.head => HEAD,
+        _ if !r.chips.is_empty() => 38,
+        _ if n > 26 => 24,
+        _ => 32,
     }
+}
+
+/// есть ли у меню столбик значков: без них подписи стоят от края
+fn icons(rows: &[MItem]) -> i32 {
+    let has = |r: &MItem| !r.icon.is_empty() || r.check.is_some() || matches!(r.act, Some(MAct::TrayOpen(_)));
+    if rows.iter().any(has) { ICON } else { 0 }
 }
 
 pub fn size(m: &MenuState, f: &mut Fonts) -> (i32, i32) {
@@ -179,25 +194,16 @@ pub fn size(m: &MenuState, f: &mut Fonts) -> (i32, i32) {
         return crate::wpanel::size(w, m.nav, m.widget_fonts.options.len());
     }
     let rows = m.rows();
-    let mut w = W_MIN;
+    let col = icons(&rows);
+    let title = &m.top().0;
+    let mut w = W_MIN.max(f.width(px(14), crate::i18n::tr(title)) + 2 * (PAD + SIDE));
     for r in &rows {
-        let chips: i32 = r
-            .chips
-            .iter()
-            .map(|c| f.width(PX, crate::i18n::tr(&c.0)) + 14 + 4)
-            .sum();
-        let lw = if r.chips.is_empty() {
-            60
-        } else {
-            24 + chips + 16
-        };
-        w = w.max(f.width(PX, crate::i18n::tr(&r.label)) + lw);
+        let chips: i32 = r.chips.iter().map(|c| f.width(PX, crate::i18n::tr(&c.0)) + 24).sum();
+        let more = if r.chips.is_empty() { col + ARROW } else { chips + 6 + 20 };
+        w = w.max(f.width(PX, crate::i18n::tr(&r.label)) + more + 2 * (PAD + SIDE));
     }
-    let mut h = 8 + if m.top().0.is_empty() { 0 } else { 20 };
-    for r in &rows {
-        h += row_h(r);
-    }
-    (w.min(560) + 4, h + 4)
+    let h = 2 * PAD + if title.is_empty() { 0 } else { HEAD } + rows.iter().map(|r| row_h(r, rows.len())).sum::<i32>();
+    (w.min(620) + 4, h + 4)
 }
 
 /// меню; возвращает, где ловить мышь (рамка во время смены уровня меньше поверхности)
@@ -231,127 +237,89 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> Option<R> {
         None => (w, h),
     };
     let fr = R::new(0, 0, w - 4, h - 8);
-    ui.cv.pxbox(fr, &BoxStyle::new(t.panel, t.red).shadow(4));
+    ui.cv.pxbox(fr, &BoxStyle::new(t.panel, CLEAR).shadow(4).radius(24));
     ui.zone(fr, Act::Block, Cur::Default);
-    ui.cv.push_clip(fr.inset(1));
-    let mut y = 4;
+    ui.cv.push_clip(fr);
+    let rows = m.rows();
+    let col = icons(&rows);
+    let mut y = PAD;
+    let small = |ui: &mut Ui, y: i32, s: &str| {
+        ui.text_in(px(14), R::new(PAD + SIDE, y, fr.w - 2 * (PAD + SIDE), HEAD - 4), s, t.text_dim);
+    };
     let title = &m.top().0;
     if !title.is_empty() {
-        ui.text_in(PX, R::new(10, y, fr.w - 20, 20), title, t.red);
-        y += 20;
+        small(ui, y, title);
+        y += HEAD;
     }
-    for (i, it) in m.rows().iter().enumerate() {
+    for (i, it) in rows.iter().enumerate() {
+        let r = R::new(PAD, y, fr.w - 2 * PAD, row_h(it, rows.len()));
+        y += r.h;
         if it.sep {
-            ui.cv.fill(R::new(8, y + 3, fr.w - 16, 1), t.border);
-            y += 7;
+            ui.cv.fill(R::new(r.x + SIDE, r.cy(), r.w - 2 * SIDE, 1), t.border);
             continue;
         }
         if it.head {
-            ui.text_in(
-                PX,
-                R::new(10, y + 2, fr.w - 20, 18),
-                &it.label,
-                t.text_faint,
-            );
-            y += 20;
+            small(ui, r.y + 2, &it.label);
             continue;
         }
         if !it.chips.is_empty() {
-            let r = R::new(4, y, fr.w - 8, 26);
-            ui.text_in(PX, R::new(r.x + 6, r.y, r.w, r.h), &it.label, t.text);
-            // варианты прижаты вправо
-            let ws: Vec<i32> = it
-                .chips
-                .iter()
-                .map(|c| ui.f.width(PX, crate::i18n::tr(&c.0)) + 14)
-                .collect();
-            let mut x = r.right() - 4 - ws.iter().map(|w| w + 4).sum::<i32>() + 4;
+            ui.text_in(PX, R::new(r.x + SIDE, r.y, r.w, r.h), &it.label, t.text);
+            // варианты прижаты вправо, все в одной капсуле
+            let ws: Vec<i32> = it.chips.iter().map(|c| ui.w(PX, &c.0) + 24).collect();
+            let all = ws.iter().sum::<i32>() + 6;
+            let left = if it.label.is_empty() { r.x } else { r.right() - all };
+            blob(ui, R::new(left, r.y + 4, all, 30), 15, t.border);
+            let mut x = left + 3;
             for (j, (lab, _, on)) in it.chips.iter().enumerate() {
-                let b = R::new(x, r.y + 3, ws[j], 20);
+                let b = R::new(x, r.y + 7, ws[j], 24);
                 let hov = ui.hover(b);
-                let bg = if *on {
-                    t.red
-                } else if hov {
-                    t.surface_hi
-                } else {
-                    t.code_bg
-                };
-                ui.cv
-                    .pxbox(b, &BoxStyle::new(bg, if *on { t.red } else { t.border }));
-                ui.text_center(
-                    PX,
-                    b,
-                    lab,
-                    if *on {
-                        t.on_accent
-                    } else if hov {
-                        t.text_hi
-                    } else {
-                        t.text_dim
-                    },
-                );
+                if *on || hov {
+                    blob(ui, b, 12, if *on { t.red } else { t.dim });
+                }
+                ui.text_center(PX, b, lab, if *on { t.on_accent } else { t.text });
                 ui.zone(b, Act::MenuChip(i, j), Cur::Pointer);
-                x += ws[j] + 4;
+                x += ws[j];
             }
-            y += 26;
             continue;
         }
-        let r = R::new(4, y, fr.w - 8, 22);
         let hov = it.enabled && (ui.hover(r) || m.cur == Some(i));
+        let ink = match (it.enabled, it.danger, hov) {
+            (false, ..) => t.text_faint,
+            (_, true, true) => WHITE,
+            (_, true, false) => t.alert,
+            (.., true) => t.text_hi,
+            _ => t.text,
+        };
         if hov {
-            ui.cv
-                .fill(r, if it.danger { t.blood } else { t.surface_hi });
+            blob(ui, r, r.h / 2, if it.danger { t.alert } else { t.surface_hi.alpha(1.0) });
         }
-        let ic = R::new(r.x + 6, r.y, 14, r.h);
+        let ic = R::new(r.x + SIDE - 2, r.cy() - 10, 20, 20);
         if let Some(on) = it.check {
-            // флажок: квадрат с «лампочкой» (px.rs toggle)
-            let b = R::new(ic.x + 1, r.cy() - 6, 12, 12);
-            ui.cv.pxbox(b, &BoxStyle::new(t.code_bg, t.border));
+            // выбранное — с галочкой
             if on {
-                ui.cv.fill(R::new(b.x + 3, b.y + 3, 6, 6), t.ember);
+                icon_mid(ui, ic, "check", 18, ink);
             }
         } else if let Some(t) = match &it.act {
             // программа из списка трея — её же значок, что в баре (файл, тема или картинка)
             Some(MAct::TrayOpen(svc)) => st.tray.iter().find(|t| t.service == *svc),
             _ => None,
         } {
-            crate::bar::tray_icon(ui, t, ic.x - 1, r.cy() - 8, st.set.tray_pixel);
+            crate::bar::tray_icon(ui, t, ic.x + 2, r.cy() - 8, st.set.tray_pixel);
         } else if !it.icon.is_empty() {
             if crate::gfx::has_icon(&it.icon) {
-                ui.cv.icon_in(
-                    &it.icon,
-                    ic,
-                    2,
-                    if it.danger { t.ember } else { t.text_dim },
-                );
+                icon_mid(ui, ic, &it.icon, 18, ink);
             } else {
-                let name = it.icon.clone();
-                ui.app_icon(&name, ic.x - 1, r.cy() - 8, 16, 1.0);
+                ui.app_icon(&it.icon, ic.x, ic.y, 20, 1.0);
             }
         }
-        let c = if !it.enabled {
-            t.text_faint
-        } else if hov {
-            t.text_hi
-        } else {
-            t.text
-        };
-        ui.text_in(PX, R::new(r.x + 28, r.y, r.w - 46, r.h), &it.label, c);
+        ui.text_in(PX, R::new(r.x + SIDE + col, r.y, r.w - 2 * SIDE - col, r.h), &it.label, ink);
         if !it.children.is_empty() {
-            ui.text_right(PX, R::new(r.x, r.y, r.w - 6, r.h), "▸", t.text_dim);
+            icon_mid(ui, R::new(r.right() - SIDE - 14, r.cy() - 9, 18, 18), "right", 18, t.text_dim);
         }
         if it.enabled {
-            ui.zone(
-                r,
-                if i == 0 && m.stack.len() > 1 {
-                    Act::MenuBack
-                } else {
-                    Act::Menu(i)
-                },
-                Cur::Pointer,
-            );
+            let act = if i == 0 && m.stack.len() > 1 { Act::MenuBack } else { Act::Menu(i) };
+            ui.zone(r, act, Cur::Pointer);
         }
-        y += 22;
     }
     ui.cv.pop_clip();
     Some(R::new(0, 0, w, h + 4))
@@ -1034,5 +1002,67 @@ impl App {
         let mut m = MenuState::new(&out, x, y, &title, items);
         m.above = above;
         self.open_menu(m);
+    }
+}
+
+#[cfg(test)]
+mod looks {
+    use super::*;
+
+    #[test]
+    fn every_kind_of_row_fits_and_answers() {
+        let desk = |op| MAct::Desk(op, String::new());
+        let mut off = MItem::new("вставить", "copy", desk("paste"));
+        off.enabled = false;
+        let menus = [
+            ("desk", "рабочий стол", vec![
+                MItem::new("новая папка", "folder", desk("a")),
+                MItem::sub("новый документ", "pen", vec![MItem::new("пустой", "", desk("a"))]),
+                MItem::sep(),
+                off,
+                MItem::sep(),
+                MItem::new("открыть в файловом менеджере", "folder", desk("a")),
+                MItem::new("в корзину", "trash", desk("a")).danger(),
+            ]),
+            ("size", "размер", ["1×2", "2×2", "2×3"].iter().map(|s| MItem::new(s, "", desk("a")).check(*s == "1×2")).collect()),
+            ("plain", "", vec![
+                MItem::head("вид"),
+                MItem::chips("график", ["столбики", "линия"].iter().map(|s| (s.to_string(), desk("a"), *s == "линия")).collect()),
+                MItem::new("свернуть", "", desk("a")),
+            ]),
+            ("long", "программа", (0..40).map(|i| MItem::new(&format!("пункт {i}"), "", desk("a"))).collect()),
+        ];
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let mut f = Fonts::new();
+        let mut icons = crate::icons::Icons::new("hicolor");
+        for light in [false, true] {
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for (name, title, items) in &menus {
+                let live: usize = items.iter().map(|i| if i.chips.is_empty() { usize::from(i.enabled && !i.sep) } else { i.chips.len() }).sum();
+                let mut m = MenuState::new("", 0, 0, title, items.clone());
+                m.cur = Some(items.len() - 1);
+                let (w, h) = size(&m, &mut f);
+                let (w, h) = (w, h + 4);
+                assert!(h < 1040, "{name} {h}");
+                st.menu = Some(m);
+                let mut buf = vec![0u32; (w * h) as usize];
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                draw(&mut ui, &st, w, h).unwrap();
+                let frame = R::new(0, 0, w - 4, h - 8);
+                let hits: Vec<R> = ui.zones.iter().filter(|z| matches!(z.act, Act::Menu(_) | Act::MenuChip(..))).map(|z| z.r).collect();
+                assert_eq!(hits.len(), live, "{name}");
+                assert!(hits.iter().all(|r| *r == r.inter(&frame.inset(PAD))), "{name}");
+                if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                    let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                        let p = buf[(y as i32 * w + x as i32) as usize];
+                        image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                    });
+                    img.save(format!("{dir}/menu-{name}-{light}.png")).unwrap();
+                }
+            }
+        }
     }
 }
