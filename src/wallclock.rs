@@ -51,7 +51,7 @@ pub fn on(st: &State) -> bool {
 }
 
 fn shows_weather(w: &Widget) -> bool {
-    w.weather && crate::widgets::clock_style_of(w) == "digits"
+    w.weather && !crate::widgets::modern_clock_face(w)
 }
 
 /// верхняя строка (дата, погода) — её высота с отступом; 0 — строки нет
@@ -290,7 +290,7 @@ pub(crate) fn draw_with_clock_contrast(
     } else {
         crate::widgets::clock_fit_with_contrast(ui, w, frame, c, contrast);
     }
-    // погода — строкой в правом верхнем углу (только для стиля «цифры», где есть её переключатель)
+    // погода — строкой в правом верхнем углу (у видов, где есть её переключатель)
     if !compact && shows_weather(w) {
         if let Some(wt) = crate::weather::ready(st) {
             let f = crate::font::PX;

@@ -23,7 +23,6 @@ pub const KINDS: &[(&str, &str)] = &[
     (crate::screen_time_ui::KIND, "экранное время"),
     ("plugin", "плагин"),
     ("cal", "календарь"),
-    ("timer", "таймер"),
     ("notes", "заметки"),
     ("wallclock", "часы"),
 ];
@@ -66,12 +65,6 @@ pub const TILE_DIRECTIONS: &[(&str, &str)] = &[
 pub fn styled_media(w: &Widget) -> bool {
     w.kind == "media" && matches!(media_look(w), "cover" | "dot")
 }
-/// что слева у карточки музыки: обложка или пластинка (из угла, крупно)
-pub const DISCS: &[(&str, &str)] = &[
-    ("cover", "обложка"),
-    ("corner", "из угла"),
-    ("big", "крупно"),
-];
 /// пройденная часть полосы у карточки музыки
 pub const PROGRESS: &[(&str, &str)] = &[
     ("snake", "змейка"),
@@ -196,19 +189,13 @@ fn ink_with(
 
 const GAP: i32 = 10;
 
-/// стили часов (поле style): «цифры» — исходный вид, остальные рисует clock_styled
+/// стили часов (поле style)
 pub const CLOCK_STYLES: &[(&str, &str)] = &[
-    ("digits", "цифры"),
     ("stack", "стопка"),
-    ("arc", "дуга"),
     ("matrix", "Терминал"),
     ("monoblock", "Моноблок"),
     ("standby", "StandBy"),
-    ("expressive", "Expressive Stack"),
-    ("day", "полоса дня"),
-    ("wave", "волнистый"),
     ("tonal", "тональный"),
-    ("analog", "стрелки"),
 ];
 
 pub fn clock_style_of(w: &Widget) -> &str {
@@ -223,13 +210,13 @@ fn clock_style(w: &Widget) -> &str {
     if CLOCK_STYLES.iter().any(|x| x.0 == s) {
         s
     } else {
-        "digits"
+        "stack"
     }
 }
 
 pub(crate) fn modern_clock_face(w: &Widget) -> bool {
     matches!(w.kind.as_str(), "clock" | "wallclock")
-        && matches!(clock_style(w), "matrix" | "monoblock" | "standby" | "expressive")
+        && matches!(clock_style(w), "matrix" | "monoblock" | "standby")
 }
 
 pub(crate) fn clock_face_shows_seconds(w: &Widget) -> bool {
@@ -237,33 +224,6 @@ pub(crate) fn clock_face_shows_seconds(w: &Widget) -> bool {
 }
 
 pub(crate) const TERMINAL_INKS: &[(&str, &str)] = &[("white", "белые"), ("black", "чёрные")];
-
-fn expressive_values(t: &Theme) -> [C; 2] {
-    if t.light {
-        [C::hex(0x653c87), C::hex(0x315b8e)]
-    } else {
-        [C::hex(0xddbbf9), C::hex(0xa8cffa)]
-    }
-}
-
-pub(crate) fn expressive_inks(t: &Theme, w: &Widget) -> [C; 2] {
-    let auto = expressive_values(t);
-    let resolve = |value: &str, fallback| {
-        if COLORS.iter().any(|&(v, _)| v == value) || crate::theme::parse_hex(value).is_some() {
-            if let Some(rgb) = crate::theme::parse_hex(value) {
-                C::hex(rgb)
-            } else {
-                color(t, value)
-            }
-        } else {
-            fallback
-        }
-    };
-    [
-        resolve(&w.expressive_hours_color, auto[0]),
-        resolve(&w.expressive_minutes_color, auto[1]),
-    ]
-}
 
 fn size_k(w: &Widget) -> usize {
     match w.size.as_str() {
@@ -274,8 +234,6 @@ fn size_k(w: &Widget) -> usize {
 }
 
 const MX_CELL: [i32; 3] = [8, 12, 16];
-const ARC_D: [i32; 3] = [120, 160, 220];
-const WAVE_D: [i32; 3] = [130, 170, 230];
 /// матрица с секундами: 17 клеток «чч:мм», клетка зазора и «сс» клетками вдвое мельче (7 полуклеток)
 const MX_COLS_SEC: i32 = 22;
 
@@ -342,19 +300,6 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         0
     };
     match clock_style(w) {
-        "stack" => {
-            let i = ink(f, font::px([64, 96, 128][k]), "00");
-            let sec = if w.seconds {
-                ink(f, font::px([32, 48, 64][k]), "00").1 + GAP
-            } else {
-                0
-            };
-            (
-                i.3.max(dw) + 2 * pad,
-                2 * i.1 + GAP + sec + date_h + 2 * pad,
-            )
-        }
-        "arc" | "analog" => (ARC_D[k] + 2 * pad, ARC_D[k] + 2 * pad),
         "tonal" => {
             let i = ink(f, font::px([48, 64, 96][k]), "00:00");
             let chip = if w.clock_date() { GAP + 22 } else { 0 };
@@ -363,7 +308,6 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
                 i.1 + 28 + GAP + 6 + chip + 2 * pad,
             )
         }
-        "wave" => (WAVE_D[k] + 2 * pad, WAVE_D[k] + 2 * pad),
         "matrix" => {
             let c = MX_CELL[k];
             let cols = if w.seconds { MX_COLS_SEC } else { 17 };
@@ -375,22 +319,17 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         "monoblock" | "standby" => {
             ([260, 340, 460][k] + 2 * pad, [92, 130, 170][k] + date_h + 2 * pad)
         }
-        "expressive" => ([126, 172, 224][k] + 2 * pad, [166, 236, 300][k] + date_h + 2 * pad),
-        "day" => {
-            let i = ink(
-                f,
-                font::px([32, 48, 64][k]),
-                if w.seconds { "00:00:00" } else { "00:00" },
-            );
-            (
-                [180, 240, 320][k].max(i.3) + 2 * pad,
-                i.1 + GAP + 8 + 6 + 16 + date_h + 2 * pad,
-            )
-        }
         _ => {
-            let i = ink(f, font::px([48, 64, 96][k]), "00:00");
-            let sec = if w.seconds { GAP + 4 } else { 0 };
-            (i.3.max(dw) + 2 * pad, i.1 + sec + date_h + 2 * pad)
+            let i = ink(f, font::px([64, 96, 128][k]), "00");
+            let sec = if w.seconds {
+                ink(f, font::px([32, 48, 64][k]), "00").1 + GAP
+            } else {
+                0
+            };
+            (
+                i.3.max(dw) + 2 * pad,
+                2 * i.1 + GAP + sec + date_h + 2 * pad,
+            )
         }
     }
 }
@@ -449,9 +388,6 @@ pub(crate) fn clock_fit_with_contrast(
             ),
             "monoblock" => crate::widget_clock_matrix::draw_monoblock(ui, inner, hm, date.as_deref(), c, contrast),
             "standby" => crate::widget_clock_bold::draw_standby(ui, inner, hm, date.as_deref(), c),
-            "expressive" => crate::widget_clock_bold::draw_expressive(
-                ui, inner, hm, date.as_deref(), expressive_inks(&t, w),
-            ),
             _ => {}
         }
         ui.cv.pop_clip();
@@ -461,7 +397,6 @@ pub(crate) fn clock_fit_with_contrast(
     let inner = R::new(r.x + pad, r.y + pad, r.w - 2 * pad, r.h - 2 * pad);
     let (hh, mm) = (format!("{:02}", hikari_px::time::hour(&tm)), format!("{:02}", tm.min));
     let hm = format!("{}:{}", hh, mm);
-    let blink = w.seconds && tm.sec % 2 == 1;
     let date = w.clock_date().then(|| date_fit(ui.f, inner.w));
     let date_h = if date.is_some() { GAP + 12 } else { 0 };
     // блок часов (без даты): высота считается заранее — всё вместе ставится по середине
@@ -504,114 +439,7 @@ pub(crate) fn clock_fit_with_contrast(
             }
             draw_date(ui, y + 2 * h1 + GAP + sh);
         }
-        "arc" | "wave" => {
-            let d = inner.w.min(inner.h);
-            let (ccx, ccy) = (cx, inner.y + inner.h / 2);
-            if style == "arc" {
-                // дуга 270°, снизу открыта: секунды или минуты часа
-                let frac = if w.seconds {
-                    tm.sec as f32 / 60.0
-                } else {
-                    tm.min as f32 / 60.0
-                };
-                let lw = (d as f32 / 26.0).clamp(4.0, 12.0);
-                let rad = (d as f32 - lw) / 2.0 - 2.0;
-                let mid = (ccx as f32, ccy as f32);
-                crate::smooth::arc(ui, mid, rad, lw, 225.0, 270.0, t.border);
-                crate::smooth::arc(ui, mid, rad, lw, 225.0, (270.0 * frac).max(0.5), c);
-                let face = fit_face(ui.f, &hm, d * 3 / 5, d / 4);
-                let th = ink(ui.f, face, &hm).1;
-                let ty = ccy - th / 2 - if w.clock_date() { 8 } else { 0 };
-                ink_center(ui, face, ccx, ty, &hm, t.text);
-                if w.clock_date() {
-                    let sd = format!(
-                        "{} {}",
-                        tm.day,
-                        crate::i18n::tr(RU_MON[(tm.mon - 1) as usize])
-                    );
-                    ink_center(ui, PX, ccx, ty + th + 8, &sd, t.text_dim);
-                }
-            } else {
-                let base = d as f32 / 2.0 - 6.0;
-                let amp = (d as f32 / 40.0).clamp(2.0, 8.0);
-                // с секундами линия заполняется от верха по часовой: пройденное — акцентом
-                let filled = if w.seconds { tm.sec as f32 / 60.0 } else { 1.0 };
-                let rest = t.border;
-                crate::smooth::outline(
-                    ui,
-                    (ccx as f32, ccy as f32),
-                    base + amp,
-                    &|a| base + amp * (a * 12.0).cos(),
-                    c.fade(0.12),
-                    (d as f32 / 50.0).clamp(2.5, 6.0),
-                    &|a| if a / std::f32::consts::TAU < filled { c } else { rest },
-                );
-                let face = fit_face(ui.f, "00", d / 2, d / 4);
-                let h1 = ink(ui.f, face, &hh).1;
-                let total = h1 * 2 + 6;
-                ink_center(ui, face, ccx, ccy - total / 2, &hh, t.text);
-                ink_center(ui, face, ccx, ccy - total / 2 + h1 + 6, &mm, c);
-            }
-        }
-        "tonal" => tonal(ui, w, &tm, inner, c, &hm),
-        "analog" => analog(ui, w, &tm, inner, c),
-        "day" => {
-            // с секундами — «чч:мм:сс», секунды акцентом
-            let full = if w.seconds {
-                format!("{}:{:02}", hm, tm.sec)
-            } else {
-                hm.clone()
-            };
-            let face = fit_face(ui.f, &full, inner.w, avail_h - GAP - 8 - 6 - 16);
-            let i = ink(ui.f, face, &full);
-            let th = i.1;
-            let bh = th + GAP + 8 + 6 + 16;
-            let y = inner.y + (avail_h - bh) / 2;
-            let x0 = cx - i.3 / 2 - i.2;
-            let hw = ui.text(face, x0, y - i.0, &hm, t.text);
-            if w.seconds {
-                ui.text(face, x0 + hw, y - i.0, &format!(":{:02}", tm.sec), c);
-            }
-            let by = y + th + GAP;
-            let frac = (tm.hour as f32 * 60.0 + tm.min as f32 + tm.sec as f32 / 60.0) / 1440.0;
-            let seg = (inner.w / 6).clamp(12, 96);
-            ui.cv.gauge(
-                R::new(inner.x, by, inner.w, 8),
-                seg,
-                frac,
-                c,
-                t.border.fade(0.6),
-                2,
-            );
-            let ly = by + 8 + 6;
-            ui.text_in(PX, R::new(inner.x, ly, 40, 16), "00", t.text_faint);
-            ui.text_right(PX, R::new(inner.x, ly, inner.w, 16), "24", t.text_faint);
-            ui.text_center(
-                PX,
-                R::new(inner.x, ly, inner.w, 16),
-                &crate::tf!("{:.0}% дня", "{:.0}% of day", frac * 100.0),
-                t.text_dim,
-            );
-            draw_date(ui, ly + 16 - GAP + 4);
-        }
-        _ => {
-            // цифры: «чч:мм», под ними — полоса секунд
-            let sec_h = if w.seconds { GAP + 4 } else { 0 };
-            let face = fit_face(ui.f, &hm, inner.w, avail_h - sec_h);
-            let i = ink(ui.f, face, &hm);
-            let y = inner.y + (avail_h - (i.1 + sec_h)) / 2;
-            let mut x = cx - i.3 / 2 - i.2;
-            let ty = y - i.0;
-            x += ui.text(face, x, ty, &hh, t.text);
-            x += ui.text(face, x, ty, ":", if blink { t.dim } else { c });
-            ui.text(face, x, ty, &mm, t.text);
-            let mut bottom = y + i.1;
-            if w.seconds {
-                ui.cv.gauge(R::new(cx - i.3 / 2, bottom + GAP, i.3, 4), 1, (tm.sec + 1) as f32 / 60.0, c, t.border, 0);
-                bottom += sec_h;
-            }
-            draw_date(ui, bottom);
-        }
+        _ => tonal(ui, w, &tm, inner, c, &hm),
     }
 }
 
@@ -679,42 +507,6 @@ fn tonal(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, inner: R, c: C, hm: &st
     }
 }
 
-/// стрелки: чёрточки часов по кругу, четверти длиннее, стрелки с круглыми концами
-fn analog(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, inner: R, c: C) {
-    use crate::smooth::line;
-    let t = ui.t;
-    let d = inner.w.min(inner.h) as f32;
-    let (cx, cy) = (inner.x as f32 + inner.w as f32 / 2.0, inner.y as f32 + inner.h as f32 / 2.0);
-    let rad = d / 2.0 - 2.0;
-    let thin = (d / 55.0).clamp(1.5, 6.0);
-    let at = |deg: f32, r: f32| {
-        let a = (deg - 90.0).to_radians();
-        (cx + r * a.cos(), cy + r * a.sin())
-    };
-    for h in 0..12 {
-        let (big, deg) = (h % 3 == 0, h as f32 * 30.0);
-        let len = rad * if big { 0.16 } else { 0.08 };
-        let out = rad - thin / 2.0;
-        line(ui, at(deg, out - len), at(deg, out), thin, if big { c } else { t.text_faint });
-    }
-    if w.clock_date() {
-        let sd = format!("{}", tm.day);
-        let i = ink(ui.f, PX, &sd);
-        ui.text(PX, (cx + rad * 0.55) as i32 - i.3 / 2 - i.2, cy as i32 - i.1 / 2 - i.0, &sd, t.text_dim);
-    }
-    let m = tm.min as f32 + tm.sec as f32 / 60.0;
-    let h = (tm.hour % 12) as f32 + m / 60.0;
-    let mid = (cx, cy);
-    line(ui, mid, at(h * 30.0, rad * 0.5), thin * 2.4, t.text);
-    line(ui, mid, at(m * 6.0, rad * 0.74), thin * 1.6, t.text);
-    if w.seconds {
-        let deg = tm.sec as f32 * 6.0;
-        line(ui, at(deg + 180.0, rad * 0.14), at(deg, rad * 0.82), (thin * 0.7).max(1.2), c);
-    }
-    let hub = thin * 4.0;
-    ui.cv.smooth_dot(cx - hub / 2.0, cy - hub / 2.0, hub, c);
-}
-
 /// виджет всплывает при появлении на столько px (render.rs): подложка — ниже этого поля
 pub const RISE: i32 = 16;
 
@@ -725,7 +517,7 @@ pub fn min_size(kind: &str) -> (i32, i32) {
         "graph" | "net" | "script" | "plugin" => (160, 72),
         "media" => (240, 96),
         "cal" => (200, 190),
-        "timer" | "notes" => (160, 100),
+        "notes" => (160, 100),
         _ => (120, 72),
     }
 }
@@ -793,8 +585,6 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         (280, 280)
     } else if w.kind == "media" && media_look(w) == "card" {
         crate::vinyl::card_size(&w.size)
-    } else if w.kind == "timer" {
-        crate::timer::size(&w.size)
     } else if w.kind == "notes" {
         crate::notes::size(&w.size)
     } else {
@@ -835,21 +625,6 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
         "terminal_ink" if matches!(w.kind.as_str(), "clock" | "wallclock") => {
             w.terminal_black = val == "black";
         }
-        key @ ("expressive_hours" | "expressive_minutes")
-            if matches!(w.kind.as_str(), "clock" | "wallclock") => {
-            let slot = if key == "expressive_hours" {
-                &mut w.expressive_hours_color
-            } else {
-                &mut w.expressive_minutes_color
-            };
-            *slot = if let Some(rgb) = crate::theme::parse_hex(val) {
-                C::hex(rgb).hex_str()
-            } else if COLORS.iter().any(|&(v, _)| v == val) {
-                val.into()
-            } else {
-                String::new()
-            };
-        }
         "source" => w.source = val.into(),
         "style" if matches!(w.kind.as_str(), "clock" | "wallclock") && val == "terminal" => {
             w.style = "matrix".into();
@@ -876,18 +651,6 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
         }
         "frame" => w.frame = !w.frame,
         "bt_fixed_slots" if w.kind == "btbattery" => w.bt_fixed_slots = !w.bt_fixed_slots,
-        // вид часов: циферблат остаётся, если он того же вида, иначе — первый из вида
-        "clock_type" => {
-            let analog = crate::wpanel::is_analog(clock_style(w));
-            if (val == "analog") != analog {
-                w.style = if val == "analog" {
-                    crate::wpanel::ANALOG[0]
-                } else {
-                    crate::wpanel::DIGITAL[0]
-                }
-                .into();
-            }
-        }
         // «сбросить»: вид по умолчанию, место и стиль циферблата остаются
         "reset" => {
             let d = Widget::new(w.id, &w.kind);
@@ -900,8 +663,6 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.seconds = d.seconds;
             w.date = d.date;
             w.terminal_black = d.terminal_black;
-            w.expressive_hours_color.clear();
-            w.expressive_minutes_color.clear();
             w.anim = d.anim;
             w.w = 0;
             w.h = 0;
@@ -934,7 +695,6 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.h = 0;
         }
         "progress" => w.progress = val.into(),
-        "disc" => w.disc = val.into(),
         "label" => w.label = !w.label,
         "pixel_art" => w.pixel_art = !w.pixel_art,
         "seconds" => w.seconds = !w.seconds,
@@ -993,7 +753,6 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
             match media_look(w) {
                 "eq" => items.push(MItem::chips("эквалайзер", ch("style", STYLES, &w.style))),
                 "card" => {
-                    items.push(MItem::chips("слева", ch("disc", DISCS, or(&w.disc, "cover"))));
                     items.push(MItem::chips(
                         "прогресс",
                         ch("progress", PROGRESS, or(&w.progress, "snake")),
@@ -1009,12 +768,12 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
         "clock" | "wallclock" => {
             if clock_face_shows_seconds(w) {
                 show.push(tog(
-                    if clock_style(w) == "arc" { "секунды по дуге" } else { "секунды" },
+                    "секунды",
                     "seconds", w.seconds,
                 ));
             }
             show.push(tog("дата", "date", w.clock_date()));
-            if w.kind == "wallclock" && clock_style(w) == "digits" {
+            if w.kind == "wallclock" && !modern_clock_face(w) {
                 show.push(tog("погода", "weather", w.weather));
             }
         }
@@ -1056,12 +815,6 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
         "matrix" if modern_clock_face(w) => {
             let ink = if w.terminal_black { "black" } else { "white" };
             items.push(MItem::chips("цвет точек", ch("terminal_ink", TERMINAL_INKS, ink)));
-        }
-        "expressive" if modern_clock_face(w) => {
-            let mut opts = vec![("", "по умолчанию")];
-            opts.extend_from_slice(&COLORS[..5]);
-            items.push(MItem::chips("цвет часов", ch("expressive_hours", &opts, &w.expressive_hours_color)));
-            items.push(MItem::chips("цвет минут", ch("expressive_minutes", &opts, &w.expressive_minutes_color)));
         }
         _ => items.push(MItem::chips("цвет", ch("color", &COLORS[..5], &w.color))),
     }
@@ -1506,34 +1259,9 @@ pub(crate) fn compact_widget(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
         return;
     }
     let tm = local_now();
-    if matches!(w.kind.as_str(), "clock" | "wallclock") && clock_style(w) == "analog"
-        && r.w.min(r.h) >= 24
-    {
-        let mut compact = w.clone();
-        compact.date = Some(false);
-        analog(ui, &compact, &tm, r, c);
-        return;
-    }
-    let mut time_area = r;
+    let time_area = r;
     let label = match w.kind.as_str() {
         "clock" | "wallclock" => format!("{:02}:{:02}", hikari_px::time::hour(&tm), tm.min),
-        "timer" => {
-            let timer = st.timers.get(&w.id).cloned().unwrap_or_default();
-            if r.w >= 44 && r.h >= 37 {
-                let b = (r.w - 2) / 2;
-                let y = r.bottom() - 18;
-                ui.button(R::new(r.x, y, b, 18), "",
-                    if timer.running() {"pause"} else {"play"},
-                    Tone::Primary, false, timer.running() || timer.left > 0
-                        || (timer.set > 0 && !timer.done), Act::TimerGo(w.id));
-                ui.button(R::new(r.x+b+2, y, b, 18), "", "stop",
-                    Tone::Plain, false, timer.set > 0 || timer.done || timer.left > 0,
-                    Act::TimerReset(w.id));
-                time_area.h -= 20;
-            }
-            ui.zone(time_area, Act::TimerWheel(w.id), Cur::Default);
-            crate::timer::fmt(timer.shown(hikari_px::time::unix_now()))
-        }
         "media" if !st.media.title.is_empty() && r.w >= 18 && r.h >= 18 => {
             let side = r.w.min(r.h).min(30);
             let btn = R::new(r.x, r.cy()-side/2, side, side);
@@ -1775,17 +1503,6 @@ fn draw_widget_content(
                 false,
             );
         }
-        "timer" => {
-            let pad = if w.frame {(r.w.min(r.h)/18).clamp(4,12)} else {4};
-            crate::timer::draw(
-                ui,
-                st,
-                id,
-                &w.size,
-                R::new(pad, pad, r.w - 2 * pad, r.h - 2 * pad),
-                c,
-            );
-        }
         "notes" => {
             let pad = if w.frame { 12 } else { 4 };
             crate::notes::draw(
@@ -1918,9 +1635,7 @@ pub(crate) fn compact_media(ui:&mut Ui, st:&State,w:&Widget,r:R,c:C) {
     let live=!st.media.title.is_empty();
     let side=(r.h-8).clamp(24,64).min((r.w/3).max(1));
     let art=R::new(r.x,r.cy()-side/2,side,side);
-    if media_look(w)=="card" && crate::vinyl::has_disc(w) {
-        crate::vinyl::compact_disc(ui,st,art,c);
-    } else if let Some(img)=st.art.get(&st.media.art).cloned().flatten() {
+    if let Some(img)=st.art.get(&st.media.art).cloned().flatten() {
         crate::barpop::picture(ui,art,12,|ui|ui.cv.image_scaled(&img,art,1.0));
     } else { ui.cv.icon_in("music",art,2,t.dim); }
     let col=R::new(art.right()+6,r.y,(r.right()-art.right()-6).max(1),r.h);
@@ -2342,7 +2057,6 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "vinyl" => "vinyl",
         "plugin" => "grid",
         "cal" => "cal",
-        "timer" => "timer",
         "notes" => "pen",
         _ => "grid",
     }
@@ -2463,7 +2177,7 @@ impl App {
             wanted.entry(out.clone()).or_default().push((z,id,*r));
         }
         for ws in wanted.values_mut() {
-            // Временная рамка пластинки не мешает остальным. При появлении
+            // Временная рамка карточки музыки не мешает остальным. При появлении
             // добавляем её в конец слоя, не пересоздавая давно видимые поверхности.
             ws.sort_by_key(|&(z,id,_)| {
                 let flow = self.st.flow_platform.show_vinyl && self.st.set.widgets.iter()
@@ -2775,9 +2489,6 @@ mod tests {
         for (look, _) in MEDIA_LOOKS {
             add("media", &|w| w.look = look.to_string());
         }
-        for disc in ["big", "corner"] {
-            add("media", &|w| (w.look, w.disc) = ("card".into(), disc.into()));
-        }
         for (style, _) in STYLES {
             add("graph", &|w| w.style = style.to_string());
         }
@@ -2791,9 +2502,6 @@ mod tests {
         for i in 0..90 {
             st.sys.h_cpu.push(0.4 + 0.3 * (i as f32 * 0.4).sin());
         }
-        if let Some(w) = list.iter().find(|w| w.kind == "timer") {
-            st.timers.insert(w.id, crate::timer::Timer { set: 900, left: 560, ..Default::default() });
-        }
         st.viz = (0..32).map(|i| 0.5 + 0.4 * (i as f32 * 0.7).sin()).collect();
         st.set.widgets = list;
         let mut f = crate::font::Fonts::new();
@@ -2801,7 +2509,7 @@ mod tests {
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
-            let mut img = image::RgbImage::from_fn(1500, 3000, |x, y| image::Rgb([70 + (x / 24) as u8, 84 + (y / 40) as u8, 104]));
+            let mut img = image::RgbImage::from_fn(1500, 2100, |x, y| image::Rgb([70 + (x / 24) as u8, 84 + (y / 40) as u8, 104]));
             let (mut x, mut y, mut low) = (12, 12, 0);
             for w in &st.set.widgets {
                 let span = crate::widget_layout::catalog(w).default;
@@ -2818,7 +2526,7 @@ mod tests {
                 draw(&mut ui, &st, w.id, ww, hh);
                 for (i, v) in buf.iter().enumerate() {
                     let (px, py) = (x + i as i32 % ww, y + i as i32 / ww);
-                    if px < 1500 && py < 3000 {
+                    if px < 1500 && py < 2100 {
                         let q = img.get_pixel_mut(px as u32, py as u32);
                         let a = v >> 24;
                         for (c, s) in q.0.iter_mut().zip([16, 8, 0]) {
@@ -2869,7 +2577,7 @@ mod tests {
         for kind in ["clock", "wallclock"] {
             let w = &mut Widget::new(1, kind);
             assert!(w.clock_date(), "дата обычного старого циферблата остаётся");
-            for style in ["matrix", "monoblock", "standby", "expressive"] {
+            for style in ["matrix", "monoblock", "standby"] {
                 set_opt(w, "style", style);
                 assert!(!w.clock_date(), "{kind}/{style}");
             }
@@ -2961,11 +2669,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_clock_face_keeps_widget_identity_and_uses_neutral_digits() {
+    fn unknown_clock_face_keeps_widget_identity_and_becomes_a_stack() {
         let w: Widget = serde_json::from_str(
             r#"{"id":91,"kind":"wallclock","style":"unavailable_face","date":false,"auto":false}"#,
         ).unwrap();
-        assert_eq!(clock_style_of(&w), "digits");
+        assert_eq!(clock_style_of(&w), "stack");
         assert_eq!(w.id, 91);
         assert_eq!(w.kind, "wallclock");
         assert!(!w.clock_date());
@@ -2975,22 +2683,24 @@ mod tests {
 
     #[test]
     fn new_clock_options_do_not_change_any_other_widget_setting() {
-        let t = Theme::new(0x4ab79d, 0.3, 0.9, 0.4, 1.0, false);
         let mut w = Widget::new(4,"clock");
-        set_opt(&mut w, "style", "expressive");
-        let initially = expressive_inks(&t, &w);
-        set_opt(&mut w, "expressive_hours", "#fc618d");
-        let after_hours = expressive_inks(&t, &w);
-        assert_eq!(after_hours, [C::hex(0xfc618d), initially[1]]);
-        set_opt(&mut w, "expressive_minutes", "#93abfe");
-        assert_eq!(expressive_inks(&t, &w), [C::hex(0xfc618d), C::hex(0x93abfe)]);
         set_opt(&mut w, "style", "matrix");
         set_opt(&mut w, "terminal_ink", "black");
         assert!(w.terminal_black);
-        assert_eq!(w.expressive_hours_color, "#fc618d");
-        assert_eq!(w.expressive_minutes_color, "#93abfe");
         assert_eq!(w.color, "accent");
         assert!(!w.clock_date());
+    }
+
+    #[test]
+    fn removed_faces_and_the_timer_leave_the_desktop() {
+        let mut s: crate::config::Settings = serde_json::from_str(
+            r#"{"widgets":[
+                {"id":1,"kind":"clock","style":"expressive"},{"id":2,"kind":"timer"},
+                {"id":3,"kind":"wallclock","style":"analog"},{"id":4,"kind":"clock","style":"terminal"}]}"#,
+        ).unwrap();
+        s.sanitize();
+        let left: Vec<_> = s.widgets.iter().map(|w| (w.id, w.style.as_str())).collect();
+        assert_eq!(left, [(1, "stack"), (3, "stack"), (4, "matrix")]);
     }
 
     #[test]

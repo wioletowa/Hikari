@@ -1076,7 +1076,7 @@ mod tests {
     #[test]
     fn shift_all_four_sides_are_exact_and_keep_the_opposite_edge() {
         for edge in 0..4 {
-            let (mut st, grid, mut g) = resize_fixture("timer", Span::new(2, 2), false);
+            let (mut st, grid, mut g) = resize_fixture("photo", Span::new(2, 2), false);
             let f = g.from;
             g.motion = Motion::Edge(edge);
             g.dx = 13;
@@ -1182,7 +1182,7 @@ mod tests {
 
     #[test]
     fn shift_resize_overlap_and_release_modifier_are_not_taken_from_stale_preview() {
-        let (mut st, grid, mut g) = resize_fixture("timer", Span::new(2, 2), false);
+        let (mut st, grid, mut g) = resize_fixture("photo", Span::new(2, 2), false);
         g.dx = 134;
         g.dy = 99;
         let f = g.from;
@@ -1211,7 +1211,7 @@ mod tests {
 
     #[test]
     fn custom_move_keeps_pixels_with_shift_and_catalog_restores_a_grid_span() {
-        let (mut st, grid, mut g) = resize_fixture("timer", Span::new(2, 2), false);
+        let (mut st, grid, mut g) = resize_fixture("photo", Span::new(2, 2), false);
         g.dx = -9999;
         assert!(commit_gesture(&mut st, &g, true));
         let (_, r) = result(&st, &grid);
@@ -1290,7 +1290,7 @@ mod tests {
         st.editing = true;
         st.widget_edit_out = out.into();
         st.widget_grids.insert(out.into(), g);
-        st.set.widgets = vec![Widget::new(1, "timer"), Widget::new(2, "timer")];
+        st.set.widgets = vec![Widget::new(1, "photo"), Widget::new(2, "photo")];
         let one = Span::new(1, 1);
         let mut layout = Layout::default();
         for (id, c) in [(1, 0), (2, 2)] {
@@ -1357,7 +1357,7 @@ mod tests {
         let out = "fixture";
         st.widget_grids.insert(out.into(), g);
         for (id, kind, span) in [
-            (1, "timer", Span::new(1, 1)),
+            (1, "photo", Span::new(1, 1)),
             (2, "media", Span::new(2, 1)),
             (3, "cal", Span::new(2, 2)),
         ] {

@@ -511,7 +511,7 @@ impl App {
                 }
                 self.dirty(&SKind::Widget(id));
             }
-            MAct::Widget(id, key @ ("terminal_ink" | "expressive_hours" | "expressive_minutes"), val) => {
+            MAct::Widget(id, key @ "terminal_ink", val) => {
                 if let Some(w) = self.st.set.widget_mut(id) {
                     crate::widgets::set_opt(w, key, &val);
                 }

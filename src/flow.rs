@@ -117,7 +117,7 @@ impl Hold {
             NoAnimations => "без анимаций",
             NightLight => "ночной свет",
             HidePhotos => "спрятать фото-виджеты",
-            ShowVinyl => "показать пластинку",
+            ShowVinyl => "показать карточку музыки",
             PowerSaver => "экономия энергии",
             Performance => "производительность",
             Volume { .. } => "громкость",

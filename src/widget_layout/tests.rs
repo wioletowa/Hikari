@@ -155,12 +155,11 @@ fn nine_catalogs_and_plugin_metadata_are_discrete_and_valid() {
         "media",
         "plugin",
         "cal",
-        "timer",
         "notes",
         "wallclock",
     ] {
         for style in [
-            "digits", "stack", "arc", "analog", "wave", "day", "matrix", "tonal",
+            "stack", "matrix", "monoblock", "standby", "tonal",
         ] {
             let mut w = Widget::new(1, k);
             w.style = style.into();
@@ -294,18 +293,16 @@ fn editor_reveals_disabled_without_rearranging_active_widgets() {
 fn dense_720_with_bar_and_dock_still_supports_compact_variants() {
     let g = Grid::new(Preset::Dense, (1280, 720), R::new(0, 32, 1280, 632)).unwrap();
     for (kind, style, look, span) in [
-        ("clock", "arc", "", (1, 1)),
         ("clock", "stack", "", (1, 2)),
         ("clock", "matrix", "", (2, 1)),
         ("clock", "tonal", "", (2, 2)),
-        ("wallclock", "analog", "", (2, 2)),
+        ("wallclock", "stack", "", (2, 2)),
         ("graph", "", "", (2, 1)),
         ("net", "", "", (2, 1)),
         ("media", "", "eq", (2, 1)),
         ("media", "", "eq", (2, 2)),
         ("media", "", "card", (3, 1)),
         ("cal", "", "", (2, 2)),
-        ("timer", "", "", (1, 1)),
         ("notes", "", "", (2, 2)),
     ] {
         let mut w = Widget::new(1, kind);
@@ -324,11 +321,12 @@ fn content_fit_falls_back_then_restores_the_original_span() {
     let wide = grid(Preset::Dense, 1280, 720);
     let tiny = grid(Preset::Dense, 320, 185);
     let wanted = Span::new(1, 1);
-    let timer = catalog(&Widget::new(2, "timer"));
+    let kind = crate::screen_time_ui::KIND;
+    let small = catalog(&Widget::new(2, kind));
     assert!(tiny.size(wanted).is_some());
-    assert!(!timer.fits(&tiny, wanted));
-    assert_eq!(timer.closest(&tiny, 1, 1), Some(Span::new(2, 2)));
-    assert_eq!(effective_span(&wide, &timer, wanted), Some(wanted));
+    assert!(!small.fits(&tiny, wanted));
+    assert_eq!(small.closest(&tiny, 1, 1), Some(Span::new(2, 1)));
+    assert_eq!(effective_span(&wide, &small, wanted), Some(wanted));
 
     let mut cal = Widget::new(1, "cal");
     cal.x = 100;
@@ -343,7 +341,7 @@ fn content_fit_falls_back_then_restores_the_original_span() {
         .target
         .unwrap()
         .1;
-    let mut s = settings(vec![cal, Widget::new(2, "timer"), graph]);
+    let mut s = settings(vec![cal, Widget::new(2, kind), graph]);
     // Календарь не влезает, но не занимает место читаемого графика.
     assert!(seed_widgets(&mut s, "A", &tiny, &[]));
     let rooms = resolve_widgets(&s, "A", &tiny, &[], false);
@@ -357,7 +355,7 @@ fn content_fit_falls_back_then_restores_the_original_span() {
     let rooms = resolve_widgets(&s, "A", &tiny, &[], false);
     assert_eq!(
         (rooms[&2].w, rooms[&2].h),
-        tiny.size(Span::new(2, 2)).unwrap()
+        tiny.size(Span::new(2, 1)).unwrap()
     );
     let rooms = resolve_widgets(&s, "A", &wide, &[], false);
     assert!(rooms.contains_key(&1));

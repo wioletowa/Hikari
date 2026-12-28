@@ -579,13 +579,6 @@ impl App {
                 let f = (frac * seg as f32).ceil() / seg as f32;
                 self.slider_set(key, from + f * (to - from));
             }
-            Act::TimerVol(id) => {
-                // громкость сигнала таймера — шагами по 5%
-                if let Some(w) = self.st.set.widget_mut(id) {
-                    w.volume = (frac * 20.0).round() / 20.0;
-                }
-                self.settings_changed();
-            }
             Act::VolSlider => { self.st.flow_volume.manual_override(); audio::set_volume(frac as f64 * 1.0) },
             Act::WatchTime => {
                 if p.moved {

@@ -380,7 +380,7 @@ mod tests {
         settings.widgets = crate::widgets::KINDS.iter().enumerate()
             .map(|(i, &(kind, _))| Widget::new(i as u32 + 1, kind)).collect();
         let wc = settings.widgets.iter_mut().find(|w| w.kind == "wallclock").unwrap();
-        wc.style = "analog".into();
+        wc.style = "tonal".into();
         let mut st = State::new(settings, crate::wm::Wm::default());
         let mut fonts = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("");
@@ -440,7 +440,7 @@ mod tests {
         let grid = Grid::new(Preset::Dense, size, work).unwrap();
         let mut settings = crate::config::Settings::default();
         settings.widgets = vec![
-            Widget::new(1, "timer"),
+            Widget::new(1, "graph"),
             Widget::new(2, "media"),
             Widget::new(3, "cal"),
         ];
@@ -449,18 +449,11 @@ mod tests {
         st.media.title = "Demo track".into();
         st.media.artist = "Demo artist".into();
         st.media.length = 120.0;
-        st.timers.insert(
-            1,
-            crate::timer::Timer {
-                set: 300,
-                ..Default::default()
-            },
-        );
         let mut fonts = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("");
         let mut img = image::RgbImage::from_pixel(1280, 720, image::Rgb([17, 22, 25]));
         for (i, s, begin) in [
-            (1, Span::new(1, 1), (0, 1)),
+            (1, Span::new(2, 1), (0, 1)),
             (2, Span::new(2, 1), (2, 1)),
             (3, Span::new(2, 2), (5, 1)),
         ] {
@@ -498,9 +491,7 @@ mod tests {
                     .any(|z| z.act == act && z.r.w >= 12 && z.r.h >= 12)
             };
             match i {
-                1 => assert!(
-                    hit(Act::TimerGo(1)) && hit(Act::TimerReset(1)) && hit(Act::TimerWheel(1))
-                ),
+                1 => assert!(ui.zones.is_empty()),
                 2 => assert!(hit(Act::MediaPlay) && hit(Act::MediaSeek)),
                 _ => assert!(
                     ui.zones.is_empty(),

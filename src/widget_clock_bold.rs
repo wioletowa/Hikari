@@ -1,5 +1,4 @@
-//! Два гладких жирных циферблата. Общие оригинальные контуры цифр, разные
-//! пропорции и набор: горизонтальная строка StandBy и двухцветная стопка.
+//! Гладкий жирный циферблат StandBy: свои контуры цифр, одна строка.
 use crate::font::px;
 use crate::gfx::{tiny_skia as skia, Img, C, R};
 use crate::ui::Ui;
@@ -10,28 +9,8 @@ use std::sync::OnceLock;
 const HH: f32 = 100.0;
 const ADVANCE: f32 = 76.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Face {
-    StandBy,
-    Expressive,
-}
-
-impl Face {
-    fn size(self) -> (f32, f32) {
-        match self {
-            Self::StandBy => (399., HH),
-            Self::Expressive => (136.2, 212.),
-        }
-    }
-}
-
-pub fn draw_standby(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, ink: C) {
-    draw(ui, r, hm, date, [ink; 2], Face::StandBy);
-}
-
-pub fn draw_expressive(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, inks: [C; 2]) {
-    draw(ui, r, hm, date, inks, Face::Expressive);
-}
+/// размер строки в условных единицах контуров
+const SIZE: (f32, f32) = (399., HH);
 
 // Геометрия нарисована в условной табличной клетке 76×100. Не используем
 // системный жирный шрифт: контуры и вес цифр одинаковы на всех установках.
@@ -231,49 +210,36 @@ fn paint_for(c: C) -> skia::Paint<'static> {
 struct Number {
     w: u32,
     h: u32,
-    face: Face,
     digits: [usize; 4],
-    inks: [C; 2],
+    ink: C,
 }
 
 fn raster(k: Number) -> Option<Img> {
     let mut out = skia::Pixmap::new(k.w, k.h)?;
-    let (w, h) = k.face.size();
+    let (w, h) = SIZE;
     let scale = (k.w as f32 / w).min(k.h as f32 / h);
     let offset = ((k.w as f32 - w * scale) / 2., (k.h as f32 - h * scale) / 2.);
-    let at = |x: f32, y: f32, ratio: f32| {
+    let at = |x: f32| {
         skia::Transform::from_row(
-            scale * ratio,
+            scale,
             0.,
             0.,
             scale,
             offset.0 + x * scale,
-            offset.1 + y * scale,
+            offset.1,
         )
     };
-    let inks = k.inks.map(paint_for);
+    let ink = paint_for(k.ink);
     for (i, &id) in k.digits.iter().enumerate() {
-        let (x, y, shape) = match k.face {
-            Face::StandBy => ([0., 93., 230., 323.][i], 0., 1.),
-            Face::Expressive => ([0., 71.6][i % 2], [0., 112.][i / 2], 0.85),
-        };
         out.fill_path(
             &outlines()[id],
-            &inks[i / 2],
+            &ink,
             skia::FillRule::EvenOdd,
-            at(x, y, shape),
+            at([0., 93., 230., 323.][i]),
             None,
         );
     }
-    if k.face == Face::StandBy {
-        out.fill_path(
-            colon(),
-            &inks[0],
-            skia::FillRule::EvenOdd,
-            at(0., 0., 1.),
-            None,
-        );
-    }
+    out.fill_path(colon(), &ink, skia::FillRule::EvenOdd, at(0.), None);
     Some(Img {
         w: k.w as i32,
         h: k.h as i32,
@@ -286,26 +252,25 @@ fn raster(k: Number) -> Option<Img> {
 }
 
 fn clock_img(k: Number) -> Option<Rc<Img>> {
-    // Только текущие два кадра, без роста от времени/цветов/перетаскивания.
+    // Только текущий кадр, без роста от времени/цветов/перетаскивания.
     type Slot = Option<(Number, Rc<Img>)>;
     thread_local! {
-        static CACHE:RefCell<[Slot;2]> = const { RefCell::new([None,None]) };
+        static CACHE:RefCell<Slot> = const { RefCell::new(None) };
     }
     CACHE.with(|cache| {
-        let mut slots = cache.borrow_mut();
-        let i = usize::from(k.face == Face::Expressive);
-        if let Some((a, img)) = &slots[i] {
+        let mut slot = cache.borrow_mut();
+        if let Some((a, img)) = &*slot {
             if *a == k {
                 return Some(img.clone());
             }
         }
         let img = Rc::new(raster(k)?);
-        slots[i] = Some((k, img.clone()));
+        *slot = Some((k, img.clone()));
         Some(img)
     })
 }
 
-fn layout(r: R, face: Face, dated: bool) -> (R, Option<(R, u16)>) {
+fn layout(r: R, dated: bool) -> (R, Option<(R, u16)>) {
     let pad = (r.w.min(r.h) / 20).clamp(1, 18);
     let inner = r.inset(pad);
     let date_font = (inner.h / 12).clamp(10, 21) as u16;
@@ -316,7 +281,7 @@ fn layout(r: R, face: Face, dated: bool) -> (R, Option<(R, u16)>) {
     } else {
         0
     };
-    let (w, h) = face.size();
+    let (w, h) = SIZE;
     let k = (inner.w as f32 / w)
         .min((inner.h - date_space) as f32 / h)
         .max(0.);
@@ -332,9 +297,9 @@ fn layout(r: R, face: Face, dated: bool) -> (R, Option<(R, u16)>) {
     (clock, caption)
 }
 
-fn draw(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, inks: [C; 2], face: Face) {
+pub fn draw_standby(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, ink: C) {
     let date = date.filter(|s| !s.trim().is_empty());
-    let (target, caption) = layout(r, face, date.is_some());
+    let (target, caption) = layout(r, date.is_some());
     if target.empty() {
         return;
     }
@@ -345,9 +310,8 @@ fn draw(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, inks: [C; 2], face:
     let k = Number {
         w: (target.w as f32 * scale).round().max(1.) as u32,
         h: (target.h as f32 * scale).round().max(1.) as u32,
-        face,
         digits: clock_digits(hm),
-        inks,
+        ink,
     };
     ui.cv.push_clip(r);
     if let Some(img) = clock_img(k) {
@@ -362,7 +326,7 @@ fn draw(ui: &mut Ui, r: R, hm: [u32; 2], date: Option<&str>, inks: [C; 2], face:
             px(size),
             area,
             &s.to_uppercase(),
-            inks[1].lerp(ui.t.text_hi, 0.26),
+            ink.lerp(ui.t.text_hi, 0.26),
         );
     }
     ui.cv.pop_clip();
@@ -374,13 +338,10 @@ mod tests {
     use crate::{font::Fonts, gfx::Canvas, icons::Icons, theme::Theme};
 
     const RED: C = C(0xffff6e60);
-    const LILAC: C = C(0xffdfc1f7);
-    const SKY: C = C(0xffb0d7fb);
 
     fn pixels(
         area: (i32, i32),
         region: R,
-        face: Face,
         date: Option<&str>,
         background: Option<(C, C)>,
     ) -> Vec<u32> {
@@ -405,10 +366,7 @@ mod tests {
             ui.cv
                 .smooth_rect(region, 24., matte, desktop.lerp(matte, 0.4), 1.0);
         }
-        match face {
-            Face::StandBy => draw_standby(&mut ui, region, [20, 8], date, RED),
-            Face::Expressive => draw_expressive(&mut ui, region, [20, 8], date, [LILAC, SKY]),
-        }
+        draw_standby(&mut ui, region, [20, 8], date, RED);
         assert!(ui.zones.is_empty());
         buf
     }
@@ -420,9 +378,8 @@ mod tests {
             let k = Number {
                 w: 399,
                 h: 100,
-                face: Face::StandBy,
                 digits: [digit; 4],
-                inks: [RED; 2],
+                ink: RED,
             };
             let img = raster(k).unwrap();
             let left: Vec<_> = (0..img.h)
@@ -439,31 +396,12 @@ mod tests {
     }
 
     #[test]
-    fn express_inks_stay_in_separate_rows() {
-        let r = R::new(4, 4, 183, 181);
-        let buf = pixels((191, 189), r, Face::Expressive, None, None);
-        let mut l = 0;
-        let mut b = 0;
-        for (i, p) in buf.into_iter().enumerate() {
-            if p == LILAC.0 {
-                assert!(i / 191 < r.cy() as usize);
-                l += 1;
-            }
-            if p == SKY.0 {
-                assert!(i / 191 > r.cy() as usize);
-                b += 1;
-            }
-        }
-        assert!(l > 1500 && b > 1500);
-    }
-
-    #[test]
     fn dense_and_free_shapes_do_not_clip_or_require_a_date() {
         for (w, h) in [(36, 32), (270, 91), (182, 185), (37, 230), (240, 33)] {
             let r = R::new(9, 8, w, h);
-            for f in [Face::StandBy, Face::Expressive] {
+            {
                 for date in [None, Some("пятница · 18 декабря")] {
-                    let buf = pixels((w + 18, h + 16), r, f, date, None);
+                    let buf = pixels((w + 18, h + 16), r, date, None);
                     assert!(buf.iter().filter(|&&p| p >> 24 > 0).count() > 38);
                     for (i, p) in buf.into_iter().enumerate() {
                         let i = i as i32;
@@ -475,10 +413,10 @@ mod tests {
             }
         }
         let tiny = R::new(0, 0, 36, 32);
-        assert!(layout(tiny, Face::Expressive, true).1.is_none());
-        let large = R::new(0, 0, 250, 390);
-        let (plain, none) = layout(large, Face::Expressive, false);
-        let (number, date) = layout(large, Face::Expressive, true);
+        assert!(layout(tiny, true).1.is_none());
+        let large = R::new(0, 0, 400, 110);
+        let (plain, none) = layout(large, false);
+        let (number, date) = layout(large, true);
         assert!(none.is_none() && date.is_some());
         assert!(plain.h > number.h);
         assert!(number.bottom() < date.unwrap().0.y);
@@ -491,25 +429,16 @@ mod tests {
             return;
         };
         let dir = std::path::PathBuf::from(dir);
-        for (name, area, region, face, date, background) in [
+        for (name, area, region, date, background) in [
             (
                 "hikari-standby.png",
                 (900, 432),
                 R::new(50, 72, 800, 288),
-                Face::StandBy,
                 Some("пятница · 18 декабря"),
                 (C::hex(0x181519), C::hex(0x241a1e)),
             ),
-            (
-                "hikari-expressive-stack.png",
-                (480, 660),
-                R::new(64, 58, 352, 544),
-                Face::Expressive,
-                None,
-                (C::hex(0x171728), C::hex(0x252238)),
-            ),
         ] {
-            let data = pixels(area, region, face, date, Some(background));
+            let data = pixels(area, region, date, Some(background));
             let (w, h) = area;
             let mut rgb = Vec::with_capacity(data.len() * 3);
             for p in data {

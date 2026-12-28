@@ -595,7 +595,7 @@ mod tests {
         use crate::widget_layout::{Layout, Position, Span};
         let config = Settings {
             widgets: vec![
-                crate::config::Widget::new(1, "timer"),
+                crate::config::Widget::new(1, "notes"),
                 crate::config::Widget::new(2, "cal"),
             ],
             widget_grid: Some(Layout::default()),
@@ -658,7 +658,7 @@ mod tests {
     fn concurrent_theme_replacement_does_not_reuse_stale_placement_by_id() {
         use crate::widget_layout::{Layout, Preset};
         let base = Settings {
-            widgets: vec![crate::config::Widget::new(1, "timer")],
+            widgets: vec![crate::config::Widget::new(1, "graph")],
             ..Settings::default()
         };
         let mine = seed_grid(&base);

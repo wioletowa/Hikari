@@ -1,4 +1,4 @@
-//! Встроенные временные действия: штатный ночной свет и уже настроенная пластинка.
+//! Встроенные временные действия: штатный ночной свет и уже настроенная карточка музыки.
 //! Сценарий не меняет `Settings`, не запускает плеер и не добавляет виджеты в раскладку.
 use crate::app::{App, State};
 use crate::config::{Settings, Widget};
@@ -22,7 +22,7 @@ enum Vinyl<'a> {
 }
 
 fn is_vinyl(w: &Widget) -> bool {
-    w.kind == "media" && crate::widgets::media_look(w) == "card" && crate::vinyl::has_disc(w)
+    w.kind == "media" && crate::widgets::media_look(w) == "card"
 }
 
 fn projection<'a>(s: &'a Settings, grids: &Grids, frames: &Frames) -> Vinyl<'a> {
@@ -39,7 +39,7 @@ fn projection<'a>(s: &'a Settings, grids: &Grids, frames: &Frames) -> Vinyl<'a> 
     let Some(layout) = s.widget_grid.as_ref().filter(|l| l.version == 1) else {
         return Vinyl::NoFreeHome;
     };
-    // Берём только свободную сохранённую рамку скрытой пластинки. Сначала
+    // Берём только свободную сохранённую рамку скрытой карточки. Сначала
     // обычная раскладка; Flow не двигает плитки, не перекрывает их и не засевает новые.
     vinyl
         .filter(|w| !w.on)
@@ -64,7 +64,7 @@ fn projection<'a>(s: &'a Settings, grids: &Grids, frames: &Frames) -> Vinyl<'a> 
             }
             Some((w.id, entry.output.as_str(), r))
         })
-        // Не создаём несколько поверхностей, если сохранено несколько пластинок.
+        // Не создаём несколько поверхностей, если сохранено несколько карточек.
         .min_by_key(|&(id, _, _)| id)
         .map_or(Vinyl::NoFreeHome, |(id, out, r)| Vinyl::Reveal(id, out, r))
 }
@@ -101,12 +101,12 @@ pub(crate) fn unavailable(st: &State, hold: &Hold) -> Option<&'static str> {
             match projection(st.runtime_settings(), &st.widget_grids, &st.widget_frames) {
                 Vinyl::AlreadyVisible | Vinyl::Reveal(_, _, _) => None,
                 Vinyl::Configure => Some(select(
-                    "Добавь виджет «Музыка»: стиль «карточка», обложка-пластинка",
-                    "Add a Music widget, choose Card style and a vinyl cover",
+                    "Добавь виджет «Музыка», стиль «карточка»",
+                    "Add a Music widget and choose Card style",
                 )),
                 Vinyl::NoFreeHome => Some(select(
-                    "Нет свободной сохранённой рамки пластинки на подключённом экране",
-                    "No free saved vinyl position on a connected output",
+                    "Нет свободной сохранённой рамки карточки музыки на подключённом экране",
+                    "No free saved music card position on a connected output",
                 )),
                 Vinyl::HideAll => Some(select(
                     "Включи показ виджетов рабочего стола",
@@ -131,13 +131,12 @@ pub(crate) fn changed(app: &mut App, before: Platform, next: Platform) {
 mod tests {
     use super::*;
 
-    fn card(id: u32, on: bool, disc: &str) -> Widget {
+    fn card(id: u32, on: bool, look: &str) -> Widget {
         Widget {
             id,
             on,
             kind: "media".into(),
-            look: "card".into(),
-            disc: disc.into(),
+            look: look.into(),
             ..Default::default()
         }
     }
@@ -145,7 +144,7 @@ mod tests {
     fn fixture() -> (Settings, Grids, Frames, R) {
         let bounds = R::new(0, 0, 1920, 1080);
         let g = Grid::new(layout::Preset::Medium, (1920, 1080), bounds).unwrap();
-        let n = card(1, false, "big");
+        let n = card(1, false, "card");
         let span = layout::catalog(&n).default;
         let pos = Position::Grid {
             col: 0,
@@ -186,9 +185,9 @@ mod tests {
         let (mut s, mut g, mut frames, r) = fixture();
         frames.insert(2, ("A".into(), r));
         assert_eq!(projection(&s, &g, &frames), Vinyl::NoFreeHome);
-        s.widgets[1].disc = "corner".into();
+        s.widgets[1].look = "card".into();
         assert_eq!(projection(&s, &g, &frames), Vinyl::AlreadyVisible);
-        s.widgets[1].disc = "cover".into();
+        s.widgets[1].look = "cover".into();
         g.remove("A");
         assert_eq!(projection(&s, &g, &frames), Vinyl::NoFreeHome);
         s.widgets.remove(0);

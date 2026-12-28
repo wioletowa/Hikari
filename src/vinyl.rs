@@ -1,7 +1,6 @@
-// Карточка музыки (виджет стола): слева обложка или пиксельная пластинка — «из угла» или
-// «крупно», в центре диска обложка трека, крутится, пока играет. Справа название, исполнитель,
-// полоса (змейка, плоская или пиксельная волна) и кнопки. Щелчок по диску — пауза, колесо —
-// следующий / прошлый трек.
+// Карточка музыки (виджет стола): слева обложка, без неё — кассета. Справа название, исполнитель,
+// полоса (змейка или плоская) и кнопки. Щелчок по обложке — пауза, колесо — следующий / прошлый
+// трек.
 
 use crate::app::State;
 use crate::config::Widget;
@@ -9,19 +8,13 @@ use crate::font::PX;
 use crate::gfx::{C, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 
-/// сторона одного «пикселя» пластинки
-/// 6 оборотов в минуту: медленно, обложку видно
-const RPS: f64 = 6.0 / 60.0;
-/// доля радиуса под обложку
-const LABEL: f32 = 0.60;
-
 fn is_card(st: &State, w: &Widget) -> bool {
     (w.on || crate::flow_extras::vinyl_revealed(st, w))
         && w.kind == "media" && crate::widgets::media_look(w) == "card"
 }
 
-/// виджетам музыки нужны частые кадры (tick.rs): шаг в мс и какие виджеты. Пластинка
-/// крутится ~12 кадров в секунду; змейка карточки бежит, пока играет, и распрямляется после паузы
+/// виджетам музыки нужны частые кадры (tick.rs): шаг в мс и какие виджеты: змейка
+/// карточки бежит, пока играет, и распрямляется после паузы
 pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
     if st.media.title.is_empty() {
         return None;
@@ -31,7 +24,7 @@ pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
     let mut ids = vec![];
     let mut step = u64::MAX;
     for w in &st.set.widgets {
-        // «обложка»: диска нет, змейка — пока известна длина трека и если размер её вмещает
+        // «обложка»: змейка — пока известна длина трека и если размер её вмещает
         if w.on && w.kind == "media" && crate::widgets::media_look(w) == "cover" {
             let fits = st
                 .widget_frames
@@ -49,88 +42,9 @@ pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
         if wave && w.progress != "flat" && st.media.length > 0.0 {
             ids.push(w.id);
             step = step.min(33);
-        } else if playing && has_disc(w) {
-            ids.push(w.id);
-            step = step.min(80);
         }
     }
     (!ids.is_empty()).then_some((step, ids))
-}
-
-/// пластинка в квадрате disc, видна только внутри clip; в центре — обложка трека, крутится по
-/// позиции; shadow — тень под диском (без подложки)
-fn paint_disc(ui: &mut Ui, st: &State, disc: R, clip: R, c: C, shadow: bool) {
-    let t = ui.t;
-    let m = &st.media;
-    let live = !m.title.is_empty();
-    let art = if live { cover(st) } else { None }.filter(|i| i.w > 0 && i.h > 0);
-    let ang = if live { (m.now_pos() * RPS * std::f64::consts::TAU) as f32 } else { 0.0 };
-    let (sa, ca) = ang.sin_cos();
-    let rad = disc.w as f32 / 2.0;
-    let (cx, cy) = (disc.x as f32 + rad, disc.y as f32 + rad);
-    let (vinyl, groove, rim) = (C::hex(0x131313), C::hex(0x1f1f1f), C::hex(0x2e2e2e));
-    let shine = C::hex(0xd8d8d8);
-    // блик: две полосы света крест-накрест, неподвижные — диск крутится под ними
-    let (st2, ct2) = 1.5f32.sin_cos();
-    ui.cv.push_clip(clip);
-    if shadow {
-        ui.cv.smooth_dot(disc.x as f32 + 3.0, disc.y as f32 + 3.0, disc.w as f32, C(0xff000000).alpha(0.3));
-    }
-    let see = disc.inter(&clip);
-    for y in see.y..see.bottom() {
-        for x in see.x..see.right() {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            let d2 = dx * dx + dy * dy;
-            let dist = d2.sqrt();
-            let cov = (rad + 0.5 - dist).clamp(0.0, 1.0);
-            if cov <= 0.0 {
-                continue;
-            }
-            let rr = dist / rad;
-            let col = if rr < 0.05 {
-                // ось проигрывателя
-                t.text_dim
-            } else if rr < LABEL {
-                // повёрнуто вместе с диском
-                let u = (dx * ca + dy * sa) / (rad * LABEL);
-                let v = (-dx * sa + dy * ca) / (rad * LABEL);
-                match &art {
-                    Some(img) => {
-                        // вписанный в круг квадрат обложки растянут до круга: углы срезаны
-                        let k = std::f32::consts::FRAC_1_SQRT_2;
-                        let sx = (((u * k + 1.0) / 2.0) * img.w as f32) as i32;
-                        let sy = (((v * k + 1.0) / 2.0) * img.h as f32) as i32;
-                        C(0xff000000 | (img.px[(sy.clamp(0, img.h - 1) * img.w + sx.clamp(0, img.w - 1)) as usize] & 0xffffff))
-                    }
-                    // без обложки — наклейка цветом виджета с кольцом и меткой
-                    None => {
-                        let base = if live { c } else { c.lerp(vinyl, 0.75) };
-                        let q = rr / LABEL;
-                        if (0.80..0.83).contains(&q) || (u > 0.5 && u < 0.8 && v.abs() < 0.04) {
-                            base.lerp(C::hex(0x000000), 0.35)
-                        } else {
-                            base
-                        }
-                    }
-                }
-            } else {
-                let line = 0.5 + 0.5 * (dist * 1.6).cos();
-                let col = if rr > 0.975 { rim } else { vinyl.lerp(groove, line) };
-                let s = ((dx * dx - dy * dy) / d2 * ct2 - 2.0 * dx * dy / d2 * st2).max(0.0).powi(10);
-                col.lerp(shine, s * 0.2)
-            };
-            ui.cv.fill(R::new(x, y, 1, 1), if cov < 1.0 { col.fade(cov) } else { col });
-        }
-    }
-    ui.cv.pop_clip();
-    // колесо и щелчок — по видимой части диска
-    let vis = R::new(
-        disc.x.max(clip.x),
-        disc.y.max(clip.y),
-        disc.right().min(clip.right()) - disc.x.max(clip.x),
-        disc.bottom().min(clip.bottom()) - disc.y.max(clip.y),
-    );
-    ui.zone(vis, Act::Vinyl, Cur::Pointer);
 }
 
 thread_local! {
@@ -138,7 +52,7 @@ thread_local! {
 }
 
 impl crate::app::App {
-    /// колесо над пластинкой: вниз — следующий трек, вверх — прошлый; тачпад сыплет шагами,
+    /// колесо над обложкой: вниз — следующий трек, вверх — прошлый; тачпад сыплет шагами,
     /// поэтому не чаще раза в 0.4 с
     pub fn vinyl_wheel(&mut self, up: bool) {
         let now = std::time::Instant::now();
@@ -427,109 +341,6 @@ fn cover(st: &State) -> Option<std::rc::Rc<crate::gfx::Img>> {
     st.art_big.get(&st.media.art).cloned()
 }
 
-/// слева у карточки пластинка, а не обложка
-pub fn has_disc(w: &Widget) -> bool {
-    matches!(w.disc.as_str(), "corner" | "big")
-}
-
-/// кегль названия, сторона кнопок и высота полосы — по высоте колонки
-fn metrics(hh: i32) -> (u16, i32, i32) {
-    if hh >= 170 {
-        (32, 44, 18)
-    } else if hh >= 120 {
-        (24, 36, 18)
-    } else {
-        (16, 30, 14)
-    }
-}
-
-/// карточка с пластинкой: «из угла» — диск выглядывает из верхнего левого угла, не касаясь
-/// низа; «крупно» — большой диск слева, срезан сверху и снизу. Полоса выходит из-под диска
-fn card_disc(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
-    let t = ui.t;
-    let m = &st.media;
-    let live = !m.title.is_empty();
-    let p = if w.frame { 14 } else { 4 };
-    let inner = r.inset(p);
-    let (fs, bs, ph) = metrics(inner.h);
-    let face = crate::font::px(fs);
-    let th = fs as i32 + 4;
-
-    let (rad, cx, cy) = if w.disc == "big" {
-        let rad = r.h as f32 * 0.70;
-        (rad, r.x as f32 + rad * 0.1, r.y as f32 + r.h as f32 / 2.0)
-    } else {
-        // центр — чуть внутри угла: видно больше четверти обложки; низ диска — над нижней рамкой
-        let rad = (r.h - p - 4) as f32 / 1.12 * 0.92;
-        (rad, r.x as f32 + rad * 0.12, r.y as f32 + rad * 0.12)
-    };
-    let d = ((rad * 2.0) as i32).max(24);
-    let disc = R::new(cx as i32 - d / 2, cy as i32 - d / 2, d, d);
-    let (rad, cx, cy) = (
-        d as f32 / 2.0,
-        disc.x as f32 + d as f32 / 2.0,
-        disc.y as f32 + d as f32 / 2.0,
-    );
-    // правый край диска в полосе строк y0..y1 (без диска там — левый край колонки)
-    let gap = 14;
-    let after = |y0: i32, y1: i32| -> i32 {
-        let (a, b) = (y0 as f32 - cy, y1 as f32 - cy);
-        let dy = if a <= 0.0 && b >= 0.0 { 0.0 } else { a.abs().min(b.abs()) };
-        if dy >= rad {
-            inner.x
-        } else {
-            ((cx + (rad * rad - dy * dy).sqrt()).ceil() as i32 + gap).max(inner.x)
-        }
-    };
-
-    let col_h = th + 2 + 18 + 10 + ph + 8 + bs;
-    let ty = inner.y + ((inner.h - col_h) / 2).max(0);
-    let ay = ty + th + 2;
-    let py = ay + 18 + 10;
-    let by = py + ph + 8;
-
-    // полоса от левого края: её начало уходит под пластинку
-    let pr = R::new(inner.x, py, inner.w, ph);
-    if live && m.length > 0.0 {
-        let now = T0.with(|t0| t0.elapsed().as_secs_f32());
-        let a = amp(m.playing());
-        progress(ui, st, w.id, pr, Some(pr), c, or(&w.progress, "snake"), a, now * 4.0);
-    } else if !m.live {
-        ui.cv.fill(R::new(pr.x, py + ph / 2 - 1, pr.w, 2), t.border);
-    }
-    // углы подложки остаются поверх диска
-    let under = ui.cv.snap(r);
-    paint_disc(ui, st, disc, r, c, !w.frame);
-    if w.frame {
-        let rad = if crate::widgets::plate_smooth(w) {
-            crate::widgets::compact_tile_radius(r) as i32
-        } else {
-            crate::gfx::auto_radius(r, 0)
-        };
-        ui.cv.unsnap_corners(&under, r, rad);
-    }
-
-    let tx = after(ty, ty + th);
-    let ax = after(ay, ay + 18);
-    if !live {
-        ui.text_in(face, R::new(tx, ty, inner.right() - tx, th), "тишина", t.text_faint);
-        ui.text_in(PX, R::new(ax, ay, inner.right() - ax, 18), "ничего не играет", t.text_faint);
-        return;
-    }
-    ui.text_in(face, R::new(tx, ty, inner.right() - tx, th), &m.title, t.text);
-    if w.label || !m.artist.is_empty() {
-        let who = if m.artist.is_empty() { &m.player } else { &m.artist };
-        ui.text_in(PX, R::new(ax, ay, inner.right() - ax, 18), who, t.text_dim);
-    }
-    if m.live {
-        let x = after(py, py + ph).max(tx.min(ax));
-        crate::widgets::live_mark(ui, R::new(x, py, inner.right() - x, ph), c, t.text_dim, t.border);
-    }
-    // по центру колонки справа от диска
-    let left = after(by, by + bs).max(tx.min(ax));
-    buttons(ui, st, R::new(left, by, inner.right() - left, bs), c);
-}
-
 /// назад, пауза, вперёд — кнопками шелла, как во всплывашке плеера (popups.rs: 36 / 44 / 36
 /// при высоте 32), ряд по центру r по ширине и высоте
 fn buttons(ui: &mut Ui, st: &State, r: R, c: C) {
@@ -569,10 +380,6 @@ fn buttons(ui: &mut Ui, st: &State, r: R, c: C) {
     ui.t = saved;
 }
 
-pub(crate) fn compact_disc(ui:&mut Ui,st:&State,r:R,c:C) {
-    paint_disc(ui,st,r,r,c,false);
-}
-
 pub(crate) fn compact_progress(ui:&mut Ui,st:&State,w:&Widget,r:R,c:C) {
     let phase=T0.with(|t|t.elapsed().as_secs_f32());
     progress(ui,st,w.id,r,Some(r),c,or(&w.progress,"snake"),amp(st.media.playing()),phase*4.0);
@@ -595,10 +402,6 @@ pub(crate) fn cover_progress(ui: &mut Ui, st: &State, id: u32, r: R, seek: bool,
 pub fn card(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     if r.h<125 || r.w<246 {
         crate::widgets::compact_media(ui,st,w,r,c);
-        return;
-    }
-    if has_disc(w) {
-        card_disc(ui, st, w, r, c);
         return;
     }
     let t = ui.t;
@@ -777,9 +580,7 @@ mod live_tests {
         let mut w = Widget::new(1, "media");
         w.look = "card".into();
         w.on = true;
-        for disc in ["cover", "corner", "big"] {
-            w.disc = disc.into();
-            st.set.widgets = vec![w.clone()];
+        st.set.widgets = vec![w];
             for live in [true, false] {
                 (st.media.live, st.media.length) = (live, if live { 0.0 } else { 60.0 });
                 let (ww, hh) = (504, 174);
@@ -799,17 +600,16 @@ mod live_tests {
                     tr: crate::i18n::tr,
                 };
                 crate::widgets::draw(&mut ui, &st, 1, ww, hh);
-                assert_eq!(ui.zones.iter().any(|z| z.act == Act::MediaSeek), !live, "{disc}");
+                assert_eq!(ui.zones.iter().any(|z| z.act == Act::MediaSeek), !live);
                 drop(ui);
                 if let Some(d) = std::env::var_os("HIKARI_SHOT") {
                     let img = image::RgbaImage::from_fn(ww as u32, hh as u32, |x, y| {
                         let p = data[(y * ww as u32 + x) as usize];
                         image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
                     });
-                    img.save(std::path::Path::new(&d).join(format!("{disc}-{live}.png"))).unwrap();
+                    img.save(std::path::Path::new(&d).join(format!("card-{live}.png"))).unwrap();
                 }
-                assert_eq!(frames(&st).is_some_and(|f| f.0 == 33), !live, "{disc}");
+                assert_eq!(frames(&st).is_some_and(|f| f.0 == 33), !live);
             }
-        }
     }
 }

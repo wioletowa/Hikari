@@ -56,7 +56,7 @@ impl App {
         };
         // задачи крутятся: кадр бару на каждый шаг хвоста
         let ms = crate::jobs::step_ms(&self.st).map_or(ms, |s| ms.min(s));
-        // пластинка крутится: ~12 кадров в секунду, по-пиксельному ступеньками
+        // змейка карточки музыки бежит
         let ms = match crate::vinyl::frames(&self.st) {
             Some((step, _)) => ms.min(step),
             None => ms,

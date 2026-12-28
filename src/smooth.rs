@@ -1,4 +1,4 @@
-// Гладкие фигуры для виджетов: отрезок, дуга и круглый контур с переменным радиусом. Края сглажены
+// Гладкие фигуры для виджетов: отрезок и дуга. Края сглажены
 // долей покрытия пикселя, концы линий круглые.
 
 use crate::gfx::{C, R};
@@ -57,29 +57,6 @@ pub fn arc(ui: &mut Ui, (cx, cy): (f32, f32), rad: f32, w: f32, from: f32, span:
     }
 }
 
-/// контур, радиус которого меняется с углом (в радианах от верха по часовой): заливка и линия
-/// толщиной w цветом ink от угла; max — самый большой радиус
-pub fn outline(ui: &mut Ui, (cx, cy): (f32, f32), max: f32, at: &dyn Fn(f32) -> f32, fill: C, w: f32, ink: &dyn Fn(f32) -> C) {
-    let out = max + w / 2.0 + 1.0;
-    for y in (cy - out).floor() as i32..=(cy + out).ceil() as i32 {
-        for x in (cx - out).floor() as i32..=(cx + out).ceil() as i32 {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            let r = dx.hypot(dy);
-            if r > out {
-                continue;
-            }
-            let a = (dy.atan2(dx) + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
-            // на склоне расстояние до линии меньше, чем разница радиусов
-            const E: f32 = 0.01;
-            let edge = at(a);
-            let slope = (at(a + E) - at(a - E)) / (2.0 * E) / edge.max(1.0);
-            let d = (r - edge) / (1.0 + slope * slope).sqrt();
-            plot(ui, x, y, (0.5 - d).clamp(0.0, 1.0), fill);
-            plot(ui, x, y, (w / 2.0 - d.abs() + 0.5).clamp(0.0, 1.0), ink(a));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,7 +81,5 @@ mod tests {
         assert_eq!((on(&b, 78, 21), on(&b, 21, 78), on(&b, 50, 50)), (255, 0, 0));
         let b = run(&|ui| line(ui, (10.0, 50.0), (90.0, 50.0), 4.0, c));
         assert_eq!((on(&b, 50, 50), on(&b, 50, 54), on(&b, 4, 50)), (255, 0, 0));
-        let b = run(&|ui| outline(ui, (50.0, 50.0), 30.0, &|_| 30.0, c.fade(0.2), 2.0, &|_| c));
-        assert!(on(&b, 50, 20) > 200 && (1..255).contains(&on(&b, 50, 50)) && on(&b, 50, 10) == 0);
     }
 }

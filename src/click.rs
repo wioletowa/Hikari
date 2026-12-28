@@ -167,10 +167,6 @@ impl App {
                 return;
             }
             Act::TimerReset(id) => return self.timer_reset(*id),
-            Act::TimerTest(id) => {
-                crate::sound::chime(self.timer_volume(*id));
-                return;
-            }
             Act::NotesCheck(id, line) => return self.notes_check(*id, *line),
             Act::NotesBody(id) => {
                 let (x, y) = self
@@ -450,7 +446,7 @@ impl App {
             }
             Act::WSet(id, key, val) => {
                 let picking_face=self.st.menu.as_ref().is_some_and(|m|match m.nav.page{
-                    crate::wpanel::Page::Faces(_) => key=="style",
+                    crate::wpanel::Page::Faces => key=="style",
                     crate::wpanel::Page::Choice(_) => true,
                     _=>false,
                 });
@@ -758,7 +754,6 @@ impl App {
                 self.st.wm.act(crate::wm::Do::WsStep(up));
             }
             Act::DockItem(i) => self.dock_wheel(i, up),
-            Act::TimerWheel(id) => self.timer_wheel(id, up),
             Act::Vinyl => self.vinyl_wheel(up),
             Act::PlugBar(_) => {
                 self.plug_wheel(&a, up);

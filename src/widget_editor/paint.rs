@@ -336,7 +336,7 @@ mod tests {
         .unwrap();
         st.widget_grids.insert(out.into(), g);
         for (id, kind, col, row, w, h) in [
-            (1, "timer", 1, 1, 1, 1),
+            (1, "photo", 1, 1, 1, 1),
             (2, "media", 3, 2, 2, 1),
             (3, "cal", 7, 2, 2, 2),
         ] {
@@ -382,7 +382,7 @@ mod tests {
         let out = "DEMO";
         let g = Grid::new(Preset::Dense, (width, height), R::new(0, 32, width, height - 32)).unwrap();
         let mut settings = Settings::default();
-        settings.widgets = vec![Widget::new(1, "timer"), Widget::new(2, "cal")];
+        settings.widgets = vec![Widget::new(1, "photo"), Widget::new(2, "cal")];
         settings.bar_island = false;
         settings.bar_left = vec!["workspaces".into()];
         settings.bar_center.clear();

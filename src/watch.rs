@@ -86,8 +86,6 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
     timer::draw(
         ui,
         st,
-        TAB,
-        "l",
         R::new(l.x, l.y + 34, l.w, l.h - 34),
         color,
     );

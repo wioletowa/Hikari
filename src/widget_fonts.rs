@@ -10,9 +10,9 @@ const BUILTIN: [&str; 4] = ["", SHELL, "tiny5", "sans"];
 pub(crate) fn supports(w: &Widget) -> bool {
     match w.kind.as_str() {
         "clock" | "wallclock" => {
-            !crate::widgets::modern_clock_face(w) && crate::widgets::clock_style_of(w) != "analog"
+            !crate::widgets::modern_clock_face(w)
         }
-        "cal" | "notes" | "timer" | "media" | "graph" | "net" => true,
+        "cal" | "notes" | "media" | "graph" | "net" => true,
         _ => false,
     }
 }
@@ -238,13 +238,11 @@ mod tests {
             "terminal",
             "monoblock",
             "standby",
-            "expressive",
-            "analog",
         ] {
             w.style = style.into();
             assert!(!supports(&w), "{style}");
         }
-        for style in ["digits", "stack", "day", "tonal", "arc", "wave"] {
+        for style in ["stack", "tonal"] {
             w.style = style.into();
             assert!(supports(&w), "{style}");
         }

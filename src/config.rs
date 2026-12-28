@@ -96,10 +96,6 @@ pub struct Widget {
     pub date: Option<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub terminal_black: bool,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub expressive_hours_color: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub expressive_minutes_color: String,
     pub text: String,
     /// таймер: громкость сигнала 0..1
     pub volume: f32,
@@ -116,9 +112,6 @@ pub struct Widget {
     pub look: String,
     /// музыка-карточка: пройденная часть полосы snake | flat | pixel; пусто — snake
     pub progress: String,
-    /// музыка-карточка: обложка cover | corner (пластинка из угла) | big (пластинка крупно);
-    /// пусто — cover
-    pub disc: String,
     /// музыка-карточка: обложка пиксельной сеткой (иначе гладкая)
     pub pixel_art: bool,
     #[serde(default, skip_serializing_if = "tile_clock_default")]
@@ -158,8 +151,6 @@ impl Default for Widget {
             seconds: true,
             date: None,
             terminal_black: false,
-            expressive_hours_color: String::new(),
-            expressive_minutes_color: String::new(),
             text: String::new(),
             volume: 0.7,
             weather: false,
@@ -169,7 +160,6 @@ impl Default for Widget {
             plate_shadow: String::new(),
             look: String::new(),
             progress: String::new(),
-            disc: String::new(),
             pixel_art: false,
             tile_clock: Default::default(),
             photo: Default::default(),
@@ -191,8 +181,9 @@ impl Widget {
             kind: kind.into(),
             ..Default::default()
         };
-        if kind == "clock" {
+        if matches!(kind, "clock" | "wallclock") {
             w.frame = false;
+            w.style = "stack".into();
         }
         if matches!(kind, "tileclock" | "btbattery" | "photo") {
             // New Bluetooth batteries use the same body as the 1×1 calendar.
@@ -1291,12 +1282,15 @@ impl Settings {
         {
             w.kind = "media".into();
             w.look = "card".into();
-            w.disc = "big".into();
         }
         self.widgets
             .retain(|w| crate::widgets::KINDS.iter().any(|(k, _)| *k == w.kind));
         for w in &mut self.widgets {
             w.photo.sanitize();
+            // удалённые циферблаты становятся обычной стопкой
+            if matches!(w.kind.as_str(), "clock" | "wallclock") {
+                w.style = crate::widgets::clock_style_of(w).to_string();
+            }
             if w.kind != "wallclock" {
                 w.weather = false;
             }

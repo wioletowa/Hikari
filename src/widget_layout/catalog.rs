@@ -120,28 +120,16 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
             (true, true) => S::new((1, 3), &[(1, 3), (2, 6)], (48, 144)),
         },
         ("btbattery", _) => S::new((1, 1), &[(1, 1)], (36, 32)),
-        ("clock", "stack") => S::new((1, 2), &[(1, 2), (2, 2), (2, 3)], (72, 92)),
-        ("clock", "arc" | "analog" | "wave") => S::new((1, 1), &[(1, 1), (2, 2), (3, 3)], (76, 76)),
-        ("clock", "day" | "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2)], (138, 120)),
+        ("clock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2)], (138, 120)),
         // Терминал сохраняет все прежние размеры Matrix, в том числе старые 2×1.
         ("clock", "matrix" | "terminal") => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (124, 76)),
         ("clock" | "wallclock", "monoblock" | "standby") =>
             S::new((3, 1), &[(3, 1), (4, 2)], (135, 62)),
-        ("clock" | "wallclock", "expressive") =>
-            S::new((2, 3), &[(2, 2), (2, 3)], (100, 110)),
-        ("clock", _) => S::new((2, 1), &[(2, 1), (3, 1), (3, 2)], (96, 82)),
-        ("wallclock", "stack") => S::new((2, 3), &[(2, 2), (2, 3), (3, 3)], (72, 92)),
-        ("wallclock", "arc" | "analog" | "wave") => S::new((2, 2), &[(2, 2), (3, 3)], (76, 76)),
+        ("clock", _) => S::new((1, 2), &[(1, 2), (2, 2), (2, 3)], (72, 92)),
         ("wallclock", "matrix" | "terminal") =>
             S::new((3, 2), &[(2, 2), (3, 1), (3, 2), (4, 2), (5, 2)], (124, 76)),
-        ("wallclock", style) => S::new(
-            (3, 2),
-            &[(2, 2), (3, 2), (4, 2), (5, 2)],
-            match style {
-                "day" | "tonal" => (138, 120),
-                _ => (96, 82),
-            },
-        ),
+        ("wallclock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2), (5, 2)], (138, 120)),
+        ("wallclock", _) => S::new((2, 3), &[(2, 2), (2, 3), (3, 3)], (72, 92)),
         ("graph", _) => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (100, 56)),
         ("net", _) => S::new((2, 1), &[(2, 1), (3, 1), (3, 2)], (100, 56)),
         ("photo", _) => S::new((2,2), &[(1,1),(2,2),(3,2),(2,3),(3,3)], (48,48)),
@@ -162,7 +150,6 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
         // Одна клетка — плитка дня; покрупнее — прежний месячный вид.
         ("cal", _) => S::new((2, 2), &[(1, 1), (2, 2), (3, 2), (3, 3)], (152, 168))
             .with_one_cell_min(60, 60),
-        ("timer", _) => S::new((2, 2), &[(1, 1), (2, 2), (3, 3)], (80, 64)),
         ("notes", _) => S::new((3, 2), &[(2, 2), (3, 2), (3, 3), (4, 3)], (125, 110)),
         ("plugin", _) => S::plugin(&[], None),
         _ => S::new((1, 1), &[(1, 1)], (1, 1)),
@@ -181,7 +168,7 @@ mod tests {
         let g = Grid::new(Preset::Dense, (1280,720), R::new(0,32,1280,648)).unwrap();
         for kind in ["clock", "wallclock"] {
             let mut w = Widget::new(1, kind);
-            for style in ["matrix", "monoblock", "standby", "expressive"] {
+            for style in ["matrix", "monoblock", "standby"] {
                 w.style = style.into();
                 let spec = catalog(&w);
                 assert!(spec.fits(&g, spec.default), "{kind}/{style}");
