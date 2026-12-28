@@ -105,6 +105,19 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
             v.push(Row::Foot);
             return v;
         }
+        crate::widget_viz::KIND => {
+            use crate::widget_viz::{BARS, GAINS, PACES, STYLES};
+            v.push(Row::Seg("вид", "style", STYLES));
+            v.push(Row::Seg("столбики", "viz_bars", BARS));
+            v.push(Row::Seg("высота", "viz_gain", GAINS));
+            v.push(Row::Seg("движение", "viz_pace", PACES));
+            if crate::widget_viz::style(w) != "ring" {
+                v.push(Row::Switch("басы в середине", "viz_mirror", w.visual.mirror));
+            }
+            v.push(Row::Switch("подложка", "viz_plate", w.frame));
+            v.extend([Row::Colors, Row::Size, Row::Foot]);
+            return v;
+        }
         "clock" | "wallclock" => {
             v.push(Row::Faces);
             let style = crate::widgets::clock_style_of(w);
@@ -367,7 +380,9 @@ fn cur<'a>(w: &'a Widget, key: &str) -> &'a str {
         "photo_auto" => w.photo.interval_mode(),
         "photo_pixel" => match w.photo.pixel {2 => "2",3 => "3",4 => "4", _ => "1"},
         "source" => &w.source,
+        "style" if w.kind == crate::widget_viz::KIND => crate::widget_viz::style(w),
         "style" => &w.style,
+        "viz_bars" | "viz_gain" | "viz_pace" => w.visual.get(key),
         "anim" => &w.anim,
         "size" => &w.size,
         "layer" => &w.kind,

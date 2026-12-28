@@ -138,6 +138,7 @@ pub const GROUPS: &[(&str, &str, &[&str])] = &[
     ("часы", "clock", &["clock", "tileclock"]),
     ("графики", "chart", &["graph", "net"]),
     ("музыка", "music", &["media"]),
+    ("визуализатор", "speaker", &[crate::widget_viz::KIND]),
     ("календарь", "cal", &["cal"]),
     ("заметки", "pen", &["notes"]),
     ("фото", "image", &["photo"]),
@@ -190,6 +191,11 @@ fn big(ui: &mut Ui, card: &Card, b: R) {
             blob(ui, at(106, 58, 60, 10), 5, t.text_faint);
             blob(ui, at(18, 106, 200, 6), 3, t.text_faint);
             blob(ui, at(18, 106, 64, 6), 3, t.text_hi);
+        }
+        (crate::widget_viz::KIND, _) => {
+            for (i, h) in [8, 14, 30, 58, 82, 92, 78, 50, 26, 20, 44, 80, 96].into_iter().enumerate() {
+                blob(ui, at(16 + i as i32 * 12, 58 - h / 2, 9, h), 4, t.text_hi);
+            }
         }
         ("notes", _) => {
             for (i, w) in [150, 90, 170, 120].into_iter().enumerate() {

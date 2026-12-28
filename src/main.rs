@@ -185,6 +185,7 @@ mod widget_media_styles;
 mod widget_music_pages;
 mod widget_photo;
 mod widget_bt_battery;
+mod widget_viz;
 mod widget_runtime;
 mod widget_editor;
 // подключается вместе с новым редактором, пока рисуется только в снимках

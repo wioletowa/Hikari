@@ -543,6 +543,7 @@ pub struct State {
     pub viz_gap: f32,
     /// в этом кадре нарисован живой эквалайзер: следующий кадр — по готовности монитора (render.rs)
     pub viz_live: std::cell::Cell<bool>,
+    pub viz_held: crate::widget_viz::Held,
     /// куда тянут полосу позиции (доля трека); перемотка — когда отпустят
     pub seek: Option<f32>,
     pub net: net::NetState,
@@ -1018,6 +1019,7 @@ impl State {
             viz_got: Instant::now(),
             viz_gap: 0.016,
             viz_live: std::cell::Cell::new(false),
+            viz_held: Default::default(),
             seek: None,
             net: net::NetState::default(),
             wifi_qr: None,

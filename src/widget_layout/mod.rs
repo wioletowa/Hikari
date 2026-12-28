@@ -44,6 +44,11 @@ impl Span {
     }
 }
 
+/// Визуализатор лежит поверх остальных: места не занимает и никого не сдвигает
+pub fn floats(kind: &str) -> bool {
+    kind == crate::widget_viz::KIND
+}
+
 /// Размер произвольной рамки в логических пикселях и исходная рабочая область.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

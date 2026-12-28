@@ -625,7 +625,8 @@ impl App {
         } else {
             self.media_visible()
         };
-        viz_wanted(visible && self.st.media.playing());
+        let any = self.st.set.viz_widget() && !self.st.locked;
+        viz_wanted(any || (visible && self.st.media.playing()));
     }
 
     /// поправить показанный плеер и его запись в списке плееров

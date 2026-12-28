@@ -116,6 +116,8 @@ pub struct Widget {
     pub pixel_art: bool,
     #[serde(default, skip_serializing_if = "tile_clock_default")]
     pub tile_clock: crate::widget_clock_tiles::TileClock,
+    #[serde(default, skip_serializing_if = "visual_default")]
+    pub visual: crate::widget_viz::Visual,
     #[serde(default, deserialize_with = "crate::widget_photo::read_album", skip_serializing_if = "crate::widget_photo::Album::empty")]
     pub photo: crate::widget_photo::Album,
     /// Bluetooth: дополнить сетку до четырёх мест, пока есть подключённое устройство.
@@ -126,6 +128,8 @@ pub struct Widget {
 }
 
 fn is_false(value: &bool) -> bool { !*value }
+
+fn visual_default(v: &crate::widget_viz::Visual) -> bool { *v == Default::default() }
 
 fn tile_clock_default(clock: &crate::widget_clock_tiles::TileClock) -> bool {
     *clock == crate::widget_clock_tiles::TileClock::default()
@@ -162,6 +166,7 @@ impl Default for Widget {
             progress: String::new(),
             pixel_art: false,
             tile_clock: Default::default(),
+            visual: Default::default(),
             photo: Default::default(),
             bt_fixed_slots: false,
             w: 0,
@@ -192,6 +197,9 @@ impl Widget {
             w.seconds = false;
             w.date = Some(false);
             w.auto = false;
+        }
+        if kind == crate::widget_viz::KIND {
+            w.style = "wave".into();
         }
         if kind == "wallclock" {
             w.frame = false;
@@ -1597,10 +1605,15 @@ impl Settings {
         self.on_bar("media") || self.widgets.iter().any(|w| w.on && w.kind == "media")
     }
 
+    /// на столе есть визуализатор: он слушает любой звук, а не только плеер
+    pub fn viz_widget(&self) -> bool {
+        self.widgets_shown && self.widgets.iter().any(|w| w.on && w.kind == crate::widget_viz::KIND)
+    }
+
     /// звук нужен вне всплывашек: эквалайзер в модуле `media` (если не выключен) или в виджете
     /// музыки, пиксельная волна карточки (прыгает в такт)
     pub fn viz_placed(&self) -> bool {
-        (self.on_bar("media") && self.media_viz != "off")
+        self.viz_widget() || (self.on_bar("media") && self.media_viz != "off")
             || self
                 .widgets
                 .iter()

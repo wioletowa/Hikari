@@ -19,6 +19,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("graph", "график"),
     ("net", "сеть"),
     ("media", "музыка"),
+    (crate::widget_viz::KIND, "визуализатор"),
     ("photo", "фото"),
     (crate::screen_time_ui::KIND, "экранное время"),
     ("plugin", "плагин"),
@@ -596,6 +597,7 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         let (a, b, c) = match w.kind.as_str() {
             "graph" | "net" => ((220, 96), (300, 124), (440, 180)),
             "media" => ((320, 112), (400, 136), (500, 170)),
+            crate::widget_viz::KIND => ((320, 90), (440, 110), (640, 150)),
             "cal" => ((236, 220), (280, 252), (350, 316)),
             "script" | "plugin" => ((220, 96), (300, 130), (400, 170)),
             _ => ((200, 100), (300, 140), (400, 200)),
@@ -650,6 +652,9 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             crate::widget_fonts::sanitize(&mut w.font_family);
         }
         "frame" => w.frame = !w.frame,
+        // подложка у визуализатора своя, без углов и тени
+        "viz_plate" => w.frame = !w.frame,
+        k if k.starts_with("viz_") => w.visual.set(k, val),
         "bt_fixed_slots" if w.kind == "btbattery" => w.bt_fixed_slots = !w.bt_fixed_slots,
         // «сбросить»: вид по умолчанию, место и стиль циферблата остаются
         "reset" => {
@@ -670,6 +675,7 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.plate_tone.clear();
             w.plate_shadow.clear();
             w.bt_fixed_slots = false;
+            w.visual = d.visual;
             if w.kind == "tileclock" {
                 w.tile_clock = d.tile_clock;
             }
@@ -1333,7 +1339,8 @@ fn draw_widget(
     }
     let c = widget_color(&t, st, w);
     let compact_cal = w.kind == "cal" && calendar_uses_day_tile(st, w, r);
-    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || compact_cal || w.kind == "tileclock" || styled_media(w);
+    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || compact_cal || w.kind == "tileclock" || styled_media(w)
+        || w.kind == crate::widget_viz::KIND;
     if !custom_panel {
         panel(ui, w, r);
     }
@@ -1342,6 +1349,7 @@ fn draw_widget(
     match w.kind.as_str() {
         "photo" => crate::widget_photo::draw(ui, st, w, r, c),
         crate::screen_time_ui::KIND => crate::screen_time_ui::widget(ui, st, r, c),
+        crate::widget_viz::KIND => crate::widget_viz::draw(ui, st, w, r, c),
         "tileclock" => crate::widget_clock_tiles::draw(ui, r, &w.tile_clock),
         "btbattery" => {
             if crate::widget_bt_battery::has_connected(&st.bt) {
@@ -2064,6 +2072,7 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "graph" => "chart",
         "net" => "net",
         "media" => "music",
+        crate::widget_viz::KIND => "speaker",
         "vinyl" => "vinyl",
         "plugin" => "grid",
         "cal" => "cal",
@@ -2179,6 +2188,7 @@ impl App {
         let old_frames=std::mem::take(&mut self.st.widget_frames);
         self.widget_refresh_frames();
         self.st.music_pages_sync();
+        self.viz_sync();
         let wc_id=crate::wallclock::widget(&self.st).map(|w|w.id);
         let mut wanted:std::collections::BTreeMap<String,Vec<(u64,u32,R)>>=Default::default();
         for (&id,(out,r)) in &self.st.widget_frames {
@@ -2193,7 +2203,8 @@ impl App {
                 let flow = self.st.flow_platform.show_vinyl && self.st.set.widgets.iter()
                     .find(|w| w.id == id)
                     .is_some_and(|w| crate::flow_extras::vinyl_revealed(&self.st, w));
-                (flow, z, id)
+                let over = self.st.set.widgets.iter().any(|w| w.id == id && crate::widget_layout::floats(&w.kind));
+                (flow, over, z, id)
             });
         }
         let mut existing:std::collections::BTreeMap<String,Vec<(u32,u32)>>=Default::default();
@@ -2258,6 +2269,10 @@ impl App {
         if old_frames!=self.st.widget_frames {
             self.dirty(&SKind::EditGrid);
             self.desk_relayout();
+            // сквозь визуализатор кликают по тем, кто под ним: их рамки могли сдвинуться
+            let over: Vec<u32> = self.st.set.widgets.iter()
+                .filter(|w| crate::widget_layout::floats(&w.kind)).map(|w| w.id).collect();
+            self.dirty_where(|k| matches!(k, SKind::Widget(id) if over.contains(id)));
         }
         self.widget_contrast();
     }

@@ -152,18 +152,22 @@ impl App {
                     crate::popups::shows_viz(&self.st) || (isl && self.st.popup_is("island")),
                 );
                 // это лишь толчок: дальше эквалайзер сам просит кадры в частоту монитора (viz_live)
-                let playing = self.st.media.playing() && self.st.viz_at.elapsed().as_millis() >= 30;
-                if playing {
+                let due = self.st.viz_at.elapsed().as_millis() >= 30 || self.st.viz.iter().all(|v| *v == 0.0);
+                let playing = self.st.media.playing() && due;
+                if due {
                     self.st.viz_at = std::time::Instant::now();
                 }
                 // островок раздвинут на смену трека — его эквалайзер в баре
                 let bar = playing
                     && ((s.on_bar("media") && s.media_viz != "off")
                         || (isl && !self.st.popup_is("island")));
-                let ws: Vec<u32> = if playing {
+                let ws: Vec<u32> = if due {
                     s.widgets
                         .iter()
-                        .filter(|w| w.on && w.kind == "media" && crate::widgets::media_look(w) == "eq")
+                        .filter(|w| {
+                            w.on && (w.kind == crate::widget_viz::KIND
+                                || (playing && w.kind == "media" && crate::widgets::media_look(w) == "eq"))
+                        })
                         .map(|w| w.id)
                         .collect()
                 } else {

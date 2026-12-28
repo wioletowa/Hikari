@@ -782,6 +782,17 @@ impl crate::app::State {
         self.viz_mix()
     }
 
+    /// то же для визуализатора: он идёт за любым звуком, даже если плеер молчит
+    pub fn viz_any(&self) -> Vec<f32> {
+        if !self.animations() {
+            return self.viz.clone();
+        }
+        if !self.viz.is_empty() && self.viz_got.elapsed().as_millis() < 250 {
+            self.viz_live.set(true);
+        }
+        self.viz_mix()
+    }
+
     pub fn viz_fresh(&self) -> bool {
         self.media.playing() && !self.viz.is_empty() && self.viz_got.elapsed().as_millis() < 250
     }
@@ -950,6 +961,7 @@ fn viz_thread(tx: Sender<Msg>) {
                 let mut peak = 1e-3f32;
                 let mut beat = BeatFinder::default();
                 let mut last_send = std::time::Instant::now();
+                let mut quiet = false;
                 while VIZ_ON.load(Ordering::SeqCst) {
                     if out.read_exact(&mut buf).is_err() {
                         break;
@@ -1001,7 +1013,15 @@ fn viz_thread(tx: Sender<Msg>) {
                             smooth[b] * 0.76 + v * 0.24
                         };
                     }
-                    let _ = tx.send(Msg::Viz(smooth.clone()));
+                    // тишина: столбики легли — один нулевой замер, и до звука никого не будим
+                    let still = smooth.iter().all(|v| *v < 0.01);
+                    if still {
+                        smooth.fill(0.0);
+                    }
+                    if !(still && quiet) {
+                        let _ = tx.send(Msg::Viz(smooth.clone()));
+                    }
+                    quiet = still;
                 }
                 let _ = c.kill();
                 let _ = c.wait();

@@ -24,7 +24,36 @@ pub(crate) fn widget_input_regions(
     if !st.editing && widget.is_some_and(crate::widget_music_pages::is_dot) {
         return zones.iter().map(|z| z.r.inter(&frame)).filter(|r| !r.empty()).collect();
     }
-    (!frame.empty()).then_some(frame).into_iter().collect()
+    let mut all: Vec<R> = (!frame.empty()).then_some(frame).into_iter().collect();
+    // над другим виджетом визуализатор пропускает мышь к нему
+    if let Some(w) = widget.filter(|w| !st.editing && crate::widget_layout::floats(&w.kind)) {
+        if let Some((out, own)) = st.widget_frames.get(&w.id) {
+            for (id, (o, r)) in &st.widget_frames {
+                if *id != w.id && o == out {
+                    let hole = R::new(r.x - own.x + frame.x, r.y - own.y + frame.y, r.w, r.h);
+                    all = all.into_iter().flat_map(|a| cut(a, hole)).collect();
+                }
+            }
+        }
+    }
+    all
+}
+
+/// a без дыры b: до четырёх полос вокруг
+fn cut(a: R, b: R) -> Vec<R> {
+    let b = a.inter(&b);
+    if b.empty() {
+        return vec![a];
+    }
+    [
+        R::new(a.x, a.y, a.w, b.y - a.y),
+        R::new(a.x, b.bottom(), a.w, a.bottom() - b.bottom()),
+        R::new(a.x, b.y, b.x - a.x, b.h),
+        R::new(b.right(), b.y, a.right() - b.right(), b.h),
+    ]
+    .into_iter()
+    .filter(|r| r.w > 0 && r.h > 0)
+    .collect()
 }
 
 pub(crate) fn widget_painted_zone(zones: &[Zone]) -> Option<(u32, R)> {

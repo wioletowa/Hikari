@@ -55,7 +55,9 @@ pub fn seed_widgets_with_specs(
     let frames: BTreeMap<_, _> = legacy_frames.iter().copied().collect();
     let mut occupied: Vec<_> =
         resolve_widgets_with_specs(s, output, grid, legacy_frames, true, specs)
-            .into_values()
+            .into_iter()
+            .filter(|(id, _)| !s.widgets.iter().any(|w| w.id == *id && super::floats(&w.kind)))
+            .map(|(_, r)| r)
             .collect();
     let l = s.widget_grid.get_or_insert_with(Layout::default);
     let backup = fresh || (l.entries.is_empty() && l.legacy.is_empty());
@@ -105,9 +107,13 @@ pub fn seed_widgets_with_specs(
             }
             (Position::AutoObject, false)
         } else {
-            let target = usable.and_then(|s| grid.propose(s, x, y, false, &occupied).target);
+            let over = super::floats(&w.kind);
+            let taken: &[R] = if over { &[] } else { &occupied };
+            let target = usable.and_then(|s| grid.propose(s, x, y, false, taken).target);
             if let Some((pos, r)) = target {
-                occupied.push(r);
+                if !over {
+                    occupied.push(r);
+                }
                 (pos, false)
             } else {
                 // На заполненном экране ID остаётся в модели. Если появится место,
@@ -174,6 +180,12 @@ pub fn resolve_widgets_with_specs(
             };
             span
         };
+        if super::floats(&w.kind) {
+            if let Some(r) = grid.project(e.position, span) {
+                result.insert(w.id, r);
+            }
+            continue;
+        }
         match e.position {
             Position::AutoObject => {
                 if let Some(&r) = autos.get(&w.id).filter(|r| !r.empty()) {

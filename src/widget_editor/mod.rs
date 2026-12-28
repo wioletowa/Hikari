@@ -206,6 +206,21 @@ fn edge_span(
         .map(|(_, s)| s)
 }
 
+/// Рамки, которые виджету нельзя перекрыть. Визуализатор ложится поверх кого угодно и сам не мешает
+fn obstacles(st: &State, w: &Widget, out: &str) -> Vec<R> {
+    use crate::widget_layout::floats;
+    if floats(&w.kind) {
+        return vec![];
+    }
+    st.widget_frames
+        .iter()
+        .filter(|(id, (o, _))| {
+            **id != w.id && o == out && !st.set.widgets.iter().any(|x| x.id == **id && floats(&x.kind))
+        })
+        .map(|(_, (_, r))| *r)
+        .collect()
+}
+
 /// Переполнение и отключённые выходы не одно и то же. Выключенные пользователем
 /// виджеты не считаем потерянными при обычном просмотре рабочего стола.
 fn missing<'a>(st: &'a State, out: &'a str) -> impl Iterator<Item = (&'a Widget, bool)> {
@@ -238,12 +253,7 @@ fn calculate(
     let current = actual_span(st, w);
     let spec = crate::widget_runtime::span_spec(st, w);
     let custom = widget_custom(st, g.id);
-    let others: Vec<_> = st
-        .widget_frames
-        .iter()
-        .filter(|(id, (out, _))| **id != g.id && out == &g.output)
-        .map(|(_, (_, r))| *r)
-        .collect();
+    let others = obstacles(st, w, &g.output);
     if shift {
         let exact = match g.motion {
             Motion::Edge(edge) => Some(free_edge(grid.bounds, g.from, edge, g.dx, g.dy)?),
@@ -668,6 +678,10 @@ impl App {
             .widget_frames
             .iter()
             .filter(|(id, _)| !changed.iter().any(|w| w.id == **id))
+            .filter(|(id, _)| {
+                let kind = self.st.set.widgets.iter().find(|w| w.id == **id).map(|w| w.kind.as_str());
+                !kind.is_some_and(crate::widget_layout::floats)
+            })
             .map(|(_, (o, r))| (o.clone(), *r))
             .collect();
         for w in &changed {
@@ -685,7 +699,7 @@ impl App {
             let auto = w.kind == "wallclock" && w.auto;
             let occupied: Vec<R> = reserved
                 .iter()
-                .filter(|(o, _)| o == output)
+                .filter(|(o, _)| o == output && !crate::widget_layout::floats(&w.kind))
                 .map(|(_, r)| *r)
                 .collect();
             // Меняем оформление, а не размеры выбранной вручную плитки.
@@ -920,13 +934,7 @@ impl App {
             return false;
         };
         let spec = crate::widget_runtime::span_spec(&self.st, &w);
-        let all: Vec<_> = self
-            .st
-            .widget_frames
-            .iter()
-            .filter(|(id, (out, _))| **id != w.id && out == &output)
-            .map(|(_, (_, r))| *r)
-            .collect();
+        let all = obstacles(&self.st, &w, &output);
         let Some(layout) = self.st.set.widget_grid.as_ref().filter(|l| l.version == 1) else {
             return false;
         };
@@ -957,7 +965,10 @@ impl App {
                     .map(|r| (r.x, r.y))
             })
             .unwrap_or(grid.origin);
-        let Some((pos, _)) = grid.propose(span, x, y, false, &all).target else {
+        // новый визуализатор сначала ищет свободное место, а на полном столе ложится поверх
+        let busy: Vec<R> = self.st.widget_frames.values().filter(|(o, _)| o == &output).map(|(_, r)| *r).collect();
+        let clear = all.is_empty().then(|| grid.propose(span, x, y, false, &busy).target).flatten();
+        let Some((pos, _)) = clear.or_else(|| grid.propose(span, x, y, false, &all).target) else {
             self.widget_space_warning();
             return false;
         };
@@ -971,7 +982,7 @@ impl App {
             pos
         };
         layout.apply(id, &output, span, pos);
-        let media = w.kind == "media";
+        let media = matches!(w.kind.as_str(), "media" | crate::widget_viz::KIND);
         if let Some(prev) = self.st.set.widget_mut(id) {
             *prev = w;
         } else {
