@@ -57,6 +57,7 @@ mod cutout;
 mod dbus;
 mod debug;
 mod desk;
+mod desknew;
 mod dnd;
 mod dock;
 mod dock_preview;

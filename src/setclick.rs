@@ -447,10 +447,7 @@ impl App {
                     s.desk_lines = s.desk_lines % 3 + 1;
                     self.settings_changed();
                 }
-                "desk_folder" => App::spawn(&[
-                    "xdg-open".into(),
-                    crate::desk::desktop_dir().display().to_string(),
-                ]),
+                "desk_folder" => App::open_dir(crate::desk::desktop_dir().display().to_string()),
                 "weather_units" => {
                     self.st.set.weather_units = if self.st.set.weather_units == "f" {
                         "c"

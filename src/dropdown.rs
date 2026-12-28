@@ -447,6 +447,8 @@ impl App {
             "notif_history" => s.notif_history = num.max(1),
             "lang" => s.lang = v,
             "dock_side" => s.dock_side = v,
+            "desk_size" => s.desk_size = num as i32,
+            "desk_lines" => s.desk_lines = num as i32,
             "ovm_side" => s.ovm_side = v,
             "ovm_width" => s.ovm_width = v,
             "dock_hide" => s.dock_hide = v,

@@ -1867,4 +1867,10 @@ const PAIRS: &[(&str, &str)] = &[
     ("что в нагрузке", "what the load tile shows"),
     ("со шкалой", "with a gauge"),
     ("только число", "number only"),
+    ("показывать виджеты", "show widgets"),
+    ("значки файлов", "file icons"),
+    ("показывать на столе", "show on the desktop"),
+    ("миниатюры", "thumbnails"),
+    ("скрытые файлы", "hidden files"),
+    ("строк в подписи", "label lines"),
 ];

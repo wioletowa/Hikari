@@ -22,6 +22,7 @@ pub const TABS: &[Tab] = &[
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
     tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
     tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
+    tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, плотность сетки, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
 ];
@@ -36,7 +37,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 3];
+const GROUPS: &[usize] = &[4, 4];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -338,12 +339,13 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
         let mut tx = line.x;
         if !o.icon.is_empty() {
             let c = R::new(line.x - 4, r.cy() - 16, 32, 32);
-            if ui.ic.has_app(o.icon) {
+            let glyph = hikari_px::glyphs::has_icon(o.icon);
+            if !glyph && ui.ic.has_app(o.icon) {
                 ui.app_icon(o.icon, c.x + 2, c.y + 2, 28, 1.0);
             } else {
                 // значка программы в теме нет — свой кружок
                 ui.cv.pxbox(c, &BoxStyle::new(t.surface_hi, CLEAR).radius(16));
-                let own = if hikari_px::glyphs::has_icon(o.icon) { o.icon } else { "term" };
+                let own = if glyph { o.icon } else { "term" };
                 ui.cv.icon_px(own, c.x + 7, c.y + 7, 18, t.text_hi);
             }
             tx = c.right() + 12;
@@ -984,7 +986,7 @@ fn look(ui: &mut Ui, st: &State, b: R) {
 }
 
 /// список шрифтов с поиском; возвращает низ
-fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
+pub(crate) fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
     use crate::fonttab::{options, shown, value, ROWS};
     let t = ui.t;
     const H: i32 = 32;
@@ -1011,7 +1013,7 @@ fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
         let ink = if on { t.on_accent } else { t.text };
         // имена семейств — как есть
         ui.cv
-            .text_in(ui.f, PX, R::new(r.x + 14, r.y, r.w - 28, r.h), &shown(key, name), ink);
+            .text_in(ui.f, PX, R::new(r.x + 14, r.y, r.w - 28, r.h), crate::i18n::tr_cap(&shown(key, name)), ink);
         ui.zone(r, Act::SFont(name.clone()), Cur::Pointer);
     }
     if list.is_empty() {
@@ -1202,6 +1204,16 @@ fn osd(ui: &mut Ui, st: &State, b: R) {
     toggles(ui, b.x, y, b.w, list);
 }
 
+/// обои на весь мини-экран p
+pub(crate) fn wallpaper(ui: &mut Ui, st: &State, p: R) {
+    ui.cv.fill(p, ui.t.bg.alpha(1.0));
+    if let Some(img) = crate::wall::preview(st) {
+        let k = (p.w as f32 / img.w as f32).max(p.h as f32 / img.h as f32);
+        let (iw, ih) = ((img.w as f32 * k).ceil() as i32, (img.h as f32 * k).ceil() as i32);
+        ui.cv.image_scaled(img, R::new(p.x + (p.w - iw) / 2, p.y + (p.h - ih) / 2, iw, ih), 1.0);
+    }
+}
+
 /// Мини-экран с обоями: OSD тащат или щёлкают, куда его поставить; возвращает низ
 fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
     let t = ui.t;
@@ -1212,12 +1224,7 @@ fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
     plate(ui, c, true, true, t.surface);
     let p = R::new(c.x + (c.w - w) / 2, c.y + 16, w, h);
     crate::barpop::picture(ui, p, 16, |ui| {
-        ui.cv.fill(p, t.bg.alpha(1.0));
-        if let Some(img) = crate::wall::preview(st) {
-            let k = (p.w as f32 / img.w as f32).max(p.h as f32 / img.h as f32);
-            let (iw, ih) = ((img.w as f32 * k).ceil() as i32, (img.h as f32 * k).ceil() as i32);
-            ui.cv.image_scaled(img, R::new(p.x + (p.w - iw) / 2, p.y + (p.h - ih) / 2, iw, ih), 1.0);
-        }
+        wallpaper(ui, st, p);
         ui.cv.fill(p, t.bg.alpha(0.35));
     });
     // размер настоящего, уменьшенный вместе с экраном
@@ -1547,6 +1554,41 @@ mod tests {
         let g = st.isl_ed.gear.unwrap();
         let z = zones(st, 900, 3000);
         assert!(z.contains(&Act::IslOpt(g, "number")) && z.iter().any(|a| matches!(a, Act::IslModNew(_))));
+    }
+
+    #[test]
+    fn desk_tab_has_widgets_and_file_icons() {
+        use crate::widget_layout::{Grid, Preset, Span};
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab, st.set.desk) = (true, "desk", true);
+        let add = |id, kind: &str, on| {
+            let mut w = crate::config::Widget::new(id, kind);
+            w.on = on;
+            w
+        };
+        st.set.widgets = vec![add(1, "clock", true), add(2, "media", true), add(3, "graph", true), add(4, "cal", false)];
+        let g = Grid::new(Preset::Medium, (1920, 1080), R::new(0, 32, 1920, 1048)).unwrap();
+        st.widget_frames.clear();
+        for (id, col, row, w, h) in [(1, 8, 0, 1, 2), (2, 7, 3, 2, 1), (3, 0, 0, 2, 1)] {
+            st.widget_frames.insert(id, ("eDP-1".into(), g.rect(col, row, Span::new(w, h)).unwrap()));
+        }
+        st.widget_grids.insert("eDP-1".into(), g);
+        for w in [899, 640] {
+            let z = zones(&st, w, 1700);
+            assert!(st.sscroll_h.get() < 1600, "{}", st.sscroll_h.get());
+            for a in [Act::SEdit, Act::SBool("widgets_shown"), Act::WidgetGridPreset(Preset::Dense), Act::SFontOpen("font_widgets"),
+                ] {
+                assert!(z.contains(&a), "{a:?}");
+            }
+            // добавляют и прячут виджеты в редакторе
+            assert!(!z.iter().any(|a| matches!(a, Act::SWidgetAdd(_) | Act::WSet(..))));
+            for a in [Act::SBool("desk"), Act::SBool("desk_hidden"), Act::SBool("desk_thumbs"), Act::SPick("desk_size", "96"),
+                Act::SPick("desk_lines", "3"), Act::SCycle("desk_folder")] {
+                assert_eq!(z.contains(&a), crate::features::DESKTOP, "{a:?}");
+            }
+        }
+        st.font_open = Some("font_widgets");
+        assert!(zones(&st, 900, 1700).contains(&Act::SField("font_search")));
     }
 
     #[test]
