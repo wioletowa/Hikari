@@ -186,7 +186,12 @@ impl App {
             return;
         }
         let key = self.st.viz_key();
+        // под экраном редактора столбиков не видно, а кадры у него отнимают
+        let hidden: Vec<String> = self.find(&SKind::EditStage).iter().map(|id| self.surfs[id].output.clone()).collect();
         for s in self.surfs.values_mut() {
+            if hidden.contains(&s.output) {
+                continue;
+            }
             if !std::mem::take(&mut s.live_due) || s.dirty || s.frame_pending {
                 continue;
             }
@@ -210,6 +215,10 @@ impl App {
         if s.fresh {
             s.fresh = false;
             s.born = Instant::now();
+        }
+        if s.kind == SKind::EditStage && self.scene_glide(&mut s) {
+            self.surfs.insert(id, s);
+            return;
         }
         // обои: пиксели нужны один раз
         let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher | SKind::DeskPad)
@@ -352,7 +361,10 @@ impl App {
                 blink: self.st.blink,
                 tr: crate::i18n::tr,
             };
-            ui.cv.clear(CLEAR);
+            // экран редактора закрашивает себя целиком сам
+            if s.kind != SKind::EditStage || !self.st.scene.covers() {
+                ui.cv.clear(CLEAR);
+            }
             let st = &self.st;
             let paint_started = Instant::now();
             st.viz_live.set(false);
@@ -385,13 +397,7 @@ impl App {
                     (k, fin)
                 }
                 // ход ровный: разгон и остановку рисует сам экран
-                SKind::EditStage if st.animations() => {
-                    let dur = if s.closing { 0.48 } else { 0.62 } * st.set.anim_speed.max(0.1) * crate::debug::slow();
-                    let t = (s.born.elapsed().as_secs_f32() / dur).min(1.0);
-                    (if s.closing { 1.0 - t } else { t }, t >= 1.0)
-                }
-                SKind::EditStage => (if s.closing { 0.0 } else { 1.0 }, true),
-                SKind::Folder => reveal_of(st, &s, 420.0),
+                SKind::EditStage => crate::widget_editor::scene::clock(st, s.born, s.closing),
                 _ => (1.0, true),
             };
             // лаунчер с выключенными анимациями (launcher.view.animations): сразу целиком
@@ -514,14 +520,22 @@ impl App {
                 SKind::EditStage => {
                     crate::widget_editor::scene::draw(&mut ui, st, &s.output, w, h, k, s.closing);
                     // бар и значки не исчезают рывком: в начале слой проступает
-                    let a = (k / if s.closing { 0.22 } else { crate::widget_editor::scene::FADE }).min(1.0);
+                    let a = (k / crate::widget_editor::scene::FADE).min(1.0);
                     if a < 1.0 {
                         ui.cv.fade_all(a);
+                    }
+                    // картинки готовились в этом кадре: ход начинается после них, а не посреди
+                    if st.scene.warmed.take() {
+                        s.born = Instant::now();
                     }
                 }
                 // холст 1×1 растянут на экран: ui.zone обрезал бы зону по нему
                 SKind::DeskPad => ui.zones.push(crate::ui::Zone { r: R::new(0, 0, w, h), act: Act::DeskHold, cur: crate::ui::Cur::Default }),
-                SKind::Folder => crate::widget_folder::draw_screen(&mut ui, st, w, h, k, s.closing),
+                SKind::Folder => {
+                    let (gone, input) = crate::widget_folder::draw_screen(&mut ui, st, w, h);
+                    s.input = input;
+                    done_closing |= gone;
+                }
                 // уходящий док (смена размера, скрытие) рисуется без курсора: состояние наведения ведёт
                 // только живой, иначе они по очереди сбрасывали бы увеличение
                 // область ввода — в координатах поверхности: холст дока сдвинут на всплытие (oy),
@@ -537,7 +551,6 @@ impl App {
                     });
                 }
                 SKind::DockEdge | SKind::PeekEdge | SKind::ShelfEdge => {}
-                SKind::FolderKeys => s.input = Some(vec![]),
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
                 SKind::OvMedia => crate::ovmedia::draw(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)
@@ -776,6 +789,8 @@ impl App {
             }
         }
         s.layer.commit();
+        // нарисованный кадр сменил слои пути
+        s.layers = None;
         if std::mem::take(&mut s.kb_later) && !s.closing {
             use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
             s.layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);

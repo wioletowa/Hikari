@@ -1,6 +1,7 @@
 //! Расстановка виджетов. До отпускания кнопки меняется только предпросмотр.
 pub(crate) mod history;
 pub mod scene;
+pub mod layers;
 mod stage;
 
 use crate::app::{App, SKind, State};

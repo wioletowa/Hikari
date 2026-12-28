@@ -55,6 +55,10 @@ pub struct Scene {
     pub motion: Springs,
     /// список картинкой: на входе и выходе он только едет
     side: RefCell<Option<Rc<Img>>>,
+    /// обои с виджетами одной картинкой, тоже на время пути; число — с каких обоев снята
+    flat: RefCell<Option<(usize, Rc<Img>)>>,
+    /// в этом кадре готовились картинки для пути
+    pub warmed: Cell<bool>,
     /// последняя картинка каждого виджета: удалённый ещё уменьшается и гаснет
     faces: RefCell<HashMap<u32, Rc<Img>>>,
     /// уже был спокойный кадр: виджет, которого в нём не было, появляется, а не стоит сразу
@@ -194,6 +198,16 @@ fn found(st: &State, find: &str) -> Vec<usize> {
 }
 
 impl App {
+    /// картинки пути для слоёв
+    pub(crate) fn scene_way(&mut self, out: &str, size: (i32, i32), closing: bool) -> Option<Way> {
+        let fonts = self.res.widget_fonts.pick(None, true, self.st.set.font_size, &mut self.res.fonts, &mut self.res.wfonts);
+        let st = &self.st;
+        let mut got = None;
+        blank(st, 1, 1, fonts, &mut self.res.icons, |ui| got = way(ui, st, out, &Stage::new(size.0, size.1), size, closing));
+        st.scene.warmed.set(false);
+        got
+    }
+
     pub(crate) fn scene_open(&mut self) {
         self.st.scene = Scene { stale: true, ..Default::default() };
         self.wall_need();
@@ -387,6 +401,11 @@ impl App {
 }
 
 impl Scene {
+    /// кадр закрасит весь холст
+    pub fn covers(&self) -> bool {
+        self.base.is_some()
+    }
+
     fn tabs(&self, st: &State) -> bool {
         st.plug.list.iter().any(|p| !p.man.widget.is_empty())
     }
@@ -444,9 +463,30 @@ fn glide(k: f32) -> f32 {
     at(k.clamp(0.0, 1.0)) / at(1.0)
 }
 
-/// Вход и выход: стол уменьшается от полного экрана и обратно, список выезжает сбоку. k — по времени, ровно
-fn travel(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), k: f32, closing: bool) {
-    let sc = &st.scene;
+/// картинка для пути: без мыши и без зон
+fn still(ui: &mut Ui, w: i32, h: i32, body: impl FnOnce(&mut Ui)) -> Img {
+    let mut px = vec![0u32; (w * h) as usize];
+    let mut own = Ui {
+        cv: Canvas::new(&mut px, w, h), f: &mut *ui.f, ic: &mut *ui.ic, t: ui.t, zones: vec![],
+        ptr: None, down: false, anim: false, blink: false, tr: ui.tr,
+    };
+    body(&mut own);
+    drop(own);
+    Img { w, h, px }
+}
+
+/// сколько пути прошло по времени, ровно: 0 — обычный стол, 1 — открытый редактор; и доиграно ли
+pub fn clock(st: &State, born: Instant, closing: bool) -> (f32, bool) {
+    if !st.animations() {
+        return (if closing { 0.0 } else { 1.0 }, true);
+    }
+    let dur = if closing { 0.48 } else { 0.62 } * st.set.anim_speed.max(0.1) * crate::debug::slow();
+    let t = (born.elapsed().as_secs_f32() / dur).min(1.0);
+    (if closing { 1.0 - t } else { t }, t >= 1.0)
+}
+
+/// Где на пути стол и насколько выехал список
+pub fn spot(sc: &Scene, (w, h): (i32, i32), k: f32, closing: bool) -> ([f32; 4], i32) {
     let e = if closing {
         // вышли посреди входа — обратно с того же места
         sc.went.get() * (1.0 - glide((1.0 - k) / (1.0 - FADE)))
@@ -455,54 +495,72 @@ fn travel(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), k: 
         sc.went.set(e);
         e
     };
-    // фон сразу с тенью под уменьшенным столом: едущий стол открывает её сам, в конце ничего не вспыхивает
-    let d = lerp(R::new(0, 0, w, h), s.desk, e);
-    if let Some(b) = &sc.base {
-        // под самим столом фона не видно; у углов — с запасом на скругление
-        let mid = whole(d).inset(33);
-        for r in [
-            R::new(0, 0, w, mid.y), R::new(0, mid.bottom(), w, h - mid.bottom()),
-            R::new(0, mid.y, mid.x, mid.h), R::new(mid.right(), mid.y, w - mid.right(), mid.h),
-        ] {
-            ui.cv.push_clip(r);
-            ui.cv.blit(b, 0, 0);
-            ui.cv.pop_clip();
-        }
+    let s = Stage::new(w, h);
+    (lerp(R::new(0, 0, w, h), s.desk, e), -((1.0 - e) * (s.side.right() + 8) as f32).round() as i32)
+}
+
+/// картинки, из которых складывается путь
+pub struct Way {
+    /// фон с тенью под уменьшенным столом: едущий стол открывает её сам, в конце ничего не вспыхивает
+    pub back: Rc<Img>,
+    /// обои с виджетами, углы уже круглые
+    pub desk: Rc<Img>,
+    pub side: Rc<Img>,
+}
+
+/// Готовит картинки пути один раз, дальше отдаёт те же
+fn way(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), closing: bool) -> Option<Way> {
+    let sc = &st.scene;
+    let back = sc.base.clone()?;
+    let wall = crate::wall::image_on(st, out);
+    let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
+    if sc.flat.borrow().as_ref().is_none_or(|f| f.0 != seen) {
+        let img = still(ui, w, h, |own| {
+            let (all, rad) = (R::new(0, 0, w, h), 32.0 / s.k);
+            let flat = own.t.bg.alpha(1.0);
+            own.cv.rounded(all, rad.round() as i32, |cv| match wall {
+                Some(img) => cv.image_cover(img, 0.0, 0.0, w as f32, h as f32),
+                None => cv.fill(all, flat),
+            });
+            own.cv.smooth_rect(all, rad.round(), crate::theme::CLEAR, crate::gfx::C(0xffffffff).alpha(0.28), 1.0);
+            for (id, r, on) in stack(st, out) {
+                let Some(img) = sc.raws.get(&id) else { continue };
+                // спрятанного на обычном столе нет: он проступает вместе с редактором
+                stage::paint(own, img, quad(r), 4.0, 1.0, if on { 1.0 } else { 0.35 });
+                if !on {
+                    let ink = own.t.text_hi;
+                    crate::ctlpanel::icon_mid(own, r, "eye_off", (24.0 / s.k) as i32, ink);
+                }
+                // уходят вместе со столом, а появляются, когда он уже встал
+                if closing {
+                    stage::cog(own, r, Act::WMenu(id), 1.0, s.k);
+                }
+            }
+        });
+        *sc.flat.borrow_mut() = Some((seen, Rc::new(img)));
+        sc.warmed.set(true);
     }
-    let flat = ui.t.bg.alpha(1.0);
-    ui.cv.rounded(whole(d), (32.0 * e) as i32, |cv| match crate::wall::image_on(st, out) {
-        Some(img) => cv.image_cover(img, d[0], d[1], d[2], d[3]),
-        None => cv.fill(whole(d), flat),
-    });
-    // ровно пиксель: дробную обводку холст считал бы по точке на весь экран
-    ui.cv.smooth_rect(whole(d), 32.0 * e, crate::theme::CLEAR, crate::gfx::C(0xffffffff).alpha(0.28 * e), 1.0);
-    // шестерёнки и значки спрятанных проступают к концу пути
-    let chrome = ((e - 0.7) / 0.3).clamp(0.0, 1.0);
-    sc.motion.put(CHROME, [chrome; 4]);
-    for (id, r, on) in stack(st, out) {
-        let Some(img) = sc.raws.get(&id) else { continue };
-        let at = lerp(r, s.put(r), e);
-        // спрятанного на обычном столе нет: он проступает вместе с редактором
-        stage::paint(ui, img, at, 4.0, 1.0, if on { 1.0 } else { 0.35 * e });
-        if !on {
-            let ink = ui.t.text_hi.fade(chrome);
-            crate::ctlpanel::icon_mid(ui, whole(at), "eye_off", 24, ink);
-        }
-        stage::gear(ui, whole(at), Act::WMenu(id), chrome);
+    let desk = sc.flat.borrow().as_ref().map(|f| f.1.clone())?;
+    let side = sc.side.borrow_mut().get_or_insert_with(|| Rc::new(still(ui, s.side.right() + 8, h, |own| pane(own, st, s, None)))).clone();
+    // шестерёнки проступают, когда стол уже встал
+    if !closing {
+        sc.motion.put(CHROME, [0.0; 4]);
     }
-    ui.zones.clear();
-    let wide = s.side.right() + 8;
-    let side = sc.side.borrow_mut().get_or_insert_with(|| {
-        let mut px = vec![0u32; (wide * h) as usize];
-        let mut own = Ui {
-            cv: Canvas::new(&mut px, wide, h), f: &mut *ui.f, ic: &mut *ui.ic, t: ui.t, zones: vec![],
-            ptr: None, down: false, anim: false, blink: false, tr: ui.tr,
-        };
-        pane(&mut own, st, s, None);
-        drop(own);
-        Rc::new(Img { w: wide, h, px })
-    }).clone();
-    ui.cv.image(&side, -((1.0 - e) * wide as f32).round() as i32, 0, 1.0);
+    Some(Way { back, desk, side })
+}
+
+/// Вход и выход: стол уменьшается от полного экрана и обратно, список выезжает сбоку. k — по времени, ровно.
+/// Так рисуется начало и конец, пока экран проступает; сам путь — слоями (layers.rs), если они есть
+fn travel(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), k: f32, closing: bool) {
+    let (d, slide) = spot(&st.scene, (w, h), k, closing);
+    let Some(p) = way(ui, st, out, s, (w, h), closing) else { return };
+    ui.cv.blit(&p.back, 0, 0);
+    if whole(d) == R::new(0, 0, w, h) {
+        ui.cv.image(&p.desk, 0, 0, 1.0);
+    } else {
+        ui.cv.image_quick(&p.desk, d[0], d[1], d[2], d[3], 1.0);
+    }
+    ui.cv.image(&p.side, slide, 0, 1.0);
 }
 
 fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
@@ -510,6 +568,7 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
     let m = &sc.motion;
     sc.went.set(1.0);
     sc.side.take();
+    sc.flat.take();
     if let Some(b) = &sc.base {
         ui.cv.blit(b, 0, 0);
     }
@@ -913,9 +972,12 @@ mod tests {
         let (mut f, mut icons) = (crate::font::Fonts::new(), crate::icons::Icons::new("Adwaita"));
         prepare(&mut st, size, &mut f, &mut icons);
         st.set.animations = false;
-        let shots: Vec<Vec<u32>> = [(0.08, false), (0.22, false), (0.35, false), (0.999, false), (1.0, false), (0.999, true)]
+        let shots: Vec<Vec<u32>> = [(0.08, false), (0.22, false), (0.35, false), (0.999, false), (1.0, false), (1.0, true)]
             .into_iter()
             .map(|(k, closing)| {
+                if closing {
+                    st.scene.went.set(1.0);
+                }
                 let img = blank(&st, size.0, size.1, &mut f, &mut icons, |ui| draw(ui, &st, "A", size.0, size.1, k, closing));
                 save(&img.px, size, &format!("travel-{}-{closing}", (k * 1000.0) as i32));
                 img.px
@@ -925,7 +987,8 @@ mod tests {
             // уменьшенные картинки чуть отличаются резкостью; заметная разница — это скачок
             let far = |a: u32, b: u32| [16, 8, 0].iter().any(|s| (a >> s & 255).abs_diff(b >> s & 255) > 48);
             let n = shots[i].iter().zip(&shots[4]).filter(|(a, b)| far(**a, **b)).count();
-            assert!(n < 6000, "{name}: {n} точек");
+            // на входе шестерёнок ещё нет: их девять
+            assert!(n < 12000, "{name}: {n} точек");
         }
     }
 
@@ -945,9 +1008,9 @@ mod tests {
         let apps: Vec<String> = st.set.widgets[4].folder.apps.iter().map(|a| a.icon.clone()).collect();
         let img = blank(&st, w, h, &mut f, &mut icons, |ui| {
             ui.cv.image_smooth(st.wall.as_ref().unwrap(), R::new(0, 0, w, h), 1.0);
-            let f = Folder { name: "Папка", style: "", cover: "", apps: &apps };
+            let f = Folder { style: "", cover: "", apps: &apps };
             for (col, row, k) in [(1, 1, 0.0), (3, 1, 0.4), (6, 1, 1.0), (9, 4, 1.0)] {
-                draw_open(ui, &f, grid.rect(col, row, Span::new(1, 1)).unwrap(), (w, h), k, false, None);
+                draw_open(ui, &f, grid.rect(col, row, Span::new(1, 1)).unwrap(), (w, h), k, |_| k, None);
             }
         });
         save(&img.px, (w, h), "folder");
@@ -1005,7 +1068,7 @@ mod tests {
                 match what {
                     0 => draw(&mut ui, &st, "A", size.0, size.1, k, false),
                     1 => draw(&mut ui, &st, "A", size.0, size.1, 1.0, false),
-                    _ => crate::widget_folder::draw_screen(&mut ui, &st, size.0, size.1, k, false),
+                    _ => { crate::widget_folder::draw_screen(&mut ui, &st, size.0, size.1); }
                 }
                 all.push(t.elapsed().as_secs_f32() * 1000.0);
             }

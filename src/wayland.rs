@@ -8,7 +8,7 @@ use smithay_client_toolkit::{
     compositor::CompositorHandler,
     delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
     delegate_registry, delegate_seat, delegate_session_lock, delegate_shm, delegate_xdg_shell,
-    delegate_xdg_window,
+    delegate_subcompositor, delegate_xdg_window,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -362,7 +362,6 @@ impl KeyboardHandler for App {
             if was_shift && self.st.editing { self.widget_editor_modifiers_changed(); }
         }
         if let Some(sid) = sid {
-            self.folder_blur(sid);
             if let Some(SKind::Widget(_)) = self.surf_kind(sid) {
                 // фокус ушёл с виджета — правка заметки кончилась
                 self.notes_leave();
@@ -653,6 +652,7 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, crate::flow_when_
 delegate_compositor!(App);
 delegate_output!(App);
 delegate_shm!(App);
+delegate_subcompositor!(App);
 delegate_seat!(App);
 delegate_keyboard!(App);
 delegate_pointer!(App);

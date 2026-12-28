@@ -4,10 +4,11 @@ use crate::config::Widget;
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::px;
 use crate::gfx::{Canvas, Img, R};
-use crate::motion::{self, key, Feel, Motion, CALM, LIVELY, QUICK};
-use crate::ui::{Act, Cur, Field, Ui};
+use crate::motion::{key, Feel, Motion, CALM, LIVELY, QUICK};
+use crate::ui::{Act, Cur, Ui};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub const KIND: &str = "folder";
 pub const STYLES: &[(&str, &str)] = &[("", "по умолчанию"), ("grid", "макет"), ("ring", "круг"), ("cover", "обложка")];
@@ -44,19 +45,18 @@ pub struct Open {
     pub from: R,
     /// приложение, которое ведут мышью: номер и где указатель
     drag: Option<(usize, (f64, f64))>,
-    pub name: Field,
     /// запущенное приложение, пока папка закрывается
     ran: Option<usize>,
+    /// с какого времени закрывается. Щелчок на ходу разворачивает её с того же места
+    pub shut: Option<Instant>,
     motion: Motion,
 }
 
-#[cfg(test)]
 pub fn opened(id: u32, from: R) -> Open {
-    Open { id, from, drag: None, name: Field::default(), ran: None, motion: Motion::default() }
+    Open { id, from, drag: None, ran: None, shut: None, motion: Motion::default() }
 }
 
 pub struct Folder<'a> {
-    pub name: &'a str,
     /// пусто | grid | ring | cover
     pub style: &'a str,
     /// значок обложки
@@ -153,10 +153,9 @@ pub fn draw(ui: &mut Ui, f: &Folder, r: R) {
     }
 }
 
-/// ячейка раскрытой папки, поля и строка названия
+/// ячейка раскрытой папки и поля
 const CELL: i32 = 96;
 const PAD: i32 = 16;
-const HEAD: i32 = 44;
 const ICON: i32 = 56;
 
 fn cols(count: usize) -> i32 {
@@ -168,7 +167,7 @@ pub fn open_rect(count: usize, from: R, (w, h): (i32, i32)) -> R {
     let n = count.max(1) as i32;
     let cols = cols(count);
     let rows = (n + cols - 1) / cols;
-    let (cw, ch) = (cols * CELL + 2 * PAD, rows * CELL + HEAD + 2 * PAD);
+    let (cw, ch) = (cols * CELL + 2 * PAD, rows * CELL + 2 * PAD);
     let fit = |mid: i32, len: i32, room: i32| (mid - len / 2).min(room - len - PAD).max(PAD);
     R::new(fit(from.x + from.w / 2, cw, w), fit(from.cy(), ch, h), cw, ch)
 }
@@ -176,47 +175,46 @@ pub fn open_rect(count: usize, from: R, (w, h): (i32, i32)) -> R {
 /// ячейка приложения в раскрытой папке
 fn cell(to: R, count: usize, i: usize) -> R {
     let (n, cols) = (i as i32, cols(count));
-    R::new(to.x + PAD + n % cols * CELL, to.y + PAD + HEAD + n / cols * CELL, CELL, CELL)
+    R::new(to.x + PAD + n % cols * CELL, to.y + PAD + n / cols * CELL, CELL, CELL)
 }
 
-/// Раскрытие из своего места: k — 0 закрыта, 1 раскрыта, линейно по времени. Стол вокруг не меняется,
-/// значки отправляются по очереди. ran — запущенное приложение: оно вспыхивает и гаснет
-pub fn draw_open(ui: &mut Ui, f: &Folder, from: R, screen: (i32, i32), k: f32, closing: bool, ran: Option<usize>) {
+/// На пути из своего места и обратно: e — раскрыта ли карточка, own — доехал ли значок, от 0 до 1. Стол
+/// вокруг не меняется. ran — запущенное приложение: оно вспыхивает и гаснет
+pub fn draw_open(ui: &mut Ui, f: &Folder, from: R, screen: (i32, i32), e: f32, own: impl Fn(usize) -> f32, ran: Option<usize>) {
     let t = ui.t;
     let from = square(from);
     let to = open_rect(f.apps.len(), from, screen);
-    let e = if closing { k.powi(3) } else { motion::out(k) };
+    let r = between(from, to, e);
     let l = |a: i32, b: i32| (a as f32 + (b - a) as f32 * e).round() as i32;
-    let r = R::new(l(from.x, to.x), l(from.y, to.y), l(from.w, to.w), l(from.h, to.h));
     blob(ui, r, l(radius(f, from), 32), t.surface.alpha(1.0));
     let late = ((e - 0.55) / 0.45).clamp(0.0, 1.0);
     if f.style == "cover" && e < 0.5 {
         icon_mid(ui, r, f.cover, from.w * 9 / 20, t.text_hi.fade(1.0 - e * 2.0));
     }
-    head(ui, f, r, late);
+    hint(ui, f, r, late);
     let slots = slots(f, from);
     for (i, a) in f.apps.iter().enumerate() {
-        let own = if closing { e } else { motion::out((k - i.min(8) as f32 * 0.035) / 0.72) };
+        let own = own(i);
         let c = place(to, f.apps.len(), i);
         let mix = |a: f32, b: f32| a + (b - a) * own;
-        let (grow, dim) = if ran == Some(i) { (1.0 + 0.5 * (1.0 - k), k) } else { (1.0, 1.0) };
+        let (grow, dim) = if ran == Some(i) { (1.0 + 0.5 * (1.0 - e), e) } else { (1.0, 1.0) };
         match slots.get(i) {
             Some(s) => icon_at(ui, a, [mix(s.0, c[0]), mix(s.1, c[1]), mix(s.2, c[2]), 0.0], grow, dim),
-            None => icon_at(ui, a, c, grow * (0.6 + 0.4 * own), dim * if closing { late } else { own }),
+            None => icon_at(ui, a, c, grow * (0.6 + 0.4 * own), dim * own.min(late)),
         }
     }
 }
 
-/// название и подсказка пустой папки
-fn head(ui: &mut Ui, f: &Folder, r: R, a: f32) {
-    let t = ui.t;
-    let title = R::new(r.x + PAD, r.y + PAD, r.w - 2 * PAD, HEAD - 8);
-    ui.cv.push_clip(title);
-    ui.cv.text_center(ui.f, px(19), title, f.name, t.text_hi.fade(a));
-    ui.cv.pop_clip();
+fn between(a: R, b: R, e: f32) -> R {
+    let l = |a: i32, b: i32| (a as f32 + (b - a) as f32 * e).round() as i32;
+    R::new(l(a.x, b.x), l(a.y, b.y), l(a.w, b.w), l(a.h, b.h))
+}
+
+/// подсказка пустой папки
+fn hint(ui: &mut Ui, f: &Folder, r: R, a: f32) {
     if f.apps.is_empty() {
-        let c = R::new(r.x + PAD, title.bottom(), r.w - 2 * PAD, CELL);
-        ui.text_center(px(14), c, "перетащи приложения сюда", t.text_dim.fade(a));
+        let ink = ui.t.text_dim.fade(a);
+        ui.text_center(px(14), r, "перетащи приложения сюда", ink);
     }
 }
 
@@ -245,6 +243,8 @@ const FADE: u32 = 3;
 const CARD: u64 = key(4, 0);
 const PLATE: u64 = key(5, 0);
 const LIT: u64 = key(6, 0);
+/// 0 — карточка, дальше значки по порядку
+const WAY: u32 = 7;
 
 /// раскрытая и стоящая: значки расступаются перед тем, который ведут
 fn draw_still(ui: &mut Ui, st: &State, o: &Open, f: &Folder, ids: &[String], to: R) {
@@ -271,7 +271,7 @@ fn draw_still(ui: &mut Ui, st: &State, o: &Open, f: &Folder, ids: &[String], to:
         let p = p.map(|v| v.round() as i32);
         blob(ui, R::new(p[0], p[1], p[2], p[3]), 22, t.surface_hi.alpha(lit));
     }
-    head(ui, f, card, 1.0);
+    hint(ui, f, card, 1.0);
     let held = o.drag.map(|d| (d.0, landing(to, n, d.1), d.1));
     let mut order: Vec<usize> = (0..n).filter(|i| held.is_none_or(|h| h.0 != *i)).collect();
     if let Some((i, Some(at), _)) = held {
@@ -312,10 +312,6 @@ fn icons(st: &State, set: &Set) -> Vec<String> {
     set.apps.iter().map(|e| if e.icon.is_empty() { app(st, e).map_or(e.id.clone(), |a| a.icon.clone()) } else { e.icon.clone() }).collect()
 }
 
-fn title(w: &Widget) -> String {
-    if w.text.is_empty() { crate::i18n::tr("папка").to_string() } else { w.text.clone() }
-}
-
 /// для карточки в редакторе: программы из дока, их там точно узнают
 fn sample(st: &State) -> Vec<String> {
     let mut all: Vec<String> = st.dock_items.iter().filter(|i| i.pinned && !i.icon.is_empty()).map(|i| i.icon.clone()).collect();
@@ -346,7 +342,7 @@ pub fn widget(ui: &mut Ui, st: &State, w: &Widget, r: R) {
     // образец в списке редактора пустым не показываем
     let apps = if w.id == 0 && w.folder.apps.is_empty() { sample(st) } else { icons(st, &w.folder) };
     let cover = if w.folder.cover.is_empty() { "leaf" } else { &w.folder.cover };
-    let f = Folder { name: "", style: &w.style, cover, apps: &apps };
+    let f = Folder { style: &w.style, cover, apps: &apps };
     let q = square(r);
     let t = ui.t;
     // в редакторе и в списке это просто картинка
@@ -399,42 +395,47 @@ pub fn widget(ui: &mut Ui, st: &State, w: &Widget, r: R) {
     }
 }
 
-/// поверхность раскрытой папки: во весь экран, видна только карточка
-pub fn draw_screen(ui: &mut Ui, st: &State, w: i32, h: i32, k: f32, closing: bool) {
-    let Some(o) = &st.folder else { return };
-    let Some(x) = st.set.widgets.iter().find(|x| x.id == o.id) else { return };
+/// Поверхность раскрытой папки: во весь экран, видна только карточка. Отдаёт, закрылась ли она совсем и где
+/// ловит мышь: на пути обратно — только сама, стол вокруг уже свободен
+pub fn draw_screen(ui: &mut Ui, st: &State, w: i32, h: i32) -> (bool, Option<Vec<R>>) {
+    let Some(o) = &st.folder else { return (true, None) };
+    let Some(x) = st.set.widgets.iter().find(|x| x.id == o.id) else { return (true, None) };
     let apps = icons(st, &x.folder);
     let cover = if x.folder.cover.is_empty() { "leaf" } else { &x.folder.cover };
-    let to = open_rect(apps.len(), square(o.from), (w, h));
-    let typing = st.field_focus == Some("folder_name");
-    // под мышью приложение — в заголовке его имя
-    let near = (k >= 1.0 && !typing && o.drag.is_none())
-        .then(|| (0..apps.len()).find(|i| ui.hover(cell(to, apps.len(), *i))))
-        .flatten()
+    let n = apps.len();
+    let from = square(o.from);
+    let to = open_rect(n, from, (w, h));
+    let f = Folder { style: &x.style, cover, apps: &apps };
+    let shut = o.shut.is_some();
+    let goal = if shut { 0.0 } else { 1.0 };
+    let e = o.motion.one(ui, st, key(WAY, 0), 0.0, goal, Feel(20.0, 1.0));
+    // раскрываясь, значки отправляются друг за другом, собираясь — успевают раньше карточки
+    let way: Vec<f32> = (0..n)
         .map(|i| {
-            let e = &x.folder.apps[i];
-            if e.name.is_empty() { app(st, e).map_or(e.id.clone(), |a| a.name.clone()) } else { e.name.clone() }
-        });
-    let name = if typing { String::new() } else { near.unwrap_or_else(|| title(x)) };
-    if k >= 1.0 {
-        ui.zone(R::new(0, 0, w, h), Act::FolderClose, Cur::Default);
-        ui.zone(to, Act::Block, Cur::Default);
-    }
-    let f = Folder { name: &name, style: &x.style, cover, apps: &apps };
-    if k < 1.0 || closing {
-        return draw_open(ui, &f, o.from, (w, h), k, closing, o.ran);
-    }
-    let ids: Vec<String> = x.folder.apps.iter().map(|e| e.id.clone()).collect();
-    draw_still(ui, st, o, &f, &ids, to);
-    let head = R::new(to.x + PAD, to.y + PAD, to.w - 2 * PAD, HEAD - 8);
-    if typing {
-        ui.field(head, &o.name, "папка", true, false, Act::SField("folder_name"));
+            let feel = Feel(if shut { 24.0 } else { 20.0 - 0.9 * i.min(8) as f32 }, 1.0);
+            o.motion.one(ui, st, key(WAY, i as u32 + 1), 0.0, goal, feel)
+        })
+        .collect();
+    if !shut && e == 1.0 && way.iter().all(|k| *k == 1.0) {
+        let ids: Vec<String> = x.folder.apps.iter().map(|e| e.id.clone()).collect();
+        draw_still(ui, st, o, &f, &ids, to);
     } else {
-        ui.zone(head, Act::FolderName, Cur::Text);
+        draw_open(ui, &f, from, (w, h), e, |i| way[i], o.ran);
     }
-    for i in 0..apps.len() {
-        ui.zone(cell(to, apps.len(), i), Act::FolderApp(i), Cur::Pointer);
+    if shut {
+        let r = between(from, to, e);
+        ui.zone(r, Act::FolderOpen(o.id), Cur::Pointer);
+        return (e == 0.0, Some(vec![r]));
     }
+    ui.zone(R::new(0, 0, w, h), Act::FolderClose, Cur::Default);
+    // пока карточка едет, щелчок где угодно возвращает её обратно
+    if e > 0.95 {
+        ui.zone(to, Act::Block, Cur::Default);
+        for i in 0..n {
+            ui.zone(cell(to, n, i), Act::FolderApp(i), Cur::Pointer);
+        }
+    }
+    (false, None)
 }
 
 /// ярлык из файла: установленная программа — по имени, прочие запоминаются целиком
@@ -517,90 +518,59 @@ impl App {
         App::spawn(&argv);
     }
 
-    pub(crate) fn folder_open(&mut self, id: u32) {
+    /// щелчок по папке: раскрыть, а если она уже открыта или на полпути — развернуть
+    fn folder_toggle(&mut self, id: u32) {
+        let live = !self.find(&SKind::Folder).is_empty();
+        match self.st.folder.as_mut().filter(|o| live && o.id == id) {
+            Some(o) if o.shut.is_some() => {
+                (o.shut, o.ran) = (None, None);
+                self.dirty(&SKind::Folder);
+            }
+            Some(_) => self.folder_close(),
+            None => self.folder_open(id),
+        }
+    }
+
+    fn folder_open(&mut self, id: u32) {
         use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
         let Some((out, from)) = self.st.widget_frames.get(&id).cloned() else { return };
         for old in self.find(&SKind::Folder) {
             self.destroy(old);
         }
-        self.st.folder = Some(Open { id, from, drag: None, name: Field::default(), ran: None, motion: Motion::default() });
+        self.st.folder = Some(opened(id, from));
         // часть стола: на слое виджетов, под окнами; клавиатуру не берёт
         self.mk(SKind::Folder, &out, Layer::Bottom, "hikari-folder", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
     }
 
+    /// Поверхность живёт, пока карточка не вернётся на место: по дороге её можно открыть снова
     pub(crate) fn folder_close(&mut self) {
-        self.folder_rename();
         if let Some(o) = self.st.folder.as_mut() {
             o.drag = None;
+            o.shut.get_or_insert_with(Instant::now);
         }
-        self.close_kind(&SKind::Folder);
-        if !self.surfs.values().any(|s| s.kind == SKind::Folder) {
+        self.dirty(&SKind::Folder);
+    }
+
+    /// закрылась под окнами: кадров там нет, доиграть нечем
+    pub(crate) fn folder_reap(&mut self, limit: std::time::Duration) {
+        if self.st.folder.as_ref().and_then(|o| o.shut).is_some_and(|t| t.elapsed() > limit) {
+            for id in self.find(&SKind::Folder) {
+                self.destroy(id);
+            }
             self.st.folder = None;
         }
     }
 
-    /// записать набранное название
-    fn folder_rename(&mut self) {
-        if self.st.field_focus != Some("folder_name") {
-            return;
-        }
-        self.st.field_focus = None;
-        let Some((id, name)) = self.st.folder.as_ref().map(|o| (o.id, o.name.text.trim().to_string())) else { return };
-        if let Some(w) = self.st.set.widget_mut(id) {
-            w.text = name;
-        }
-        self.folder_keys(false);
-        self.dirty(&SKind::Folder);
-    }
-
-    /// Клавиатура нужна, только пока печатают название. Слою под окнами niri её не даёт, поэтому берёт
-    /// невидимая точка сверху; щёлкнули в другое окно — она её теряет, и название записано
-    fn folder_keys(&mut self, on: bool) {
-        use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
-        for id in self.find(&SKind::FolderKeys) {
-            self.destroy(id);
-        }
-        let out = self.st.folder.as_ref().and_then(|o| self.st.widget_frames.get(&o.id)).map(|f| f.0.clone());
-        if let (true, Some(out)) = (on, out) {
-            let id = self.mk(
-                SKind::FolderKeys, &out, Layer::Top, "hikari-folder", Anchor::TOP | Anchor::LEFT,
-                (1, 1), (0, 0, 0, 0), -1, KeyboardInteractivity::OnDemand,
-            );
-            if let Some(s) = self.surfs.get_mut(&id) {
-                s.pass_through(&self.compositor);
-                s.layer.commit();
-            }
-        }
-    }
-
-    /// клавиатура ушла от папки
-    pub(crate) fn folder_blur(&mut self, sid: u32) {
-        if self.surf_kind(sid) == Some(SKind::FolderKeys) {
-            self.folder_rename();
-        }
-    }
-
-    pub(crate) fn folder_key(&mut self, e: &smithay_client_toolkit::seat::keyboard::KeyEvent) {
-        use smithay_client_toolkit::seat::keyboard::Keysym;
-        if self.st.field_focus != Some("folder_name") {
-            return;
-        }
-        match e.keysym {
-            Keysym::Return | Keysym::KP_Enter | Keysym::Escape => self.folder_rename(),
-            _ => {
-                if let Some(o) = self.st.folder.as_mut() {
-                    App::edit_field(&mut o.name, e, &self.mods);
-                }
-            }
-        }
-        self.dirty(&SKind::Folder);
+    /// Открывает и закрывает само нажатие: отпустят кнопку уже над уехавшей карточкой
+    pub(crate) fn folder_press(&mut self, a: &Act, button: u32) -> bool {
+        matches!(a, Act::FolderOpen(_) | Act::FolderClose) && button == 0x110 && self.folder_click(a, button)
     }
 
     /// true — щелчок по папке
     pub(crate) fn folder_click(&mut self, a: &Act, button: u32) -> bool {
         match a {
             Act::FolderOpen(id) | Act::FolderRun(id, _) if button == crate::click::RMB => self.open_widget_menu(*id),
-            Act::FolderOpen(id) => self.folder_open(*id),
+            Act::FolderOpen(id) => self.folder_toggle(*id),
             Act::FolderRun(id, i) => {
                 self.folder_run(*id, *i);
                 // значок поджимается и отскакивает: нажатие принято
@@ -618,15 +588,6 @@ impl App {
                         o.ran = Some(*i);
                     }
                 }
-            }
-            Act::FolderName => {
-                let now = self.st.folder.as_ref().and_then(|o| self.st.set.widgets.iter().find(|w| w.id == o.id)).map(|w| w.text.clone());
-                if let (Some(o), Some(now)) = (self.st.folder.as_mut(), now) {
-                    o.name.set(&now);
-                    self.st.field_focus = Some("folder_name");
-                    self.folder_keys(true);
-                }
-                self.dirty(&SKind::Folder);
             }
             _ => return false,
         }

@@ -95,8 +95,6 @@ pub enum SKind {
     DeskPad,
     /// раскрытая папка приложений: на слое виджетов, под окнами (widget_folder.rs)
     Folder,
-    /// невидимая точка: держит клавиатуру, пока печатают название папки
-    FolderKeys,
     /// подсказка у индикатора приватности (privacy.rs)
     Tip,
     /// рабочий стол: значки файлов на слое обоев (desk.rs)
@@ -146,6 +144,8 @@ pub struct Surf {
     pub(crate) clock_ink: crate::widget_clock_contrast::Cache,
     pub closing: bool,
     pub born: Instant,
+    /// вход и выход редактора виджетов: слои, которые двигает композитор
+    pub layers: Option<crate::widget_editor::layers::Layers>,
     pub viewport: Option<wp_viewport::WpViewport>,
     pub margin: (i32, i32),
     /// отложенный сдвиг при ресайзе `(x, y, w, h, к_правому, к_нижнему)`: применяется
@@ -794,6 +794,7 @@ pub struct App {
     pub(crate) sleep_ack: Option<std::sync::mpsc::Sender<()>>,
     pub(crate) cursor_now: Option<Shape>,
     pub(crate) viewporter: Option<wp_viewporter::WpViewporter>,
+    pub(crate) subcompositor: Option<smithay_client_toolkit::subcompositor::SubcompositorState>,
     pub(crate) fx_mgr: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1>,
     pub(crate) frac_mgr: Option<frac_mgr::WpFractionalScaleManagerV1>,
     /// логический холст перед увеличением (HiDPI); большой — освобождается сразу
@@ -1214,6 +1215,8 @@ pub fn run() {
         None
     };
     let viewporter: Option<wp_viewporter::WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
+    let subcompositor =
+        smithay_client_toolkit::subcompositor::SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &qh).ok();
     let fx_mgr: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let inhibit_mgr = globals.bind(&qh, 1..=1, ()).ok();
@@ -1283,6 +1286,7 @@ pub fn run() {
         sleep_ack: None,
         cursor_now: None,
         viewporter,
+        subcompositor,
         fx_mgr,
         frac_mgr,
         scratch: vec![],
@@ -1722,6 +1726,7 @@ impl App {
                 clock_ink: Default::default(),
                 closing: false,
                 born: Instant::now(),
+                layers: None,
                 viewport,
                 margin: (margin.3, margin.0),
                 pending_margin: None,
@@ -1852,6 +1857,7 @@ impl App {
     /// (закрыта окном или ушла со столом). Убираем, иначе она всплывёт полурассыпанной
     pub fn reap_closing(&mut self) {
         let limit = std::time::Duration::from_secs_f32(1.5 * self.st.set.anim_speed.max(1.0));
+        self.folder_reap(limit);
         let stuck: Vec<u32> = self
             .surfs
             .iter()

@@ -268,6 +268,10 @@ impl App {
                     if self.st.config_test.is_some() {
                         return;
                     }
+                    if self.folder_press(&z.act, button) {
+                        self.press = None;
+                        return;
+                    }
                     if button == 0x110 {
                         self.st.glide.press(&z.act, x, y);
                         self.quick_hold(&z.act, z.r, y);
@@ -882,7 +886,6 @@ impl App {
                     self.desk_info_close();
                 }
             }
-            Some(SKind::FolderKeys) => self.folder_key(e),
             _ => {}
         }
         self.mark(sid);

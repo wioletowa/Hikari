@@ -311,12 +311,18 @@ pub fn notice(ui: &mut Ui, s: &Stage, text: &str, a: f32) {
 
 /// шестерёнка в правом верхнем углу; a — насколько видна: на время переноса уходит
 pub fn gear(ui: &mut Ui, r: R, act: Act, a: f32) {
+    cog(ui, r, act, a, 1.0);
+}
+
+/// то же на столе в настоящую величину: k — во сколько раз он потом сожмётся
+pub fn cog(ui: &mut Ui, r: R, act: Act, a: f32, k: f32) {
     if a <= 0.02 {
         return;
     }
     let t = ui.t;
-    let full = if r.w.min(r.h) < 80 { 22 } else { 28 };
-    let b = R::new(r.right() - full + 6, r.y - 6, full, full);
+    let l = |v: i32| (v as f32 / k).round() as i32;
+    let full = l(if (r.w.min(r.h) as f32 * k) < 80.0 { 22 } else { 28 });
+    let b = R::new(r.right() - full + l(6), r.y - l(6), full, full);
     let near = ui.hover(b);
     let d = (full as f32 * (0.5 + 0.5 * a)).round() as i32;
     let v = R::new(b.x + (full - d) / 2, b.y + (full - d) / 2, d, d);
