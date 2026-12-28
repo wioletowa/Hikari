@@ -803,7 +803,7 @@ mod tests {
         let mut f = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("Adwaita");
         for light in [false, true] {
-            for shot in ["enter", "still", "drag", "resize", "new", "drop", "looks", "folders", "graphs"] {
+            for shot in ["enter", "still", "hover", "drag", "resize", "new", "drop", "looks", "folders", "graphs"] {
                 let (mut st, grid) = state(light, size);
                 st.scene.group = match shot {
                     "looks" | "new" => Some(1),
@@ -846,7 +846,7 @@ mod tests {
                 let at = s.put(from);
                 let mut ui = Ui {
                     cv: Canvas::new(&mut buf, size.0, size.1), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
-                    ptr: Some(((at.x + 40) as f64, (at.y + 80) as f64)), down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                    ptr: Some(if shot == "hover" { (330.0, 650.0) } else { ((at.x + 40) as f64, (at.y + 80) as f64) }), down: false, anim: false, blink: false, tr: crate::i18n::tr,
                 };
                 draw(&mut ui, &st, "A", size.0, size.1, if shot == "enter" { 0.25 } else { 1.0 }, false);
                 let hit = |x: i32, y: i32| ui.zones.iter().rev().find(|z| z.r.contains(x as f64, y as f64)).map(|z| z.act.clone());
@@ -865,6 +865,13 @@ mod tests {
                     _ => {}
                 }
                 drop(ui);
+                if shot == "hover" {
+                    // карточка под мышью (вторая в третьем ряду): угол её окошка остаётся круглым
+                    let px = |x: usize, y: usize| buf[y * size.0 as usize + x];
+                    let (x, y) = (232 + 50 - 6, 552 + 50 - 6);
+                    assert_eq!(px(x + 1, y + 1), px(x - 8, y + 1), "в углу виден фон карточки");
+                    assert_ne!(px(x + 40, y + 2), px(x + 40, y - 3), "верх окошка на месте");
+                }
                 save(&buf, size, &format!("editor-{shot}-{}", if light { "light" } else { "dark" }));
             }
         }

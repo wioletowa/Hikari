@@ -636,12 +636,12 @@ fn kinds(ui: &mut Ui, st: &State, m: &Motion, cards: &[Card], room: R, scroll: i
         blob(ui, r, 26, t.surface_hi.alpha(1.0).lerp(t.dim.alpha(1.0), near));
         ui.cv.icon_px(card.icon, r.x + 16, r.y + 16, 22, t.text_hi);
         // окошко у всех одно, прижато к правому нижнему углу; что не влезло, уходит за край
-        let win = R::new(r.x + 50, r.y + 50, r.w - 54, r.h - 54);
+        // под мышью окошко выдвигается вверх и влево целиком: содержимое в нём стоит, угол остаётся круглым
+        let peek = (near * 6.0).round() as i32;
+        let win = R::new(r.x + 50 - peek, r.y + 50 - peek, r.w - 54 + peek, r.h - 54 + peek);
         let under = ui.cv.snap(win);
         ui.cv.push_clip(win);
-        // под мышью виджет чуть выглядывает из окошка
-        let peek = (near * 7.0).round() as i32;
-        big(ui, card, R::new(win.x - peek, win.y - peek, BIG, BIG));
+        big(ui, card, R::new(win.x, win.y, BIG, BIG));
         ui.cv.pop_clip();
         // срезать только угол карточки: остальные углы рамки лежат в стороне от окошка
         ui.cv.unsnap_corners(&under, R::new(win.x - 40, win.y - 40, win.w + 40, win.h + 40), 22);
