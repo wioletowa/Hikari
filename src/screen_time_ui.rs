@@ -19,7 +19,7 @@ const PALETTE: [u32; 8] = [
     0xff4b99e5, 0xff67ba94, 0xffde9c62, 0xffad8bdb, 0xffef868f, 0xff61b8c5, 0xffd0b468, 0xff9aa7cf,
 ];
 
-fn duration(ms: u64) -> String {
+pub(crate) fn duration(ms: u64) -> String {
     let mins = ms / 60_000;
     if mins >= 60 {
         crate::tf!("{} ч {:02} мин", "{} h {:02} min", mins / 60, mins % 60)
@@ -426,7 +426,7 @@ impl App {
     }
 
     pub(crate) fn screen_time_dirty(&mut self) {
-        if self.st.popup_is(KIND) {
+        if self.st.popup_is(KIND) || crate::quick::battery_open(&self.st) {
             self.dirty(&SKind::Popup);
         }
         let ids: Vec<_> = self
@@ -449,20 +449,22 @@ impl App {
         }
     }
 
+    /// учёт времени включают только сами: здесь или кнопкой в окошке батареи
+    pub(crate) fn screen_time_switch(&mut self, enabled: bool) {
+        self.screen_time_reset_input();
+        self.screen_time_minute = 0;
+        self.st.screen_time.set_enabled(enabled);
+        if self.st.screen_time.enabled() {
+            self.screen_time_tick(Instant::now());
+        }
+    }
+
     pub(crate) fn screen_time_settings_click(&mut self, a: &Act) {
         if !self.st.settings_shown || self.st.stab != "system" {
             return;
         }
         match a {
-            Act::SBool("screen_time_enabled") => {
-                let enabled = !self.st.screen_time.enabled();
-                self.screen_time_reset_input();
-                self.screen_time_minute = 0;
-                self.st.screen_time.set_enabled(enabled);
-                if self.st.screen_time.enabled() {
-                    self.screen_time_tick(Instant::now());
-                }
-            }
+            Act::SBool("screen_time_enabled") => self.screen_time_switch(!self.st.screen_time.enabled()),
             Act::SCycle("screen_time_clear") if self.st.screen_time.clear_pending => {
                 self.st.screen_time.clear()
             }

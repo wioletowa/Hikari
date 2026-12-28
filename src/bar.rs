@@ -10,9 +10,41 @@ use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, RoundBox, C, R};
 use crate::icons;
 use crate::theme::CLEAR;
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 
+/// полоса, в которой живут модули: сам бар бывает выше или ниже (thick), она — по его середине
 const H: i32 = BAR_H;
+
+/// просвет между частями раздельного бара, меньше не бывает
+const APART: i32 = 10;
+/// поле от конца бара до модуля, меньше не бывает: подложка модуля под мышью шире него на 8
+const EDGE: i32 = 12;
+
+/// толщина бара: высота лежачего, ширина бокового. У островка своя
+pub fn thick(s: &Settings) -> i32 {
+    if crate::island::on(s) {
+        H
+    } else if vert(s) {
+        // уже полосы модулей боковой не бывает: числа упёрлись бы в края
+        s.num("bar_h").max(H)
+    } else {
+        s.num("bar_h")
+    }
+}
+
+/// на сколько полоса модулей отступает от внешнего края бара
+fn inset(s: &Settings) -> i32 {
+    (thick(s) - H) / 2
+}
+
+/// скругление плашки, px: 0 в настройках — капсула
+fn round_px(s: &Settings) -> i32 {
+    let most = thick(s) / 2;
+    match s.num("bar_radius") {
+        0 => most,
+        r => (r * 3).min(most),
+    }
+}
 
 /// тень плашки бара (плавает или уже экрана), px
 pub const SHADE: i32 = 3;
@@ -38,7 +70,7 @@ pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
     // экрана; доля длины на него не действует
     let pc = if split(s) && vert(s) { 100 } else { s.num("bar_width_pc") };
     if strip(s) {
-        return (0, 0, H);
+        return (0, 0, thick(s));
     }
     let side = if pc >= 100 {
         m
@@ -50,7 +82,7 @@ pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
         ((ow - w - SHADE) / 2).max(m)
     };
     // прижатый к нижнему или правому краю: тень ушла бы к краю и оставила щель за баром — без неё
-    (m, side, if far(s) && !s.bar_float { H } else { H + SHADE })
+    (m, side, thick(s) + if far(s) && !s.bar_float { 0 } else { SHADE })
 }
 
 /// geo для монитора ow×oh: длина вдоль края — ширина или высота, смотря где бар
@@ -80,6 +112,161 @@ mod tests {
         for ow in [640, 1280, 3840] {
             let (_, side, _) = super::geo(&s, ow);
             assert!(side >= 32 && 2 * side + 240 <= ow, "{ow}");
+        }
+    }
+
+    #[test]
+    fn every_shape_keeps_its_modules_inside_at_any_height() {
+        use super::*;
+        use crate::{font::Fonts, gfx::Canvas, wm::Wm};
+        for tall in [28, 32, 44, 56] {
+            for (name, float, split, edge) in
+                [("strip", false, false, "top"), ("float", true, false, "top"), ("split", true, true, "bottom"), ("side", false, false, "left")]
+            {
+                let mut set = Settings::default();
+                (set.bar_h, set.bar_float, set.bar_split, set.bar_pos) = (tall, float, split, edge.into());
+                set.ws_style = if tall == 44 { "dots" } else { "boxes" }.into();
+                set.bar_left = ["launcher", "workspaces", "tasks", "kb"].map(String::from).into();
+                set.bar_center = vec!["clock".into()];
+                set.bar_right = ["net", "sep", "load", "sep", "notif", "settings", "power", "shade"].map(String::from).into();
+                let mut st = State::new(set, Wm::default());
+                st.media.title = "Back in the Game".into();
+                (st.sys.online, st.sys.wifi) = (true, true);
+                st.sys.bat = Some(crate::sys::Bat { pct: 64, ..Default::default() });
+                for i in 1..=5u64 {
+                    st.wm.ws.push(crate::wm::Ws {
+                        id: i, idx: i as u32, output: "t".into(), active: i == 2, focused: i == 2, urgent: i == 4, name: None,
+                    });
+                }
+                for (i, ws) in [(1, 2), (2, 2), (3, 1), (4, 4)] {
+                    let title = ["", "Почта", "hikari", "Чат", "Музыка"][i as usize].to_string();
+                    st.wm.wins.push(crate::wm::Win { id: i, ws: Some(ws), title, focused: i == 1, ..Default::default() });
+                }
+                let deep = geo(&st.set, 1200).2;
+                assert_eq!(deep - if float { SHADE } else { 0 }, if edge == "left" { tall.max(32) } else { tall }, "{name}");
+                let (w, h) = if edge == "left" { (deep, 1200) } else { (1200, deep) };
+                let mut f = Fonts::new();
+                let mut ic = crate::icons::Icons::new("hicolor");
+                let mut buf = vec![0; (w * h) as usize];
+                let mut ui = Ui {
+                    cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                draw(&mut ui, &st, "t", w, h);
+                if split {
+                    // тесно от окон, а просветы между частями на месте
+                    let mut parts: Vec<R> = ui.zones.iter().filter(|z| z.act == Act::BarBg).map(|z| z.r).collect();
+                    parts.sort_by_key(|r| r.x);
+                    assert_eq!(parts.len(), 3);
+                    assert!(parts.windows(2).all(|p| p[1].x - p[0].right() >= APART), "{parts:?}");
+                }
+                assert!(ui.zones.iter().any(|z| z.act == Act::Popup("control")), "{name} {tall}");
+                for z in &ui.zones {
+                    assert!(z.r.right() > 0 && z.r.bottom() > 0 && z.r.x < w && z.r.y < h, "{name} {:?} {:?}", z.act, z.r);
+                }
+                if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                    let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                        let p = buf[(y as i32 * w + x as i32) as usize];
+                        image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                    });
+                    img.save(format!("{dir}/bar-{name}-{tall}.png")).unwrap();
+                }
+            }
+        }
+    }
+
+    /// Любой край, вид, высота, длина экрана и сколько угодно модулей: у концов поле, части врозь,
+    /// модули друг на друга не заходят, а поперёк бара ничего не касается его краёв
+    #[test]
+    fn nothing_touches_the_edges_or_sticks_out_anywhere() {
+        use super::*;
+        use crate::{font::Fonts, gfx::Canvas, wm::Wm};
+        let few = [&["workspaces"][..], &["clock"], &["net", "shade"]];
+        let many = [
+            &["launcher", "workspaces", "tasks", "kb", "media", "netspeed", "notif", "walls"][..],
+            &["night", "caffeine", "clock", "notif"],
+            &["tray", "net", "netspeed", "load", "sep", "vol", "bat", "sep", "kb", "notif", "settings", "power", "shade"],
+        ];
+        let mut f = Fonts::new();
+        let mut ic = crate::icons::Icons::new("hicolor");
+        for edge in ["top", "bottom", "left", "right"] {
+            for (float, split, pc) in [(false, false, 100), (true, false, 100), (true, false, 50), (false, false, 60), (true, true, 100), (false, true, 100)] {
+                for tall in [28, 32, 56] {
+                    for long in [420, 1100, 2560] {
+                        for (full, groups) in [(false, few), (true, many)] {
+                            let mut set = Settings::default();
+                            (set.bar_pos, set.bar_float, set.bar_split) = (edge.into(), float, split);
+                            (set.bar_width_pc, set.bar_h, set.bar_pad_l, set.bar_pad_r, set.bar_mid) = (pc, tall, 0, 0, 0);
+                            let own = |i: usize| groups[i].iter().map(|m| m.to_string()).collect::<Vec<_>>();
+                            (set.bar_left, set.bar_center, set.bar_right) = (own(0), own(1), own(2));
+                            let mut st = State::new(set, Wm::default());
+                            st.media.title = "Очень длинное название песни, которой не место в баре".into();
+                            (st.sys.online, st.sys.wifi) = (true, true);
+                            st.sys.bat = Some(crate::sys::Bat { pct: 100, plugged: true, ..Default::default() });
+                            (st.sys.cpu, st.sys.mem) = (1.0, 1.0);
+                            for i in 1..=6u64 {
+                                let ws = crate::wm::Ws { id: i, idx: i as u32, output: "t".into(), active: i == 2, focused: i == 2, urgent: i == 4, name: None };
+                                st.wm.ws.push(ws);
+                                st.wm.wins.push(crate::wm::Win { id: i, ws: Some(2), title: format!("Окно {i}"), focused: i == 1, ..Default::default() });
+                                st.wm.wins.push(crate::wm::Win { id: 10 + i, ws: Some(i), title: "x".into(), ..Default::default() });
+                            }
+                            let side = vert(&st.set);
+                            let own = thick(&st.set);
+                            let (_, margin, deep) = geo(&st.set, long);
+                            let len = long - 2 * margin;
+                            let (w, h) = if side { (deep, len) } else { (len, deep) };
+                            let mut paint = |st: &State| {
+                                let mut buf = vec![0; (w * h) as usize];
+                                let mut ui = Ui {
+                                    cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                                };
+                                draw(&mut ui, st, "t", w, h);
+                                let z: Vec<(Act, R)> = ui.zones.into_iter().map(|z| (z.act, z.r)).collect();
+                                (buf, z)
+                            };
+                            // все подложки сразу: шире модуля бар ничего не рисует
+                            st.popup = Some(crate::app::Popup { kind: "control", out: "t".into() });
+                            let what = format!("{edge} float={float} split={split} {pc}% h={tall} long={long} full={full}");
+                            let (buf, zones) = paint(&st);
+                            let span = |r: &R| if side { (r.y, r.bottom()) } else { (r.x, r.right()) };
+                            let mut plates: Vec<(i32, i32)> = zones.iter().filter(|z| z.0 == Act::BarBg).map(|z| span(&z.1)).collect();
+                            plates.sort();
+                            assert!(plates.windows(2).all(|p| p[1].0 - p[0].1 >= APART), "части сошлись: {what} {plates:?}");
+                            let mut mods: Vec<(i32, i32, &Act)> =
+                                zones.iter().filter(|z| z.0 != Act::BarBg).map(|z| (span(&z.1).0, span(&z.1).1, &z.0)).collect();
+                            mods.sort_by_key(|m| (m.0, m.1));
+                            for (a, b, act) in &mods {
+                                let inside = plates.iter().any(|p| *a >= p.0 + 2 && *b <= p.1 - 2);
+                                assert!(inside, "у самого края: {what} {act:?} {a}..{b} в {plates:?}");
+                            }
+                            // подложки соседей могут соприкасаться краями, но не сами модули
+                            for m in mods.windows(2) {
+                                assert!(m[1].0 >= m[0].1 - 16, "наехали: {what} {:?} и {:?}", m[0], m[1]);
+                            }
+                            // шторку без её кнопки мышью не открыть: в тесноте уходят другие
+                            assert!(mods.iter().any(|m| *m.2 == Act::Popup("control")), "{what}");
+                            // на просторном экране ничего не спрятано
+                            if long == 2560 && !full {
+                                assert!(mods.iter().any(|m| *m.2 == Act::Popup("cal")), "{what}");
+                            }
+                            // поперёк: у самых краёв плашки ни точки сверх пустого бара
+                            if !split {
+                                for l in [&mut st.set.bar_left, &mut st.set.bar_center, &mut st.set.bar_right] {
+                                    l.clear();
+                                }
+                                let bare = paint(&st).0;
+                                for d in [0, own - 1] {
+                                    for p in 0..len {
+                                        let i = if side { p * w + d } else { d * w + p } as usize;
+                                        assert_eq!(buf[i], bare[i], "вылезло за край: {what} {p}/{d}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -179,28 +366,40 @@ fn plate(ui: &mut Ui, set: &Settings, r: R) {
     let t = ui.t;
     let flush = strip(set) || (far(set) && !set.bar_float);
     let shadow = if flush { 0 } else { SHADE };
-    let rad = set.num("bar_radius");
-    if rad > 0 {
-        ui.cv.round_box(
-            r,
-            &RoundBox {
-                cell: 2,
-                rad,
-                corners: corners(set),
-                fill: t.glass_panel(),
-                outline: t.border,
-                shadow,
-            },
-        );
-    } else {
-        ui.cv
-            .pxbox(r, &BoxStyle::new(t.glass_panel(), t.border).shadow(shadow));
-    }
+    // без рамки: края плашки держит скругление
+    let shape = RoundBox { cell: 2, rad: round_px(set) / 3, corners: corners(set), fill: t.glass_panel(), outline: CLEAR, shadow };
+    ui.cv.round_box(r, &shape);
 }
 
-/// скругление плашки, px: из него раздувается полка и в него же садится
+/// скругление плашки для полки: из него она раздувается и в него же садится
 fn rest_round(s: &Settings) -> i32 {
-    (s.num("bar_radius") * 2).clamp(2, H / 2)
+    round_px(s).clamp(2, H / 2)
+}
+
+/// подложка модуля под мышью или с открытым окошком
+fn hot_plate(ui: &mut Ui, r: R) {
+    let c = ui.t.surface_hi.alpha(1.0);
+    crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, c);
+}
+
+/// Светлеет ли модуль целиком и насколько подложка шире него; второе — его окошко. Столы, трей, окна
+/// и новые модули подсвечивают свои части сами
+fn hot_of(m: &str) -> Option<(i32, &'static str)> {
+    Some(match m {
+        "flow" => (2, "flow"),
+        "launcher" | "settings" | "power" => (1, ""),
+        "net" | "netspeed" => (8, "net"),
+        "bt" => (8, "bt"),
+        "bat" => (8, "bat"),
+        "cpu" | "ram" | "temp" | "gpu" | "disk" | "fan" => (8, "sys"),
+        "vol" => (8, "sound"),
+        "media" => (8, "media"),
+        "clock" => (6, "cal"),
+        "notif" => (8, "cal"),
+        "kb" | "night" | "caffeine" | "walls" | "wallhaven" => (8, ""),
+        "privacy_hidden" => (8, "hidden"),
+        _ => return None,
+    })
 }
 
 /// бар; у островка — где ловить мышь (вне плашки клики идут насквозь)
@@ -216,6 +415,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         draw_v(ui, st, out, w, h);
         return None;
     }
+    let (th, off) = (thick(set), inset(set));
     let split = split(set);
     let w = if split {
         // «раздельный»: фон у каждой части свой — рисуется ниже, когда известны их ширины
@@ -225,64 +425,37 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
             SHADE
         }
     } else if strip(set) {
-        ui.cv.blur_rect(R::new(0, 0, w, H), 0);
-        ui.cv.fill(R::new(0, 0, w, H), t.glass_panel());
-        // линия — со стороны стола: снизу у верхнего бара, сверху у нижнего
-        ui.cv
-            .fill(R::new(0, if low(set) { 0 } else { H - 1 }, w, 1), t.border);
+        ui.cv.blur_rect(R::new(0, 0, w, th), 0);
+        ui.cv.fill(R::new(0, 0, w, th), t.glass_panel());
         w
     } else {
-        // плашка: рамка со всех сторон, фаска на углах, жёсткая тень (место под неё — справа и снизу);
         // прижатая к нижнему краю — без тени, вплотную к краю
-        let flush = low(set) && !set.bar_float;
-        let pw = w - if flush { 0 } else { SHADE };
-        let shadow = if flush { 0 } else { SHADE };
-        let rad = set.num("bar_radius");
-        if rad > 0 {
-            // ступеньками по 2 px — сетка шрифта и значков; у края экрана углы прямые
-            let (top, bot) = (set.bar_float || low(set), set.bar_float || !low(set));
-            ui.cv.round_box(
-                R::new(0, 0, pw, H),
-                &RoundBox {
-                    cell: 2,
-                    rad,
-                    corners: [top, top, bot, bot],
-                    fill: t.glass_panel(),
-                    outline: t.border,
-                    shadow,
-                },
-            );
-        } else {
-            ui.cv.pxbox(
-                R::new(0, 0, pw, H),
-                &BoxStyle::new(t.glass_panel(), t.border).shadow(shadow),
-            );
-        }
+        let pw = w - if low(set) && !set.bar_float { 0 } else { SHADE };
+        plate(ui, set, R::new(0, 0, pw, th));
         pw
     };
 
     // весь бар: ПКМ — панель управления; модули ложатся сверху своими зонами
     if !split {
-        ui.zone(R::new(0, 0, w, H), Act::BarBg, Cur::Default);
+        ui.zone(R::new(0, 0, w, th), Act::BarBg, Cur::Default);
     }
     // наведение — по одной горизонтали: курсор у самого края экрана (или на тени) подсвечивает
     // модуль так же, как посередине; зоны растянуты на всю высоту в конце
     if let Some((px, _)) = ui.ptr {
-        ui.ptr = Some((px, (by + (H - 1) / 2) as f64));
+        ui.ptr = Some((px, (by + off + (H - 1) / 2) as f64));
     }
-    // середина строк 1..H-1 (линия сверху: плашка, нижняя полоса), а модули рисуют от (H-1)/2 —
-    // как у верхней полосы, где линия снизу. Сдвиг холста на 1 px; зоны всё равно во всю высоту
-    ui.cv.oy = by + if split || !strip(set) || low(set) {
-        1
-    } else {
-        0
-    };
-    let mid = set.num("bar_mid");
+    // модули — по середине толщины; зоны всё равно во всю высоту
+    ui.cv.oy = by + off;
+    let mut mid = set.num("bar_mid");
     let (mut pad_l, mut pad_r) = (set.num("bar_pad_l"), set.num("bar_pad_r"));
+    (pad_l, pad_r) = (pad_l.max(EDGE), pad_r.max(EDGE));
     if split {
-        // поля внутри раздельных плашек: при нуле кнопка (и тень активного стола) выходила за рамку
-        pad_l = pad_l.max(6);
-        pad_r = pad_r.max(6);
+        // модули соседних частей разделяют поля обеих плашек и просвет между ними
+        mid = mid.max(2 * pad_l.max(pad_r) + APART);
+    } else if !strip(set) {
+        // крайний модуль не заходит на скругление
+        pad_l = pad_l.max(round_px(set) * 3 / 4);
+        pad_r = pad_r.max(round_px(set) * 3 / 4);
     }
     // окна стола (#28) — модуль как все, в любой группе: своя ширина по числу окон, а когда места
     // не хватает, сжимается он один (кнопки уже, заголовки короче). Достаётся первой группе с ним
@@ -348,11 +521,16 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     } else {
         nat
     };
+    // не влезает — лишние модули прячутся целиком: ничего не обрезано и не наезжает
+    let own = rec + rec_gap(true);
+    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, w - pad_l - pad_r - own, mid, |l, g| {
+        row(ui, st, out, &mut l.iter(), 0, 1, false, tw(g, tw_now))
+    });
     let left_end = row(
         ui,
         st,
         out,
-        &mut set.bar_left.iter(),
+        &mut l_mods.iter(),
         pad_l,
         1,
         false,
@@ -362,7 +540,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         ui,
         st,
         out,
-        &mut set.bar_right.iter().rev(),
+        &mut r_mods.iter().rev(),
         w - pad_r,
         -1,
         false,
@@ -384,15 +562,16 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         right_start
     };
     let ctw = tw(1, tw_now);
-    let gw = row(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, ctw);
+    let c_mods = middle_of(&set.bar_center, x1 - x0, |l| row(ui, st, out, &mut l.iter(), 0, 1, false, ctw));
+    let gw = row(ui, st, out, &mut c_mods.iter(), 0, 1, false, ctw);
     // по центру бара, как часы в большинстве шеллов; длинная левая группа (трек в «музыке»)
     // сдвигает середину ровно настолько, чтобы не наехать
-    let clock_at = set.bar_center.iter().position(|m| m == "clock");
+    let clock_at = c_mods.iter().position(|m| m == "clock");
     let cx = match (set.bar_center_align.as_str(), clock_at) {
         // часы ровно по центру бара, модули до них — левее, после — правее
         ("clock", Some(ci)) => {
-            let upto = row(ui, st, out, &mut set.bar_center[..=ci].iter(), 0, 1, false, ctw);
-            let clock_w = row(ui, st, out, &mut set.bar_center[ci..=ci].iter(), 0, 1, false, ctw);
+            let upto = row(ui, st, out, &mut c_mods[..=ci].iter(), 0, 1, false, ctw);
+            let clock_w = row(ui, st, out, &mut c_mods[ci..=ci].iter(), 0, 1, false, ctw);
             let before = upto - clock_w;
             (w / 2 - clock_w / 2 - before).clamp(x0, (x1 - gw).max(x0))
         }
@@ -401,15 +580,15 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     // место от середины до конца бара; «стоп» записи остаётся на виду
     let ends = if split { 2 * pad_l.max(pad_r) } else { pad_l.max(pad_r) };
     let pc = (pad_l + pad_r) / 2;
-    let plate_l = (cx - pc).max(if left_end > pad_l { left_end + pad_l + 2 } else { 0 });
-    let plate_r = (cx + gw + pc).min(if right_start < w - pad_r { right_start - pad_r - 2 } else { w });
+    let plate_l = (cx - pc).max(if left_end > pad_l { left_end + pad_l + APART } else { 0 });
+    let plate_r = (cx + gw + pc).min(if right_start < w - pad_r { right_start - pad_r - APART } else { w });
     let middle = if gw > 0 { (plate_l, plate_r) } else { (w / 2, w / 2) };
     st.shelf.sit(out, middle, w, w / 2 - ends - rec - 4, rest_round(set));
     // открыта полка: модули, что заходят на её место, уезжают вместе со средними
     let (left_all, right_all) = (left_end, right_modules);
     let (mut left_end, mut right_modules, mut right_start) = (left_end, right_modules, right_start);
     if let Some(hole) = st.shelf.hole(out) {
-        let (l, r) = (&set.bar_left, &set.bar_right);
+        let (l, r) = (l_mods, r_mods);
         let lim = w / 2 - hole;
         let end = |n: usize| row(ui, st, out, &mut l[..n].iter(), pad_l, 1, false, tw(0, tw_now));
         left_end = fits(l.len(), lim - if split { pad_l } else { 0 }, end);
@@ -440,15 +619,15 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
         let mut parts = vec![];
         if left_vis > pad_l {
-            parts.push(R::new(0, 0, left_vis + pad_l, H));
+            parts.push(R::new(0, 0, left_vis + pad_l, th));
         }
         // место средней плашки — полке: открытая раздувает её сама (shelf.rs)
         if gw > 0 && st.shelf.hole(out).is_none() {
-            parts.push(R::new(plate_l, 0, (plate_r - plate_l).max(0), H));
+            parts.push(R::new(plate_l, 0, (plate_r - plate_l).max(0), th));
         }
         if start_vis < w - pad_r {
             let l = start_vis - pad_r;
-            parts.push(R::new(l, 0, w - l, H));
+            parts.push(R::new(l, 0, w - l, th));
         }
         let oy = ui.cv.oy;
         ui.cv.oy = by;
@@ -462,9 +641,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let mut side = |keep: R, gone: R, cut: bool, right: bool| {
         let draw = |ui: &mut Ui| {
             if right {
-                row(ui, st, out, &mut set.bar_right.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
+                row(ui, st, out, &mut r_mods.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
             } else {
-                row(ui, st, out, &mut set.bar_left.iter(), pad_l, 1, true, tw(0, tw_now));
+                row(ui, st, out, &mut l_mods.iter(), pad_l, 1, true, tw(0, tw_now));
             }
         };
         if !cut {
@@ -498,7 +677,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     if let Some(dy) = st.shelf.lift(out) {
         let dy = if low(set) { -dy } else { dy };
         ui.cv.oy += dy;
-        row(ui, st, out, &mut set.bar_center.iter(), cx, 1, true, ctw);
+        row(ui, st, out, &mut c_mods.iter(), cx, 1, true, ctw);
         ui.cv.oy -= dy;
     }
     ui.anim |= st.shelf.live(out);
@@ -506,10 +685,56 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     // модули ловят мышь на всю высоту бара — и у самого края экрана, и на нижней линии;
     // рисуются они как раньше, растягиваются только зоны
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
-        z.r = R::new(z.r.x, by, z.r.w, H + SHADE);
+        z.r = R::new(z.r.x, by, z.r.w, th + SHADE);
     }
     ui.cv.oy = by;
     None
+}
+
+/// Кому из крайних групп сколько модулей оставить, чтобы они разошлись на room с просветом gap. Каждой
+/// положена половина, а чего одна не заняла — другой. Уходят дальние от своего края
+fn share<'a>(
+    left: &'a [String],
+    right: &'a [String],
+    room: i32,
+    gap: i32,
+    mut len: impl FnMut(&[String], usize) -> i32,
+) -> (&'a [String], &'a [String]) {
+    let (l, r) = (len(left, 0), len(right, 2));
+    if l + r + if l > 0 && r > 0 { gap } else { 0 } <= room {
+        return (left, right);
+    }
+    let half = ((room - gap) / 2).max(0);
+    let lim_l = half.max(room - gap - r);
+    let mut n = left.len();
+    while n > 0 && len(&left[..n], 0) > lim_l {
+        n -= 1;
+    }
+    let left = &left[..n];
+    let used = len(left, 0);
+    let lim_r = room - if used > 0 { used + gap } else { 0 };
+    let mut k = 0;
+    while k < right.len() && len(&right[k..], 2) > lim_r {
+        k += 1;
+    }
+    (left, &right[k..])
+}
+
+/// Что оставить в середине: всё, что влезло; тесно — часы, ради них туда и смотрят, иначе первые
+fn middle_of(list: &[String], room: i32, mut len: impl FnMut(&[String]) -> i32) -> &[String] {
+    if len(list) <= room {
+        return list;
+    }
+    if let Some(i) = list.iter().position(|m| m == "clock") {
+        if len(&list[i..=i]) <= room {
+            return &list[i..=i];
+        }
+    }
+    let mut n = list.len();
+    while n > 0 && len(&list[..n]) > room {
+        n -= 1;
+    }
+    &list[..n]
 }
 
 /// край группы, если оставить столько первых модулей, сколько кончается не дальше lim (end — край
@@ -571,6 +796,12 @@ pub(crate) fn row(
             if m == "tasks" {
                 tasks(ui, st, out, R::new(mx, 0, mw, H - 1));
             } else {
+                if let Some((over, own)) = hot_of(m) {
+                    let r = R::new(mx - over, 3, mw + 2 * over, H - 7);
+                    if ui.hover(r) || !own.is_empty() && st.popup_is(own) {
+                        hot_plate(ui, r);
+                    }
+                }
                 module(ui, st, out, m, mx, false);
             }
         }
@@ -590,14 +821,14 @@ fn sep(ui: &mut Ui, st: &State, x: i32, w: i32) {
     };
     let cx = x + w / 2 - 1;
     match st.set.bar_sep.as_str() {
-        "line" => ui.cv.fill(R::new(cx, 7, 1, H - 14), c),
+        "line" => ui.cv.fill(R::new(cx, 9, 1, H - 19), c),
         "blocks" => {
-            for i in 0..3 {
-                ui.cv.fill(R::new(cx, H / 2 - 7 + i * 5, 3, 3), c);
+            for i in -1..=1 {
+                crate::ctlpanel::blob(ui, R::new(cx - 1, (H - 1) / 2 - 1 + i * 6, 3, 3), 1, c);
             }
         }
         "gap" => {}
-        _ => ui.cv.sep(cx, H / 2, c),
+        _ => ui.cv.sep(cx, (H - 1) / 2, c),
     }
 }
 
@@ -632,13 +863,10 @@ pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32, pixel:
     }
 }
 
-/// красный пиксельный треугольник «требует внимания» (срочное окно на столе): вершиной вверх, 7×4
+/// красная точка «требует внимания» (срочное окно на столе)
 fn attention(ui: &mut Ui, x: i32, y: i32) {
-    let red = C(0xffe0302a);
-    for row in 0..4 {
-        ui.cv
-            .fill(R::new(x + 3 - row, y + row * 2, 1 + row * 2, 2), red);
-    }
+    let c = ui.t.alert;
+    crate::ctlpanel::blob(ui, R::new(x, y, 6, 6), 3, c);
 }
 
 thread_local! {
@@ -681,15 +909,8 @@ fn ov_k(st: &State, out: &str) -> (f32, bool) {
     (if on { e } else { 1.0 - e }, k < 1.0)
 }
 
-/// прямоугольник между квадратом (w0×h0) и тире (w1×h1) вокруг (cx, cy) — ступенями по 2 px
-fn morph(cx: i32, cy: i32, (w0, h0): (i32, i32), (w1, h1): (i32, i32), k: f32) -> R {
-    let step = |a: i32, b: i32| a + (((b - a) as f32 * k / 2.0).round() as i32) * 2;
-    let (w, h) = (step(w0, w1), step(h0, h1));
-    R::new(cx - w / 2, cy - h / 2, w, h)
-}
-
-/// столы точками: пустой — тусклая точка, с окнами — светлая, активный — квадрат цвета акцента,
-/// в который точка вырастает ступенями по 2 px (и обратно у прошлого); в обзоре — тире
+/// Столы точками: пустой — тусклая, с окнами — светлее, активный — вытянут в капсулу, она перетекает
+/// от прошлого к новому; в обзоре тоньше
 pub(crate) fn workspace_dots(
     ui: &mut Ui,
     st: &State,
@@ -698,48 +919,40 @@ pub(crate) fn workspace_dots(
     x: i32,
     cy: i32,
 ) {
-    ws_dots(ui, st, out, list, x, cy, (18, 0));
+    ws_dots(ui, st, out, list, x, cy, false);
 }
 
-/// столы точками от (x, cy) с шагом step: (18, 0) — в ряд, (0, 18) — столбиком у бокового бара
-fn ws_dots(
-    ui: &mut Ui,
-    st: &State,
-    out: &str,
-    list: &[crate::wm::Ws],
-    x: i32,
-    cy: i32,
-    step: (i32, i32),
-) {
+/// точка, просвет между ними и на сколько активная длиннее
+const DOT: i32 = 7;
+const DOT_GAP: i32 = 8;
+const DOT_LONG: i32 = 15;
+
+fn dots_len(n: usize) -> i32 {
+    if n == 0 { 0 } else { n as i32 * (DOT + DOT_GAP) - DOT_GAP + DOT_LONG }
+}
+
+/// от (x, cy) в ряд; down — столбиком у бокового бара: тогда x — середина, cy — верх
+fn ws_dots(ui: &mut Ui, st: &State, out: &str, list: &[crate::wm::Ws], x: i32, cy: i32, down: bool) {
     let t = ui.t;
     let active = list.iter().find(|w| w.active).map_or(0, |w| w.id);
-    // У каждого монитора свой активный стол. Общий таймер перезапускался
-    // на каждом кадре при чередовании двух баров.
+    // у каждого монитора свой активный стол: общий таймер перезапускался бы на каждом кадре
     let mut animations = st.ws_anim.borrow_mut();
     let (mut cur, mut prev, mut at) = animations.get(out).copied().unwrap_or((0, 0, st.started));
     if active != cur {
         (prev, cur, at) = (cur, active, std::time::Instant::now());
         animations.insert(out.to_owned(), (cur, prev, at));
     }
-    let dur = if st.animations() {
-        180.0 * st.set.anim_speed.max(0.1)
+    let k = if st.animations() {
+        crate::btsheet::ease(at, 0.24 * st.set.anim_speed.max(0.1))
     } else {
-        0.0
-    };
-    let k = if dur == 0.0 {
         1.0
-    } else {
-        (at.elapsed().as_millis() as f32 / dur).min(1.0)
     };
-    if k < 1.0 {
-        ui.anim = true;
-    }
-    // размер ступенями: точка 4 px → квадрат 14 px
-    let size = |grow: f32| 4 + ((grow * 5.0).round() as i32) * 2;
-    for (i, ws) in list.iter().enumerate() {
-        let r = R::new(x + i as i32 * step.0, cy - 9 + i as i32 * step.1, 18, 18);
-        let busy = st.wm.has_windows(ws.id);
-        let hov = ui.hover(r);
+    ui.anim |= k < 1.0;
+    let (ov, moving) = ov_k(st, out);
+    ui.anim |= moving;
+    let thin = DOT - (3.0 * ov).round() as i32;
+    let mut p = 0.0f32;
+    for ws in list {
         let grow = if ws.id == cur {
             k
         } else if ws.id == prev {
@@ -747,44 +960,61 @@ fn ws_dots(
         } else {
             0.0
         };
-        let (cx, cyy) = (r.x + 7, r.cy());
-        // обзор: квадрат активного стола сплющивается в тире и обратно
-        let (ov, moving) = if ws.active { ov_k(st, out) } else { (0.0, false) };
-        if moving {
-            ui.anim = true;
-        }
-        if ws.active && ov > 0.0 {
-            let sz = size(grow);
-            let rr = morph(cx, cyy, (sz, sz), (14, 4), ov);
-            ui.cv.fill(rr, t.red);
-            if ov < 1.0 {
-                ui.cv.fill(R::new(rr.x, rr.y, rr.w, 2.min(rr.h)), t.ember);
-            }
+        let long = DOT as f32 + DOT_LONG as f32 * grow;
+        let (a, b) = (p.round() as i32, (p + long).round() as i32);
+        p += long + DOT_GAP as f32;
+        let half = DOT_GAP / 2;
+        let (r, hit) = if down {
+            (R::new(x - thin / 2, cy + a, thin, b - a), R::new(x - 11, cy + a - half, 22, b - a + DOT_GAP))
         } else {
-            let sz = size(grow);
-            let base = if hov {
-                t.text
-            } else if busy {
-                t.text_dim
-            } else {
-                t.border
-            };
-            let c = if grow > 0.0 {
-                base.lerp(t.red, grow)
-            } else {
-                base
-            };
-            ui.cv.fill(R::new(cx - sz / 2, cyy - sz / 2, sz, sz), c);
-            if grow >= 1.0 {
-                // у активного — светлая фаска сверху слева, как у пиксельных кнопок
-                ui.cv
-                    .fill(R::new(cx - sz / 2, cyy - sz / 2, sz, 2), t.ember);
-            }
+            (R::new(x + a, cy - thin / 2, b - a, thin), R::new(x + a - half, cy - 11, b - a + DOT_GAP, 22))
+        };
+        let base = if ui.hover(hit) {
+            t.text
+        } else if st.wm.has_windows(ws.id) {
+            t.text_dim
+        } else {
+            t.dim
+        };
+        let c = if ws.urgent && !ws.active { t.alert } else { base.lerp(t.red, grow) };
+        crate::ctlpanel::blob(ui, r, thin / 2, c);
+        ui.zone(hit, Act::Ws(ws.id), Cur::Pointer);
+    }
+}
+
+/// столы номерами: кружок активного перетекает к новому; cells — их места
+fn ws_nums(ui: &mut Ui, st: &State, out: &str, list: &[crate::wm::Ws], cells: &[R], down: bool) {
+    let t = ui.t;
+    let Some(first) = cells.first().copied() else { return };
+    let spans: Vec<(i32, i32)> = cells.iter().map(|c| if down { (c.y, c.bottom()) } else { (c.x, c.right()) }).collect();
+    let base = if down { first.y } else { first.x };
+    let now = list.iter().position(|w| w.active);
+    for (ws, r) in list.iter().zip(cells) {
+        if !ws.active && ui.hover(*r) {
+            hot_plate(ui, *r);
         }
+    }
+    let (ov, moving) = ov_k(st, out);
+    ui.anim |= moving;
+    if let Some((lo, hi)) = crate::glide::band(ui, st, &format!("ws-{out}"), base, &spans, now) {
+        let r = if down { R::new(first.x, lo, first.w, hi - lo) } else { R::new(lo, first.y, hi - lo, first.h) };
+        // в обзоре кружок становится кольцом: выбран, но не открыт
+        crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, t.red.lerp(t.dim, ov));
+    }
+    for (ws, r) in list.iter().zip(cells) {
+        let c = if ws.active {
+            t.on_accent.lerp(t.text_hi, ov)
+        } else if st.wm.has_windows(ws.id) {
+            t.text
+        } else {
+            t.text_faint
+        };
+        // номер — позиция стола, как у Mod+N (focus-workspace N)
+        ui.text_center(PX, *r, &ws.idx.to_string(), c);
         if ws.urgent && !ws.active {
-            attention(ui, cx - 3, r.y - 1);
+            attention(ui, r.right() - 7, r.y);
         }
-        ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
+        ui.zone(*r, Act::Ws(ws.id), Cur::Pointer);
     }
 }
 
@@ -882,11 +1112,13 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         return crate::plugins::bar_module(ui, st, m, x, H, measure);
     }
     match m {
+        crate::status::ID => crate::status::module(ui, st, x, H, measure),
+        crate::loadmod::ID => crate::loadmod::module(ui, st, x, H, measure),
         "flow" => {
             if !measure {
                 let r = R::new(x, 0, 24, H - 1);
                 let color = if ui.hover(r) { t.red } else { t.text };
-                ui.cv.icon("faders", x + 5, cy - 7, 2, color);
+                ui.cv.icon_px("faders", x + 5 - 1, cy - 8, 16, color);
                 ui.zone(r, Act::OpenFlow, Cur::Pointer);
             }
             24
@@ -899,11 +1131,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             if !measure {
                 let r = R::new(x, 0, 26, H - 1);
                 let hov = ui.hover(r);
-                for i in 0..4 {
-                    let c = if i == 0 || hov { t.red } else { t.dim };
-                    ui.cv
-                        .fill(R::new(x + 6 + (i % 2) * 8, cy - 7 + (i / 2) * 8, 6, 6), c);
-                }
+                ui.cv.icon_px("grid", x + 4, cy - 9, 18, if hov { t.text_hi } else { t.text });
                 ui.zone(r, Act::Launcher, Cur::Pointer);
             }
             26
@@ -911,19 +1139,15 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         "workspaces" => {
             let list = st.wm.bar_ws(out);
             let dots = st.set.ws_style == "dots";
-            let step = if dots { 18 } else { 26 };
-            let w = list.len() as i32 * step - 4;
+            let w = if dots { dots_len(list.len()) } else { (list.len() as i32 * 26 - 2).max(0) };
             if measure {
-                return w.max(0);
+                return w;
             }
             if dots {
                 workspace_dots(ui, st, out, &list, x, cy);
             } else {
-                let mut wx = x;
-                for ws in &list {
-                    ws_square(ui, st, out, ws, R::new(wx, cy - 11, 22, 22));
-                    wx += step;
-                }
+                let cells: Vec<R> = (0..list.len() as i32).map(|i| R::new(x + i * 26, cy - 12, 24, 24)).collect();
+                ws_nums(ui, st, out, &list, &cells, false);
             }
             w
         }
@@ -956,20 +1180,13 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 let open = st.popup_is("tray");
                 let hov = ui.hover(r);
                 if hov || open {
-                    ui.cv.pxbox(
-                        r,
-                        &BoxStyle::new(t.surface_hi, if open { t.red } else { t.border }),
-                    );
+                    hot_plate(ui, r);
                 }
-                ui.cv.icon(
-                    if open { "up" } else { "down" },
-                    ix + 4,
-                    cy - 7,
-                    2,
+                ui.cv.icon_px(if open { "up" } else { "down" }, ix + 4 - 1, cy - 8, 16,
                     if hov || open { t.text_hi } else { t.text_dim },
                 );
                 if rest.iter().any(|i| i.status == "NeedsAttention") {
-                    ui.cv.fill(R::new(ix + 17, cy - 9, 4, 4), t.ember);
+                    attention(ui, ix + 16, cy - 10);
                 }
                 ui.zone(r, Act::Popup("tray"), Cur::Pointer);
                 ix += 22 + if icons.is_empty() { 0 } else { 2 };
@@ -977,7 +1194,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             for it in &icons {
                 let r = R::new(ix, cy - 11, 22, 22);
                 if ui.hover(r) {
-                    ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, t.red));
+                    hot_plate(ui, r);
                 }
                 tray_icon(ui, it, ix + 3, cy - 8, st.set.tray_pixel);
                 ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
@@ -999,16 +1216,16 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if off {
-                    t.ember
+                    t.alert
                 } else if hov {
                     t.text_hi
                 } else {
                     t.text
                 };
                 ui.cv
-                    .icon(if wifi { "wifi" } else { "lan" }, x, cy - 7, 2, c);
+                    .icon_px(if wifi { "wifi" } else { "lan" }, x - 1, cy - 8, 16, c);
                 if off {
-                    ui.text_in(PX, R::new(x + 20, 0, w, H - 1), "нет сети", t.ember);
+                    ui.text_in(PX, R::new(x + 20, 0, w, H - 1), "нет сети", t.alert);
                 }
                 ui.zone(r, Act::Popup("net"), Cur::Pointer);
             }
@@ -1047,7 +1264,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 } else {
                     t.text_dim
                 };
-                ui.cv.icon("bt", x, cy - 7, 2, c);
+                ui.cv.icon_px("bt", x - 1, cy - 8, 16, c);
                 if n > 0 {
                     ui.text_in(PX, R::new(x + 18, 0, 40, H - 1), &label, t.text);
                 }
@@ -1068,53 +1285,15 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 Some(m) => crate::tf!("{}м", "{}m", m),
                 None => format!("{}%", bat.pct),
             };
-            let bw = if bat.charging { 16 } else { 0 };
-            let w = bw + 22 + 6 + ui.w(PX, &txt);
+            let w = crate::status::BAT + 6 + ui.w(PX, &txt);
             if measure {
                 return w;
             }
             let r = R::new(x - 2, 0, w + 4, H - 1);
-            let hov = ui.hover(r);
             let low = bat.pct <= 15 && !bat.charging && !bat.plugged;
-            let col = if low {
-                t.ember
-            } else if bat.charging || bat.plugged {
-                t.ok
-            } else {
-                t.red
-            };
-            if bat.charging {
-                ui.cv
-                    .icon("bolt", x, cy - 7, 2, if hov { t.text_hi } else { t.ok });
-            }
-            let body = if low {
-                t.ember
-            } else if hov {
-                t.text_hi
-            } else {
-                t.text_dim
-            };
-            ui.cv.battery(
-                x + bw,
-                cy - 7,
-                2,
-                bat.pct as f32 / 100.0,
-                body,
-                col,
-                t.surface_hi.lerp(t.border, 0.45),
-            );
-            ui.text_in(
-                PX,
-                R::new(x + bw + 28, 0, w, H - 1),
-                &txt,
-                if low {
-                    t.ember
-                } else if hov {
-                    t.text
-                } else {
-                    t.text_dim
-                },
-            );
+            let ink = if low { t.alert } else { t.text_hi };
+            crate::status::battery(ui, x, cy, &bat, ink, t.bg);
+            ui.text_in(PX, R::new(x + crate::status::BAT + 6, 0, w, H - 1), &txt, ink);
             ui.zone(r, Act::Popup("bat"), Cur::Pointer);
             w
         }
@@ -1124,15 +1303,11 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             // без рамки, как шестерёнка: рамка — только при наведении и свисает за буквы
             let w = ui.w(PX, &s);
             if !measure {
-                ui.button(
-                    R::new(x - 6, cy - 11, w + 12, 22),
-                    &s,
-                    "",
-                    Tone::Ghost,
-                    false,
-                    true,
-                    Act::Kb,
-                );
+                let r = R::new(x - 6, 0, w + 12, H - 1);
+                let c = if ui.hover(r) { t.text_hi } else { t.text };
+                // код раскладки — как есть
+                ui.cv.text_in(ui.f, PX, R::new(x, 0, w + 2, H - 1), &s, c);
+                ui.zone(r, Act::Kb, Cur::Pointer);
             }
             w
         }
@@ -1153,14 +1328,14 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 .fill(R::new(x, cy - 7, 4, 14), t.surface_hi.lerp(t.border, 0.45));
             ui.cv.fill(
                 R::new(x, cy + 7 - cells * 2, 4, cells * 2),
-                if hot { t.ember } else { t.red },
+                if hot { t.alert } else { t.red },
             );
             ui.text_in(
                 PX,
                 R::new(x + 9, 0, tw, H - 1),
                 &txt,
                 if hot {
-                    t.ember
+                    t.alert
                 } else if hov {
                     t.text
                 } else {
@@ -1229,7 +1404,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             let r = R::new(x, 0, w, H - 1);
             let hov = ui.hover(r);
             if gpu_icon {
-                ui.cv.icon("dev_tv", x, cy - 7, 2, if hov { t.text } else { t.red });
+                ui.cv.icon_px("dev_tv", x - 1, cy - 8, 16, if hov { t.text } else { t.red });
             } else {
                 ui.text_in(
                     PX,
@@ -1239,7 +1414,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 );
             }
             let gx = x + lw + 6;
-            let col = if hot { t.ember } else { t.red };
+            let col = if hot { t.alert } else { t.red };
             let can_draw = m != "gpu" || (s.gpu_load_valid && !s.gpu_sleep);
             if style == "graph" && can_draw {
                 let src = match m {
@@ -1255,7 +1430,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     ui.cv.fill(
                         R::new(gx + i as i32 * 2, cy + 7 - hh.max(1), 2, hh.max(1)),
                         if i == pts.len() - 1 {
-                            t.ember
+                            t.alert
                         } else {
                             col.fade(0.8)
                         },
@@ -1273,7 +1448,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 );
             }
             let tx = gx + gw + if gw > 0 { 6 } else { 0 };
-            let fg = if hot { t.ember } else { t.text_dim };
+            let fg = if hot { t.alert } else { t.text_dim };
             if let Some(gpu) = gpu {
                 gpu.draw(ui, tx, fg);
             } else {
@@ -1294,11 +1469,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             if !measure {
                 let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r);
-                ui.cv.icon(
-                    if a.muted { "mute" } else { "speaker" },
-                    x,
-                    cy - 7,
-                    2,
+                ui.cv.icon_px(if a.muted { "mute" } else { "speaker" }, x - 1, cy - 8, 16,
                     if a.muted {
                         t.text_faint
                     } else if hov {
@@ -1390,23 +1561,10 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             if !measure {
                 let r = R::new(x - 4, 0, w + 8, H - 1);
                 let hov = ui.hover(r) || st.popup_is("cal");
-                if hov {
-                    // у островка снизу — вплотную к краю экрана: там у плашки нет рамки
-                    let uy = if crate::island::on(&st.set) && low(&st.set) {
-                        H - 2
-                    } else {
-                        H - 3
-                    };
-                    ui.cv.fill(R::new(x - 4, uy, w + 8, 2), t.red);
-                }
-                // непрочитанные уведомления: акцентом, при «не беспокоить» — красной
+                // непрочитанные уведомления: точка; при «не беспокоить» — тусклая
                 if st.notifs.unread() && !st.popup_is("cal") {
-                    let c = if st.quiet() {
-                        crate::privacy::RED
-                    } else {
-                        t.red
-                    };
-                    ui.cv.fill(R::new(x - 3, cy - 2, 4, 4), c);
+                    let c = if st.quiet() { t.text_faint } else { t.alert };
+                    crate::ctlpanel::blob(ui, R::new(x - 4, cy - 2, 5, 5), 2, c);
                 }
                 let x = x + PAD;
                 ui.text_in(
@@ -1440,7 +1598,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 } else {
                     t.text_faint
                 };
-                ui.cv.icon(icon, x, cy - 7, 2, c);
+                ui.cv.icon_px(icon, x - 1, cy - 8, 16, c);
                 ui.zone(r, act, Cur::Pointer);
             }
             14
@@ -1471,7 +1629,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     if hov { t.text_dim } else { t.text_faint },
                 );
                 let gx = x + lw + 6;
-                let col = if f.critical { t.ember } else { t.red };
+                let col = if f.critical { t.alert } else { t.red };
                 if st.set.fan_style == "graph" {
                     let pts = f.h_pct.tail(24);
                     for (i, p) in pts.iter().enumerate() {
@@ -1479,7 +1637,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                         ui.cv.fill(
                             R::new(gx + i as i32 * 2, cy + 7 - hh, 2, hh),
                             if i == pts.len() - 1 {
-                                t.ember
+                                t.alert
                             } else {
                                 col.fade(0.8)
                             },
@@ -1501,7 +1659,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     PX,
                     R::new(tx, 0, nw, H - 1),
                     &txt,
-                    if f.critical { t.ember } else { t.text_dim },
+                    if f.critical { t.alert } else { t.text_dim },
                 );
                 ui.zone(r, Act::Popup("fan"), Cur::Pointer);
                 return w;
@@ -1512,7 +1670,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if f.critical {
-                    t.ember
+                    t.alert
                 } else if st.popup_is("fan") || hov {
                     t.text_hi
                 } else if f.curve {
@@ -1520,12 +1678,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 } else {
                     t.text
                 };
-                ui.cv.icon("fan", x, cy - 7, 2, c);
+                ui.cv.icon_px("fan", x - 1, cy - 8, 16, c);
                 ui.text_in(
                     PX,
                     R::new(x + 19, 0, w - 19, H - 1),
                     &txt,
-                    if f.critical { t.ember } else { t.text },
+                    if f.critical { t.alert } else { t.text },
                 );
                 ui.zone(r, Act::Popup("fan"), Cur::Pointer);
             }
@@ -1538,11 +1696,9 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             }
             if !measure {
                 let r = R::new(x - 2, 0, 18, H - 1);
-                let open = if m == "walls" {
-                    st.modal == Some(crate::app::Modal::Walls) && st.walls_anchored
-                } else {
-                    st.popup_is("wallhaven")
-                };
+                let open = st.modal == Some(crate::app::Modal::Walls)
+                    && st.walls_anchored
+                    && st.walls.web == (m == "wallhaven");
                 let c = if open {
                     t.red
                 } else if ui.hover(r) {
@@ -1550,11 +1706,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 } else {
                     t.text_dim
                 };
-                ui.cv.icon(
-                    if m == "walls" { "image" } else { "cloud" },
-                    x,
-                    cy - 7,
-                    2,
+                ui.cv.icon_px(if m == "walls" { "image" } else { "cloud" }, x - 1, cy - 8, 16,
                     c,
                 );
                 ui.zone(
@@ -1581,7 +1733,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             }
             if !measure {
                 let r = R::new(x - 2, 0, 18, H - 1);
-                ui.cv.icon(icon, x, cy - 7, 2, crate::privacy::RED);
+                ui.cv.icon_px(icon, x - 1, cy - 8, 16, crate::privacy::RED);
                 ui.zone(r, Act::Privacy(kind), Cur::Default);
             }
             14
@@ -1619,11 +1771,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 14 + 6 + if win.is_some() { 22 } else { 0 } + tw
             };
             if !measure {
-                ui.cv.icon(
-                    "screen",
-                    x,
-                    cy - 7,
-                    2,
+                ui.cv.icon_px("screen", x - 1, cy - 8, 16,
                     if idle {
                         t.text_faint
                     } else {
@@ -1660,7 +1808,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 } else {
                     t.red
                 };
-                ui.cv.icon("lock", x, cy - 7, 2, c);
+                ui.cv.icon_px("lock", x - 1, cy - 8, 16, c);
                 ui.zone(r, Act::Popup("hidden"), Cur::Pointer);
             }
             14
@@ -1687,7 +1835,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     t.text_dim
                 };
                 ui.cv
-                    .icon(if quiet { "bellx" } else { "bell" }, x, cy - 7, 2, c);
+                    .icon_px(if quiet { "bellx" } else { "bell" }, x - 1, cy - 8, 16, c);
                 if n > 0 {
                     ui.text_in(PX, R::new(x + 18, 0, 30, H - 1), &n.to_string(), t.text);
                 }
@@ -1695,34 +1843,18 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             }
             w
         }
-        "settings" => {
+        "settings" | "power" => {
             if !measure {
-                ui.button(
-                    R::new(x, cy - 11, 26, 22),
-                    "",
-                    "gear",
-                    Tone::Ghost,
-                    st.settings_shown,
-                    true,
-                    Act::Settings,
-                );
+                let (icon, on, act) = if m == "settings" {
+                    ("gear", st.settings_shown, Act::Settings)
+                } else {
+                    ("power", st.modal == Some(crate::app::Modal::Power), Act::Power)
+                };
+                let r = R::new(x, 0, 26, H - 1);
+                let c = if on || ui.hover(r) { t.text_hi } else { t.text };
+                ui.cv.icon_px(icon, x + 4, cy - 9, 18, c);
+                ui.zone(r, act, Cur::Pointer);
             }
-            // кнопка шириной 26: столько и занимает, чтобы соседние не слипались
-            26
-        }
-        "power" => {
-            if !measure {
-                ui.button(
-                    R::new(x, cy - 11, 26, 22),
-                    "",
-                    "power",
-                    Tone::Danger,
-                    st.modal == Some(crate::app::Modal::Power),
-                    true,
-                    Act::Power,
-                );
-            }
-            // кнопка шириной 26: столько и занимает, чтобы соседние не слипались
             26
         }
         _ => 0,
@@ -1739,7 +1871,7 @@ const W: i32 = H - 1;
 /// x содержимого: у плашки и у правой полосы рамка (линия) слева — сдвиг на 1 px, как oy у
 /// верхнего бара
 fn vx(s: &Settings) -> i32 {
-    (split(s) || !strip(s) || s.bar_pos == "right") as i32
+    inset(s) + (strip(s) && s.bar_pos == "right") as i32
 }
 
 /// боковой бар: поверхность w×h (w — толщина с тенью), фон и три группы модулей сверху вниз
@@ -1752,19 +1884,18 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     // длина плашки: тень — снизу и сбоку, поверхность длиннее на неё
     let len = if flush { h } else { h - SHADE };
     let _ = w;
+    let deep_all = thick(set);
     let bx = ui.cv.ox;
     if split {
         // фон у каждой части свой — ниже, когда известны их высоты
     } else if strip(set) {
-        ui.cv.blur_rect(R::new(0, 0, H, len), 0);
-        ui.cv.fill(R::new(0, 0, H, len), t.glass_panel());
-        // линия — со стороны стола: справа у левого бара, слева у правого
-        ui.cv.fill(R::new(if right { 0 } else { H - 1 }, 0, 1, len), t.border);
+        ui.cv.blur_rect(R::new(0, 0, deep_all, len), 0);
+        ui.cv.fill(R::new(0, 0, deep_all, len), t.glass_panel());
     } else {
-        plate(ui, set, R::new(0, 0, H, len));
+        plate(ui, set, R::new(0, 0, deep_all, len));
     }
     if !split {
-        ui.zone(R::new(0, 0, H, len), Act::BarBg, Cur::Default);
+        ui.zone(R::new(0, 0, deep_all, len), Act::BarBg, Cur::Default);
     }
     let x0 = vx(set);
     // наведение — по одной вертикали: курсор у самого края экрана (или на тени) подсвечивает модуль
@@ -1772,11 +1903,14 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     if let Some((_, py)) = ui.ptr {
         ui.ptr = Some(((bx + x0 + W / 2) as f64, py));
     }
-    let mid = set.num("bar_mid");
+    let mut mid = set.num("bar_mid");
     let (mut pad_t, mut pad_b) = (set.num("bar_pad_l"), set.num("bar_pad_r"));
+    (pad_t, pad_b) = (pad_t.max(EDGE), pad_b.max(EDGE));
     if split {
-        pad_t = pad_t.max(6);
-        pad_b = pad_b.max(6);
+        mid = mid.max(2 * pad_t.max(pad_b) + APART);
+    } else if !strip(set) {
+        pad_t = pad_t.max(round_px(set) * 3 / 4);
+        pad_b = pad_b.max(round_px(set) * 3 / 4);
     }
     // окна стола сжимаются, как у верхнего бара: сначала все группы без них, остаток — им
     let has = |l: &[String]| l.iter().any(|m| m == "tasks");
@@ -1812,8 +1946,13 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     } else {
         nat
     };
-    let top_end = col(ui, st, out, &mut set.bar_left.iter(), pad_t, 1, false, th(0, th_now));
-    let rh = col(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, th(2, th_now));
+    // не влезает — лишние прячутся целиком, как у лежачего
+    let own = rec_h + rec_gap(true);
+    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, len - pad_t - pad_b - own, mid, |l, g| {
+        col(ui, st, out, &mut l.iter(), 0, 1, false, th(g, th_now))
+    });
+    let top_end = col(ui, st, out, &mut l_mods.iter(), pad_t, 1, false, th(0, th_now));
+    let rh = col(ui, st, out, &mut r_mods.iter(), 0, 1, false, th(2, th_now));
     let bottom_edge = len - pad_b;
     let bot_start = bottom_edge - rh - rec_h - rec_gap(rh > 0);
     let y0 = if top_end > pad_t { top_end + mid } else { top_end };
@@ -1823,13 +1962,14 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         bot_start
     };
     let cth = th(1, th_now);
-    let gh = col(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, cth);
-    let clock_at = set.bar_center.iter().position(|m| m == "clock");
+    let c_mods = middle_of(&set.bar_center, y1 - y0, |l| col(ui, st, out, &mut l.iter(), 0, 1, false, cth));
+    let gh = col(ui, st, out, &mut c_mods.iter(), 0, 1, false, cth);
+    let clock_at = c_mods.iter().position(|m| m == "clock");
     let cy = match (set.bar_center_align.as_str(), clock_at) {
         // часы ровно посередине столбца, модули до них — выше, после — ниже
         ("clock", Some(ci)) => {
-            let upto = col(ui, st, out, &mut set.bar_center[..=ci].iter(), 0, 1, false, cth);
-            let clock_h = col(ui, st, out, &mut set.bar_center[ci..=ci].iter(), 0, 1, false, cth);
+            let upto = col(ui, st, out, &mut c_mods[..=ci].iter(), 0, 1, false, cth);
+            let clock_h = col(ui, st, out, &mut c_mods[ci..=ci].iter(), 0, 1, false, cth);
             let before = upto - clock_h;
             (len / 2 - clock_h / 2 - before).clamp(y0, (y1 - gh).max(y0))
         }
@@ -1837,15 +1977,15 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     };
     let ends = if split { 2 * pad_t.max(pad_b) } else { pad_t.max(pad_b) };
     let pc = (pad_t + pad_b) / 2;
-    let plate_a = (cy - pc).max(if top_end > pad_t { top_end + pad_t + 2 } else { 0 });
-    let plate_b = (cy + gh + pc).min(if bot_start < len - pad_b { bot_start - pad_b - 2 } else { len });
+    let plate_a = (cy - pc).max(if top_end > pad_t { top_end + pad_t + APART } else { 0 });
+    let plate_b = (cy + gh + pc).min(if bot_start < len - pad_b { bot_start - pad_b - APART } else { len });
     let middle = if gh > 0 { (plate_a, plate_b) } else { (len / 2, len / 2) };
     st.shelf.sit(out, middle, len, len / 2 - ends - rec_h - 4, rest_round(set));
     // открыта полка: модули, что заходят на её место, уезжают вместе со средними
     let (top_all, bot_all) = (top_end, bottom_edge - rh);
     let (mut top_end, mut bot_modules, mut bot_start) = (top_end, bot_all, bot_start);
     if let Some(hole) = st.shelf.hole(out) {
-        let (l, r) = (&set.bar_left, &set.bar_right);
+        let (l, r) = (l_mods, r_mods);
         let lim = len / 2 - hole - if split { pad_t } else { 0 };
         top_end = fits(l.len(), lim, |n| col(ui, st, out, &mut l[..n].iter(), pad_t, 1, false, th(0, th_now)));
         let lim = len / 2 + hole + if split { pad_b } else { 0 };
@@ -1872,14 +2012,14 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
         let mut parts = vec![];
         if top_vis > pad_t {
-            parts.push(R::new(0, 0, H, top_vis + pad_t));
+            parts.push(R::new(0, 0, deep_all, top_vis + pad_t));
         }
         if gh > 0 && st.shelf.hole(out).is_none() {
-            parts.push(R::new(0, plate_a, H, (plate_b - plate_a).max(0)));
+            parts.push(R::new(0, plate_a, deep_all, (plate_b - plate_a).max(0)));
         }
         if start_vis < len - pad_b {
             let a = start_vis - pad_b;
-            parts.push(R::new(0, a, H, len - a));
+            parts.push(R::new(0, a, deep_all, len - a));
         }
         for p in parts {
             plate(ui, set, p);
@@ -1889,9 +2029,9 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let mut side = |keep: R, gone: R, cut: bool, bottom: bool| {
         let draw = |ui: &mut Ui| {
             if bottom {
-                col(ui, st, out, &mut set.bar_right.iter().rev(), bottom_edge, -1, true, th(2, th_now));
+                col(ui, st, out, &mut r_mods.iter().rev(), bottom_edge, -1, true, th(2, th_now));
             } else {
-                col(ui, st, out, &mut set.bar_left.iter(), pad_t, 1, true, th(0, th_now));
+                col(ui, st, out, &mut l_mods.iter(), pad_t, 1, true, th(0, th_now));
             }
         };
         if !cut {
@@ -1909,29 +2049,29 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             ui.cv.pop_clip();
         }
     };
-    side(R::new(-H, 0, 3 * H, top_end + 1), R::new(0, top_end + 1, H, (top_vis - top_end - 1).max(0)), top_end < top_all, false);
+    side(R::new(-deep_all, 0, 3 * deep_all, top_end + 1), R::new(0, top_end + 1, deep_all, (top_vis - top_end - 1).max(0)), top_end < top_all, false);
     side(
-        R::new(-H, bot_modules - 1, 3 * H, len - bot_modules + 1 + SHADE),
-        R::new(0, bot_vis, H, (bot_modules - 1 - bot_vis).max(0)),
+        R::new(-deep_all, bot_modules - 1, 3 * deep_all, len - bot_modules + 1 + SHADE),
+        R::new(0, bot_vis, deep_all, (bot_modules - 1 - bot_vis).max(0)),
         bot_modules > bot_all,
         true,
     );
     if rec {
         vstop(ui, x0, start_vis.max(0));
     }
-    let deep = st.shelf.floor(out);
-    ui.cv.push_clip(R::new(if right { H - deep } else { 0 }, y0, deep, (y1 - y0).max(0)));
+    let deep = st.shelf.floor(out) + deep_all - H;
+    ui.cv.push_clip(R::new(if right { deep_all - deep } else { 0 }, y0, deep, (y1 - y0).max(0)));
     if let Some(dx) = st.shelf.lift(out) {
         let dx = if right { -dx } else { dx };
         ui.cv.ox += dx;
-        col(ui, st, out, &mut set.bar_center.iter(), cy, 1, true, cth);
+        col(ui, st, out, &mut c_mods.iter(), cy, 1, true, cth);
         ui.cv.ox -= dx;
     }
     ui.anim |= st.shelf.live(out);
     ui.cv.pop_clip();
     // модули ловят мышь на всю толщину бара — и у самого края экрана, и на линии
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
-        z.r = R::new(bx, z.r.y, H + SHADE, z.r.h);
+        z.r = R::new(bx, z.r.y, deep_all + SHADE, z.r.h);
     }
 }
 
@@ -1973,6 +2113,7 @@ fn col(
     draw: bool,
     th: i32,
 ) -> i32 {
+    let t = ui.t;
     let (gap, sw) = (st.set.num("bar_gap"), st.set.num("bar_sep_w"));
     let mut y = y0;
     let (mut pending, mut any) = (false, false);
@@ -2007,6 +2148,12 @@ fn col(
             if m == "tasks" {
                 vtasks(ui, st, out, R::new(vx(&st.set), my, W, mh));
             } else {
+                if let Some((_, own)) = hot_of(m) {
+                    let r = R::new(vx(&st.set) + 2, my - 5, W - 4, mh + 10);
+                    if ui.hover(r) || !own.is_empty() && st.popup_is(own) {
+                        crate::ctlpanel::blob(ui, r, 12, t.surface_hi.alpha(1.0));
+                    }
+                }
                 vmodule(ui, st, out, m, my, false);
             }
         }
@@ -2028,22 +2175,18 @@ fn vsep(ui: &mut Ui, st: &State, y: i32, h: i32) {
     match st.set.bar_sep.as_str() {
         "line" => ui.cv.fill(R::new(x + 7, cy, W - 14, 1), c),
         "blocks" => {
-            for i in 0..3 {
-                ui.cv.fill(R::new(x + W / 2 - 7 + i * 5, cy, 3, 3), c);
+            for i in -1..=1 {
+                crate::ctlpanel::blob(ui, R::new(x + W / 2 - 1 + i * 6, cy - 1, 3, 3), 1, c);
             }
         }
         "gap" => {}
-        _ => {
-            for i in 0..4 {
-                ui.cv.fill(R::new(x + W / 2 - 8 + i * 4, cy, 2, 2), c);
-            }
-        }
+        _ => ui.cv.sep(x + W / 2, cy, c),
     }
 }
 
-/// значок 7×7 клетками по 2 px по центру столбца на y
+/// значок 16 px по центру столбца на y
 fn vicon(ui: &mut Ui, st: &State, name: &str, y: i32, c: C) {
-    ui.cv.icon(name, vx(&st.set) + W / 2 - 7, y, 2, c);
+    ui.cv.icon_px(name, vx(&st.set) + W / 2 - 8, y - 1, 16, c);
 }
 
 /// строка текста по центру столбца на y (14 px)
@@ -2098,61 +2241,6 @@ pub fn rate3(b: f64) -> String {
     }
 }
 
-/// стол квадратиком 22×22 с номером: активный — в акценте, в обзоре сплющивается в тире
-fn ws_square(ui: &mut Ui, st: &State, out: &str, ws: &crate::wm::Ws, r: R) {
-    let t = ui.t;
-    let busy = st.wm.has_windows(ws.id);
-    let hov = ui.hover(r);
-    let (ov, moving) = if ws.active { ov_k(st, out) } else { (0.0, false) };
-    if moving {
-        ui.anim = true;
-    }
-    if ws.active && ov > 0.0 {
-        // обзор: активный стол сплющивается в пиксельное тире (и обратно)
-        let rr = morph(r.x + 11, r.cy(), (22, 22), (16, 4), ov);
-        ui.cv.fill(rr, t.red);
-        if ov < 1.0 {
-            ui.cv.fill(R::new(rr.x, rr.y, rr.w, 2.min(rr.h)), t.ember);
-        }
-    } else {
-        let fill = if ws.active {
-            t.red
-        } else if hov {
-            t.surface_hi
-        } else if busy {
-            t.surface
-        } else {
-            CLEAR
-        };
-        let outline = if ws.active {
-            t.ember
-        } else if busy {
-            t.border
-        } else {
-            t.border.fade(0.5)
-        };
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(fill, outline)
-                .bevel(ws.active || busy)
-                .shadow(if ws.active { 2 } else { 0 }),
-        );
-        // номер — позиция стола, как у Mod+N (focus-workspace N)
-        let c = if ws.active {
-            t.on_accent
-        } else if busy {
-            t.text
-        } else {
-            t.text_faint
-        };
-        ui.text_center(PX, r, &ws.idx.to_string(), c);
-    }
-    if ws.urgent && !ws.active {
-        attention(ui, r.right() - 7, r.y - 2);
-    }
-    ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
-}
-
 /// модуль бокового бара: рисует (или только меряет) с верхнего края y, возвращает высоту
 fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -> i32 {
     let t = ui.t;
@@ -2162,20 +2250,20 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
         return crate::plugins::vbar_module(ui, st, m, x0, W, y, measure);
     }
     match m {
+        crate::status::ID => crate::status::vmodule(ui, st, x0, W, y, measure),
+        crate::loadmod::ID => crate::loadmod::vmodule(ui, st, x0, W, y, measure),
         "workspaces" => {
             let list = st.wm.bar_ws(out);
             let dots = st.set.ws_style == "dots";
-            let step = if dots { 18 } else { 26 };
-            let h = (list.len() as i32 * step - 4).max(0);
+            let h = if dots { dots_len(list.len()) } else { (list.len() as i32 * 26 - 2).max(0) };
             if measure || h == 0 {
                 return h;
             }
             if dots {
-                ws_dots(ui, st, out, &list, cx - 7, y + 7, (0, 18));
+                ws_dots(ui, st, out, &list, cx, y, true);
             } else {
-                for (i, ws) in list.iter().enumerate() {
-                    ws_square(ui, st, out, ws, R::new(cx - 11, y + i as i32 * 26, 22, 22));
-                }
+                let cells: Vec<R> = (0..list.len() as i32).map(|i| R::new(cx - 12, y + i * 26, 24, 24)).collect();
+                ws_nums(ui, st, out, &list, &cells, true);
             }
             h
         }
@@ -2201,10 +2289,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 let open = st.popup_is("tray");
                 let hov = ui.hover(r);
                 if hov || open {
-                    ui.cv.pxbox(
-                        r,
-                        &BoxStyle::new(t.surface_hi, if open { t.red } else { t.border }),
-                    );
+                    hot_plate(ui, r);
                 }
                 let away = if st.set.bar_pos == "right" { "left" } else { "right" };
                 let back = if away == "left" { "right" } else { "left" };
@@ -2219,7 +2304,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     .filter(|it| !crate::popups::tray_in_bar(st, it))
                     .any(|i| i.status == "NeedsAttention");
                 if calls {
-                    ui.cv.fill(R::new(cx + 6, iy + 2, 4, 4), t.ember);
+                    attention(ui, cx + 5, iy + 1);
                 }
                 ui.zone(r, Act::Popup("tray"), Cur::Pointer);
                 iy += 22 + if n > 0 { 2 } else { 0 };
@@ -2227,7 +2312,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             for it in icons {
                 let r = R::new(cx - 11, iy, 22, 22);
                 if ui.hover(r) {
-                    ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, t.red));
+                    hot_plate(ui, r);
                 }
                 tray_icon(ui, it, r.x + 3, r.y + 3, st.set.tray_pixel);
                 ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
@@ -2239,7 +2324,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let off = !st.sys.online;
             let hov = vhov(ui, st, y, 14, measure);
             let c = if off {
-                t.ember
+                t.alert
             } else if hov {
                 t.text_hi
             } else {
@@ -2288,49 +2373,15 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 }
                 BarPower::Battery(bat) => bat,
             };
-            // молния (заряжается), батарейка, процент
-            let bh = if bat.charging { 16 } else { 0 };
-            let h = bh + 14 + 2 + 14;
+            let h = 14 + 2 + 14;
             if measure {
                 return h;
             }
             let r = R::new(x0, y - 2, W, h + 4);
-            let hov = ui.hover(r);
             let low = bat.pct <= 15 && !bat.charging && !bat.plugged;
-            let col = if low {
-                t.ember
-            } else if bat.charging || bat.plugged {
-                t.ok
-            } else {
-                t.red
-            };
-            if bat.charging {
-                vicon(ui, st, "bolt", y, if hov { t.text_hi } else { t.ok });
-            }
-            let body = if low {
-                t.ember
-            } else if hov {
-                t.text_hi
-            } else {
-                t.text_dim
-            };
-            ui.cv.battery(
-                cx - 11,
-                y + bh,
-                2,
-                bat.pct as f32 / 100.0,
-                body,
-                col,
-                t.surface_hi.lerp(t.border, 0.45),
-            );
-            let fg = if low {
-                t.ember
-            } else if hov {
-                t.text
-            } else {
-                t.text_dim
-            };
-            vtext(ui, st, y + bh + 16, &bat.pct.to_string(), fg);
+            let ink = if low { t.alert } else { t.text_hi };
+            crate::status::battery(ui, cx - crate::status::BAT / 2 + 1, y + 7, &bat, ink, t.bg);
+            vtext(ui, st, y + 16, &bat.pct.to_string(), ink);
             ui.zone(r, Act::Popup("bat"), Cur::Pointer);
             h
         }
@@ -2381,7 +2432,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             }
             let r = R::new(x0, y, W, h);
             let hov = ui.hover(r);
-            let col = if hot { t.ember } else { t.red };
+            let col = if hot { t.alert } else { t.red };
             let well = t.surface_hi.lerp(t.border, 0.45);
             if compact {
                 let cells = ((s.temp / 100.0).clamp(0.0, 1.0) * 7.0).round() as i32;
@@ -2400,7 +2451,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             }
             if !meter {
                 let fg = if hot {
-                    t.ember
+                    t.alert
                 } else if hov {
                     t.text
                 } else {
@@ -2430,7 +2481,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             };
             let hov = vhov(ui, st, y, 30, measure);
             let c = if f.critical {
-                t.ember
+                t.alert
             } else if st.popup_is("fan") || hov {
                 t.text_hi
             } else if f.curve {
@@ -2438,7 +2489,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             } else {
                 t.text
             };
-            let lc = if f.critical { t.ember } else { t.text };
+            let lc = if f.critical { t.alert } else { t.text };
             vstack(ui, st, y, "fan", c, &txt, lc, Act::Popup("fan"), measure)
         }
         "vol" => {
@@ -2512,16 +2563,9 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let r = R::new(x0, y - 2, W, h + 4);
                 let hov = ui.hover(r) || st.popup_is("cal");
-                if hov {
-                    // черта под мышью — со стороны стола, как подчёркивание у верхнего бара
-                    let lx = if st.set.bar_pos == "right" { x0 } else { x0 + W - 3 };
-                    ui.cv.fill(R::new(lx, r.y, 2, r.h), t.red);
-                }
-                // непрочитанные уведомления: точка у часов (при «не беспокоить» — красная)
                 if st.notifs.unread() && !st.popup_is("cal") {
-                    let c = if st.quiet() { crate::privacy::RED } else { t.red };
-                    // над часами, по середине столбца
-                    ui.cv.fill(R::new(cx - 2, y - 7, 4, 4), c);
+                    let c = if st.quiet() { t.text_faint } else { t.alert };
+                    crate::ctlpanel::blob(ui, R::new(cx - 2, y - 7, 5, 5), 2, c);
                 }
                 for (i, p) in parts.iter().enumerate() {
                     // по общей рамке цифр: иначе «11» и «12» встают на разные места
@@ -2594,12 +2638,11 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
         // кнопки — квадратами 22×22 по центру: шириной 26, как в верхнем баре, они упирались в рамку
         "settings" | "power" => {
             if !measure {
-                let (icon, tone, on, act) = if m == "settings" {
-                    ("gear", Tone::Ghost, st.settings_shown, Act::Settings)
-                } else {
-                    ("power", Tone::Danger, st.modal == Some(crate::app::Modal::Power), Act::Power)
-                };
-                ui.button(R::new(cx - 11, y, 22, 22), "", icon, tone, on, true, act);
+                let (icon, act) = if m == "settings" { ("gear", Act::Settings) } else { ("power", Act::Power) };
+                let r = R::new(x0, y, W, 22);
+                let c = if ui.hover(r) { t.text_hi } else { t.text };
+                ui.cv.icon_px(icon, cx - 9, y + 2, 18, c);
+                ui.zone(r, act, Cur::Pointer);
             }
             22
         }
@@ -2611,9 +2654,6 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 // текстом по центру, рамка — только под мышью: у кнопки поля съедали «RU» до «…»
                 let r = R::new(x0 + 2, y, W - 4, 22);
                 let hov = ui.hover(r);
-                if hov {
-                    ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, t.border));
-                }
                 ui.text_center(PX, r, &s, if hov { t.text_hi } else { t.text });
                 ui.zone(r, Act::Kb, Cur::Pointer);
             }
@@ -2664,33 +2704,13 @@ fn vtasks(ui: &mut Ui, st: &State, out: &str, area: R) {
         let r = R::new(area.x + (area.w - VTASK) / 2, y, VTASK, VTASK);
         let hidden = st.wm.is_min(&w);
         let hov = ui.hover(r);
-        let fill = if w.focused {
-            t.selection
-        } else if hov {
-            t.surface_hi
-        } else if hidden {
-            CLEAR
-        } else {
-            t.surface
-        };
-        let outline = if w.focused || hov {
-            t.red
-        } else if hidden {
-            t.border.fade(0.6)
-        } else {
-            t.border
-        };
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(fill, outline)
-                .bevel(!hidden)
-                .shadow(if w.focused { 2 } else { 0 }),
-        );
-        if w.focused {
-            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.ember);
+        // активное — на подложке, свёрнутое — блёклое, без рамок
+        if w.focused || hov {
+            let c = if w.focused { t.surface_hi.alpha(1.0) } else { t.surface.alpha(1.0) };
+            crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, c);
         }
         if w.urgent && !w.focused {
-            ui.cv.outline(r, t.ember, 1);
+            attention(ui, r.right() - 8, r.y + 1);
         }
         let icon = crate::dock::app_for_win(&st.apps, &w)
             .filter(|a| !a.icon.is_empty())
@@ -2753,36 +2773,15 @@ fn tasks(ui: &mut Ui, st: &State, out: &str, area: R) {
         let r = R::new(x, area.cy() - 12, iw, 24);
         let hidden = st.wm.is_min(&w);
         let hov = ui.hover(r);
-        let fill = if w.focused {
-            t.selection
-        } else if hov {
-            t.surface_hi
-        } else if hidden {
-            CLEAR
-        } else {
-            t.surface
-        };
-        let outline = if w.focused || hov {
-            t.red
-        } else if hidden {
-            t.border.fade(0.6)
-        } else {
-            t.border
-        };
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(fill, outline)
-                .bevel(!hidden)
-                .shadow(if w.focused { 2 } else { 0 }),
-        );
-        if w.focused {
-            ui.cv
-                .fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.ember);
+        // активное — на подложке, свёрнутое — блёклое, без рамок
+        if w.focused || hov {
+            let c = if w.focused { t.surface_hi.alpha(1.0) } else { t.surface.alpha(1.0) };
+            crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, c);
         }
         if w.urgent && !w.focused {
-            ui.cv.outline(r, t.ember, 1);
+            attention(ui, r.right() - 8, r.y + 1);
         }
-        let mut cx = r.x + 6;
+        let mut cx = r.x + 8;
         let icon = crate::dock::app_for_win(&st.apps, &w)
             .filter(|a| !a.icon.is_empty())
             .map(|a| a.icon.clone())
@@ -3016,7 +3015,7 @@ impl App {
             let (ow, oh) = self.output_size(out);
             geo_on(&self.st.set, ow, oh).2
         } else {
-            H
+            thick(&self.st.set)
         }
     }
 
@@ -3055,13 +3054,14 @@ impl App {
         let (ow, oh) = self.output_size(out);
         let s = &self.st.set;
         let (m, side, th) = geo_on(s, ow, oh);
-        // плашка — в начале поверхности, тень (th - H) — после неё: справа и снизу
-        let sh = th - H;
+        // плашка — в начале поверхности, тень — после неё: справа и снизу
+        let own = thick(s);
+        let sh = th - own;
         Some(match edge(s) {
-            "bottom" => R::new(side, oh - m - th, ow - 2 * side - sh, H),
-            "left" => R::new(m, side, H, oh - 2 * side - sh),
-            "right" => R::new(ow - m - th, side, H, oh - 2 * side - sh),
-            _ => R::new(side, m, ow - 2 * side - sh, H),
+            "bottom" => R::new(side, oh - m - th, ow - 2 * side - sh, own),
+            "left" => R::new(m, side, own, oh - 2 * side - sh),
+            "right" => R::new(ow - m - th, side, own, oh - 2 * side - sh),
+            _ => R::new(side, m, ow - 2 * side - sh, own),
         })
     }
 

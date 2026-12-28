@@ -1916,6 +1916,7 @@ impl App {
             body,
             actions,
             urgency: 1,
+            talk: false,
             image: Some(thumb),
             timeout: -1,
         };

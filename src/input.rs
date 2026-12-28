@@ -1,6 +1,7 @@
 // Ввод: мышь (зоны, перетаскивание, колесо; оверлей скриншота — первым) и клавиатура (той
 // поверхности, у которой фокус).
 
+use crate::ctlpanel::CtlAct;
 use crate::app::*;
 use crate::audio;
 use crate::ui::{Act, Cur, Field, Zone};
@@ -262,6 +263,10 @@ impl App {
                     if self.st.config_test.is_some() {
                         return;
                     }
+                    if button == 0x110 {
+                        self.st.glide.press(&z.act, x, y);
+                        self.quick_hold(&z.act, z.r, y);
+                    }
                     if let Act::WDrag(id) | Act::WMenu(id) | Act::WResize(id, _) = z.act {
                         self.select_widget(id);
                     }
@@ -308,12 +313,28 @@ impl App {
                 }
                 let p = self.press.take();
                 self.mark(sid);
+                // выбор тащили мышью: берётся то, над чем отпустили
+                if let Some(pick) = self.st.glide.release(x) {
+                    if let (Some((act, r)), true) = (pick, p.is_some_and(|p| p.sid == sid && p.button == button)) {
+                        self.on_click(act, button, sid, r);
+                    }
+                    return;
+                }
                 if let Some(p) = p {
                     match p.act {
                         Act::Photo(id) if p.button == 0x110 && p.button == button && sid == p.sid => {
                             if let Some(dir) = crate::widget_music_pages::swipe_page(x-p.x,y-p.y) {
                                 self.photo_step(id, if dir != 0 {1} else {-1},
                                     Instant::now(), crate::widget_photo::PhotoStep::Swipe);
+                                return;
+                            }
+                        }
+                        // уведомление смахивают вбок
+                        Act::NotifClick(_) if p.moved && self.note_let_go() => return,
+                        // плитка Bluetooth: дотянули — следующее устройство, нет — назад на место
+                        Act::Ctl(CtlAct::Sheet(true) | CtlAct::BtKnob) if p.moved => {
+                            self.bt_let_go();
+                            if (x - p.x).abs().max((y - p.y).abs()) >= 8.0 || sid != p.sid {
                                 return;
                             }
                         }
@@ -368,7 +389,10 @@ impl App {
                 let photo_id = match zone.as_ref().map(|z| &z.act) {
                     Some(Act::Photo(id) | Act::PhotoRemove(id,_)) => Some(*id), _ => None,
                 };
-                if let Some(id) = photo_id.or(dot_id) {
+                // плитка Bluetooth листается с теми же порогами, что виджет фото
+                let bt = matches!(zone.as_ref().map(|z| &z.act),
+                    Some(Act::Ctl(CtlAct::Sheet(true) | CtlAct::BtKnob)));
+                if let Some(id) = photo_id.or(dot_id).or(bt.then_some(u32::MAX)) {
                     use wayland_client::protocol::wl_pointer::AxisSource::{Wheel, WheelTilt};
                     // SCTK отдаёт цифровое колесо, high-res колесо и прокрутку
                     // тачпада по разным каналам. У непрерывного ввода свой порог.
@@ -392,7 +416,11 @@ impl App {
                             p.moved = true;
                         }
                     }
-                    if photo_id.is_some() {
+                    if bt {
+                        if let Some(dir) = self.st.widget_music_pages.axis((sid,id),delta,threshold,continuous,vertical.stop,Instant::now()) {
+                            self.bt_step(dir != 0);
+                        }
+                    } else if photo_id.is_some() {
                         let now = Instant::now();
                         if let Some(dir) = self.st.widget_music_pages.axis((sid,id),delta,threshold,continuous,vertical.stop,now) {
                             self.photo_step(id, if dir != 0 {1} else {-1},
@@ -459,6 +487,9 @@ impl App {
             _ => dx.abs() + dy.abs() > 3.0,
         };
         p.moved |= moved;
+        if p.moved {
+            self.st.glide.drag();
+        }
         let sid = p.sid;
         let act = p.act.clone();
         let zone = p.zone;
@@ -478,20 +509,61 @@ impl App {
         // вертикальные ползунки панели управления: снизу вверх
         let vfrac = (1.0 - (y - zone.y as f64) / zone.h.max(1) as f64).clamp(0.0, 1.0);
         match act {
+            Act::Ctl(crate::ctlpanel::CtlAct::Move(k)) => {
+                if p.moved {
+                    self.ctl_tile_drag(k, press, x, y);
+                }
+                return;
+            }
+            Act::NotifClick(id) => {
+                let moved = p.moved;
+                let toast = matches!(self.surf_kind(sid), Some(SKind::Notifs(_)));
+                if moved && button == 0x110 && (toast || self.st.popup_is("cal")) {
+                    self.note_pull(id, toast, dx);
+                }
+                return;
+            }
+            // страница устройства едет за мышью; тянут вбок — считается так же
+            Act::Ctl(CtlAct::Sheet(true) | CtlAct::BtKnob) => {
+                if p.moved && button == 0x110 {
+                    self.bt_pull(if dy.abs() >= dx.abs() { dy } else { dx });
+                }
+                return;
+            }
+            Act::Ctl(CtlAct::Slide(s)) => {
+                if button == 0x110 {
+                    self.quick_slide(s, frac);
+                }
+                return;
+            }
+            Act::Ctl(CtlAct::OsdPlace) => {
+                if button == 0x110 {
+                    let third = |v: f64, from: i32, len: i32| ((v - f64::from(from)) * 3.0 / f64::from(len.max(1))).clamp(0.0, 2.0) as usize;
+                    let pos = crate::notif::OSD_GRID[third(y, zone.y, zone.h)][third(x, zone.x, zone.w)];
+                    if self.st.set.osd_pos != pos {
+                        self.on_click(Act::SPick("osd_pos", pos), 0x110, sid, zone);
+                        // настоящий покажется на новом месте
+                        self.on_click(Act::SCycle("osd_test"), 0x110, sid, zone);
+                    }
+                }
+                return;
+            }
+            // правая кнопка открывает окошко, а не ведёт ползунок
+            Act::CtlVol | Act::CtlBright if button != 0x110 && self.st.popup_is("control") => return,
+            // начали со значка и ещё не повели — это может быть нажатие на него
+            Act::CtlVol | Act::CtlBright
+                if !p.moved
+                    && self.st.popup_is("control")
+                    && crate::ctlpanel::on_icon(zone, press.1) =>
+            {
+                return;
+            }
             Act::CtlVol => {
                 self.ctl_volume(vfrac);
                 return;
             }
             Act::CtlBright => {
                 self.ctl_brightness(vfrac as f32);
-                return;
-            }
-            Act::CtlVolH => {
-                self.ctl_volume(frac as f64);
-                return;
-            }
-            Act::CtlBrightH => {
-                self.ctl_brightness(frac);
                 return;
             }
             Act::FanLevel => {
@@ -657,6 +729,20 @@ impl App {
         }
         if let Act::DockItem(_) = p.act {
             self.dock_drop();
+        }
+        if matches!(p.act, Act::CtlVol | Act::CtlBright) {
+            if !p.moved
+                && p.button == 0x110
+                && self.st.popup_is("control")
+                && crate::ctlpanel::on_icon(p.zone, p.y)
+            {
+                self.ctl_icon(p.act == Act::CtlBright);
+            } else {
+                self.ctl_released();
+            }
+        }
+        if matches!(p.act, Act::Ctl(crate::ctlpanel::CtlAct::Move(_))) {
+            self.ctl_tile_drop();
         }
         if p.act == Act::LaunchDrag {
             self.launcher_drag_end();

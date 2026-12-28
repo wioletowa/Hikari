@@ -72,7 +72,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         "внешний вид",
         &[
             tab("color", "тема и цвет", "drop", tab_color, "палитра, акцент, свой цвет, светлая тема, тёмная тема, оттенки, насыщенность фона, плотность панелей, без прозрачности, прозрачность, размытие, программы в цветах палитры, свои шаблоны, Ghostty, Hyprland, рамки окон, палитра из обоев"),
-            tab("look", "шрифты и значки", "eye", tab_look, "шрифт шелла, размер шрифта, пиксельные значки, значки в цвет палитры, стиль значков, плитки, стекло, кольцо, курсор, размер курсора"),
+            tab("look", "шрифты и значки", "eye", tab_look, "шрифт шелла, размер шрифта, значки в цвет палитры, стиль значков, плитки, стекло, кольцо, курсор, размер курсора"),
             tab("anim", "анимации", "reboot", tab_anim, "анимации, анимация закрытия, скорость анимаций, появление, размер клеток, размытие под панелями, строки развёртки"),
             tab("wall", "обои", "image", crate::wall::tab, "обои, монитор, общие обои, картинка, папка обоев, подгонка, окраска, затемнение, пиксельные клетки, смена обоев, wallhaven, ключ"),
             tab("wallfx", "эффекты обоев", "snow", crate::wallfx::tab, "монитор, общие эффекты, осадки, снег, дождь, гроза, листья, сакура, туман, свет, объекты на обоях, вырезка, глубина, ореол, кадров в секунду"),
@@ -129,7 +129,9 @@ pub fn tabs() -> impl Iterator<Item = &'static Tab> {
 
 /// вкладка модуля, что не собран (features.rs), — не показывать
 pub fn tab_on(id: &str) -> bool {
-    (id != "launcher" || crate::features::LAUNCHER)
+    // плитки, страницы и ползунки прежней панели управления: её больше нет
+    (id != "control" || crate::control::OLD_PAGES)
+        && (id != "launcher" || crate::features::LAUNCHER)
         && (id != "clipboard" || crate::features::CLIPBOARD)
         && (id != "snap" || crate::features::SNAP)
         && (id != "wallfx" || crate::features::WEATHER)
@@ -155,6 +157,11 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
 /// вкладки, что видны в сайдбаре сейчас (с учётом поиска)
 pub fn visible(st: &State) -> Vec<&'static Tab> {
     let q = st.set_search.text.trim().to_lowercase();
+    if st.set_new {
+        return crate::setnew::all()
+            .filter(|t| search_hit(t, &q).is_some())
+            .collect();
+    }
     tabs()
         .chain(crate::about::TABS)
         .filter(|t| search_hit(t, &q).is_some())
@@ -229,7 +236,7 @@ const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
 
 pub(crate) fn experimental(ui: &mut Ui, m: R) {
-    ui.cv.fill(m, ALERT);
+    ui.cv.pxbox(m, &BoxStyle::new(ALERT, crate::theme::CLEAR));
     ui.cv.fill(R::new(m.x + 6, m.y + 3, 2, 5), WHITE);
     ui.cv.fill(R::new(m.x + 6, m.y + 9, 2, 2), WHITE);
 }
@@ -242,7 +249,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     if t.glass_bg().a() < 255 {
         ui.cv.blur_rect(fr, 0);
     }
-    ui.cv.pxbox(fr, &BoxStyle::new(t.glass_bg(), t.border));
+    ui.cv.fill(fr, t.glass_bg());
     ui.zone(fr, Act::Block, Cur::Default);
     let sub = crate::tf!(
         "hikari {} · {:.0} МБ",
@@ -254,6 +261,17 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // за заголовок окно двигает niri (крестик зарегистрирован позже — он сверху)
     ui.zone(R::new(1, 1, fr.w - 2, 30), Act::MDrag, Cur::Default);
     ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::Settings);
+    let back = crate::i18n::tr("новые настройки");
+    let bw = ui.w(PX, back) + 24;
+    ui.button(
+        R::new(fr.right() - 36 - bw, 5, bw, 22),
+        back,
+        "",
+        crate::ui::Tone::Plain,
+        false,
+        true,
+        Act::Upd("dbg_set_new"),
+    );
     // вкладки группами; список длиннее окна — листается колесом. Сверху поиск: оставляет
     // вкладки, где есть такое слово, и пишет под именем, что нашлось
     let side = side_rect(h);
@@ -289,7 +307,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             let active = (focused && st.search_pos == index)
                 || st.search_focus.and_then(|f| f.entry(st).map(|_| f.id)) == Some(id);
             if active || ui.hover(r) {
-                ui.cv.fill(r, t.selection.alpha(if active { 1.0 } else { 0.45 }));
+                ui.cv.pxbox(r, &BoxStyle::new(t.selection.alpha(if active { 1.0 } else { 0.45 }), crate::theme::CLEAR));
             }
             ui.cv.icon(tab.icon, r.x + 5, r.y + 5, 2, t.red);
             let label = ui.f.elide(PX, e.label(), r.w - 27);
@@ -332,13 +350,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             index += 1;
             let hov = ui.hover(r);
             if sel {
-                ui.cv.fill(r, t.selection);
-                ui.cv.fill(R::new(r.x - 8, r.y, 3, r.h), t.red);
+                ui.cv.pxbox(r, &BoxStyle::new(t.red, crate::theme::CLEAR));
             } else if hov {
-                ui.cv.fill(r, t.selection.alpha(0.5));
+                ui.cv.pxbox(r, &BoxStyle::new(t.surface, crate::theme::CLEAR));
             }
             let fg = if sel {
-                t.text_hi
+                t.on_accent
             } else if hov {
                 t.text
             } else {
@@ -349,7 +366,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
                 r.x + 8,
                 r.y + (ROW_H - 2 - 14) / 2,
                 2,
-                if sel { t.red } else { fg },
+                fg,
             );
             ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 34, ROW_H - 2), tb.name, fg);
             if !key.is_empty() {
@@ -531,6 +548,8 @@ impl App {
         }
         self.close_popup();
         self.close_menu();
+        // железо — заранее: пока дойдут до «о шелле», оно уже прочитано
+        self.about_load();
         self.tab_probe();
         self.st.hex.set(&self.st.set.accent.clone());
         if self.st.sel_widget == 0 {
@@ -553,10 +572,22 @@ impl App {
             }
             umbriel_window_size(self.output_size(&out), reserved)
         } else {
-            SIZE
+            let out = self.focus_out();
+            let (bt, br, bb, bl) = self.bar_reserve(&out);
+            let (ow, oh) = self.output_size(&out);
+            if self.st.set_new {
+                crate::setnew::window_size((ow - bl - br, oh - bt - bb))
+            } else {
+                SIZE
+            }
+        };
+        let min = if self.st.set_new {
+            (size.0.min(crate::setnew::MIN.0), size.1.min(crate::setnew::MIN.1))
+        } else {
+            size
         };
         self.st.settings_shown = self
-            .mk_window(SKind::Settings, "hikari-settings", "настройки", size)
+            .mk_window(SKind::Settings, "hikari-settings", "настройки", size, min)
             .is_some();
         self.sound_sync();
         self.dirty(&SKind::Bar);
@@ -572,6 +603,8 @@ impl App {
             self.destroy(id);
         }
         self.st.settings_shown = false;
+        // прежнее окно открывают на раз: в следующий раз снова новое
+        self.st.set_new = true;
         self.sound_sync();
         self.st.screen_time.clear_pending = false;
         self.st.search_focus = None;
@@ -596,9 +629,13 @@ impl App {
     pub fn settings_scroll(&mut self, d: i32) -> bool {
         self.drop_close();
         let (w, h) = self.settings_size();
-        let view = body_rect(w, h, self.st.stab).h;
+        let view = if self.st.set_new {
+            crate::setnew::body_rect(w, h).h
+        } else {
+            body_rect(w, h, self.st.stab).h
+        };
         let max = (self.st.sscroll_h.get() - view).max(0);
-        if max == 0 || find(self.st.stab).is_some_and(|t| t.own_scroll) {
+        if max == 0 || !self.st.set_new && find(self.st.stab).is_some_and(|t| t.own_scroll) {
             return false;
         }
         let at = (scroll_of(&self.st) + d * WHEEL).clamp(0, max);
@@ -610,6 +647,9 @@ impl App {
 
     /// При навигации с клавиатуры не оставлять выбранную строку за краем списка.
     fn show_search_result(&mut self, q: &str, first: usize) {
+        if self.st.set_new {
+            return;
+        }
         let list = list_rect(self.settings_size().1);
         let pos = self.st.search_pos;
         let mut y = 2;
@@ -640,8 +680,9 @@ impl App {
 
     /// колесо над списком вкладок
     pub fn settings_side_scroll(&mut self, d: i32) {
-        let h = self.settings_size().1;
-        let max = (self.st.stab_h.get() - list_rect(h).h).max(0);
+        let (w, h) = self.settings_size();
+        let list = if self.st.set_new { crate::setnew::list_rect(w, h) } else { list_rect(h) };
+        let max = (self.st.stab_h.get() - list.h).max(0);
         self.st.stab_scroll = (self.st.stab_scroll + d * WHEEL).clamp(0, max);
         self.dirty_panels();
     }
@@ -649,9 +690,7 @@ impl App {
 
 pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
     let t = ui.t;
-    ui.cv.fill(R::new(x, y + 7, 6, 6), t.red);
-    ui.text_in(PX, R::new(x + 14, y, w - 14, 20), s, t.text);
-    ui.cv.fill(R::new(x, y + 24, w, 1), t.border);
+    ui.text_in(PX, R::new(x, y + 6, w, 20), s, t.text_dim);
     y + 34
 }
 
@@ -749,6 +788,9 @@ impl App {
         self.shelf_demo_sync();
         if self.st.stab == "config" {
             self.bak_refresh();
+        }
+        if self.st.stab == "about" {
+            self.about_opened();
         }
         if self.st.stab == "games" {
             self.st.game_field.set(&self.st.set.game_apps);

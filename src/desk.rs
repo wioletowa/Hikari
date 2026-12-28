@@ -2040,7 +2040,7 @@ impl App {
         for id in self.find(&SKind::Info) {
             self.destroy(id);
         }
-        self.mk_window(SKind::Info, "hikari-properties", "свойства", INFO_SIZE);
+        self.mk_window(SKind::Info, "hikari-properties", "свойства", INFO_SIZE, INFO_SIZE);
     }
 
     pub fn desk_info_close(&mut self) {

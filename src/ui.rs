@@ -112,6 +112,7 @@ pub enum Act {
     /// «новое»: ссылка журнала (адрес), выбранный релиз, фильтр по виду строк, ответ на «добавить модуль в бар?»
     NewsLink(&'static str),
     NewsPick(usize),
+    NewsAll,
     NewsKind(crate::news::Kind),
     NewsAsk(bool),
     /// сценка полки в настройках: слайд назад (-1) или вперёд (1)
@@ -161,6 +162,8 @@ pub enum Act {
     /// выбор обоев (walls.rs): клетка, колесо над сеткой, назад
     WallPick(usize),
     WallsScroll,
+    /// вкладка окна обоев: Wallhaven или свои
+    WallsWeb(bool),
     WallsBack,
     WallsUp,
     WallsHere,
@@ -190,15 +193,14 @@ pub enum Act {
     /// панель управления: ползунки громкости и яркости (вертикальные), плитка
     CtlVol,
     CtlBright,
-    /// горизонтальные ползунки панели управления
-    CtlVolH,
-    CtlBrightH,
     /// шестерёнка панели: открыть настройки или перевести на них фокус
     CtlSettings,
     CtlTile(String),
     CtlWall,
     /// вкладка панели управления
     CtlTab(&'static str),
+    /// новая панель управления и правка её плиток
+    Ctl(crate::ctlpanel::CtlAct),
     ScreenTimeRange(usize),
     /// вкладка погоды без города: открыть настройки на нём
     CtlWeatherSet,
@@ -255,6 +257,8 @@ pub enum Act {
     WhExact,
     WhPage(i32),
     WhPick(String),
+    /// раскрыть отбор Wallhaven
+    WhTune,
     /// настройки → бар: плитка панели управления вкл/выкл
     /// плитка панели во вкладке: (номер места или с полки, ключ)
     SCtlDrag(Option<usize>, &'static str),
@@ -287,8 +291,6 @@ pub enum Act {
     Sink(String),
     /// разъём выхода (выход, разъём): колонки или наушники одной карты
     SinkPort(String, String),
-    /// панель управления: карточки выбора выхода и микрофона (щелчок по значку громкости)
-    CtlOut(bool),
     /// микрофон по умолчанию (всплывашка звука, #10)
     Source(String),
     MicSlider,
@@ -389,10 +391,9 @@ impl Act {
         matches!(
             self,
             Act::SSlider(..)
+                | Act::Ctl(crate::ctlpanel::CtlAct::Move(_) | crate::ctlpanel::CtlAct::Slide(_) | crate::ctlpanel::CtlAct::OsdPlace)
                 | Act::CtlVol
                 | Act::CtlBright
-                | Act::CtlVolH
-                | Act::CtlBrightH
                 | Act::FanLevel
                 | Act::VolSlider
                 | Act::MicSlider

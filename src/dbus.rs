@@ -51,6 +51,11 @@ fn sender_of(id: u32) -> Option<String> {
         .map(|(_, s)| s.clone())
 }
 
+/// есть ли ещё кому ответить: программа, приславшая уведомление, не вышла и о нём помнит
+pub fn notif_alive(id: u32) -> bool {
+    sender_of(id).is_some()
+}
+
 /// сигнал программе, приславшей уведомление id; уведомления самого шелла (тосты, скриншоты) — никому
 fn emit_to<B: serde::Serialize + zbus::zvariant::DynamicType>(id: u32, name: &str, body: &B) {
     let (Some(c), Some(dst)) = (CONN.get(), sender_of(id)) else {
@@ -76,6 +81,8 @@ pub struct Incoming {
     pub body: String,
     pub actions: Vec<(String, String)>,
     pub urgency: u8,
+    /// программа сама сказала, что это переписка или звонок (category)
+    pub talk: bool,
     pub image: Option<Img>,
     pub timeout: i32,
 }
@@ -238,6 +245,10 @@ impl Notif {
             }
         }
         let sender = notification_sender(&hints);
+        let talk = hints
+            .get("category")
+            .and_then(|v| <&str>::try_from(&**v).ok())
+            .is_some_and(|c| ["im", "call", "presence"].contains(&c.split('.').next().unwrap_or(c)));
         let explicit_icon = app_icon.trim().trim_start_matches("file://");
         let icon = if explicit_icon.is_empty() || explicit_icon.contains("://") {
             desktop.unwrap_or_default()
@@ -260,6 +271,7 @@ impl Notif {
             body: cap(strip_markup(head(body, MAX_BODY * 4)), MAX_BODY),
             actions: acts,
             urgency,
+            talk,
             image,
             timeout: expire_timeout,
         }));

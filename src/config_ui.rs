@@ -65,7 +65,7 @@ fn buttons(ui: &mut Ui, b: R, y: i32, active: bool, enabled: bool) -> i32 {
 }
 
 /// Display the reviewed JSON without changing the underlying lossless plan.
-fn display_value(key: &str, raw: &str, english: bool) -> String {
+pub fn display_value(key: &str, raw: &str, english: bool) -> String {
     use serde_json::Value;
     fn scalar(v: &Value, english: bool) -> String {
         match v {

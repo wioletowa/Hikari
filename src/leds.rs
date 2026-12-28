@@ -18,6 +18,25 @@ pub struct Leds {
     pub num: bool,
 }
 
+/// подсветка, которую можно менять: экран или клавиатура
+#[derive(Clone, Debug, PartialEq)]
+pub struct Light {
+    pub kbd: bool,
+    /// имя в /sys/class
+    pub name: String,
+    pub max: u64,
+    pub now: u64,
+}
+
+fn lights(screens: &[Backlight], keyboards: &[Backlight]) -> Vec<Light> {
+    let one = |b: &Backlight, kbd| {
+        let name = b.path.parent()?.file_name()?.to_str()?.to_string();
+        Some(Light { kbd, name, max: b.max, now: b.last?.min(b.max) })
+    };
+    let s = screens.iter().filter_map(|b| one(b, false));
+    s.chain(keyboards.iter().filter_map(|b| one(b, true))).collect()
+}
+
 fn read_num(p: &Path) -> Option<u64> {
     std::fs::read_to_string(p).ok()?.trim().parse().ok()
 }
@@ -125,6 +144,7 @@ pub fn spawn(tx: Sender<Msg>) {
             let (mut screens, mut keyboards) = (vec![], vec![]);
             let (mut caps, mut num) = (vec![], vec![]);
             let mut last = Leds::default();
+            let mut shown = vec![];
             for n in 0u64.. {
                 // Устройства могут подключить позже: обновляем список раз в ~5 с.
                 if n % 33 == 0 {
@@ -153,60 +173,99 @@ pub fn spawn(tx: Sender<Msg>) {
                     }
                     last = now;
                 }
+                if n % 33 == 0 || event.screen || event.keyboard {
+                    let all = lights(&screens, &keyboards);
+                    if all != shown {
+                        if tx.send(Msg::Lights(all.clone())).is_err() {
+                            return;
+                        }
+                        shown = all;
+                    }
+                }
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
         });
 }
 
-/// яркость экрана 0..1 через logind (SetBrightness сессии): без прав на /sys и без brightnessctl.
-/// Одна нить на всё время: ползунок шлёт значения пачкой, уходит последнее
+/// что поменять: первый экран на долю 0..1 или названное устройство на его ступень
+#[derive(Clone, Debug, PartialEq)]
+enum Want {
+    Screen(f32),
+    Light { kbd: bool, name: String, to: u64 },
+}
+
+impl Want {
+    fn same(&self, o: &Want) -> bool {
+        match (self, o) {
+            (Want::Screen(_), Want::Screen(_)) => true,
+            (Want::Light { kbd: a, name: n, .. }, Want::Light { kbd: b, name: m, .. }) => a == b && n == m,
+            _ => false,
+        }
+    }
+
+    /// подсистема, имя и значение для logind
+    fn target(self) -> Option<(&'static str, String, u32)> {
+        match self {
+            Want::Screen(v) => {
+                // Устройство и шкала могли смениться после подключения монитора.
+                let b = scan(Path::new(SCREENS), |_| true, &[]).into_iter().next()?;
+                let name = b.path.parent()?.file_name()?.to_str()?.to_string();
+                Some(("backlight", name, ((v.clamp(0.01, 1.0) * b.max as f32).round() as u32).max(1)))
+            }
+            Want::Light { kbd, name, to } => Some((if kbd { "leds" } else { "backlight" }, name, to as u32)),
+        }
+    }
+}
+
+/// яркость экрана 0..1
 pub fn set_brightness(v: f32) {
-    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<f32>> = std::sync::OnceLock::new();
+    want(Want::Screen(v));
+}
+
+/// выставить подсветку, как в l.now
+pub fn set_light(l: &Light) {
+    want(Want::Light { kbd: l.kbd, name: l.name.clone(), to: l.now });
+}
+
+/// Через logind (SetBrightness сессии): без прав на /sys и без brightnessctl. Одна нить на всё
+/// время: ползунок шлёт значения пачкой, у каждого устройства уходит последнее
+fn want(w: Want) {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<Want>> = std::sync::OnceLock::new();
     let tx = TX.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<f32>();
+        let (tx, rx) = std::sync::mpsc::channel::<Want>();
         let _ = std::thread::Builder::new()
             .name("brightness".into())
             .spawn(move || {
                 let mut connection = None;
-                while let Ok(mut v) = rx.recv() {
+                while let Ok(first) = rx.recv() {
+                    let mut all = vec![first];
                     while let Ok(n) = rx.try_recv() {
-                        v = n;
+                        all.retain(|o| !o.same(&n));
+                        all.push(n);
                     }
-                    // Устройство и шкала могли смениться после подключения монитора.
-                    let Some(Backlight { path, max, .. }) =
-                        scan(Path::new(SCREENS), |_| true, &[]).into_iter().next()
-                    else {
-                        continue;
-                    };
-                    let Some(name) = path
-                        .parent()
-                        .and_then(Path::file_name)
-                        .and_then(|n| n.to_str())
-                    else {
-                        continue;
-                    };
-                    if connection.is_none() {
-                        connection = zbus::blocking::Connection::system().ok();
-                    }
-                    let Some(c) = connection.as_ref() else {
-                        continue;
-                    };
-                    let val = ((v.clamp(0.01, 1.0) * max as f32).round() as u32).max(1);
-                    if let Err(e) = c.call_method(
-                        Some("org.freedesktop.login1"),
-                        "/org/freedesktop/login1/session/auto",
-                        Some("org.freedesktop.login1.Session"),
-                        "SetBrightness",
-                        &("backlight", name, val),
-                    ) {
-                        hikari_px::logln!("hikari: {e}");
-                        connection = None;
+                    for (sub, name, val) in all.into_iter().filter_map(Want::target) {
+                        if connection.is_none() {
+                            connection = zbus::blocking::Connection::system().ok();
+                        }
+                        let Some(c) = connection.as_ref() else {
+                            continue;
+                        };
+                        if let Err(e) = c.call_method(
+                            Some("org.freedesktop.login1"),
+                            "/org/freedesktop/login1/session/auto",
+                            Some("org.freedesktop.login1.Session"),
+                            "SetBrightness",
+                            &(sub, name.as_str(), val),
+                        ) {
+                            hikari_px::logln!("hikari: {e}");
+                            connection = None;
+                        }
                     }
                 }
             });
         tx
     });
-    let _ = tx.send(v);
+    let _ = tx.send(w);
 }
 
 #[cfg(test)]
@@ -221,6 +280,22 @@ mod tests {
         };
         let events: Vec<_> = changes.events(Leds::default(), Leds::default()).collect();
         assert_eq!(events, ["kbd", "bright"]);
+    }
+
+    #[test]
+    fn lights_are_told_apart_and_only_the_last_value_counts() {
+        let b = |p: &str, max, last| Backlight { path: Path::new(p).join("brightness"), max, last };
+        let l = lights(
+            &[b("/s/intel_backlight", 100, Some(40))],
+            &[b("/l/tpacpi::kbd_backlight", 2, Some(9)), b("/l/gone::kbd_backlight", 3, None)],
+        );
+        // пропавшей нет, лишнее обрезано до предела
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[1].kbd, l[1].name.as_str(), l[1].now), (true, "tpacpi::kbd_backlight", 2));
+        let w = |name: &str, to| Want::Light { kbd: true, name: name.into(), to };
+        assert!(w("a", 1).same(&w("a", 2)) && !w("a", 1).same(&w("b", 1)));
+        assert!(!w("a", 1).same(&Want::Screen(0.5)));
+        assert_eq!(w("a", 2).target(), Some(("leds", "a".into(), 2)));
     }
 
     #[test]

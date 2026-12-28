@@ -98,7 +98,7 @@ fn banner(y: &Sty) {
         y.acc("▚▞"),
         y.head(&format!("HIKARI {}", env!("CARGO_PKG_VERSION"))),
         y.dim(&crate::tf!(
-            "пиксельный шелл для {}",
+            "шелл для {}",
             "pixel shell for {}",
             crate::wm::NAME
         ))
@@ -153,7 +153,7 @@ fn help(y: &Sty) {
     y.row(
         "wallpaper [path]",
         &crate::tf!(
-            "свои обои; без пути — пиксельные из палитры",
+            "свои обои; без пути — из палитры",
             "own picture; no path: the palette's pixel art"
         ),
     );

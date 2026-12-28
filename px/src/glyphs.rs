@@ -1,0 +1,231 @@
+// Значки шелла: подмножество Material Symbols Outlined (Apache 2.0) в fonts/hikari-icons.ttf.
+// Имена прежние; рисуются сглаженными в любом размере.
+
+use ab_glyph::{Font, FontRef, GlyphId, PxScale};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+static DATA: &[u8] = include_bytes!("../../fonts/hikari-icons.ttf");
+
+/// имя значка — глиф U+E000 + номер в fonts/hikari-icons.ttf
+const NAMES: &[&str] = &[
+    "keys",
+    "copy",
+    "send",
+    "stop",
+    "plus",
+    "gear",
+    "close",
+    "max",
+    "restore",
+    "min",
+    "translate",
+    "search",
+    "down",
+    "up",
+    "left",
+    "right",
+    "check",
+    "folder",
+    "trash",
+    "pin",
+    "drop",
+    "image",
+    "power_plug",
+    "power",
+    "user",
+    "bolt",
+    "leaf",
+    "flower",
+    "gauge",
+    "lock",
+    "speaker",
+    "mute",
+    "mic",
+    "micx",
+    "float",
+    "tile",
+    "coffee",
+    "moon",
+    "bulb",
+    "sun",
+    "calc",
+    "qr",
+    "term",
+    "reboot",
+    "exit",
+    "top",
+    "shade",
+    "sticky",
+    "wifi",
+    "net",
+    "cloud",
+    "cloudsun",
+    "rain",
+    "snow",
+    "storm",
+    "fog",
+    "lan",
+    "dev_mouse",
+    "dev_kbd",
+    "dev_headphones",
+    "dev_headset",
+    "dev_pad",
+    "dev_tablet",
+    "dev_phone",
+    "dev_pc",
+    "dev_speaker",
+    "dev_tv",
+    "dev_printer",
+    "dev_camera",
+    "bt",
+    "play",
+    "pause",
+    "next",
+    "prev",
+    "bell",
+    "bellx",
+    "cpu",
+    "fan",
+    "temp",
+    "ram",
+    "clock",
+    "cal",
+    "grid",
+    "faders",
+    "puzzle",
+    "drag",
+    "eye",
+    "eye_off",
+    "repeat",
+    "shuffle",
+    "music",
+    "vinyl",
+    "about",
+    "spark",
+    "chart",
+    "menu",
+    "dots",
+    "camera",
+    "cursor",
+    "pen",
+    "rect",
+    "arrow",
+    "marker",
+    "mosaic",
+    "count",
+    "text",
+    "window",
+    "phone",
+    "screen",
+    "timer",
+    "rotl",
+    "rotr",
+    "fliph",
+    "fit",
+    "one",
+    "full",
+    "zoomin",
+    "zoomout",
+    "crop",
+    "save",
+    "slides",
+    "redo",
+    "bug",
+    "balance",
+    "shot",
+    "rec",
+    "undo",
+    "grow",
+    "shrink",
+    "note_off",
+    "ring",
+];
+
+/// покрытие значка; left/top — от левого верхнего угла его квадрата
+pub(crate) struct Mask {
+    pub w: i32,
+    pub h: i32,
+    pub left: i32,
+    pub top: i32,
+    pub cov: Vec<u8>,
+}
+
+fn index(name: &str) -> Option<usize> {
+    NAMES.iter().position(|n| *n == name)
+}
+
+/// есть ли такой значок (меню, плагины проверяют чужие имена)
+pub fn has_icon(name: &str) -> bool {
+    index(name).is_some()
+}
+
+thread_local! {
+    static CACHE: RefCell<HashMap<(usize, i32), Rc<Mask>>> = RefCell::new(HashMap::new());
+}
+
+/// значок в квадрате size×size px
+pub(crate) fn mask(name: &str, size: i32) -> Option<Rc<Mask>> {
+    let i = index(name)?;
+    if size <= 0 {
+        return None;
+    }
+    CACHE.with(|c| {
+        if let Some(m) = c.borrow().get(&(i, size)) {
+            return Some(m.clone());
+        }
+        let m = Rc::new(raster(i, size)?);
+        let mut c = c.borrow_mut();
+        // размеров в деле немного; при плавном увеличении (док) кэш не должен расти без конца
+        if c.len() > 1024 {
+            c.clear();
+        }
+        c.insert((i, size), m.clone());
+        Some(m)
+    })
+}
+
+fn raster(i: usize, size: i32) -> Option<Mask> {
+    let font = FontRef::try_from_slice(DATA).ok()?;
+    let gid: GlyphId = font.glyph_id(char::from_u32(0xE000 + i as u32)?);
+    // высота шрифта равна кеглю: квадрат 960×960 ложится ровно в size
+    let g = gid.with_scale_and_position(
+        PxScale::from(size as f32),
+        ab_glyph::point(0.0, size as f32),
+    );
+    let og = font.outline_glyph(g)?;
+    let b = og.px_bounds();
+    let (w, h) = (b.width().ceil() as i32, b.height().ceil() as i32);
+    let mut cov = vec![0u8; (w * h).max(0) as usize];
+    og.draw(|x, y, c| {
+        if let Some(p) = cov.get_mut((y as i32 * w + x as i32) as usize) {
+            *p = (c.clamp(0.0, 1.0) * 255.0) as u8;
+        }
+    });
+    Some(Mask {
+        w,
+        h,
+        left: b.min.x as i32,
+        top: b.min.y as i32,
+        cov,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_draws_inside_its_square() {
+        for n in NAMES {
+            for size in [14, 24, 48] {
+                let m = mask(n, size).unwrap_or_else(|| panic!("{n}: нет глифа"));
+                assert!(m.cov.iter().any(|&c| c > 100), "{n} {size}: пусто");
+                assert!(m.left >= -1 && m.top >= -1, "{n}");
+                assert!(m.left + m.w <= size + 1 && m.top + m.h <= size + 1, "{n}");
+            }
+        }
+        assert!(!has_icon("no-such-icon"));
+    }
+}

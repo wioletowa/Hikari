@@ -103,8 +103,8 @@ pub(crate) fn reap_inherited() {
 
 impl App {
     /// папка — программой для inode/directory из mimeapps.list (как рабочий стол): терминальная
-    /// (ranger, yazi) — в терминале, иначе xdg-open запустил бы её без окна. trash:/// и
-    /// прочее — xdg-open. Список программ читается с диска — в нити
+    /// (ranger, yazi) — в терминале, иначе xdg-open запустил бы её без окна.
+    /// Прочее — xdg-open. Список программ читается с диска — в нити
     pub fn open_dir(what: String) {
         std::thread::spawn(move || {
             let argv = std::path::Path::new(&what)
@@ -113,6 +113,20 @@ impl App {
                 .flatten()
                 .unwrap_or_else(|| vec!["xdg-open".into(), what]);
             App::spawn(&argv);
+        });
+    }
+
+    /// корзина — файловым менеджером: xdg-open без обработчика trash: отдал бы адрес браузеру
+    pub fn open_trash() {
+        std::thread::spawn(|| {
+            let apps = hikari_px::icons::load_apps();
+            let ids = |mime| crate::fileops::default_apps(mime);
+            let argv = trash_argv(&apps, &ids("x-scheme-handler/trash"), &ids(DIR_MIME)).or_else(|| {
+                // менеджера, знающего корзину, нет — открыть её папку с файлами
+                let dir = crate::config::data_dir().join("Trash/files");
+                dir.is_dir().then(|| folder_argv(&dir.to_string_lossy())).flatten()
+            });
+            App::spawn(&argv.unwrap_or_default());
         });
     }
 
@@ -135,15 +149,36 @@ impl App {
     }
 }
 
+const DIR_MIME: &str = "inode/directory";
+
+/// команда, которой открыть корзину: обработчик trash:, иначе менеджер папок, который её понимает, —
+/// сперва выбранный пользователем
+fn trash_argv(apps: &[hikari_px::icons::App], trash: &[String], dirs: &[String]) -> Option<Vec<String>> {
+    const KNOW: &[&str] = &["nautilus", "nemo", "caja", "thunar", "dolphin", "pcmanfm", "pcmanfm-qt"];
+    let by_id = |id: &String| apps.iter().find(|a| a.id == *id.trim_end_matches(".desktop"));
+    let words = |a: &hikari_px::icons::App| hikari_px::icons::exec_with(&a.exec, &[]).into_iter().next().unwrap_or_default();
+    let knows = |a: &&hikari_px::icons::App| {
+        !a.terminal
+            && words(a).iter().any(|w| KNOW.contains(&w.rsplit('/').next().unwrap_or(w).to_lowercase().as_str()))
+    };
+    let app = trash
+        .iter()
+        .find_map(by_id)
+        .or_else(|| dirs.iter().filter_map(by_id).find(knows))
+        .or_else(|| apps.iter().filter(|a| a.mime.iter().any(|m| m == DIR_MIME)).find(knows))?;
+    let mut argv = words(app);
+    argv.push("trash:///".into());
+    Some(argv)
+}
+
 /// команда, которой открыть папку: первая программа для inode/directory (по умолчанию, потом
 /// добавленные, потом все, что её берут); терминальная — через term() -e
 fn folder_argv(dir: &str) -> Option<Vec<String>> {
-    const MIME: &str = "inode/directory";
     let apps = hikari_px::icons::load_apps();
-    let app = crate::fileops::default_apps(MIME)
+    let app = crate::fileops::default_apps(DIR_MIME)
         .iter()
         .find_map(|id| apps.iter().find(|a| format!("{}.desktop", a.id) == *id || a.id == *id))
-        .or_else(|| apps.iter().find(|a| a.mime.iter().any(|m| m == MIME)))?;
+        .or_else(|| apps.iter().find(|a| a.mime.iter().any(|m| m == DIR_MIME)))?;
     let mut argv = hikari_px::icons::exec_with(&app.exec, &[std::path::PathBuf::from(dir)])
         .into_iter()
         .next()?;
@@ -172,4 +207,34 @@ pub fn term() -> String {
     .find(|t| which(t))
     .unwrap_or("xterm")
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_opens_in_a_file_manager_never_in_a_browser() {
+        let app = |id: &str, exec: &str, terminal, mime: &str| hikari_px::icons::App {
+            id: id.into(),
+            exec: exec.into(),
+            terminal,
+            mime: vec![mime.into()],
+            ..Default::default()
+        };
+        let apps = [
+            app("ranger", "ranger %F", true, DIR_MIME),
+            app("dev.zed.Zed", "zeditor %U", false, DIR_MIME),
+            app("org.gnome.Nautilus", "nautilus --new-window %U", false, DIR_MIME),
+            app("thunar", "/usr/bin/Thunar %U", false, DIR_MIME),
+            app("bin", "bin-viewer %u", false, "x-scheme-handler/trash"),
+        ];
+        let ids = |l: &[&str]| l.iter().map(|s| format!("{s}.desktop")).collect::<Vec<_>>();
+        let run = |t: &[&str], d: &[&str]| trash_argv(&apps, &ids(t), &ids(d)).unwrap().join(" ");
+        assert_eq!(run(&[], &["thunar", "org.gnome.Nautilus"]), "/usr/bin/Thunar trash:///");
+        // терминальный менеджер и редактор корзину не откроют — берётся тот, кто умеет
+        assert_eq!(run(&[], &["ranger", "dev.zed.Zed"]), "nautilus --new-window trash:///");
+        assert_eq!(run(&["bin"], &["thunar"]), "bin-viewer trash:///");
+        assert!(trash_argv(&apps[..2], &[], &ids(&["ranger"])).is_none());
+    }
 }

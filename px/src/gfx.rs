@@ -7,7 +7,6 @@ pub use hidpi::TextLayer;
 pub use resvg::tiny_skia;
 
 use crate::font::{Face, Fonts};
-use crate::theme::Theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct C(pub u32);
@@ -131,6 +130,14 @@ impl Img {
     }
 }
 
+const CLEAR_C: C = C(0);
+
+/// кусок холста, каким он был (Canvas::snap)
+pub struct Snap {
+    r: R,
+    px: Vec<u32>,
+}
+
 pub struct Canvas<'a> {
     pub buf: &'a mut [u32],
     pub w: i32,
@@ -164,72 +171,6 @@ pub fn set_shade(c: C) {
     SHADE.store(c.0, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// узор проявления панелей (настройки → вид → эффекты)
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Reveal {
-    /// матрица Байера 4×4 — исходный вид
-    Dither,
-    /// строки через одну, как развёртка старого экрана
-    Scan,
-    /// случайные клетки
-    Noise,
-    /// диагональ из угла со ступенчатым краем
-    Wipe,
-    /// Байер, но клетки вдвое крупнее
-    Blocks,
-}
-
-impl Reveal {
-    pub const ALL: [(&'static str, Reveal); 5] = [
-        ("dither", Reveal::Dither),
-        ("scan", Reveal::Scan),
-        ("noise", Reveal::Noise),
-        ("wipe", Reveal::Wipe),
-        ("blocks", Reveal::Blocks),
-    ];
-    pub fn from_id(s: &str) -> Reveal {
-        Reveal::ALL
-            .iter()
-            .find(|(id, _)| *id == s)
-            .map(|x| x.1)
-            .unwrap_or(Reveal::Dither)
-    }
-}
-
-static REVEAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-static GRAIN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
-
-/// узор и крупность клеток проявления для всего процесса; grain — множитель клетки (1–4)
-pub fn set_reveal(r: Reveal, grain: i32) {
-    let i = Reveal::ALL.iter().position(|x| x.1 == r).unwrap_or(0) as u8;
-    REVEAL.store(i, std::sync::atomic::Ordering::Relaxed);
-    GRAIN.store(
-        grain.clamp(1, 4) as u8,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-}
-
-fn reveal() -> (Reveal, i32) {
-    let i = REVEAL.load(std::sync::atomic::Ordering::Relaxed) as usize;
-    let r = Reveal::ALL.get(i).map(|x| x.1).unwrap_or(Reveal::Dither);
-    let g = GRAIN.load(std::sync::atomic::Ordering::Relaxed) as i32
-        * if r == Reveal::Blocks { 2 } else { 1 };
-    (r, g)
-}
-
-const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-/// порядок строк при развёртке: через одну, потом в промежутки (как чересстрочный кадр)
-const SCAN: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
-
-/// дешёвый хеш клетки: шум без генератора случайных чисел, одинаковый в каждом кадре
-#[inline]
-fn hash(x: i32, y: i32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2c1b_3c6d);
-    h ^ (h >> 12)
-}
-
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32) -> Canvas<'a> {
         Canvas {
@@ -250,24 +191,132 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// проявление панели: при k клетка видна, если её порог ниже k. Узор — из настроек
-    /// (set_reveal): Байер, строки, шум, диагональ или крупные блоки
-    pub fn dissolve(&mut self, k: f32, cell: i32) {
-        self.dissolve_to(k, cell, C(0));
-    }
-
-    /// То же проявление поверх заданного фона; исходные видимые пиксели не меняются.
-    pub fn dissolve_to(&mut self, k: f32, cell: i32, bg: C) {
+    /// Появление панели: растёт с 92 % и проступает. (ax, ay) — точка роста в долях холста:
+    /// сторона, где кнопка панели
+    pub fn appear(&mut self, k: f32, ax: f32, ay: f32) {
         let r = R::new(-self.ox, -self.oy, self.w, self.h);
-        self.mask_reveal(r, k, cell, bg.premul());
+        self.appear_in(r, k, ax, ay, 0);
     }
 
-    /// то же проявление, но только внутри r (появление отдельных значков, меню внутри окна)
-    pub fn dissolve_rect(&mut self, r: R, k: f32, cell: i32) {
-        self.mask_reveal(r, k, cell, 0);
+    /// то же только внутри r (карточка уведомления, меню внутри окна)
+    pub fn appear_rect(&mut self, r: R, k: f32, ax: f32, ay: f32) {
+        self.appear_in(r, k, ax, ay, 0);
     }
 
-    fn mask_reveal(&mut self, r: R, k: f32, cell: i32, hidden: u32) {
+    /// Шторка: от r видно только shown строк от верхнего края (up — от нижнего), дальше пусто; углы
+    /// у идущего края скруглены. Координаты — самого холста, без сдвига
+    pub fn curtain(&mut self, r: R, shown: i32, rad: i32, up: bool) {
+        let shown = shown.clamp(0, r.h);
+        let rad = rad.min(shown).min(r.w / 2);
+        for y in 0..self.h {
+            // сколько строк до идущего края: меньше единицы — уже за ним
+            let left = if up { y - (r.bottom() - shown) + 1 } else { r.y + shown - y };
+            let row = (y * self.w) as usize;
+            let line = &mut self.buf[row..row + self.w as usize];
+            if left <= 0 {
+                line.fill(0);
+            } else if left <= rad {
+                let dy = rad as f32 - left as f32 + 0.5;
+                for i in 0..rad {
+                    let dx = rad as f32 - i as f32 - 0.5;
+                    let k = (rad as f32 - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+                    if k >= 1.0 {
+                        break;
+                    }
+                    for x in [r.x + i, r.right() - 1 - i] {
+                        if (0..self.w).contains(&x) {
+                            line[x as usize] = scale_premul(line[x as usize], k);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// кружок диаметром d с дробным местом (точечные матрицы): края сглажены
+    pub fn smooth_dot(&mut self, x: f32, y: f32, d: f32, c: C) {
+        let col = self.eff(c);
+        let r = d / 2.0;
+        let (mx, my) = (x + r, y + r);
+        for py in y.floor() as i32..=(y + d).ceil() as i32 {
+            for px in x.floor() as i32..=(x + d).ceil() as i32 {
+                let far = ((px as f32 + 0.5 - mx).powi(2) + (py as f32 + 0.5 - my).powi(2)).sqrt();
+                let k = (r - far + 0.5).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    self.put(px, py, scale_premul(col, k));
+                }
+            }
+        }
+    }
+
+    /// запомнить кусок холста, чтобы новое поверх него проступало (unsnap) или обрезалось по
+    /// скруглению (unsnap_corners)
+    pub fn snap(&self, r: R) -> Snap {
+        let r = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h).inter(&R::new(0, 0, self.w, self.h));
+        let mut px = Vec::with_capacity((r.w.max(0) * r.h.max(0)) as usize);
+        if !r.empty() {
+            for y in r.y..r.bottom() {
+                let row = (y * self.w + r.x) as usize;
+                px.extend_from_slice(&self.buf[row..row + r.w as usize]);
+            }
+        }
+        Snap { r, px }
+    }
+
+    /// k — доля нарисованного после snap: 0 — вернуть как было, 1 — оставить
+    pub fn unsnap(&mut self, s: &Snap, k: f32) {
+        if k >= 1.0 || s.r.empty() {
+            return;
+        }
+        let k = (k.max(0.0) * 256.0) as u32;
+        for (j, old) in s.px.chunks_exact(s.r.w as usize).enumerate() {
+            let row = ((s.r.y + j as i32) * self.w + s.r.x) as usize;
+            for (p, &o) in self.buf[row..row + old.len()].iter_mut().zip(old) {
+                *p = mix_premul(o, *p, k);
+            }
+        }
+    }
+
+    /// вернуть запомненное за скруглёнными углами r: нарисованное обрезается по форме плитки
+    pub fn unsnap_corners(&mut self, s: &Snap, r: R, rad: i32) {
+        let r = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
+        let rad = rad.min(r.w / 2).min(r.h / 2);
+        for y in 0..rad {
+            for x in 0..rad {
+                let (dx, dy) = (rad as f32 - x as f32 - 0.5, rad as f32 - y as f32 - 0.5);
+                let k = ((dx * dx + dy * dy).sqrt() - rad as f32 + 0.5).clamp(0.0, 1.0);
+                if k <= 0.0 {
+                    continue;
+                }
+                for (px, py) in [
+                    (r.x + x, r.y + y),
+                    (r.right() - 1 - x, r.y + y),
+                    (r.x + x, r.bottom() - 1 - y),
+                    (r.right() - 1 - x, r.bottom() - 1 - y),
+                ] {
+                    if px < s.r.x || py < s.r.y || px >= s.r.right() || py >= s.r.bottom() {
+                        continue;
+                    }
+                    let old = s.px[((py - s.r.y) * s.r.w + px - s.r.x) as usize];
+                    let p = &mut self.buf[(py * self.w + px) as usize];
+                    *p = mix_premul(*p, old, (k * 256.0) as u32);
+                }
+            }
+        }
+    }
+
+    /// проступание поверх фона bg без роста (обои при запуске)
+    pub fn fade_from(&mut self, k: f32, bg: C) {
+        if k >= 1.0 {
+            return;
+        }
+        let (k, bg) = (k.clamp(0.0, 1.0), bg.premul());
+        for p in self.buf.iter_mut() {
+            *p = mix_premul(bg, *p, (k * 256.0) as u32);
+        }
+    }
+
+    fn appear_in(&mut self, r: R, k: f32, ax: f32, ay: f32, hidden: u32) {
         if k >= 1.0 {
             return;
         }
@@ -275,101 +324,46 @@ impl<'a> Canvas<'a> {
         if r.empty() {
             return;
         }
-        let (style, grain) = reveal();
-        let cell = (cell * grain).max(1);
-        // порог клетки в 0..256; клетка видна, если порог < lvl
-        let lvl = (k.clamp(0.0, 1.0) * 256.0) as i32;
-        // три способа, по замерам самый быстрый для своего узора (tools: шелл ~0.2–0.3 мс на
-        // панель 780×560): Байер — поштучно по таблице, строки и диагональ — отрезками фона
-        // (сплошные куски), шум — маской без ветвлений
-        if matches!(style, Reveal::Dither | Reveal::Blocks) {
-            // четыре строки узора на всю ширину — заранее, чтобы в цикле не делить на клетку
-            let l = lvl / 16;
-            let pat: Vec<Vec<bool>> = (0..4)
-                .map(|by| {
-                    (0..r.w)
-                        .map(|i| BAYER[by][((i / cell) & 3) as usize] as i32 >= l)
-                        .collect()
-                })
-                .collect();
-            let w = self.w;
-            for y in r.y..r.bottom() {
-                let hide = &pat[(((y - r.y) / cell) & 3) as usize];
-                let row = (y * w + r.x) as usize;
-                for (p, &h) in self.buf[row..row + r.w as usize].iter_mut().zip(hide) {
-                    if h {
-                        *p = hidden;
-                    }
-                }
-            }
-            return;
-        }
-        let (cols, rows) = ((r.w + cell - 1) / cell, (r.h + cell - 1) / cell);
-        let span = (cols + rows).max(1);
-        let th = |cx: i32, cy: i32| match style {
-            Reveal::Scan => SCAN[(cy & 15) as usize] as i32 * 16,
-            Reveal::Noise => (hash(cx, cy) & 255) as i32,
-            // диагональ сверху-слева, край — ступенями Байера
-            _ => ((cx + cy) * 200 / span) + BAYER[(cy & 3) as usize][(cx & 3) as usize] as i32 * 3,
-        };
-        if style == Reveal::Noise {
-            let mut keep = vec![0u32; r.w as usize];
-            for y in r.y..r.bottom() {
-                let ly = y - r.y;
-                if ly % cell == 0 {
-                    for cx in 0..cols {
-                        let m = if th(cx, ly / cell) >= lvl {
-                            0
-                        } else {
-                            u32::MAX
-                        };
-                        keep[(cx * cell) as usize..((cx + 1) * cell).min(r.w) as usize].fill(m);
-                    }
-                }
-                let row = (y * self.w + r.x) as usize;
-                for (p, &m) in self.buf[row..row + r.w as usize].iter_mut().zip(&keep) {
-                    *p = (*p & m) | (hidden & !m);
-                }
-            }
-            return;
-        }
-        let mut runs: Vec<(usize, usize)> = Vec::with_capacity(cols as usize);
+        let k = k.clamp(0.0, 1.0);
+        let grow = 0.92 + 0.08 * k;
+        // видно уже с первых кадров, полностью — к двум третям пути
+        let alpha = ((k * 1.5).min(1.0) * 256.0) as u32;
+        let (w, h) = (r.w as usize, r.h as usize);
+        let mut src = Vec::with_capacity(w * h);
         for y in r.y..r.bottom() {
-            let ly = y - r.y;
-            if ly % cell == 0 {
-                runs.clear();
-                for cx in 0..cols {
-                    if th(cx, ly / cell) >= lvl {
-                        let (a, b) = ((cx * cell) as usize, ((cx + 1) * cell).min(r.w) as usize);
-                        match runs.last_mut() {
-                            Some(last) if last.1 == a => last.1 = b,
-                            _ => runs.push((a, b)),
-                        }
-                    }
-                }
-            }
             let row = (y * self.w + r.x) as usize;
-            let line = &mut self.buf[row..row + r.w as usize];
-            for &(a, b) in &runs {
-                line[a..b].fill(hidden);
-            }
+            src.extend_from_slice(&self.buf[row..row + w]);
         }
-    }
-
-    /// строки развёртки: каждая вторая строка темнее на долю k (только где что-то нарисовано;
-    /// предумноженный цвет — множим каналы, альфу не трогаем)
-    pub fn scanlines(&mut self, k: f32) {
-        let m = ((1.0 - k.clamp(0.0, 1.0)) * 256.0) as u32;
-        for y in (1..self.h).step_by(2) {
-            let row = (y * self.w) as usize;
-            for p in &mut self.buf[row..row + self.w as usize] {
-                let v = *p;
-                if v >> 24 == 0 {
-                    continue;
-                }
-                let rb = (((v & 0x00ff_00ff) * m) >> 8) & 0x00ff_00ff;
-                let g = (((v & 0x0000_ff00) * m) >> 8) & 0x0000_ff00;
-                *p = (v & 0xff00_0000) | rb | g;
+        let (px, py) = (ax * r.w as f32, ay * r.h as f32);
+        // исходная точка каждого столбца заранее: (целая часть, доля 0..256)
+        let at = |i: usize, p: f32| {
+            let v = (i as f32 + 0.5 - p) / grow + p - 0.5;
+            let f = v.floor();
+            (f as i32, ((v - f) * 256.0) as u32)
+        };
+        let xs: Vec<(i32, u32)> = (0..w).map(|i| at(i, px)).collect();
+        let get = |x: i32, y: i32| -> u32 {
+            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+                0
+            } else {
+                src[y as usize * w + x as usize]
+            }
+        };
+        for j in 0..h {
+            let (sy, fy) = at(j, py);
+            let row = ((r.y + j as i32) * self.w + r.x) as usize;
+            for (p, &(sx, fx)) in self.buf[row..row + w].iter_mut().zip(&xs) {
+                let quad = [get(sx, sy), get(sx + 1, sy), get(sx, sy + 1), get(sx + 1, sy + 1)];
+                let v = if quad == [quad[0]; 4] {
+                    quad[0]
+                } else {
+                    mix_premul(
+                        mix_premul(quad[0], quad[1], fx),
+                        mix_premul(quad[2], quad[3], fx),
+                        fy,
+                    )
+                };
+                *p = mix_premul(hidden, v, alpha);
             }
         }
     }
@@ -500,63 +494,6 @@ impl<'a> Canvas<'a> {
         self.fill(R::new(r.right() - s, r.y + s, s, r.h - 2 * s), c);
     }
 
-    /// прямоугольник со срезанными углами (px.rs notched_fill)
-    pub fn notched(&mut self, r: R, n: i32, c: C) {
-        if r.w <= 2 * n || r.h <= 2 * n {
-            self.fill(r, c);
-            return;
-        }
-        self.fill(R::new(r.x + n, r.y, r.w - 2 * n, r.h), c);
-        self.fill(R::new(r.x, r.y + n, n, r.h - 2 * n), c);
-        self.fill(R::new(r.right() - n, r.y + n, n, r.h - 2 * n), c);
-    }
-
-    /// фаска a без фаски b: жёсткая тень только там, где её не закрывает панель. Под полупрозрачным
-    /// стеклом тень иначе просвечивает второй рамкой со сдвигом (#16)
-    pub fn notched_minus(&mut self, a: R, b: R, n: i32, c: C) {
-        let span = |r: R, y: i32| -> Option<(i32, i32)> {
-            if y < r.y || y >= r.bottom() {
-                return None;
-            }
-            let cut = r.w > 2 * n && r.h > 2 * n && (y < r.y + n || y >= r.bottom() - n);
-            Some(if cut {
-                (r.x + n, r.right() - n)
-            } else {
-                (r.x, r.right())
-            })
-        };
-        // полосы, внутри которых обе строки не меняются
-        let mut ys = [
-            a.y,
-            a.y + n,
-            a.bottom() - n,
-            a.bottom(),
-            b.y,
-            b.y + n,
-            b.bottom() - n,
-            b.bottom(),
-        ]
-        .map(|y| y.clamp(a.y, a.bottom()));
-        ys.sort_unstable();
-        for w in ys.windows(2) {
-            let (y0, y1) = (w[0], w[1]);
-            let Some((a0, a1)) = span(a, y0).filter(|_| y1 > y0) else {
-                continue;
-            };
-            match span(b, y0) {
-                Some((b0, b1)) if b0 < a1 && b1 > a0 => {
-                    if b0 > a0 {
-                        self.fill(R::new(a0, y0, b0 - a0, y1 - y0), c);
-                    }
-                    if b1 < a1 {
-                        self.fill(R::new(b1, y0, a1 - b1, y1 - y0), c);
-                    }
-                }
-                _ => self.fill(R::new(a0, y0, a1 - a0, y1 - y0), c),
-            }
-        }
-    }
-
     /// размыть фон под r (углы с фаской n остаются чистыми)
     pub fn blur_rect(&mut self, r: R, n: i32) {
         let r = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
@@ -623,8 +560,29 @@ impl<'a> Canvas<'a> {
         const REACH: f32 = 0.531;
         let solid = self.eff(fill);
         let border = self.eff(outline);
+        // всё, кроме углов, — сплошные полосы: большие панели иначе считались бы по пикселю
+        let s = stroke.round() as i32;
+        let c = (rad.ceil() as i32).max(s) + 1;
+        let bands = (stroke - s as f32).abs() < 1e-3 && r.w > 2 * c && r.h > 2 * c;
+        if bands {
+            self.fill(R::new(r.x + c, r.y + s, r.w - 2 * c, c - s), fill);
+            self.fill(R::new(r.x + c, r.bottom() - c, r.w - 2 * c, c - s), fill);
+            self.fill(R::new(r.x + s, r.y + c, r.w - 2 * s, r.h - 2 * c), fill);
+            if s > 0 {
+                self.fill(R::new(r.x + c, r.y, r.w - 2 * c, s), outline);
+                self.fill(R::new(r.x + c, r.bottom() - s, r.w - 2 * c, s), outline);
+                self.fill(R::new(r.x, r.y + c, s, r.h - 2 * c), outline);
+                self.fill(R::new(r.right() - s, r.y + c, s, r.h - 2 * c), outline);
+            }
+        }
         for y in r.y..r.bottom() {
+            if bands && y >= r.y + c && y < r.bottom() - c {
+                continue;
+            }
             for x in r.x..r.right() {
+                if bands && x >= r.x + c && x < r.right() - c {
+                    continue;
+                }
                 let d = sd(x as f32 + 0.5, y as f32 + 0.5);
                 if d > REACH {
                     continue;
@@ -677,142 +635,114 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub fn blur_steps(&mut self, r: R, b: &RoundBox) {
-        self.blur_rows(r, |y| b.span(r, y));
-    }
-
+    /// плашка, у которой скруглены только выбранные углы (бар у края экрана, вкладки)
     pub fn round_box(&mut self, r: R, b: &RoundBox) {
         if r.w <= 0 || r.h <= 0 {
             return;
         }
+        let rad = b.radius(r);
+        let [tl, tr, bl, br] = b.corners;
+        // прямые углы: плашка продолжается за край, а лишнее срезает обрезка
+        let (up, down) = (!tl && !tr, !bl && !br);
+        let (left, right) = (!tl && !bl, !tr && !br);
+        let big = R::new(
+            r.x - if left { rad } else { 0 },
+            r.y - if up { rad } else { 0 },
+            r.w + (left as i32 + right as i32) * rad,
+            r.h + (up as i32 + down as i32) * rad,
+        );
         if b.fill.a() < 255 && b.shadow > 0 {
-            self.blur_steps(r, b);
+            if tl && tr && bl && br {
+                self.blur_rounded(r, rad);
+            } else {
+                self.blur_rect(r, 0);
+            }
         }
-        // жёсткая тень: сдвинутая плашка без самой плашки
-        if b.shadow > 0 {
-            let a = R::new(r.x + b.shadow, r.y + b.shadow, r.w, r.h);
-            for y in a.y..a.bottom() {
-                let Some((a0, a1)) = b.span(a, y) else {
+        let stroke = if b.outline.a() > 0 { 1.0 } else { 0.0 };
+        self.push_clip(r);
+        self.smooth_rect(big, rad as f32, b.fill, b.outline, stroke);
+        self.pop_clip();
+    }
+
+    /// закрасить цветом c уголки за скруглением: так картинка с прямыми углами становится круглой
+    pub fn round_corners(&mut self, r: R, rad: i32, c: C) {
+        let col = self.eff(c);
+        let rad = rad.min(r.w / 2).min(r.h / 2);
+        for y in 0..rad {
+            for x in 0..rad {
+                let (dx, dy) = (rad as f32 - x as f32 - 0.5, rad as f32 - y as f32 - 0.5);
+                let k = ((dx * dx + dy * dy).sqrt() - rad as f32 + 0.5).clamp(0.0, 1.0);
+                if k <= 0.0 {
                     continue;
-                };
-                match b.span(r, y) {
-                    Some((p0, p1)) => {
-                        if p0 > a0 {
-                            self.fill(R::new(a0, y, (p0 - a0).min(a1 - a0), 1), self.shade);
-                        }
-                        if p1 < a1 {
-                            self.fill(R::new(p1.max(a0), y, a1 - p1.max(a0), 1), self.shade);
-                        }
-                    }
-                    None => self.fill(R::new(a0, y, a1 - a0, 1), self.shade),
+                }
+                let p = scale_premul(col, k);
+                for (px, py) in [
+                    (r.x + x, r.y + y),
+                    (r.right() - 1 - x, r.y + y),
+                    (r.x + x, r.bottom() - 1 - y),
+                    (r.right() - 1 - x, r.bottom() - 1 - y),
+                ] {
+                    self.put(px, py, p);
                 }
             }
         }
-        for y in r.y..r.bottom() {
-            let Some((x0, x1)) = b.span(r, y) else {
-                continue;
-            };
-            self.fill(R::new(x0, y, x1 - x0, 1), b.fill);
-            if b.outline.a() == 0 {
-                continue;
-            }
-            if y == r.y || y == r.bottom() - 1 {
-                self.fill(R::new(x0, y, x1 - x0, 1), b.outline);
-                continue;
-            }
-            // рамка ступеньками: край строки и то, что выступает за соседние строки
-            let (u, d) = (
-                b.span(r, y - 1).unwrap_or((x0, x1)),
-                b.span(r, y + 1).unwrap_or((x0, x1)),
-            );
-            let l = (x0 + 1).max(u.0).max(d.0).min(x1);
-            let rr = (x1 - 1).min(u.1).min(d.1).max(l);
-            self.fill(R::new(x0, y, l - x0, 1), b.outline);
-            self.fill(R::new(rr, y, x1 - rr, 1), b.outline);
-        }
     }
 
+    /// плашка: гладкая, радиус по размеру (мелкое — капсула, панели — крупный)
     pub fn pxbox(&mut self, r: R, st: &BoxStyle) {
-        let n = st.notch;
-        // стеклянная панель с тенью — верхний уровень, под ней размытие
+        let rad = st.radius.unwrap_or_else(|| auto_radius(r, st.shadow));
         if st.shadow > 0 && st.fill.a() < 255 {
-            self.blur_rect(r, n);
+            self.blur_rounded(r, rad);
         }
-        if st.shadow > 0 && !st.pressed {
-            self.notched_minus(
-                R::new(r.x + st.shadow, r.y + st.shadow, r.w, r.h),
-                r,
-                n,
-                self.shade,
-            );
-        }
-        self.notched(r, n, st.fill);
-        if st.bevel {
-            let hi = st
-                .fill
-                .lerp(C(0xffffffff), if st.pressed { 0.0 } else { 0.22 });
-            let lo = st
-                .fill
-                .lerp(C(0xff000000), if st.pressed { 0.1 } else { 0.45 });
-            self.fill(R::new(r.x + n, r.y, r.w - 2 * n, 1), hi);
-            self.fill(R::new(r.x, r.y + n, 1, r.h - 2 * n), hi);
-            self.fill(R::new(r.x + n, r.bottom() - 1, r.w - 2 * n, 1), lo);
-            self.fill(R::new(r.right() - 1, r.y + n, 1, r.h - 2 * n), lo);
-        }
-        let s = st.stroke;
-        if s > 0 && st.outline.a() > 0 {
-            let o = st.outline;
-            self.fill(R::new(r.x + n, r.y, r.w - 2 * n, s), o);
-            self.fill(R::new(r.x + n, r.bottom() - s, r.w - 2 * n, s), o);
-            self.fill(R::new(r.x, r.y + n, s, r.h - 2 * n), o);
-            self.fill(R::new(r.right() - s, r.y + n, s, r.h - 2 * n), o);
-            if n > s {
-                let k = n - s;
-                self.fill(R::new(r.x + s, r.y + s, k, k), o);
-                self.fill(R::new(r.right() - n, r.y + s, k, k), o);
-                self.fill(R::new(r.x + s, r.bottom() - n, k, k), o);
-                self.fill(R::new(r.right() - n, r.bottom() - n, k, k), o);
-            }
-        }
+        // у парящих панелей рамки нет: их отделяет от фона сам цвет
+        let stroke = if st.outline.a() > 0 && st.shadow < 3 { st.stroke } else { 0 };
+        self.smooth_rect(r, rad as f32, st.fill, st.outline, stroke as f32);
     }
 
-    /// иконка 7×7 из битмапа клетками cell
+    /// значок в клетке 7·cell px. У Material Symbols вокруг рисунка есть поля, поэтому сам
+    /// глиф крупнее клетки: видимая часть занимает её целиком
     pub fn icon(&mut self, name: &str, x: i32, y: i32, cell: i32, c: C) {
-        if let Some(rows) = icon7(name) {
-            for (j, row) in rows.iter().enumerate() {
-                for (i, ch) in row.bytes().enumerate() {
-                    if ch == b'#' {
-                        self.fill(
-                            R::new(x + i as i32 * cell, y + j as i32 * cell, cell, cell),
-                            c,
-                        );
-                    }
+        let box_ = 7 * cell;
+        let size = box_ + (box_ + 2) / 4;
+        let d = (size - box_) / 2;
+        self.icon_px(name, x - d, y - d, size, c);
+    }
+
+    /// значок в квадрате size×size px вместе с полями
+    pub fn icon_px(&mut self, name: &str, x: i32, y: i32, size: i32, c: C) {
+        let Some(m) = crate::glyphs::mask(name, size) else {
+            return;
+        };
+        let col = self.eff(c);
+        for j in 0..m.h {
+            for i in 0..m.w {
+                match m.cov[(j * m.w + i) as usize] {
+                    0 => {}
+                    255 => self.put(x + m.left + i, y + m.top + j, col),
+                    k => self.put(x + m.left + i, y + m.top + j, scale_premul(col, k as f32 / 255.0)),
                 }
             }
         }
     }
-    /// батарейка клетками, как значки icon7: корпус 10×7 с фасками и «пипкой» (11 клеток в ширину),
-    /// внутри 6 столбиков заряда; погасшие — цветом `empty`. frac > 0 зажигает хотя бы один
+
+    /// батарейка как на телефоне: сплошная капсула 11×7 клеток, залитая на долю заряда, и «пипка»
     pub fn battery(&mut self, x: i32, y: i32, cell: i32, frac: f32, body: C, fill: C, empty: C) {
-        let c =
-            |i: i32, j: i32, w: i32, h: i32| R::new(x + i * cell, y + j * cell, w * cell, h * cell);
-        for r in [
-            c(1, 0, 8, 1),
-            c(1, 6, 8, 1),
-            c(0, 1, 1, 5),
-            c(9, 1, 1, 5),
-            c(10, 2, 1, 3),
-        ] {
-            self.fill(r, body);
+        let r = R::new(x, y, 10 * cell, 7 * cell);
+        let rad = 2.0 * cell as f32;
+        self.smooth_rect(r, rad, empty, CLEAR_C, 0.0);
+        let fw = (r.w as f32 * frac.clamp(0.0, 1.0)).ceil() as i32;
+        if fw > 0 {
+            self.push_clip(R::new(r.x, r.y, fw, r.h));
+            self.smooth_rect(r, rad, fill, CLEAR_C, 0.0);
+            self.pop_clip();
         }
-        let lit = if frac <= 0.0 {
-            0
-        } else {
-            ((frac.min(1.0) * 6.0).ceil() as i32).max(1)
-        };
-        for k in 0..6 {
-            self.fill(c(2 + k, 2, 1, 3), if k < lit { fill } else { empty });
-        }
+        self.smooth_rect(
+            R::new(r.right() + 1, y + 2 * cell, cell.max(2) - 1, 3 * cell),
+            cell as f32 / 2.0,
+            body,
+            CLEAR_C,
+            0.0,
+        );
     }
     /// иконка по центру прямоугольника
     pub fn icon_in(&mut self, name: &str, r: R, cell: i32, c: C) {
@@ -876,6 +806,10 @@ impl<'a> Canvas<'a> {
             return;
         }
         let (sx, sy) = (img.w as f32 / w, img.h as f32 / h);
+        // растягивают — между пикселями исходника плавный переход, а не клетки
+        if sx < 1.0 || sy < 1.0 {
+            return self.image_grow(img, (x, y, w, h), k);
+        }
         // Один массив весов на ось вместо выделения памяти на каждый
         // столбец и каждую строку каждого значка в кадре дока.
         struct Spans {
@@ -942,42 +876,55 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// картинка, растянутая без сглаживания в прямоугольник (обои, обложки)
-    pub fn image_scaled(&mut self, img: &Img, r: R, k: f32) {
-        if img.w == r.w && img.h == r.h {
-            return self.image(img, r.x, r.y, k);
-        }
-        let k = k * self.opacity;
-        if !img.valid() || r.empty() || k <= 0.0 {
-            return;
-        }
-        let o = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
-        let d = o.inter(&self.clip);
-        if d.empty() {
-            return;
-        }
-        let xs: Vec<_> = (d.x..d.right())
-            .map(|x| ((x - o.x) as i64 * img.w as i64 / r.w as i64) as usize)
-            .collect();
-        for y in d.y..d.bottom() {
-            let sy = ((y - o.y) as i64 * img.h as i64 / r.h as i64) as usize;
-            let row = sy * img.w as usize;
-            let to = y as usize * self.w as usize + d.x as usize;
-            for (i, &sx) in xs.iter().enumerate() {
-                let p = img.px[row + sx];
-                if p >> 24 != 0 {
+    /// увеличение: цвет между четырьмя соседними пикселями исходника, края — долей покрытия
+    fn image_grow(&mut self, img: &Img, (x, y, w, h): (f32, f32, f32, f32), k: f32) {
+        let x0 = (x.floor() as i32).max(self.clip.x - self.ox);
+        let x1 = ((x + w).ceil() as i32).min(self.clip.right() - self.ox);
+        let y0 = (y.floor() as i32).max(self.clip.y - self.oy);
+        let y1 = ((y + h).ceil() as i32).min(self.clip.bottom() - self.oy);
+        // для точки холста: два соседа, доля второго (0..256) и сколько точки накрыто
+        let axis = |d: i32, o: f32, size: f32, n: i32| {
+            let s = ((d as f32 + 0.5 - o) * n as f32 / size - 0.5).clamp(0.0, (n - 1) as f32);
+            let a = s.floor() as i32;
+            let cover = ((d + 1) as f32).min(o + size) - (d as f32).max(o);
+            (a as usize, (a + 1).min(n - 1) as usize, ((s - a as f32) * 256.0) as u32, cover.clamp(0.0, 1.0))
+        };
+        let xs: Vec<_> = (x0..x1).map(|d| axis(d, x, w, img.w)).collect();
+        for dy in y0..y1 {
+            let (a, b, fy, cy) = axis(dy, y, h, img.h);
+            let (up, down) = (a * img.w as usize, b * img.w as usize);
+            let to = (dy + self.oy) as usize * self.w as usize + (x0 + self.ox) as usize;
+            for (i, &(l, r, fx, cx)) in xs.iter().enumerate() {
+                let quad = [img.px[up + l], img.px[up + r], img.px[down + l], img.px[down + r]];
+                let p = if quad == [quad[0]; 4] {
+                    quad[0]
+                } else {
+                    mix_premul(mix_premul(quad[0], quad[1], fx), mix_premul(quad[2], quad[3], fx), fy)
+                };
+                let k = k * cx * cy;
+                if p >> 24 != 0 && k > 0.0 {
                     self.blend_at(to + i, if k >= 1.0 { p } else { scale_premul(p, k) });
                 }
             }
         }
     }
 
-    /// картинка ближайшим соседом на r без смешивания и прозрачности (обои на весь экран):
-    /// строка картинки пересчитывается один раз, её повтор — копия готовой строки, при равной
-    /// ширине — копия строки целиком. На 1080p это ~1 мс против ~10 у image_scaled
+    /// картинка в прямоугольник любого размера, всегда сглаженная (обои, обложки)
+    pub fn image_scaled(&mut self, img: &Img, r: R, k: f32) {
+        if img.w == r.w && img.h == r.h {
+            return self.image(img, r.x, r.y, k);
+        }
+        self.image_smooth(img, r, k);
+    }
+
+    /// картинка на весь r без прозрачности (обои на весь экран). Того же размера — копия строк,
+    /// на 1080p это ~1 мс; другого — сглаженная
     pub fn image_fast(&mut self, img: &Img, r: R) {
         if !img.valid() || r.empty() {
             return;
+        }
+        if (img.w, img.h) != (r.w, r.h) {
+            return self.image_smooth(img, r, 1.0);
         }
         let o = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
         let d = o.inter(&self.clip);
@@ -985,33 +932,10 @@ impl<'a> Canvas<'a> {
             return;
         }
         let (w, n, iw) = (self.w as usize, d.w as usize, img.w as usize);
-        let same = img.w == o.w;
-        let xs: Vec<usize> = if same {
-            vec![]
-        } else {
-            (d.x..d.right())
-                .map(|x| (((x - o.x) as i64 * img.w as i64 / o.w as i64) as usize).min(iw - 1))
-                .collect()
-        };
-        let mut prev: Option<(i32, usize)> = None;
         for y in d.y..d.bottom() {
-            let sy = (((y - o.y) as i64 * img.h as i64 / o.h as i64) as i32).clamp(0, img.h - 1);
             let row = y as usize * w + d.x as usize;
-            if let Some((py, prow)) = prev.filter(|p| p.0 == sy) {
-                self.buf.copy_within(prow..prow + n, row);
-                prev = Some((py, row));
-                continue;
-            }
-            let src = &img.px[sy as usize * iw..(sy as usize + 1) * iw];
-            if same {
-                let a = (d.x - o.x) as usize;
-                self.buf[row..row + n].copy_from_slice(&src[a..a + n]);
-            } else {
-                for (p, &sx) in self.buf[row..row + n].iter_mut().zip(&xs) {
-                    *p = src[sx];
-                }
-            }
-            prev = Some((sy, row));
+            let from = (y - o.y) as usize * iw + (d.x - o.x) as usize;
+            self.buf[row..row + n].copy_from_slice(&img.px[from..from + n]);
         }
     }
 
@@ -1145,36 +1069,30 @@ impl<'a> Canvas<'a> {
     }
 
     // ── составные элементы ───────────────────────────────────────────────
-    /// шапка окна: матовая полоса и линия снизу
-    pub fn header(&mut self, t: &Theme, r: R) {
-        self.blur_rect(r, 0);
-        self.fill(r, t.glass_panel());
-        self.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.border);
-    }
-
-    /// сегментная шкала с блеском сверху; пустые клетки видны
-    pub fn gauge(&mut self, r: R, segments: i32, value: f32, c: C, empty: C, gap: i32) {
-        let cw = r.w / segments.max(1);
+    /// шкала-капсула; segments и gap остались от вызовов, где шкала делилась на клетки
+    pub fn gauge(&mut self, r: R, _segments: i32, value: f32, c: C, empty: C, _gap: i32) {
+        let rad = r.h.min(r.w) as f32 / 2.0;
+        self.smooth_rect(r, rad, empty, CLEAR_C, 0.0);
         let v = value.clamp(0.0, 1.0);
-        for i in 0..segments {
-            let x = r.x + i * cw;
-            let cell = R::new(x, r.y, cw - gap, r.h);
-            self.fill(cell, empty);
-            let amount = (v * segments as f32 - i as f32).clamp(0.0, 1.0);
-            let fw = (cell.w as f32 * amount).round() as i32;
-            if fw > 0 {
-                self.fill(R::new(x, r.y, fw, r.h), c);
-                self.fill(R::new(x, r.y, fw, 1), c.lerp(C(0xffffffff), 0.35));
-            }
+        if v > 0.0 {
+            let fw = ((r.w as f32 * v).round() as i32).clamp(r.h.min(r.w), r.w);
+            self.smooth_rect(R::new(r.x, r.y, fw, r.h), rad, c, CLEAR_C, 0.0);
         }
     }
 
-    /// пунктирный разделитель бара
+    /// разделитель бара: одна точка
     pub fn sep(&mut self, x: i32, cy: i32, c: C) {
-        for i in 0..4 {
-            self.fill(R::new(x, cy - 8 + i * 4, 2, 2), c);
-        }
+        self.smooth_rect(R::new(x - 1, cy - 2, 4, 4), 2.0, c, CLEAR_C, 0.0);
     }
+}
+
+/// между a и b (предумножены), t — 0..256
+#[inline]
+pub fn mix_premul(a: u32, b: u32, t: u32) -> u32 {
+    let s = 256 - t;
+    let rb = (((a & 0x00ff_00ff) * s + (b & 0x00ff_00ff) * t) >> 8) & 0x00ff_00ff;
+    let ag = (((a >> 8) & 0x00ff_00ff) * s + ((b >> 8) & 0x00ff_00ff) * t) & 0xff00_ff00;
+    rb | ag
 }
 
 /// src поверх d (оба предумножены)
@@ -1206,7 +1124,8 @@ pub fn scale_premul(p: u32, k: f32) -> u32 {
 pub struct BoxStyle {
     pub fill: C,
     pub outline: C,
-    pub notch: i32,
+    /// None — по размеру (auto_radius)
+    pub radius: Option<i32>,
     pub stroke: i32,
     pub shadow: i32,
     pub bevel: bool,
@@ -1218,7 +1137,7 @@ impl BoxStyle {
         BoxStyle {
             fill,
             outline,
-            notch: 2,
+            radius: None,
             stroke: 1,
             shadow: 0,
             bevel: false,
@@ -1227,6 +1146,10 @@ impl BoxStyle {
     }
     pub fn shadow(mut self, s: i32) -> Self {
         self.shadow = s;
+        self
+    }
+    pub fn radius(mut self, r: i32) -> Self {
+        self.radius = Some(r);
         self
     }
     pub fn bevel(mut self, b: bool) -> Self {
@@ -1239,381 +1162,7 @@ impl BoxStyle {
     }
 }
 
-/// иконки 7×7 (px.rs Icon)
-pub fn icon7(name: &str) -> Option<&'static [&'static str; 7]> {
-    Some(match name {
-        "keys" => &[
-            ".......", "#######", "#.#.#.#", "#######", "##...##", "#######", ".......",
-        ],
-        "copy" => &[
-            "####...", "#..#...", "#.####.", "#.#..#.", "###..#.", "..#..#.", "..####.",
-        ],
-        "send" => &[
-            "#......", "###....", "#####..", "#######", "#####..", "###....", "#......",
-        ],
-        "stop" => &[
-            ".......", ".#####.", ".#####.", ".#####.", ".#####.", ".#####.", ".......",
-        ],
-        "plus" => &[
-            "...#...", "...#...", "...#...", "#######", "...#...", "...#...", "...#...",
-        ],
-        "gear" => &[
-            "#.###.#", ".#####.", "##...##", "##...##", "##...##", ".#####.", "#.###.#",
-        ],
-        "close" => &[
-            "#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#",
-        ],
-        "max" => &[
-            "#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######",
-        ],
-        "restore" => &[
-            "..#####", "..#...#", "#####.#", "#####.#", "#...###", "#...#..", "#####..",
-        ],
-        "min" => &[
-            ".......", ".......", ".......", ".......", ".......", "#######", "#######",
-        ],
-        "translate" => &[
-            ".#.....", "###....", "#.#.#..", "###.###", "#.#.#.#", ".....#.", "....#.#",
-        ],
-        "search" => &[
-            ".###...", "#...#..", "#...#..", "#...#..", ".####..", "....##.", ".....##",
-        ],
-        "down" => &[
-            "...#...", "...#...", "...#...", "#..#..#", ".#.#.#.", "..###..", "...#...",
-        ],
-        "up" => &[
-            "...#...", "..###..", ".#.#.#.", "#..#..#", "...#...", "...#...", "...#...",
-        ],
-        "left" => &[
-            "...#...", "..#....", ".#.....", "#######", ".#.....", "..#....", "...#...",
-        ],
-        "right" => &[
-            "...#...", "....#..", ".....#.", "#######", ".....#.", "....#..", "...#...",
-        ],
-        "check" => &[
-            "......#", ".....##", "#...##.", "##.##..", ".###...", "..#....", ".......",
-        ],
-        "folder" => &[
-            "###....", "#..####", "#.....#", "#.....#", "#.....#", "#######", ".......",
-        ],
-        "trash" => &[
-            "..###..", "#######", ".#.#.#.", ".#.#.#.", ".#.#.#.", ".#.#.#.", "..###..",
-        ],
-        "pin" => &[
-            "..###..", ".#####.", ".#####.", "..###..", "...#...", "...#...", "...#...",
-        ],
-        "drop" => &[
-            "...#...", "..###..", ".#####.", ".##.##.", "##.####", "#######", ".#####.",
-        ],
-        "image" => &[
-            "#######", "#.....#", "#.#...#", "#...#.#", "#..####", "#.#####", "#######",
-        ],
-        "power_plug" => &[
-            ".#.#...", ".#.#...", "#####..", "#...#..", ".###...", "..#....", "..####.",
-        ],
-        "power" => &[
-            "...#...", ".#.#.#.", "#..#..#", "#.....#", "#.....#", ".#...#.", "..###..",
-        ],
-        "user" => &[
-            "..###..", "..###..", "..###..", ".......", ".#####.", "#######", "#######",
-        ],
-        "bolt" => &[
-            "....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##....",
-        ],
-        "leaf" => &[
-            "....###", "..#####", ".###..#", ".##..##", "#.#.##.", "#..##..", "#......",
-        ],
-        "flower" => &[
-            ".##.##.", "###.###", "..###..", "...#...", "..###..", "###.###", ".##.##.",
-        ],
-        "gauge" => &[
-            ".......", "..###..", ".#...#.", "#..#..#", "#.#...#", "#.....#", "#######",
-        ],
-        "lock" => &[
-            "..###..", ".#...#.", ".#...#.", "#######", "###.###", "###.###", "#######",
-        ],
-        "speaker" => &[
-            "...#...", "..##.#.", "####..#", "####..#", "####..#", "..##.#.", "...#...",
-        ],
-        "mute" => &[
-            "...#...", "..##...", "####.#.", "####..#", "####.#.", "..##...", "...#...",
-        ],
-        "mic" => &[
-            "..###..", "..###..", "..###..", "#.###.#", ".#####.", "...#...", "..###..",
-        ],
-        "float" => &[
-            "####...", "#..#...", "#.#####", "###...#", "..#...#", "..#...#", "..#####",
-        ],
-        "tile" => &[
-            "###.###", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "###.###",
-        ],
-        "coffee" => &[
-            ".#.#...", "..#.#..", ".......", "#######", "#...#.#", "#...###", ".###...",
-        ],
-        "moon" => &[
-            "..###..", ".##....", "##.....", "##.....", "##.....", ".##...#", "..####.",
-        ],
-        // ночной свет: лампочка (луна — у тёмной темы)
-        "bulb" => &[
-            "..###..", ".#...#.", ".#...#.", ".#...#.", "..#.#..", "..###..", "..###..",
-        ],
-        "sun" => &[
-            "...#...", ".#...#.", "..###..", "#.###.#", "..###..", ".#...#.", "...#...",
-        ],
-        "calc" => &[
-            "#######", "#.....#", "#######", "#.#.#.#", "#######", "#.#.#.#", "#######",
-        ],
-        "qr" => &[
-            "###.###", "#.#.#.#", "###.###", ".......", "###.#.#", "#.#..#.", "###.#.#",
-        ],
-        "term" => &[
-            ".......", "#......", ".#.....", "..#....", ".#.....", "#..###.", ".......",
-        ],
-        "reboot" => &[
-            "..####.", ".#...##", "#...###", "#......", "#.....#", ".#...#.", "..###..",
-        ],
-        "exit" => &[
-            "####...", "#......", "#...#..", "#.#####", "#...#..", "#......", "####...",
-        ],
-        "top" => &[
-            "#######", ".......", "...#...", "..###..", ".#.#.#.", "...#...", "...#...",
-        ],
-        "shade" => &[
-            "#######", "#######", ".......", ".......", ".......", ".......", ".......",
-        ],
-        "sticky" => &[
-            "..####.", "..#..#.", "####.#.", "#..###.", "#..#...", "####...", ".......",
-        ],
-        "wifi" => &[
-            ".#####.", "#.....#", "..###..", ".#...#.", "...#...", "..#.#..", "...#...",
-        ],
-        "net" => &[
-            "...#...", "..###..", ".#.#.#.", "...#...", "...#...", "...#...", "#######",
-        ],
-        // погода (weather.rs): облако, солнце за облаком, дождь, снег, гроза, туман
-        "cloud" => &[
-            ".......", "..##...", ".####..", ".#####.", "#######", "#######", ".......",
-        ],
-        "cloudsun" => &[
-            "#.#....", ".##....", "#..##..", "..####.", ".######", "#######", ".......",
-        ],
-        "rain" => &[
-            "..##...", ".####..", "#######", "#######", ".......", "#.#.#..", ".#.#.#.",
-        ],
-        "snow" => &[
-            "..##...", ".####..", "#######", ".......", "#..#..#", ".......", ".#..#..",
-        ],
-        "storm" => &[
-            "..##...", ".####..", "#######", "...#...", "..##...", "...#...", "..#....",
-        ],
-        "fog" => &[
-            ".......", "#####..", ".......", ".######", ".......", "#####..", ".......",
-        ],
-        // проводная сеть: узел и два компьютера (модуль `net` бара)
-        "lan" => &[
-            "..###..", "..###..", "...#...", ".#####.", ".#...#.", "###.###", "###.###",
-        ],
-        // устройства bluetooth (net::bt_icon)
-        "dev_mouse" => &[
-            "..###..", ".#.#.#.", ".#.#.#.", ".#####.", ".#...#.", ".#...#.", "..###..",
-        ],
-        "dev_kbd" => &[
-            ".......", "#######", "#.#.#.#", "#######", "#.###.#", "#######", ".......",
-        ],
-        "dev_headphones" => &[
-            "..###..", ".#...#.", "#.....#", "#.....#", "##...##", "##...##", ".......",
-        ],
-        "dev_headset" => &[
-            "..###..", ".#...#.", "#.....#", "##...##", "##...##", "....#..", "..##...",
-        ],
-        "dev_pad" => &[
-            ".......", "..###..", ".#####.", "##.#.##", "#######", "##...##", "#.....#",
-        ],
-        "dev_tablet" => &[
-            "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######", ".......",
-        ],
-        "dev_phone" => &[
-            ".#####.", ".#...#.", ".#...#.", ".#...#.", ".#...#.", ".##.##.", ".#####.",
-        ],
-        "dev_pc" => &[
-            "#######", "#.....#", "#.....#", "#######", "...#...", ".#####.", ".......",
-        ],
-        "dev_speaker" => &[
-            ".#####.", ".#.#.#.", ".#####.", ".#...#.", ".#.#.#.", ".#...#.", ".#####.",
-        ],
-        "dev_tv" => &[
-            "#######", "#.....#", "#.....#", "#.....#", "#######", "..#.#..", ".#####.",
-        ],
-        "dev_printer" => &[
-            "..###..", "..#.#..", "#######", "#.....#", "#######", ".#...#.", ".#####.",
-        ],
-        "dev_camera" => &[
-            ".......", "..##...", "#######", "#..#..#", "#.#.#.#", "#..#..#", "#######",
-        ],
-        "bt" => &[
-            "...##..", "#..#.#.", ".#.#.#.", "..##...", ".#.#.#.", "#..#.#.", "...##..",
-        ],
-        "play" => &[
-            ".#.....", ".##....", ".###...", ".####..", ".###...", ".##....", ".#.....",
-        ],
-        "pause" => &[
-            ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.",
-        ],
-        "next" => &[
-            "#...#.#", "##..#.#", "###.#.#", "####..#", "###.#.#", "##..#.#", "#...#.#",
-        ],
-        "prev" => &[
-            "#.#...#", "#.#..##", "#.#.###", "#..####", "#.#.###", "#.#..##", "#.#...#",
-        ],
-        "bell" => &[
-            "...#...", "..###..", ".#####.", ".#####.", ".#####.", "#######", "...#...",
-        ],
-        "bellx" => &[
-            "#..#...", ".#.##..", ".##.##.", ".###.#.", ".####..", "######.", "...#..#",
-        ],
-        "cpu" => &[
-            ".#.#.#.", "#######", ".#...#.", "##.#.##", ".#...#.", "#######", ".#.#.#.",
-        ],
-        "fan" => &[
-            "..##...", "..###.#", "#..####", "###.###", "####..#", "#.###..", "...##..",
-        ],
-        "temp" => &[
-            "..##...", "..#.#..", "..##...", "..#.#..", ".####..", "######.", ".####..",
-        ],
-        "ram" => &[
-            "#######", "#.#.#.#", "#.#.#.#", "#######", ".#.#.#.", ".#.#.#.", ".......",
-        ],
-        "clock" => &[
-            "..###..", ".#.#.#.", "#..#..#", "#..##.#", "#.....#", ".#...#.", "..###..",
-        ],
-        "cal" => &[
-            "#.#.#.#", "#######", "#.....#", "#.#.#.#", "#.....#", "#.#.#.#", "#######",
-        ],
-        "grid" => &[
-            ".......", ".##.##.", ".##.##.", ".......", ".##.##.", ".##.##.", ".......",
-        ],
-        "faders" => &[
-            ".#.....", "#######", ".#.....", ".......", ".....#.", "#######", ".....#.",
-        ],
-        "puzzle" => &[
-            "..###..", "..###..", "######.", "####...", "####...", "######.", "######.",
-        ],
-        "drag" => &[
-            "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#",
-        ],
-        "eye" => &[
-            ".......", "..###..", ".#...#.", "#..#..#", ".#...#.", "..###..", ".......",
-        ],
-        // закрытый глаз: скрыто
-        "eye_off" => &[
-            ".......", ".......", "#.....#", ".#...#.", "..###..", ".#.#.#.", ".......",
-        ],
-        "repeat" => &[
-            "....#..", "######.", "#...#..", "#.....#", "..#...#", ".######", "..#....",
-        ],
-        "shuffle" => &[
-            ".....#.", "##.####", "..#.##.", "...#...", "..#.##.", "##.####", ".....#.",
-        ],
-        "music" => &[
-            "..####.", "..#..#.", "..#..#.", "..#..#.", "###.###", "###.###", ".......",
-        ],
-        "vinyl" => &[
-            "..###..", ".#...#.", "#.....#", "#..#..#", "#.....#", ".#...#.", "..###..",
-        ],
-        "about" => &[
-            ".#####.", "#.....#", "#.#.#.#", "#.....#", ".#.#.#.", "..###..", ".......",
-        ],
-        // «новое»: искра
-        "spark" => &[
-            "...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#...",
-        ],
-        "chart" => &[
-            "......#", ".....##", "...#.##", "..##.##", "#.##.##", "#.##.##", "#######",
-        ],
-        "menu" => &[
-            "#######", ".......", "#######", ".......", "#######", ".......", ".......",
-        ],
-        "dots" => &[
-            ".......", ".......", ".......", "#..#..#", ".......", ".......", ".......",
-        ],
-        // скриншотер
-        "camera" => &[
-            ".......", "..##...", "#######", "#..#..#", "#.#.#.#", "#..#..#", "#######",
-        ],
-        "cursor" => &[
-            "#......", "##.....", "###....", "####...", "#####..", "##.....", "#.#....",
-        ],
-        "pen" => &[
-            ".....##", "....###", "...###.", "..###..", ".###...", "##.....", "#......",
-        ],
-        "rect" => &[
-            ".......", "#######", "#.....#", "#.....#", "#.....#", "#######", ".......",
-        ],
-        "arrow" => &[
-            "...####", ".....##", "....#.#", "...#..#", "..#....", ".#.....", "#......",
-        ],
-        "marker" => &[
-            ".......", ".......", "#######", "#######", "#######", ".......", ".......",
-        ],
-        "mosaic" => &[
-            "##..##.", "##..##.", "..##..#", "..##..#", "##..##.", "##..##.", "..##..#",
-        ],
-        "count" => &[
-            ".#####.", "##.#.##", "#..#..#", "##.#.##", "#..#..#", "##...##", ".#####.",
-        ],
-        "text" => &[
-            "#######", "#..#..#", "...#...", "...#...", "...#...", "...#...", "..###..",
-        ],
-        "window" => &[
-            "#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######",
-        ],
-        "phone" => &[".#####.",".#...#.",".#...#.",".#...#.",".#...#.",".#####.","..###.."],
-        "screen" => &[
-            "#######", "#.....#", "#.....#", "#.....#", "#######", "...#...", "..###..",
-        ],
-        "timer" => &[
-            "..###..", "...#...", ".#####.", "#..#..#", "#..##.#", "#.....#", ".#####.",
-        ],
-        // просмотрщик
-        "rotl" => &[
-            ".####..", "#....#.", "#.....#", "###...#", ".#....#", "......#", "..####.",
-        ],
-        "rotr" => &[
-            "..####.", ".#....#", "#.....#", "#...###", "#....#.", "#......", ".####..",
-        ],
-        "fliph" => &[
-            "...#...", "#..#..#", "##.#.##", "####.##", "##.#.##", "#..#..#", "...#...",
-        ],
-        "fit" => &[
-            "##...##", "#.....#", "..###..", "..###..", "..###..", "#.....#", "##...##",
-        ],
-        "one" => &[
-            "...#...", "..##...", "...#...", "...#...", "...#...", "...#...", "..###..",
-        ],
-        "full" => &[
-            "###.###", "#.....#", "#.....#", ".......", "#.....#", "#.....#", "###.###",
-        ],
-        "zoomin" => &[
-            ".###...", "#.#.#..", "#####..", "#.#.#..", ".####..", "....##.", ".....##",
-        ],
-        "zoomout" => &[
-            ".###...", "#...#..", "#####..", "#...#..", ".####..", "....##.", ".....##",
-        ],
-        "crop" => &[
-            ".#.....", ".######", ".#...#.", ".#...#.", ".#...#.", "######.", ".....#.",
-        ],
-        "save" => &[
-            "######.", "#....##", "#.....#", "#######", "#.###.#", "#.###.#", "#######",
-        ],
-        "slides" => &[
-            "#######", "#.....#", "#.#...#", "#.##..#", "#.#...#", "#.....#", "#######",
-        ],
-        "redo" => &[
-            "...#...", "....#..", "#######", "....#..", "...#...", ".......", ".......",
-        ],
-        _ => return None,
-    })
-}
+pub use crate::glyphs::has_icon;
 
 /// Размер буфера в физических пикселях для логического w×h при масштабе вывода `scale`
 /// (1.0, 1.25, 2.0 — из wp_fractional_scale, preferred_scale / 120).
@@ -1667,23 +1216,7 @@ pub fn upscale(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
     }
 }
 
-/// пиксельное скругление: насколько срезан угол в строке j от края (в клетках), радиус 1..8
-fn arc(rad: i32, j: i32) -> i32 {
-    const T: [&[i32]; 8] = [
-        &[1],
-        &[2, 1],
-        &[3, 1, 1],
-        &[4, 2, 1, 1],
-        &[5, 3, 2, 1, 1],
-        &[6, 4, 3, 2, 1, 1],
-        &[7, 5, 3, 2, 2, 1, 1],
-        &[8, 6, 4, 3, 2, 2, 1, 1],
-    ];
-    let t = T[(rad.clamp(1, 8) - 1) as usize];
-    t.get(j as usize).copied().unwrap_or(0)
-}
-
-/// плашка со скруглёнными ступеньками углами
+/// плашка с выбором скруглённых углов
 pub struct RoundBox {
     /// клетка ступеньки, px
     pub cell: i32,
@@ -1697,24 +1230,22 @@ pub struct RoundBox {
 }
 
 impl RoundBox {
-    /// строка y плашки r: [от, до) по x, None — вне
-    fn span(&self, r: R, y: i32) -> Option<(i32, i32)> {
-        if y < r.y || y >= r.bottom() {
-            return None;
-        }
-        let (c, rad) = (
-            self.cell.max(1),
-            self.rad.min(r.h / (2 * self.cell.max(1))).max(0),
-        );
-        if rad == 0 {
-            return Some((r.x, r.right()));
-        }
-        let (top, bot) = ((y - r.y) / c, (r.bottom() - 1 - y) / c);
-        let cut = |on: bool, j: i32| if on && j < rad { arc(rad, j) * c } else { 0 };
-        let [tl, tr, bl, br] = self.corners;
-        let l = cut(tl, top).max(cut(bl, bot));
-        let rr = cut(tr, top).max(cut(br, bot));
-        Some((r.x + l, r.right() - rr))
+    fn radius(&self, r: R) -> i32 {
+        (self.cell.max(1) * self.rad.max(0) * 3 / 2).min(r.w.min(r.h) / 2)
+    }
+}
+
+/// радиус плашки по размеру: строки и кнопки — капсулы, карточки и панели — крупные углы
+pub fn auto_radius(r: R, shadow: i32) -> i32 {
+    let m = r.w.min(r.h);
+    if shadow >= 4 && m > 64 {
+        28
+    } else if m <= 40 {
+        m / 2
+    } else if m <= 96 {
+        20
+    } else {
+        26
     }
 }
 
@@ -1723,26 +1254,24 @@ mod rounded_tests {
     use super::*;
 
     #[test]
-    fn reveal_background_uses_the_same_cells_in_every_style() {
+    fn appearing_starts_empty_and_ends_untouched() {
         let (w, h) = (94, 61);
         let source = vec![0xffa0_90f0; (w * h) as usize];
+        let mut first = source.clone();
+        Canvas::new(&mut first, w, h).appear(0.0, 0.5, 0.0);
+        assert!(first.iter().all(|&p| p == 0));
+        let mut last = source.clone();
+        Canvas::new(&mut last, w, h).appear(1.0, 0.5, 0.0);
+        assert!(last == source);
+        // на полпути середина уже видна, а нижний край ещё не дорос
+        let mut mid = source.clone();
+        Canvas::new(&mut mid, w, h).appear(0.3, 0.5, 0.0);
+        assert!(mid[(h / 2 * w + w / 2) as usize] >> 24 > 100);
+        assert_eq!(mid[((h - 1) * w + w / 2) as usize], 0);
         let bg = C::hex(0x261533);
-        for (name, style) in Reveal::ALL {
-            set_reveal(style, 2);
-            let mut first = source.clone();
-            Canvas::new(&mut first, w, h).dissolve_to(0.0, 4, bg);
-            assert!(first.iter().all(|&p| p == bg.0), "{name}");
-            let mut direct = source.clone();
-            Canvas::new(&mut direct, w, h).dissolve(0.48, 4);
-            let mut on_bg = source.clone();
-            Canvas::new(&mut on_bg, w, h).dissolve_to(0.48, 4, bg);
-            assert!(on_bg.contains(&bg.0) && on_bg.contains(&source[0]), "{name}");
-            assert!(direct.iter().zip(on_bg).all(|(&a, b)| b == if a == 0 { bg.0 } else { a }), "{name}");
-            let mut last = source.clone();
-            Canvas::new(&mut last, w, h).dissolve_to(1.0, 4, bg);
-            assert_eq!(last, source, "{name}");
-        }
-        set_reveal(Reveal::Dither, 1);
+        let mut faded = source.clone();
+        Canvas::new(&mut faded, w, h).fade_from(0.0, bg);
+        assert!(faded.iter().all(|&p| p == bg.0));
     }
 
     #[test]
@@ -1792,11 +1321,22 @@ mod rounded_tests {
             } else {
                 cv.image_scaled(&img, dest, 1.0);
             }
-            assert_eq!(&cv.buf[7..9], &img.px[3..5]);
+            // между соседними цветами, а не копия одного: клеток нет
+            assert!(cv.buf[7..9].iter().all(|p| (0xff000001..=0xff000006).contains(p)));
             assert_eq!(cv.buf.iter().filter(|&&p| p != 0).count(), 2);
         }
         cv.image_scaled(&img, R::new(0, 2, 3, 2), 1.0);
         assert_eq!(&cv.buf[7..9], &img.px[1..3]);
+    }
+
+    #[test]
+    fn enlarged_picture_has_no_cells() {
+        let img = Img { w: 2, h: 1, px: vec![0xff000000, 0xffffffff] };
+        let mut buf = [0; 16];
+        Canvas::new(&mut buf, 16, 1).image_scaled(&img, R::new(0, 0, 16, 1), 1.0);
+        let v: Vec<u32> = buf.iter().map(|p| p & 255).collect();
+        assert!(v.windows(2).all(|p| p[0] <= p[1] && p[1] - p[0] < 40), "{v:?}");
+        assert!(v.iter().collect::<std::collections::HashSet<_>>().len() > 6);
     }
 
     #[test]

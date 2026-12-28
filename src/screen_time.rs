@@ -367,6 +367,26 @@ impl ScreenTime {
         }
     }
 
+    /// программы за местные часы from..to (номер дня × 24 + час), больше — раньше
+    pub(crate) fn between(&self, from: i64, to: i64) -> Vec<(&str, u64)> {
+        let mut apps = BTreeMap::<&str, u64>::new();
+        if self.enabled() && from < to {
+            let days = from.div_euclid(24) as i32..=(to - 1).div_euclid(24) as i32;
+            for (&day, items) in self.history.days.range(days) {
+                for (id, hours) in items {
+                    let own = |h: usize| (from..to).contains(&(i64::from(day) * 24 + h as i64));
+                    let ms: u64 = hours.iter().enumerate().filter(|x| own(x.0)).map(|x| u64::from(*x.1)).sum();
+                    if ms > 0 {
+                        *apps.entry(id.as_str()).or_default() += ms;
+                    }
+                }
+            }
+        }
+        let mut v: Vec<_> = apps.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        v
+    }
+
     pub(crate) fn today_total(&self) -> u64 {
         if !self.enabled() {
             return 0;
@@ -442,6 +462,13 @@ fn valid_id(id: &str) -> bool {
         && !id
             .chars()
             .any(|c| c.is_control() || c.is_whitespace() || c == '/' || c == '\\')
+}
+
+/// который сейчас местный час (номер дня × 24 + час) с долей
+pub(crate) fn hour_now() -> f64 {
+    let n = crate::clock::local_now();
+    let day = civil_day(n.year, n.mon as i32, n.day as i32);
+    f64::from(day) * 24.0 + f64::from(n.hour) + f64::from(n.min) / 60.0 + f64::from(n.sec) / 3600.0
 }
 
 fn wall_now() -> i64 {

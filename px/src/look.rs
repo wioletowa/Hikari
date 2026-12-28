@@ -18,7 +18,7 @@ pub struct Look {
     pub icon_pixel: bool,
     /// пиксельные значки в тонах палитры, а не в своих цветах
     pub icon_tint: bool,
-    /// шрифты: шелла и отдельно файлов и просмотрщика ("" — как у шелла; у шелла "" — Tiny5)
+    /// шрифты: шелла и отдельно файлов и просмотрщика ("" — как у шелла; у шелла "" — Geist)
     pub font_shell: String,
     pub font_files: String,
     pub font_view: String,
@@ -65,10 +65,6 @@ impl Look {
                 .unwrap_or(&PRESETS[0])
                 .accent
         });
-        crate::gfx::set_reveal(
-            crate::gfx::Reveal::from_id(&s("reveal")),
-            v.get("revealGrain").and_then(|x| x.as_i64()).unwrap_or(1) as i32,
-        );
         Look {
             theme: Theme::new(
                 accent,

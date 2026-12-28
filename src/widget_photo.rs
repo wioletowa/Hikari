@@ -109,7 +109,6 @@ pub(crate) fn photo_minutes(s: &str) -> Option<u16> {
 fn omitted_minutes(n: &u64) -> bool {
     *n == 0
 }
-pub const PIXELS: &[(&str, &str)] = &[("1", "выкл"), ("2", "2 px"), ("3", "3 px"), ("4", "4 px")];
 
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
@@ -145,7 +144,8 @@ impl Album {
         if !matches!(self.tone.as_str(), "" | "palette" | "tint") {
             self.tone.clear();
         }
-        self.pixel = self.pixel.min(4);
+        // пикселизации больше нет
+        self.pixel = self.pixel.min(1);
         self.custom_minutes = self.custom_minutes.min(u64::from(MAX_MINUTES));
     }
     pub(crate) fn interval_mode(&self) -> &'static str {
@@ -371,7 +371,8 @@ impl PreviewKey {
         if !valid_name(&name) {
             return None;
         }
-        let pixel = w.photo.pixel.clamp(1, 4);
+        // прежняя пикселизация из настроек не действует
+        let pixel = 1u8;
         // Cover обрезает под проём рамки, а не под внешний прямоугольник.
         let face = PrintFrame::new(fr).face;
         let (a, b) = (
@@ -831,11 +832,7 @@ pub(crate) fn draw(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     });
     let move_img = |cv: &mut crate::gfx::Canvas<'_>, img: &Img, y: i32| {
         let dest = R::new(face.x, face.y + y, face.w, face.h);
-        if w.photo.pixel > 1 {
-            cv.image_scaled(img, dest, 1.);
-        } else {
-            cv.image_smooth(img, dest, 1.);
-        }
+        cv.image_smooth(img, dest, 1.);
     };
     if let Some(img) = img.filter(|_| n > 0) {
         frame.draw(&mut ui.cv, mat, |cv| {
@@ -1028,7 +1025,7 @@ mod tests {
         w.photo.tone = "other".into();
         w.photo.sanitize();
         assert_eq!(w.photo.images.len(), MAX_STACK);
-        assert_eq!(w.photo.pixel, 4);
+        assert_eq!(w.photo.pixel, 1);
         assert_eq!(w.photo.interval_seconds(), 0);
         assert!(w.photo.tone.is_empty());
         crate::widgets::set_opt(&mut w, "photo_auto", "30");
@@ -1049,13 +1046,13 @@ mod tests {
                 r#"{{"kind":"photo","photo":{{"interval":{old},"pixel":4}}}}"#
             )).unwrap();
             assert_eq!(w.photo.interval_seconds(), secs);
-            assert_eq!(w.photo.pixel, 4);
+            assert_eq!(w.photo.pixel, 1);
         }
         let invalid: Widget = serde_json::from_str(
             r#"{"kind":"photo","photo":{"interval":[],"pixel":4}}"#
         ).unwrap();
         assert_eq!(invalid.photo.interval_seconds(), 0);
-        assert_eq!(invalid.photo.pixel, 4);
+        assert_eq!(invalid.photo.pixel, 1);
         let mut a = Widget::new(1, "photo");
         let b = Widget::new(2, "photo");
         assert!(!a.photo.set_minutes(999));
@@ -1076,7 +1073,7 @@ mod tests {
             r#"{"kind":"photo","photo":{"interval":"custom","customMinutes":100000,"pixel":4}}"#
         ).unwrap();
         assert_eq!(over.photo.interval_seconds(), 59_940);
-        assert_eq!(over.photo.pixel, 4);
+        assert_eq!(over.photo.pixel, 1);
     }
 
     #[test]

@@ -110,6 +110,7 @@ impl App {
                 // тянут ползунок панели: свежее — его значение, а не запоздалый ответ
                 if self.ctl_holding() {
                     a.volume = self.st.audio.volume;
+                    a.mic = self.st.audio.mic;
                 }
                 let old = &self.st.audio;
                 let touched = old.ready && (a.volume != old.volume || a.muted != old.muted);
@@ -183,6 +184,10 @@ impl App {
                 self.dirty(&SKind::Settings);
             }
             Msg::Templates(r, recolor) => self.templates_done(r, recolor),
+            Msg::About(specs, machine) => {
+                (self.st.about.specs, self.st.about.machine) = (specs, machine);
+                self.dirty_panels();
+            }
             Msg::Art(url, img) => {
                 let (px, hd, big) =
                     img.map_or((None, None, None), |(a, b, c)| (Some(a), Some(b), Some(c)));
@@ -212,7 +217,7 @@ impl App {
             Msg::TrayMenu(svc, items) => self.open_tray_menu(&svc, items),
             Msg::Net(n) => {
                 // сети не хватило пароля — поле под ней, курсор в нём
-                if !n.ask.is_empty() && self.st.popup_is("net") {
+                if !n.ask.is_empty() && (self.st.popup_is("net") || crate::quick::wifi_open(&self.st)) {
                     self.st.wifi_target = n.ask.clone();
                     self.st.wifi_pass.clear();
                     self.st.field_focus = Some("wifi");
@@ -273,6 +278,18 @@ impl App {
                     }
                     self.next_led_osd();
                 }
+            }
+            Msg::Lights(mut l) => {
+                // ползунок ведут: его значение свежее
+                if self.ctl_holding() {
+                    for x in &mut l {
+                        if let Some(o) = self.st.lights.iter().find(|o| (o.kbd, &o.name) == (x.kbd, &x.name)) {
+                            x.now = o.now;
+                        }
+                    }
+                }
+                self.st.lights = l;
+                self.dirty(&SKind::Popup);
             }
             Msg::Wall(n, img, accent, key) => self.wall_ready(n, img, accent, key),
             Msg::WallExtra(out, n, img) => self.wall_extra_ready(out, n, img),

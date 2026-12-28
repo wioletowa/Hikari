@@ -363,9 +363,13 @@ impl crate::app::App {
     pub fn open_settings_tab(&mut self, tab: &str) {
         // у полки своей вкладки нет: её настройки — страница «бара»
         let shelf = tab == "shelf";
-        let Some(t) = crate::settings::find(if shelf { "bar" } else { tab }).map(|x| x.id) else {
+        // чего в новом окне ещё нет, открывается в прежнем
+        let own = crate::setnew::all().find(|x| x.id == tab).map(|x| x.id);
+        let old = || crate::settings::find(if shelf { "bar" } else { tab }).map(|x| x.id);
+        let Some(t) = own.or_else(old) else {
             return;
         };
+        self.st.set_new = own.is_some();
         self.st.bar_ed.shelf = shelf;
         self.st.stab = t;
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]

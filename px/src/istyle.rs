@@ -333,11 +333,9 @@ pub fn stylize(
             from_hsl([h[0], h[1].min(0.45), if light { 0.62 } else { 0.42 }])
         }
         Style::Mono => {
-            if light {
-                [0.86; 3]
-            } else {
-                [0.24; 3]
-            }
+            // цвета плиток темы: тон тот же, что у виджетов и дока
+            let t = crate::theme::Theme::new(accent, 1.0, 1.0, 0.0, 1.0, light);
+            rgb(t.surface.0)
         }
         Style::Glass => mix(acc, if light { [1.0; 3] } else { [0.08; 3] }, 0.55),
         Style::Ring => {
@@ -353,9 +351,9 @@ pub fn stylize(
         Style::Themed => mix(acc, [1.0; 3], 0.88),
         Style::Mono => {
             if light {
-                [0.2; 3]
+                [0.09; 3]
             } else {
-                [0.9; 3]
+                [0.96; 3]
             }
         }
         Style::Glass => {
@@ -425,7 +423,13 @@ pub fn stylize(
     let mut out = vec![0u32; (n * n) as usize];
     for y in 0..n {
         for x in 0..n {
-            let cov = tile_cov(x, y, sz, inset);
+            let cov = if style == Style::Mono {
+                let r = sz / 2.0;
+                let (dx, dy) = (x as f32 + 0.5 - r, y as f32 + 0.5 - r);
+                (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
+            } else {
+                tile_cov(x, y, sz, inset)
+            };
             if cov <= 0.0 {
                 continue;
             }
@@ -434,6 +438,7 @@ pub fn stylize(
             let mut base = tile;
             let grad = match style {
                 Style::Glass => 0.18,
+                Style::Mono => 0.0,
                 _ => 0.07,
             };
             base = mix(

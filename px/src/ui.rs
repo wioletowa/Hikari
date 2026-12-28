@@ -232,12 +232,12 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let h = if hov { 1.0 } else { 0.0 };
         let mut base = match tone {
             Tone::Primary => t.red,
-            Tone::Danger => t.blood,
+            Tone::Danger => t.alert,
             Tone::Ghost => CLEAR,
             Tone::Plain => t.surface,
         };
         if selected {
-            base = t.blood;
+            base = t.red;
         }
         if !enabled {
             base = base.lerp(t.surface, 0.7);
@@ -247,7 +247,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         } else if tone == Tone::Primary && !selected {
             base.lerp(t.ember, h * 0.45)
         } else {
-            base.lerp(t.surface_hi, h)
+            base.lerp(if selected { t.text_dim } else { t.surface_hi }, h * if selected { 0.25 } else { 1.0 })
         };
         // на глубоком акценте (выбранное, «опасные») — белый в обеих темах
         let on_deep = if crate::theme::lightness(fill) > 0.6 {
@@ -266,19 +266,12 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         } else {
             on_deep
         };
-        let d = if down { 1 } else { 0 };
+        let d = 0;
+        let fill = if down { fill.lerp(t.dim, 0.35) } else { fill };
         if tone != Tone::Ghost || selected || hov {
             let solid = tone != Tone::Ghost || selected;
-            let outline = if tone == Tone::Plain && !selected {
-                t.border.lerp(t.red, h)
-            } else {
-                CLEAR
-            };
-            let st = BoxStyle::new(fill, outline)
-                .shadow(if solid { 2 } else { 0 })
-                .bevel(solid)
-                .pressed(down);
-            self.cv.pxbox(R::new(r.x + d, r.y + d, r.w, r.h), &st);
+            let _ = solid;
+            self.cv.pxbox(r, &BoxStyle::new(fill, CLEAR));
         }
         // содержимое по центру
         let face = font::PX;
@@ -314,24 +307,26 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
     pub fn toggle(&mut self, r: R, text: &str, hint: &str, on: bool, act: A) {
         let t = self.t;
         let hov = self.hover(r);
-        let b = R::new(r.x, r.y + 4, 16, 16);
+        // переключатель 30×18: белая дорожка с тёмной ручкой — включено
+        let b = R::new(r.x, r.y + 3, 30, 18);
+        let track = if on { t.red } else { t.dim };
+        self.cv
+            .pxbox(b, &BoxStyle::new(if hov { track.lerp(t.text_hi, 0.12) } else { track }, CLEAR));
+        let kx = if on { b.right() - 15 } else { b.x + 3 };
         self.cv.pxbox(
-            b,
-            &BoxStyle::new(t.code_bg, if hov { t.red } else { t.border }),
+            R::new(kx, b.y + 3, 12, 12),
+            &BoxStyle::new(if on { t.on_accent } else { t.text_dim }, CLEAR),
         );
-        if on {
-            self.cv.fill(R::new(b.x + 4, b.y + 4, 8, 8), t.ember);
-        }
         self.text_in(
             font::PX,
-            R::new(r.x + 26, r.y + 2, r.w - 26, 20),
+            R::new(r.x + 40, r.y + 2, r.w - 40, 20),
             text,
             if hov { t.text_hi } else { t.text },
         );
         if !hint.is_empty() {
             self.text_in(
                 font::PX,
-                R::new(r.x + 26, r.y + 22, r.w - 26, 16),
+                R::new(r.x + 40, r.y + 22, r.w - 40, 16),
                 hint,
                 t.text_faint,
             );
@@ -355,7 +350,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
             if hov {
                 t.surface_hi
             } else {
-                t.surface.lerp(t.border, 0.3)
+                t.surface_hi
             },
             2,
         );
@@ -380,7 +375,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let inner = R::new(r.x + 10, r.y, r.w - 20, r.h);
         let face = font::PX;
         let shown: String = if masked {
-            "■".repeat(f.text.chars().count())
+            "•".repeat(f.text.chars().count())
         } else {
             f.text.clone()
         };
@@ -421,7 +416,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         if focused && self.blink {
             let lh = self.f.line(face);
             self.cv.fill(
-                R::new(inner.x - shift + bw, r.y + (r.h - lh) / 2, 8, lh),
+                R::new(inner.x - shift + bw + 1, r.y + (r.h - lh) / 2, 2, lh),
                 t.ember,
             );
         }
@@ -432,11 +427,9 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
     /// шапка панели: квадрат-маркер, заголовок, справа — кнопки
     pub fn header(&mut self, r: R, icon: &str, title: &str, sub: &str) {
         let t = self.t;
-        self.cv.header(&t, r);
         let mut x = r.x + 10;
         if icon.is_empty() {
-            self.cv.fill(R::new(x, r.cy() - 3, 6, 6), t.red);
-            x += 14;
+            x += 6;
         } else {
             self.cv.icon(icon, x, r.cy() - 7, 2, t.red);
             x += 22;

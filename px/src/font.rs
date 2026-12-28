@@ -142,15 +142,20 @@ fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
 /// (Fonts::with заново) берёт те же страницы, а не отображает файлы ещё раз
 static MAPPED: std::sync::Mutex<Vec<(String, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
 
-static TINY5: &[u8] = include_bytes!("../../fonts/Tiny5.ttf");
-static DOTGOTHIC: &[u8] = include_bytes!("../../fonts/DotGothic16-Regular.ttf");
+static GEIST: &[u8] = include_bytes!("../../fonts/Geist-Regular.otf");
+/// высота прописной, под которую сделана вёрстка: к ней подгоняется кегль любого шрифта
+const CAP: f32 = 0.625;
 
 fn embedded(pat: &str) -> Option<FontRef<'static>> {
     match pat {
-        "Tiny5" => FontRef::try_from_slice(TINY5).ok(),
-        "DotGothic16" => FontRef::try_from_slice(DOTGOTHIC).ok(),
+        "Geist" => FontRef::try_from_slice(GEIST).ok(),
         _ => None,
     }
+}
+
+/// шрифт по умолчанию; «tiny5» и «dotgothic16» — из настроек прежних версий
+fn is_default(f: &str) -> bool {
+    ["", "geist", "tiny5", "dotgothic16"].contains(&f.to_lowercase().as_str())
 }
 
 /// шрифт отображается в память, а не читается: в RSS попадают только страницы нужных
@@ -185,12 +190,12 @@ fn load(file: &str, idx: u32) -> Option<(FontRef<'static>, &'static [u8])> {
 }
 
 impl Fonts {
-    /// Tiny5 и запасные
+    /// Geist и запасные
     pub fn new() -> Fonts {
         Fonts::with("")
     }
 
-    /// свой основной шрифт (семейство fontconfig); "" или Tiny5 — пиксельный по умолчанию
+    /// свой основной шрифт (семейство fontconfig); "" — вшитый Geist
     pub fn with(family: &str) -> Fonts {
         Self::build(family, false).expect("у шрифта интерфейса всегда есть запасные")
     }
@@ -206,7 +211,7 @@ impl Fonts {
         let mut srcs: Vec<Src> = vec![];
         let add =
             |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
-                // Tiny5 и DotGothic16 вшиты в бинарник: fontconfig для них не нужен
+                // Geist вшит в бинарник: fontconfig для него не нужен
                 if let Some(font) = embedded(pat) {
                     srcs.push(Src {
                         font,
@@ -231,7 +236,7 @@ impl Fonts {
             family.to_lowercase().as_str(),
             "sans" | "sans-serif" | "serif" | "monospace"
         );
-        let custom = if family.is_empty() || family.eq_ignore_ascii_case("tiny5") {
+        let custom = if is_default(family) {
             None
         } else {
             add(
@@ -241,29 +246,47 @@ impl Fonts {
                 &mut srcs,
             )
         };
-        if widget && custom.is_none() && !family.eq_ignore_ascii_case("tiny5") {
+        if widget && custom.is_none() && !is_default(family) {
             return None;
         }
-        let tiny = add("Tiny5", Some("tiny5"), true, &mut srcs);
-        if let (Some(c), Some(t)) = (custom, tiny) {
-            if !srcs[c].pixel {
-                if let (Some(a), Some(b)) = (cap(&srcs[t].font), cap(&srcs[c].font)) {
-                    srcs[c].k = (a / b).clamp(0.5, 1.5);
+        let geist = add("Geist", Some("geist"), false, &mut srcs);
+        for i in [custom, geist].into_iter().flatten() {
+            if !srcs[i].pixel {
+                if let Some(c) = cap(&srcs[i].font) {
+                    srcs[i].k = (CAP / c).clamp(0.5, 1.5);
                 }
             }
         }
-        let dot = add("DotGothic16", Some("dotgothic"), true, &mut srcs);
-        let mono = add("Monocraft", Some("monocraft"), true, &mut srcs).or_else(|| {
-            add(
-                "Terminess Nerd Font Mono",
-                Some("terminess"),
-                true,
-                &mut srcs,
-            )
-        });
-        let sans = add("sans-serif:lang=ru", None, false, &mut srcs);
-        let cjk = add("sans-serif:lang=ja", None, false, &mut srcs);
-        let emoji = add("emoji", None, false, &mut srcs);
+        // Запасные ищем по знаку, а не только по имени: fontconfig, где sans-serif перебит
+        // чужим правилом, отдаёт первый попавшийся файл — веб-шрифт со значками без букв
+        let mut fallback = |pats: &[&str], probe: char| -> Option<usize> {
+            pats.iter().find_map(|p| {
+                let i = add(p, None, false, &mut srcs)?;
+                if srcs[i].font.glyph_id(probe).0 != 0 {
+                    return Some(i);
+                }
+                srcs.pop();
+                None
+            })
+        };
+        let sans = fallback(
+            &["sans-serif:lang=ru:fontwrapper=SFNT", "Noto Sans", "DejaVu Sans"],
+            'Ж',
+        );
+        let cjk = fallback(
+            &[
+                "sans-serif:lang=ja:charset=754c:fontwrapper=SFNT",
+                ":charset=754c:fontwrapper=SFNT",
+            ],
+            '界',
+        );
+        let emoji = fallback(
+            &[
+                "emoji:charset=1f600:fontwrapper=SFNT",
+                ":charset=1f600:fontwrapper=SFNT",
+            ],
+            '😀',
+        );
         let chain = |xs: &[Option<usize>]| -> Vec<usize> {
             let mut v: Vec<usize> = vec![];
             for x in xs.iter().flatten() {
@@ -273,8 +296,8 @@ impl Fonts {
             }
             v
         };
-        let chain_px = chain(&[custom, tiny, mono, dot, sans, cjk, emoji]);
-        let chain_jp = chain(&[dot, tiny, cjk, sans]);
+        let chain_px = chain(&[custom, geist, sans, cjk, emoji]);
+        let chain_jp = chain(&[cjk, geist, sans]);
         let mut f = Fonts {
             ui_size: PX.px,
             srcs,
@@ -799,10 +822,11 @@ mod tests {
     #[test]
     fn ink_skips_trailing_column_and_narrow_one() {
         let mut f = Fonts::new();
-        // Tiny5 на 16: пиксель — 2 px, цифра 3×5 в шаге 4, «1» — 2×5
-        assert_eq!(f.width(PX, "11"), 16);
-        assert_eq!(f.ink(PX, "11"), Some((0, 12)));
-        assert_eq!(f.ink(PX, "12"), Some((0, 14)));
+        // цифры стоят в клетках одной ширины, а рамка — по нарисованному, без пустых краёв
+        let w = f.width(PX, "11");
+        assert_eq!(w, f.width(PX, "88"));
+        let (lo, ink) = f.ink(PX, "11").unwrap();
+        assert!(lo >= 0 && ink > 0 && lo + ink <= w + 1, "{lo} {ink} {w}");
         assert_eq!(f.ink(PX, " "), None);
     }
 }

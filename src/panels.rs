@@ -169,11 +169,24 @@ impl App {
     /// всплывашка бара; at — точка на мониторе у модуля, который её открыл (x — середина у верхнего и
     /// нижнего бара, y — у бокового)
     pub fn open_popup(&mut self, kind: &'static str, out: &str, at: (i32, i32)) {
+        // у вентилятора своего окошка больше нет: он в «системе»
+        let kind = if kind == "fan" { "sys" } else { kind };
+        let kind = if crate::control::OLD_PAGES || !crate::control::is_tab(kind) || crate::barpop::has(kind) {
+            kind
+        } else {
+            "control"
+        };
+        // Wallhaven — вкладка окна обоев
+        if kind == "wallhaven" {
+            if crate::features::WALLHAVEN {
+                self.walls_at(out, at, true);
+            }
+            return;
+        }
         if kind == "bat" && self.st.sys.bat.is_none() && self.st.profiles.is_none() {
             return;
         }
         if kind == "cal" { self.record_find_drafts(); }
-        self.st.ctl_out = false;
         // островок ещё сворачивается — довернуть сразу: щелчок по нему раскроет заново
         if self.st.island.closing.is_some() {
             self.close_popup_now();
@@ -183,7 +196,30 @@ impl App {
         }
         let same = self.st.popup_is(kind);
         // панель уже открыта на другой вкладке: переключить на месте — размер у всех один
-        if !same
+        // главная панели — своего размера: в ней и из неё не переключиться на месте
+        let (kind_main, at) = if kind == "control" && !crate::bar::vert(&self.st.set) {
+            // как шторка: у правого края; кнопку поставили слева или в середину — под ней
+            let near = |l: &[String]| l.iter().any(|m| m == crate::status::ID);
+            let own = near(&self.st.set.bar_left) || near(&self.st.set.bar_center);
+            (true, (if own { at.0 } else { self.output_size(out).0 }, at.1))
+        } else {
+            (kind == "control", at)
+        };
+        if kind_main || crate::barpop::has(kind) {
+            let (bt, _, bb, _) = self.bar_reserve(out);
+            self.st.ctl_room = self.output_size(out).1 - bt - bb - 24;
+            self.st.ctl_edit = None;
+            self.st.ctl_fill.set([None; 2]);
+            self.st.ctl_bt = Default::default();
+            self.st.ctl_quick = Default::default();
+            self.st.ctl_anim = Default::default();
+            self.st.note_list = Default::default();
+            self.st.ctl_anim.opened = Some(std::time::Instant::now());
+        }
+        // страницы прежней панели менялись на месте; новые окошки — каждое своё: прежнее закрыть,
+        // это открыть
+        if crate::control::OLD_PAGES
+            && !same
             && crate::control::is_tab(kind)
             && self
                 .st
@@ -276,6 +312,9 @@ impl App {
         if let Some(s) = self.surfs.get_mut(&id) {
             s.margin = (x, y - 12);
             s.applied = s.margin;
+            if kind_main || crate::barpop::has(kind) {
+                s.anchor_side = "shade".into();
+            }
         }
     }
 
@@ -295,25 +334,37 @@ impl App {
         // модули бара рисуют, открыта ли их всплывашка (стрелка трея, календарь)
         self.dirty(&SKind::Bar);
         match kind {
-            "bat" => {
-                self.power_profiles(None);
-                if self.st.sys.bat.is_some() {
-                    self.bat_limit_read();
-                    self.battery_history_opened();
-                }
+            "bat" => self.battery_refresh(),
+            "control" => {
+                net::refresh_bt(self.tx.clone());
             }
-            "net" => net::refresh_wifi(self.tx.clone()),
-            "bt" => net::refresh_bt(self.tx.clone()),
+            "net" => {
+                self.st.wifi_target.clear();
+                self.st.wifi_pass.clear();
+                self.st.field_focus = None;
+                net::refresh_wifi(self.tx.clone())
+            }
+            "bt" => {
+                self.bt_unfold();
+                net::refresh_bt(self.tx.clone())
+            }
             "cal" => {
-                // история показана — прочитано
+                // уведомления показаны — прочитано; карточки поверх окошка не нужны
                 self.st.notifs.seen = Some(std::time::Instant::now());
+                self.notifs_to_panel();
                 self.st.cal_month = 0;
+                self.st.pop = Default::default();
                 self.st.notif_scroll = 0;
                 self.st.cal_pick = None;
             }
-            "wallhaven" => self.wh_opened(),
             "fan" => self.st.fan.sample(),
-            "sys" => self.st.procs.sample(),
+            "sys" => {
+                // замер вне очереди сдвинул бы график: только если истории ещё нет
+                if self.st.fan.h_pct.v.is_empty() {
+                    self.st.fan.sample();
+                }
+                self.st.procs.sample()
+            }
             crate::screen_time_ui::KIND => {
                 self.screen_time_tick(std::time::Instant::now());
             }
@@ -327,7 +378,14 @@ impl App {
         let Some(p) = self.st.popup.as_mut() else {
             return;
         };
-        if p.kind == kind || !crate::control::is_tab(p.kind) {
+        if !crate::control::OLD_PAGES || p.kind == kind || !crate::control::is_tab(p.kind) {
+            return;
+        }
+        if kind == "control" || p.kind == "control" {
+            let out = p.out.clone();
+            let at = self.popup_at;
+            self.close_popup_now();
+            self.open_popup(kind, &out, at);
             return;
         }
         p.kind = kind;
@@ -404,6 +462,7 @@ impl App {
     pub fn close_popup_now(&mut self) {
         self.wifi_qr_clear();
         self.st.island.closing = None;
+        self.st.ctl_edit = None;
         if self.st.popup.take().is_some() {
             self.st.drop = None;
             self.dirty(&SKind::Bar);

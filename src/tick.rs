@@ -238,12 +238,18 @@ impl App {
                 self.dirty(&SKind::Popup);
             }
             self.wifi_qr_sync();
+            // мощность и время меняются каждую секунду
+            if crate::quick::battery_open(&self.st) {
+                self.dirty(&SKind::Popup);
+            }
             if self.st.popup_is("sys") || crate::island::shows_sys(&self.st) {
                 self.st.procs.sample();
             }
             // вентилятор: история копится, пока модуль в баре, — открытая всплывашка видит прошлое
             if crate::features::FAN
                 && (self.st.runtime_settings().on_bar("fan")
+                    || self.st.runtime_settings().load_has("fan")
+                    || self.st.popup_is("sys")
                     || self.st.popup_is("fan")
                     || crate::island::shows_fan(&self.st))
             {
@@ -364,6 +370,8 @@ impl App {
             self.sync_notifs();
         }
         self.dock_tick();
+        self.caffeine_tick();
+        self.dnd_tick();
         self.island_tick();
         self.peek_tick();
         if let Some((_, t)) = self.st.osd {
@@ -397,7 +405,8 @@ impl App {
                                 .any(|m| m == "gpu")
                         } else {
                             s.on_bar("gpu")
-                        }))))
+                        }))
+                    || (!self.st.bar_hidden && !crate::island::on(s) && s.load_has("gpu"))))
     }
 
     // ── простой: замок и гашение экрана ─────────────────────────────────────

@@ -522,8 +522,8 @@ mod tests {
                 px(90) as u32,
                 image::Rgba([31, 32, 33, 255]),
             );
-            let span = R::new(px(17), px(18), px(87), px(15));
-            let neighbor = R::new(px(112), px(18), px(30), px(36));
+            let span = R::new(px(17), px(18), px(99), px(15));
+            let neighbor = R::new(px(124), px(18), px(30), px(36));
             let goal = "Подарочные подписки";
             let v = Preview::with_scale(&source, &[span], &[neighbor], 1.);
             let mut f = Fonts::new();
@@ -539,7 +539,7 @@ mod tests {
                 goal
             );
             assert!(!got.lines[1].paint_blur);
-            assert!(got.lines[1].bounds.right() <= 112);
+            assert!(got.lines[1].bounds.right() <= 124);
             let below = R::new(px(20), px(39), px(30), px(12));
             let v = Preview::with_scale(&source, &[span], &[neighbor, below], 1.);
             let got = v.lines(&mut f, (200, 90), goal);

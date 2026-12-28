@@ -287,6 +287,8 @@ pub struct View {
     isle: bool,
     float: bool,
     shade: bool,
+    /// на сколько бар толще полосы, из которой растёт полка: она начинается ниже на столько же
+    lead: i32,
 }
 
 impl View {
@@ -299,23 +301,25 @@ impl View {
         // плашка короче поверхности на тень — её середина чуть раньше
         // плашка островка одна — она и раздувается; висящий вплотную к краю и без тени
         let float = if island { !set.island_hang } else { set.bar_float };
-        let shade = if island { float } else { thin > BAR_H };
+        let own = crate::bar::thick(set);
+        let shade = if island { float } else { thin > own };
         View {
             edge: crate::bar::edge(set),
             mid: (long - if shade || island { crate::bar::SHADE } else { 0 }) / 2,
             // висящий островок лежит у самого края поверхности, у остальных за плашкой ещё тень
-            far: extra + if island && !float { thin } else { BAR_H },
+            far: extra + if island && !float { thin } else { own },
             extra,
             isle: island || crate::bar::split(set),
             float,
             shade,
+            lead: own - BAR_H,
         }
     }
     fn side(&self) -> bool {
         matches!(self.edge, "left" | "right")
     }
     fn r(&self, x: i32, y: i32, w: i32, h: i32) -> R {
-        let x = self.mid + x - W / 2;
+        let (x, y) = (self.mid + x - W / 2, y + self.lead);
         match self.edge {
             "bottom" => R::new(x, self.far - y - h, w, h),
             "left" => R::new(y, x, h, w),
@@ -325,12 +329,12 @@ impl View {
     }
     /// точка поверхности — в (от середины бара, вглубь)
     pub fn back(&self, x: f64, y: f64) -> (f64, f64) {
-        let (mid, far) = (self.mid as f64, self.far as f64);
+        let (mid, far, lead) = (self.mid as f64, self.far as f64, self.lead as f64);
         match self.edge {
-            "bottom" => (x - mid, far - y),
-            "left" => (y - mid, x),
-            "right" => (y - mid, far - x),
-            _ => (x - mid, y),
+            "bottom" => (x - mid, far - y - lead),
+            "left" => (y - mid, x - lead),
+            "right" => (y - mid, far - x - lead),
+            _ => (x - mid, y - lead),
         }
     }
     /// сдвиг самого бара: у нижнего и правого он за полкой
@@ -427,7 +431,9 @@ fn flow(ui: &mut Ui, st: &State, v: &View) -> Vec<R> {
                 continue;
             }
             if let Some(kind) = at(from, j) {
-                runs.push((v.r(from * P, BAR_H + j * P, (i - from) * P, P), kind));
+                // толстый бар: раздутая плашка достаёт до самого его края
+                let up = if v.isle && j == -NB { v.lead.max(0) } else { 0 };
+                runs.push((v.r(from * P, BAR_H + j * P - up, (i - from) * P, P + up), kind));
             }
             from = i;
         }

@@ -1,0 +1,1686 @@
+// Новое окно настроек по макету Nothing: слева крупный заголовок, поиск и вкладки карточками,
+// справа строки карточками. Здесь только то, что уже переделано под новый вид; остальное живёт в
+// прежнем окне (settings::draw), туда ведёт строка «Старые настройки».
+
+use crate::app::{SKind, State};
+use crate::font::{px, PX};
+use crate::gfx::{BoxStyle, RoundBox, C, R};
+use crate::settings::{scroll_of, scrollbar, tab, Tab};
+use crate::theme::{CLEAR, PRESETS};
+use crate::ui::{Act, Cur, Ui};
+
+/// строка слева и справа одной высоты; с пояснением — выше
+pub(crate) const LINE: i32 = 40;
+const TALL: i32 = 54;
+pub(crate) const RAD: i32 = 26;
+/// где начинаются карточки: под заголовками
+const TOP: i32 = 112;
+
+pub const TABS: &[Tab] = &[
+    tab("color", "тема и цвет", "drop", color, "тема, светлая, тёмная, палитра, тон, цвет, акцент, свой цвет, hex, палитра из обоев, цвета обоев, прозрачность, плотность, яркость, затемнение, программы, перекраска, терминал, kitty, Ghostty, foot, GTK, Qt, niri, Hyprland, рамки окон, значки папок, VS Code, Zed, Neovim, Discord, Telegram, Firefox, Zen, Spotify, шаблоны"),
+    tab("wall", "обои", "image", crate::wallnew::tab, "обои, картинка, монитор, подгонка, окраска, затемнение, смена, длительность, папка, Wallhaven, ключ API"),
+    tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
+    tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
+    tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
+    tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
+    tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
+];
+
+/// «О шелле» внизу списка: сама страница и всё о шелле вкладками сверху неё
+pub const ABOUT: &[Tab] = &[
+    tab("about", "о шелле", "about", crate::aboutnew::tab, "о шелле, версия, память, модули, лог, железо, процессор, видеокарта, система"),
+    tab("update", "обновление", "down", crate::aboutpages::update, "обновление, сборка, папка, модули, версия, откат"),
+    tab("news", "что нового", "text", crate::aboutpages::whats_new, "новое, что нового, изменения, релиз, версия"),
+    tab("config", "конфигурация", "save", crate::aboutpages::config, "конфигурация, импорт, экспорт, JSON, копии, резервные, бэкап, сохранить, вернуть, файл настроек"),
+    tab("debug", "отладка", "bug", crate::debug::tab, "отладка, debug, проверка, уведомление, зоны, перезапустить"),
+];
+
+/// карточки списка: сколько вкладок в каждой подряд
+const GROUPS: &[usize] = &[4, 3];
+
+/// меньше этого окно не сжать
+pub const MIN: (i32, i32) = (640, 420);
+
+/// размер по макету, но не больше места на экране (с запасом на рамку и зазоры)
+pub fn window_size((w, h): (i32, i32)) -> (i32, i32) {
+    ((w - 48).clamp(MIN.0, 1240), (h - 48).clamp(MIN.1, 848))
+}
+
+pub fn has(id: &str) -> bool {
+    all().any(|t| t.id == id)
+}
+
+/// все вкладки нового окна
+pub fn all() -> impl Iterator<Item = &'static Tab> {
+    TABS.iter().chain(ABOUT)
+}
+
+fn side_w(w: i32) -> i32 {
+    (w * 24 / 100).clamp(190, 236)
+}
+
+/// видимая часть страницы — общая для рисования и колеса
+pub fn body_rect(w: i32, h: i32) -> R {
+    let x = side_w(w) + 24;
+    R::new(x, TOP, (w - x - 28).max(1), (h - TOP - 20).max(1))
+}
+
+/// строка карточки: у первой скруглён верх, у последней низ
+pub(crate) fn plate(ui: &mut Ui, r: R, first: bool, last: bool, fill: C) {
+    if first && last {
+        let rad = RAD.min(r.h / 2);
+        ui.cv.pxbox(r, &BoxStyle::new(fill, CLEAR).radius(rad));
+    } else {
+        ui.cv.round_box(
+            r,
+            &RoundBox {
+                cell: 2,
+                rad: RAD / 3,
+                corners: [first, first, last, last],
+                fill,
+                outline: CLEAR,
+                shadow: 0,
+            },
+        );
+    }
+}
+
+pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
+    // подписи окна — с большой буквы, все разом
+    ui.tr = crate::i18n::tr_cap;
+    let t = ui.t;
+    let fr = R::new(0, 0, w, h);
+    // до самых углов: окно скругляет компоновщик, своё скругление оставляло бы щель до его рамки
+    ui.cv.fill(fr, t.glass_bg());
+    if t.glass_bg().a() < 255 {
+        ui.cv.blur_rect(fr, 0);
+    }
+    ui.zone(fr, Act::Block, Cur::Default);
+    // за верх окно двигают
+    ui.zone(R::new(0, 0, w, TOP - 52), Act::MDrag, Cur::Default);
+
+    side(ui, st, w, h);
+
+    let tb = all().find(|x| x.id == st.stab).unwrap_or(&TABS[0]);
+    let about = ABOUT.iter().any(|x| x.id == tb.id);
+    let body = body_rect(w, h);
+    let close = R::new(body.right() - 36, 40, 36, 36);
+    ui.text_in(
+        px(28),
+        R::new(body.x + 8, 32, body.w - 64, 52),
+        if about { ABOUT[0].name } else { tb.name },
+        t.text_hi,
+    );
+    let hov = ui.hover(close);
+    ui.cv.pxbox(
+        close,
+        &BoxStyle::new(if hov { t.surface_hi } else { t.surface }, CLEAR).radius(18),
+    );
+    ui.cv
+        .icon_px("close", close.x + 8, close.y + 8, 20, t.text_hi);
+    ui.zone(close, Act::Settings, Cur::Pointer);
+
+    let off = scroll_of(st);
+    ui.zone(
+        R::new(body.x, body.y, w - body.x, h - body.y),
+        Act::SScroll,
+        Cur::Default,
+    );
+    ui.cv
+        .push_clip(R::new(body.x - 4, body.y, body.w + 8, h - body.y));
+    ui.cv.reach = i32::MIN;
+    let mut page = R::new(body.x, body.y - off, body.w, body.h);
+    if about {
+        page = about_tabs(ui, st, page, tb.id);
+    }
+    (tb.draw)(ui, st, page);
+    let full = if ui.cv.reach == i32::MIN {
+        body.h
+    } else {
+        (ui.cv.reach + off + 12 - body.y).max(body.h)
+    };
+    st.sscroll_h.set(full);
+    ui.cv.pop_clip();
+    scrollbar(
+        ui,
+        R::new(body.right() + 12, body.y, 4, body.h),
+        body.h,
+        full,
+        off,
+    );
+    crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
+}
+
+/// видимая часть списка вкладок — общая для рисования и колеса
+pub fn list_rect(w: i32, h: i32) -> R {
+    let y = TOP + 36 + 12;
+    R::new(0, y, side_w(w), (h - y - 12 - 2 * LINE - 14).max(1))
+}
+
+fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
+    let t = ui.t;
+    let sw = side_w(w);
+    let (x, cw) = (16, sw - 16);
+    ui.text_in(
+        px(28),
+        R::new(x + 6, 32, cw - 6, 52),
+        "настройки",
+        t.text_hi,
+    );
+    ui.field(
+        R::new(x, TOP, cw, 36),
+        &st.set_search,
+        "поиск настроек",
+        st.field_focus == Some("set_search"),
+        false,
+        Act::SField("set_search"),
+    );
+    let shown = crate::settings::visible(st);
+    let rh = LINE;
+    let list = list_rect(w, h);
+    let mut y = list.y - st.stab_scroll;
+    let mut from = 0;
+    ui.zone(list, Act::SSideScroll, Cur::Default);
+    ui.cv.push_clip(list);
+    let find = !st.set_search.text.trim().is_empty();
+    let mut rail: Vec<(R, (bool, bool), &Tab)> = vec![];
+    for n in GROUPS {
+        let tabs: Vec<&Tab> = TABS[from..from + n]
+            .iter()
+            .filter(|x| shown.iter().any(|s| s.id == x.id))
+            .collect();
+        from += n;
+        for (i, tb) in tabs.iter().enumerate() {
+            rail.push((R::new(x, y, cw, rh), (i == 0, i + 1 == tabs.len()), tb));
+            y += rh + 2;
+        }
+        if !tabs.is_empty() {
+            y += 10;
+        }
+    }
+    // заливка перетекает и между карточками, и вниз, к «о шелле»
+    let low = R::new(x, h - 14 - LINE, cw, LINE);
+    let about = ABOUT.iter().any(|x| x.id == st.stab);
+    let spans: Vec<(i32, i32)> = rail.iter().map(|r| (r.0.y, r.0.bottom())).chain([(low.y, low.bottom())]).collect();
+    let now = if about {
+        Some(rail.len())
+    } else {
+        rail.iter().position(|r| st.stab == r.2.id || (!has(st.stab) && r.2.id == TABS[0].id))
+    };
+    let band = crate::glide::band(ui, st, "side", list.y - st.stab_scroll, &spans, now);
+    for (r, ends, tb) in &rail {
+        item(ui, *r, *ends, tb.icon, tb.name, band, Act::STab(tb.id));
+    }
+    if shown.is_empty() {
+        ui.text_in(PX, R::new(x + 12, y, cw - 12, 30), "ничего не нашлось", t.text_dim);
+    }
+    ui.cv.pop_clip();
+    st.stab_h.set(y + st.stab_scroll - list.y);
+    // внизу всегда: прежнее окно и «о шелле». При поиске строка ведёт к найденной вкладке
+    let old = R::new(x, h - 14 - 2 * LINE - 2, cw, LINE);
+    item(ui, old, (true, false), "gear", "старые настройки", None, Act::Upd("dbg_set_old"));
+    let hot = ABOUT.iter().map(|t| t.id).find(|id| crate::about::news(st, id));
+    let hit = ABOUT.iter().map(|t| t.id).find(|id| find && shown.iter().any(|s| s.id == *id));
+    item(ui, low, (false, true), "about", ABOUT[0].name, band, Act::STab(hit.or(hot).unwrap_or("about")));
+    if let Some(id) = hot.filter(|_| !about) {
+        crate::about::dot(ui, st, id, low.right() - 22, low.cy());
+    }
+}
+
+/// строка списка вкладок. band — где сейчас заливка выбора: строка светлая ровно под ней
+pub(crate) fn item(ui: &mut Ui, r: R, ends: (bool, bool), icon: &str, name: &str, band: Option<(i32, i32)>, act: Act) {
+    let t = ui.t;
+    let paint = |ui: &mut Ui, fill: C, ink: C| {
+        plate(ui, r, ends.0, ends.1, fill);
+        ui.cv.icon_px(icon, r.x + 12, r.cy() - 10, 20, ink);
+        ui.text_in(PX, R::new(r.x + 42, r.y, r.w - 50, r.h), name, ink);
+    };
+    let lit = band.map_or(R::new(0, 0, 0, 0), |(lo, hi)| R::new(r.x, lo, r.w, hi - lo).inter(&r));
+    if lit.h < r.h {
+        let (fill, ink) = if ui.hover(r) { (t.surface_hi, t.text_hi) } else { (t.surface, t.text) };
+        paint(ui, fill, ink);
+    }
+    if lit.h > 0 {
+        ui.cv.push_clip(lit);
+        paint(ui, t.red, t.on_accent);
+        ui.cv.pop_clip();
+    }
+    ui.zone(r, act, Cur::Pointer);
+}
+
+// ── строки ──────────────────────────────────────────────────────────────────
+
+pub(crate) enum Kind<'a> {
+    Toggle(bool, Act),
+    /// варианты одной капсулой: подпись, выбран ли, действие
+    Choice(Vec<(&'a str, bool, Act)>),
+    /// доля 0..1, подпись внутри, действие
+    Slider(f32, String, Act),
+    /// список: что выбрано
+    Pick(String, Act),
+    /// кружки тонов
+    Tones,
+    Press(Act),
+    /// кнопки справа: подпись, главная ли, доступна ли, действие
+    Pills(Vec<(String, bool, bool, Act)>),
+    /// просто значение справа
+    Value(String),
+    /// число с «−» и «+» (ключ num_btn)
+    Step(String, &'static str),
+    /// образцы курсора этой темы
+    Cursor(String),
+    /// цвета обоев: щелчок берёт цвет, последним — второй акцент
+    Wall,
+    /// свой цвет: поле, образец, «применить»
+    Hex,
+    /// свой шаблон с этим номером: включить, убрать, в корзину
+    Tmpl(usize),
+    /// варианты картинками: настройка дока, а у каждого — значение, подпись, выбран ли, действие
+    Pics(&'static str, Vec<(&'static str, &'a str, bool, Act)>),
+}
+
+/// картинки варианта: высота, подпись под ней
+const PIC: i32 = 76;
+
+pub(crate) struct Row<'a> {
+    pub name: &'a str,
+    pub sub: &'a str,
+    pub kind: Kind<'a>,
+    /// значок слева: программы из темы или свой
+    pub icon: &'a str,
+}
+
+pub(crate) fn row<'a>(name: &'a str, kind: Kind<'a>) -> Row<'a> {
+    Row { name, sub: "", kind, icon: "" }
+}
+
+/// карточка из строк; возвращает y следующей
+pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Vec<Row>) -> i32 {
+    let t = ui.t;
+    let n = rows.len();
+    for (i, o) in rows.into_iter().enumerate() {
+        // широкий выбор не влезает рядом с подписью — встаёт под ней
+        let need = match &o.kind {
+            Kind::Choice(v) => 6 + v.iter().map(|c| ui.w(PX, c.0) + 24).sum::<i32>(),
+            Kind::Slider(..) => (w * 2 / 5).clamp(140, 220),
+            Kind::Tones => PRESETS.len() as i32 * 34,
+            Kind::Wall => (st.wall_cands.len() as i32 + 1) * 34 + 16,
+            Kind::Hex => 250,
+            Kind::Step(..) => 118,
+            Kind::Pills(v) => v.iter().map(|p| ui.w(PX, &p.0) + 36).sum::<i32>() - 8,
+            _ => 0,
+        };
+        let below = need > 0 && ui.w(PX, o.name) + need + 48 > w;
+        // картинки: сколько в ряд и сколько рядов
+        let (cols, lines) = match &o.kind {
+            Kind::Pics(_, v) => {
+                let n = v.len() as i32;
+                let cols = if (w - 22) / n.max(1) >= 94 { n } else { (n + 1) / 2 };
+                (cols, (n + cols - 1) / cols)
+            }
+            _ => (1, 0),
+        };
+        let pics = lines > 0;
+        let cursor = matches!(o.kind, Kind::Cursor(_));
+        let h = match (below, o.sub.is_empty()) {
+            _ if pics => LINE + lines * (PIC + 34),
+            _ if cursor => LINE + PIC + 14,
+            (true, _) => 78,
+            (_, true) if o.icon.is_empty() => LINE,
+            (_, true) => LINE + 6,
+            _ => TALL,
+        };
+        let r = R::new(x, y, w, h);
+        let whole = matches!(o.kind, Kind::Toggle(..) | Kind::Pick(..) | Kind::Press(..));
+        let hov = whole && ui.hover(r);
+        plate(ui, r, i == 0, i + 1 == n, if hov { t.surface_hi } else { t.surface });
+        let line = R::new(r.x + 16, r.y, r.w - 32, if below || pics || cursor { LINE } else { h });
+        let mut tx = line.x;
+        if !o.icon.is_empty() {
+            let c = R::new(line.x - 4, r.cy() - 16, 32, 32);
+            if ui.ic.has_app(o.icon) {
+                ui.app_icon(o.icon, c.x + 2, c.y + 2, 28, 1.0);
+            } else {
+                // значка программы в теме нет — свой кружок
+                ui.cv.pxbox(c, &BoxStyle::new(t.surface_hi, CLEAR).radius(16));
+                let own = if hikari_px::glyphs::has_icon(o.icon) { o.icon } else { "term" };
+                ui.cv.icon_px(own, c.x + 7, c.y + 7, 18, t.text_hi);
+            }
+            tx = c.right() + 12;
+        }
+        // справа — переключатель, у шаблона — кнопки
+        let tw = line.right() - tx - match o.kind {
+            Kind::Tmpl(_) => 190,
+            Kind::Pills(_) => need + 12,
+            _ => 56,
+        };
+        if o.sub.is_empty() {
+            ui.text_in(PX, R::new(tx, line.y, line.right() - tx, line.h), o.name, t.text);
+        } else {
+            ui.text_in(PX, R::new(tx, line.y + 7, tw, 20), o.name, t.text);
+            ui.text_in(PX, R::new(tx, line.y + 27, tw, 20), o.sub, t.text_dim);
+        }
+        let at = |cw: i32, ch: i32| {
+            if below {
+                R::new(line.x, r.y + LINE, cw.min(line.w), ch)
+            } else {
+                R::new(line.right() - cw, r.cy() - ch / 2, cw, ch)
+            }
+        };
+        match o.kind {
+            Kind::Toggle(on, act) => {
+                switch(ui, at(40, 24), on);
+                ui.zone(r, act, Cur::Pointer);
+            }
+            Kind::Choice(v) => {
+                let b = at(need, 30);
+                ui.cv
+                    .pxbox(b, &BoxStyle::new(t.border, CLEAR).radius(15));
+                let mut cx = b.x + 3;
+                let cells: Vec<(R, Act)> = v
+                    .iter()
+                    .map(|x| {
+                        let w = ui.w(PX, x.0) + 24;
+                        cx += w;
+                        (R::new(cx - w, b.y + 3, w, 24), x.2.clone())
+                    })
+                    .collect();
+                let now = v.iter().position(|x| x.1);
+                // строк с одним именем на вкладке бывает две: различает их первое действие
+                let key = format!("{}/{}/{:?}", st.stab, o.name, v[0].2);
+                crate::glide::track(ui, st, &key, &cells, now, t.text, &|ui, i, c, ink| {
+                    ui.text_center(PX, c, v[i].0, ink);
+                });
+            }
+            Kind::Slider(v, text, act) => {
+                let b = at(if below { line.w } else { need }, 28);
+                ui.cv
+                    .pxbox(b, &BoxStyle::new(t.border, CLEAR).radius(14));
+                let fw = ((b.w as f32 * v.clamp(0.0, 1.0)) as i32).clamp(b.h.min(b.w), b.w);
+                let fill = R::new(b.x, b.y, fw, b.h);
+                ui.cv
+                    .pxbox(fill, &BoxStyle::new(t.red, CLEAR).radius(14));
+                // число справа двухцветное: край заливки может пройти через него
+                let num = R::new(b.x + 13, b.y, b.w - 26, b.h);
+                for (half, ink) in [
+                    (fill, t.on_accent),
+                    (R::new(fill.right(), b.y, b.right() - fill.right(), b.h), t.text),
+                ] {
+                    if half.w > 0 {
+                        ui.cv.push_clip(half);
+                        ui.text_right(PX, num, &text, ink);
+                        ui.cv.pop_clip();
+                    }
+                }
+                ui.zone(b, act, Cur::Pointer);
+            }
+            Kind::Pick(v, act) => {
+                let vw = ui.w(PX, &v);
+                ui.cv
+                    .icon_px("down", line.right() - 18, r.cy() - 9, 18, t.text_dim);
+                ui.text_in(
+                    PX,
+                    R::new(line.right() - 25 - vw, r.y, vw + 2, r.h),
+                    &v,
+                    t.text_dim,
+                );
+                ui.zone(r, act, Cur::Pointer);
+            }
+            Kind::Tones => {
+                let own = !st.set.accent.is_empty() || st.set.wall_accent;
+                let b = at(need, 30);
+                let step = (b.w / PRESETS.len() as i32).min(34);
+                for (i, p) in PRESETS.iter().enumerate() {
+                    let c = R::new(b.right() - (PRESETS.len() - i) as i32 * step + step - 30, b.y, 30, 30);
+                    swatch(ui, c, C(0xff00_0000 | p.accent), !own && st.set.palette == p.id);
+                    ui.zone(c, Act::SPreset(i), Cur::Pointer);
+                }
+            }
+            Kind::Pills(v) => {
+                let b = at(need, 30);
+                let mut x = b.x;
+                for (s, main, live, act) in v {
+                    let w = ui.w(PX, &s) + 28;
+                    pill(ui, R::new(x, b.y, w, 30), &s, main, live, act);
+                    x += w + 8;
+                }
+            }
+            Kind::Value(v) => {
+                // пути и числа — как есть
+                let vw = ui.f.width(PX, &v).min(line.w * 2 / 3);
+                ui.cv
+                    .text_in(ui.f, PX, R::new(line.right() - vw, r.y, vw + 2, r.h), &v, t.text_dim);
+            }
+            Kind::Step(v, key) => {
+                let b = at(118, 30);
+                ui.cv.pxbox(b, &BoxStyle::new(t.border, CLEAR).radius(15));
+                for (c, icon, d) in [(R::new(b.x, b.y, 30, 30), "min", -1), (R::new(b.right() - 30, b.y, 30, 30), "plus", 1)] {
+                    if ui.hover(c) {
+                        ui.cv.pxbox(c, &BoxStyle::new(t.dim, CLEAR).radius(15));
+                    }
+                    ui.cv.icon_px(icon, c.x + 7, c.y + 7, 16, t.text_hi);
+                    ui.zone(c, Act::SNum(key, d), Cur::Pointer);
+                }
+                ui.text_center(PX, b, &v, t.text);
+            }
+            Kind::Cursor(theme) => {
+                let theme = if theme.is_empty() { "default" } else { &theme };
+                let n = crate::settabs::SHAPES.len() as i32;
+                let b = R::new(line.x, line.bottom() - 2, line.w, PIC);
+                ui.cv.pxbox(b, &BoxStyle::new(t.surface_hi, CLEAR).radius(16));
+                for (i, names) in crate::settabs::SHAPES.iter().enumerate() {
+                    let c = R::new(b.x + i as i32 * b.w / n, b.y, b.w / n, b.h);
+                    let Some(img) = crate::cursor::shot(theme, names, 48) else { continue };
+                    let k = (40.0 / img.w.max(img.h) as f32).min(1.0);
+                    let (w, h) = ((img.w as f32 * k) as i32, (img.h as f32 * k) as i32);
+                    ui.cv
+                        .image_smooth(&img, R::new(c.x + (c.w - w) / 2, c.y + (c.h - h) / 2, w, h), 1.0);
+                }
+            }
+            Kind::Wall => {
+                let b = at(need, 30);
+                let picked = crate::theme::parse_hex(&st.set.accent);
+                for (i, c) in st.wall_cands.iter().enumerate() {
+                    let c0 = R::new(b.x + i as i32 * 34, b.y, 30, 30);
+                    let on = st.set.wall_accent && picked == Some(*c);
+                    swatch(ui, c0, C(0xff00_0000 | c), on);
+                    ui.zone(c0, Act::SWallPick(i, st.wall_cands_job), Cur::Pointer);
+                }
+                // второй акцент — за чертой, его не выбирают
+                let x = b.right() - 30;
+                ui.cv.fill(R::new(x - 11, b.y + 5, 1, 20), t.dim);
+                swatch(ui, R::new(x, b.y, 30, 30), t.accent2, false);
+            }
+            Kind::Hex => {
+                let b = at(need, 30);
+                let own = crate::theme::parse_hex(&st.hex.text);
+                if let Some(h) = own {
+                    swatch(ui, R::new(b.x, b.y, 30, 30), C(0xff00_0000 | h), false);
+                }
+                let f = R::new(b.x + 36, b.y, 104, 30);
+                ui.field(f, &st.hex, "#rrggbb", st.field_focus == Some("hex"), false, Act::SField("hex"));
+                pill(ui, R::new(f.right() + 8, b.y, b.right() - f.right() - 8, 30), "применить", own.is_some(), own.is_some(), Act::SCycle("hex_apply"));
+            }
+            Kind::Tmpl(i) => {
+                let free = st.config_test.is_none();
+                let Some(tp) = st.templates.get(i) else { continue };
+                let (a, z) = (R::new(line.right() - 178, r.cy() - 15, 86, 30), R::new(line.right() - 86, r.cy() - 15, 86, 30));
+                if tp.pending {
+                    pill(ui, a, "включить", true, free, Act::STmplEnable(i));
+                    pill(ui, z, "убрать", false, free, Act::STmplDrop(i));
+                } else if st.tmpl_ask.as_deref() == Some(tp.name.as_str()) {
+                    pill(ui, a, "в корзину", true, free, Act::STmplTrash(i));
+                    pill(ui, z, "оставить", false, true, Act::SCycle("tmpl_keep"));
+                } else {
+                    let c = R::new(line.right() - 32, r.cy() - 16, 32, 32);
+                    if ui.hover(c) {
+                        ui.cv.pxbox(c, &BoxStyle::new(t.dim, CLEAR).radius(16));
+                    }
+                    ui.cv.icon_px("trash", c.x + 7, c.y + 7, 18, t.text_dim);
+                    ui.zone(c, Act::STmplDel(i), Cur::Pointer);
+                }
+            }
+            Kind::Pics(key, v) => {
+                let gap = 10;
+                let w = (line.w - (cols - 1) * gap) / cols;
+                for (i, (value, name, on, act)) in v.into_iter().enumerate() {
+                    let (cx, cy) = (i as i32 % cols, i as i32 / cols);
+                    let c = R::new(line.x + cx * (w + gap), line.bottom() - 2 + cy * (PIC + 34), w, PIC);
+                    let all = R::new(c.x, c.y, c.w, PIC + 26);
+                    let hov = ui.hover(all);
+                    if on || hov {
+                        // кольцо с просветом, как у кружков тона
+                        let ring = R::new(c.x - 4, c.y - 4, c.w + 8, c.h + 8);
+                        ui.cv
+                            .pxbox(ring, &BoxStyle::new(if on { t.red } else { t.dim }, CLEAR).radius(20));
+                        let inner = R::new(c.x - 2, c.y - 2, c.w + 4, c.h + 4);
+                        ui.cv
+                            .pxbox(inner, &BoxStyle::new(t.surface.alpha(1.0), CLEAR).radius(18));
+                    }
+                    crate::dock_preview::picture(ui, st, c, key, value);
+                    let label = R::new(c.x, c.bottom() + 6, c.w, 20);
+                    ui.text_center(PX, label, name, if on { t.text_hi } else { t.text_dim });
+                    ui.zone(all, act, Cur::Pointer);
+                }
+            }
+            Kind::Press(act) => {
+                ui.cv
+                    .icon_px("right", line.right() - 18, r.cy() - 9, 18, t.text_dim);
+                ui.zone(r, act, Cur::Pointer);
+            }
+        }
+        y += h + 2;
+    }
+    y + 10
+}
+
+/// переключатель 40×24
+fn switch(ui: &mut Ui, b: R, on: bool) {
+    let t = ui.t;
+    ui.cv
+        .pxbox(b, &BoxStyle::new(if on { t.red } else { t.dim }, CLEAR).radius(12));
+    let kx = if on { b.right() - 21 } else { b.x + 3 };
+    ui.cv.pxbox(
+        R::new(kx, b.y + 3, 18, 18),
+        &BoxStyle::new(if on { t.on_accent } else { t.surface.alpha(1.0) }, CLEAR).radius(9),
+    );
+}
+
+/// Карточка из одних переключателей сеткой: столбцов столько, чтобы влезло самое длинное имя (до
+/// трёх). Возвращает y следующей
+pub(crate) fn toggles(ui: &mut Ui, x: i32, y: i32, w: i32, list: Vec<(&str, bool, Act)>) -> i32 {
+    let t = ui.t;
+    let name = list.iter().map(|l| ui.w(PX, l.0)).max().unwrap_or(0);
+    let fit = |pad: i32| (w / (name + 40 + 8 + 2 * pad)).clamp(1, 3);
+    // поля уже обычных, только если от этого встанет ещё столбец
+    let pad = if fit(12) > fit(16) { 12 } else { 16 };
+    let cols = fit(pad);
+    let n = list.len() as i32;
+    let rows = (n + cols - 1) / cols;
+    // границы столбцов делят ширину без остатка у края
+    let left = |c: i32| x + c * (w + 2) / cols;
+    let mut list = list.into_iter();
+    for i in 0..rows * cols {
+        let (c, r) = (i % cols, i / cols);
+        let b = R::new(left(c), y + r * (LINE + 2), left(c + 1) - 2 - left(c), LINE);
+        let item = list.next();
+        let hov = item.is_some() && ui.hover(b);
+        let (top, low) = (r == 0, r + 1 == rows);
+        let (l, e) = (c == 0, c + 1 == cols);
+        ui.cv.round_box(
+            b,
+            &RoundBox {
+                cell: 2,
+                rad: RAD / 3,
+                corners: [top && l, top && e, low && l, low && e],
+                fill: if hov { t.surface_hi } else { t.surface },
+                outline: CLEAR,
+                shadow: 0,
+            },
+        );
+        // последний ряд неполный — пустая ячейка держит форму карточки
+        let Some((name, on, act)) = item else { continue };
+        ui.text_in(PX, R::new(b.x + pad, b.y, b.w - 2 * pad - 46, b.h), name, t.text);
+        switch(ui, R::new(b.right() - pad - 40, b.cy() - 12, 40, 24), on);
+        ui.zone(b, act, Cur::Pointer);
+    }
+    y + rows * (LINE + 2) + 10
+}
+
+/// кружок цвета; выбранный — в кольце
+pub(crate) fn swatch(ui: &mut Ui, c: R, color: C, on: bool) {
+    let t = ui.t;
+    if on {
+        ui.cv.pxbox(c, &BoxStyle::new(t.red, CLEAR).radius(15));
+        ui.cv.pxbox(
+            R::new(c.x + 2, c.y + 2, 26, 26),
+            &BoxStyle::new(t.surface.alpha(1.0), CLEAR).radius(13),
+        );
+    }
+    ui.cv.pxbox(
+        R::new(c.x + 4, c.y + 4, 22, 22),
+        &BoxStyle::new(color, CLEAR).radius(11),
+    );
+}
+
+/// кнопка-капсула в строке
+pub(crate) fn pill(ui: &mut Ui, r: R, text: &str, main: bool, live: bool, act: Act) {
+    let t = ui.t;
+    let hov = live && ui.hover(r);
+    let fill = match (main, hov) {
+        (true, false) => t.red,
+        (true, true) => t.text,
+        (_, true) => t.dim,
+        _ => t.border,
+    };
+    ui.cv.pxbox(r, &BoxStyle::new(fill, CLEAR).radius(r.h / 2));
+    let ink = match (main, live) {
+        (true, _) => t.on_accent,
+        (_, true) => t.text,
+        _ => t.text_faint,
+    };
+    ui.text_center(PX, r, text, ink);
+    if live {
+        ui.zone(r, act, Cur::Pointer);
+    }
+}
+
+fn pct(v: f32) -> String {
+    format!("{:.0} %", v * 100.0)
+}
+
+/// вкладки «О шелле»; где подписи не влезают, у невыбранных остаются значки
+fn about_tabs(ui: &mut Ui, st: &State, b: R, now: &str) -> R {
+    let t = ui.t;
+    let all = R::new(b.x, b.y, b.w, 44);
+    ui.cv.pxbox(all, &BoxStyle::new(t.surface, CLEAR).radius(22));
+    let words: Vec<i32> = ABOUT.iter().map(|x| ui.w(PX, x.name) + 24).collect();
+    let room = b.w - 8;
+    let wide = words.iter().sum::<i32>() <= room;
+    let n = ABOUT.len() as i32;
+    let sizes: Vec<i32> = if wide {
+        let spare = (room - words.iter().sum::<i32>()) / n;
+        words.iter().map(|w| w + spare).collect()
+    } else {
+        let own = ABOUT.iter().position(|x| x.id == now).map_or(0, |i| words[i] + 12);
+        ABOUT.iter().map(|x| if x.id == now { own } else { (room - own) / (n - 1) }).collect()
+    };
+    let mut x = all.x + 4;
+    let cells: Vec<(R, Act)> = ABOUT
+        .iter()
+        .zip(sizes)
+        .map(|(tb, w)| {
+            x += w;
+            (R::new(x - w, all.y + 4, w, 36), Act::STab(tb.id))
+        })
+        .collect();
+    let now = ABOUT.iter().position(|x| x.id == now);
+    crate::glide::track(ui, st, "about", &cells, now, t.text, &|ui, i, c, ink| {
+        if wide || Some(i) == now {
+            ui.text_center(PX, c, ABOUT[i].name, ink);
+        } else {
+            ui.cv.icon_px(ABOUT[i].icon, c.x + (c.w - 20) / 2, c.cy() - 10, 20, ink);
+        }
+    });
+    for (tb, (c, _)) in ABOUT.iter().zip(&cells) {
+        if Some(tb.id) != now.map(|i| ABOUT[i].id) && crate::about::news(st, tb.id) {
+            crate::about::dot(ui, st, tb.id, c.right() - 12, c.y + 9);
+        }
+    }
+    R::new(b.x, b.y + 56, b.w, b.h - 56)
+}
+
+/// сам шелл: сколько занимает и где что лежит; возвращает низ
+pub(crate) fn shell_card(ui: &mut Ui, st: &State, b: R) -> i32 {
+    let mods = crate::features::list();
+    let mods = if mods.is_empty() { crate::i18n::tr("только ядро").to_string() } else { mods.join(", ") };
+    let up = st.started.elapsed().as_secs();
+    let y = caption(ui, b.x, b.y, b.w, "шелл");
+    let y = card(ui, st, b.x, y, b.w, vec![
+        row("память", Kind::Value(crate::tf!("{:.1} МБ", "{:.1} MB", st.rss))),
+        row("работает", Kind::Value(crate::tf!("{} ч {} мин", "{} h {} min", up / 3600, up / 60 % 60))),
+        row("окон", Kind::Value(st.wm.wins.len().to_string())),
+        Row { name: "модули", sub: &mods, kind: Kind::Value(String::new()), icon: "" },
+    ]);
+    card(ui, st, b.x, y, b.w, vec![
+        row("настройки", Kind::Value("~/.config/hikari/settings.json".into())),
+        row("команды", Kind::Value("hikari help".into())),
+        Row { name: "скопировать лог", sub: "~/.local/state/hikari/hikari.log", kind: Kind::Press(Act::CopyLog), icon: "" },
+    ])
+}
+
+/// вкладки сверху страницы: одна капсула во всю ширину; возвращает место под ними
+pub(crate) fn top_tabs(ui: &mut Ui, st: &State, key: &str, b: R, items: &[(&str, bool, Act)]) -> R {
+    let t = ui.t;
+    let all = R::new(b.x, b.y, b.w, 44);
+    ui.cv.pxbox(all, &BoxStyle::new(t.surface, CLEAR).radius(22));
+    let w = (b.w - 8) / items.len().max(1) as i32;
+    let cells: Vec<(R, Act)> = items
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (R::new(all.x + 4 + i as i32 * w, all.y + 4, w, 36), x.2.clone()))
+        .collect();
+    let now = items.iter().position(|x| x.1);
+    crate::glide::track(ui, st, key, &cells, now, t.text, &|ui, i, c, ink| {
+        ui.text_center(PX, c, items[i].0, ink);
+    });
+    R::new(b.x, b.y + 56, b.w, b.h - 56)
+}
+
+fn color(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let b = top_tabs(ui, st, "color", b, &[
+        ("палитра", st.color_page == 0, Act::SCycle("color_page_pal")),
+        ("программы", st.color_page == 1, Act::SCycle("color_page_apps")),
+    ]);
+    if st.color_page == 1 {
+        return apps(ui, st, b);
+    }
+    let y = card(ui, st, b.x, b.y, b.w, vec![row(
+        "тема",
+        Kind::Choice(vec![
+            ("тёмная", !s.light, Act::SCycle("theme_dark")),
+            ("светлая", s.light, Act::SCycle("theme_light")),
+        ]),
+    )]);
+
+    let y = caption(ui, b.x, y, b.w, "тон");
+    let mut rows = vec![
+        row("готовый тон", Kind::Tones),
+        Row {
+            name: "палитра из обоев",
+            sub: "тон берётся из картинки на столе",
+            kind: Kind::Toggle(s.wall_accent, Act::SWall("accent")),
+            icon: "",
+        },
+    ];
+    if !st.wall_cands.is_empty() {
+        rows.push(row("цвета обоев", Kind::Wall));
+    }
+    rows.push(row("свой цвет", Kind::Hex));
+    // сильнее единицы тон уже не становится, а 0 — чисто чёрно-белая
+    rows.push(row(
+        "сила тона",
+        Kind::Slider(s.tint.min(1.0), pct(s.tint.min(1.0)), Act::SSlider("tint", 0.0, 1.0, 10)),
+    ));
+    let y = card(ui, st, b.x, y, b.w, rows);
+
+    let y = caption(ui, b.x, y, b.w, "панели и плитки");
+    let mut rows = vec![flag("без прозрачности", s.opaque, "opaque")];
+    if !s.opaque {
+        rows.push(row(
+            "плотность панелей",
+            Kind::Slider(
+                (s.glass - 0.15) / 0.85,
+                pct(s.glass),
+                Act::SSlider("glass", 0.15, 1.0, 17),
+            ),
+        ));
+        rows.push(row(
+            "плотность плиток",
+            Kind::Slider((s.inner - 0.2) / 0.8, pct(s.inner), Act::SSlider("inner", 0.2, 1.0, 16)),
+        ));
+    }
+    rows.push(row(
+        "яркость плиток",
+        Kind::Slider(s.lift, pct(s.lift), Act::SSlider("lift", 0.0, 1.0, 20)),
+    ));
+    rows.push(row(
+        "затемнение под меню",
+        Kind::Slider(s.dim / 0.8, pct(s.dim), Act::SSlider("dim", 0.0, 0.8, 16)),
+    ));
+    card(ui, st, b.x, y, b.w, rows);
+}
+
+/// Перекраска программ: разделы и значок каждой. Чего здесь нет, встаёт в «Остальные»
+const APP_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    ("система", &[("gtk", "drop"), ("qt", "drop"), ("icons", "folder")]),
+    ("окна", &[("niri", "tile"), ("hyprland", "tile"), ("umbriel", "tile")]),
+    (
+        "терминалы",
+        &[("kitty", "kitty"), ("ghostty", "com.mitchellh.ghostty"), ("foot", "foot"), ("alacritty", "Alacritty"), ("tmux", "term")],
+    ),
+    (
+        "приложения",
+        &[("telegram", "telegram"), ("discord", "discord"), ("firefox", "firefox"), ("spicetify", "spotify"), ("fuzzel", "search")],
+    ),
+    (
+        "код и файлы",
+        &[("vscode", "code"), ("zed", "zed"), ("nvim", "nvim"), ("yazi", "yazi"), ("bat", "text"), ("btop", "btop")],
+    ),
+];
+
+/// короткое имя: перечень вариантов уходит в пояснение
+fn app_title(name: &str) -> String {
+    let name = crate::i18n::tr(name);
+    let short = name.split(" (").next().unwrap_or(name);
+    short.to_string()
+}
+
+fn apps(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let t = ui.t;
+    let on = |id: &str| s.theme_apps.iter().any(|a| a == id);
+    let h = ui.wrap(
+        PX,
+        R::new(b.x + 16, b.y, b.w - 32, 60),
+        "включённые перекрашиваются в палитру шелла. Выключил — наши файлы и строки из конфигов уходят",
+        t.text_dim,
+        3,
+    );
+    let mut y = b.y + h + 8;
+    let all: Vec<_> = crate::recolor::apps().filter(|a| a.0 != "templates").collect();
+    let known = |id: &str| APP_GROUPS.iter().any(|g| g.1.iter().any(|x| x.0 == id));
+    let rest: Vec<(&str, &str)> = all.iter().filter(|a| !known(a.0)).map(|a| (a.0, "term")).collect();
+    let groups = APP_GROUPS.iter().map(|g| (g.0, g.1)).chain([("остальные", rest.as_slice())]);
+    for (name, list) in groups {
+        let list: Vec<_> = list
+            .iter()
+            .filter_map(|(id, icon)| all.iter().find(|a| a.0 == *id).map(|a| (*a, *icon, app_title(a.1))))
+            .collect();
+        if list.is_empty() {
+            continue;
+        }
+        y = caption(ui, b.x, y, b.w, name);
+        let rows = list
+            .iter()
+            .map(|(a, icon, title)| Row {
+                name: title,
+                sub: a.2,
+                kind: Kind::Toggle(on(a.0), Act::SThemeApp(a.0)),
+                icon,
+            })
+            .collect();
+        y = card(ui, st, b.x, y, b.w, rows);
+    }
+    templates(ui, st, b, y, on("templates"));
+}
+
+/// свои шаблоны: файлы из папки, где вместо цветов {{accent}}, {{bg}}…
+fn templates(ui: &mut Ui, st: &State, b: R, y: i32, on: bool) {
+    let t = ui.t;
+    let tr = crate::i18n::tr;
+    let mut y = caption(ui, b.x, y, b.w, "свои шаблоны");
+    let mut rows = vec![Row {
+        name: "перекрашивать по шаблонам",
+        sub: "для программ, которых нет в списке",
+        kind: Kind::Toggle(on, Act::SThemeApp("templates")),
+        icon: "",
+    }];
+    if on {
+        rows.push(row("открыть папку", Kind::Press(Act::SCycle("tmpl_open"))));
+        rows.push(row("добавить файл", Kind::Press(Act::SCycle("tmpl_add"))));
+    }
+    y = card(ui, st, b.x, y, b.w, rows);
+    if !on {
+        return;
+    }
+    // чужой файл ещё ничего не пишет и не запускает: сначала видно, что он сделает
+    let subs: Vec<String> = st
+        .templates
+        .iter()
+        .map(|tp| {
+            let out = match tp.output.as_deref() {
+                Some("") => tr("не текст или больше 64 КБ — не пишется").to_string(),
+                None => tr("нет строки «#! output: путь» — не пишется").to_string(),
+                Some(o) => format!("→ {o}"),
+            };
+            match &tp.reload {
+                Some(cmd) if tp.pending => crate::tf!("{} · запустит: {}", "{} · runs: {}", out, cmd),
+                _ => out,
+            }
+        })
+        .collect();
+    let rows: Vec<Row> = st
+        .templates
+        .iter()
+        .zip(&subs)
+        .enumerate()
+        .map(|(i, (tp, sub))| Row { name: &tp.name, sub, kind: Kind::Tmpl(i), icon: "text" })
+        .collect();
+    if !rows.is_empty() {
+        y = card(ui, st, b.x, y, b.w, rows);
+    }
+    // у нового шаблона команда и путь видны целиком, а не до края строки
+    for (tp, sub) in st.templates.iter().zip(&subs).filter(|x| x.0.pending) {
+        let s = format!("{}: {sub}", tp.name);
+        y += ui.cv.text_wrap(ui.f, PX, R::new(b.x + 16, y, b.w - 32, 80), &s, t.warn, 4) + 8;
+    }
+    if !st.tmpl_note.is_empty() {
+        ui.cv
+            .text_in(ui.f, PX, R::new(b.x + 16, y, b.w - 32, 20), &st.tmpl_note, t.text_dim);
+        y += 26;
+    }
+    let r = R::new(b.x + 16, y, b.w - 32, 160);
+    let h = ui.wrap(
+        PX,
+        r,
+        "шаблон — текстовый файл. Первая строка — куда записать: «#! output: ~/.config/программа/colors.conf». Дальше текст конфига, где вместо цветов {{accent}}, {{bg}}, {{text}}, {{color0}}…{{color15}} ({{accent.hex}} — без #, {{accent.rgb}} — r, g, b). Подключи этот файл в программе",
+        t.text_faint,
+        8,
+    );
+    // текст зоной не считается: прокрутке нужен его низ
+    ui.cv.reach = ui.cv.reach.max(y + h);
+}
+
+fn look(ui: &mut Ui, st: &State, b: R) {
+    use crate::fonttab;
+    let s = &st.set;
+    let key = "font_shell";
+    let y = caption(ui, b.x, b.y, b.w, "шрифт");
+    let open = st.font_open == Some(key);
+    let mut y = card(ui, st, b.x, y, b.w, vec![
+        row(
+            "шрифт шелла",
+            Kind::Pick(fonttab::shown(key, fonttab::value(st, key)), Act::SFontOpen(key)),
+        ),
+        row(
+            "размер шрифта",
+            Kind::Slider(
+                (s.font_size as f32 - 12.0) / 8.0,
+                format!("{} px", s.font_size),
+                Act::SSlider("font_size", 12.0, 20.0, 8),
+            ),
+        ),
+    ]);
+    if open {
+        y = fonts(ui, st, R::new(b.x, y, b.w, 0), key);
+    }
+
+    let y = caption(ui, b.x, y, b.w, "значки программ");
+    let styles = [
+        ("orig", "как в теме"),
+        ("color", "цветные"),
+        ("tinted", "два тона"),
+        ("themed", "акцент"),
+        ("mono", "монохром"),
+        ("glass", "стекло"),
+        ("ring", "с кольцом"),
+    ];
+    let now = if styles.iter().any(|x| x.0 == s.icon_style) { s.icon_style.as_str() } else { "orig" };
+    let y = card(ui, st, b.x, y, b.w, vec![Row {
+        name: "стиль",
+        sub: "",
+        kind: pics("icon_style", now, &styles),
+        icon: "",
+    }]);
+    if st.icons_job.is_some() {
+        ui.text_in(PX, R::new(b.x + 16, y - 2, b.w - 32, 20), "собираю тему значков для системы…", ui.t.text_dim);
+    }
+    let y = if st.icons_job.is_some() { y + 26 } else { y };
+
+    let y = caption(ui, b.x, y, b.w, "курсор");
+    let (theme, size) = if s.cursor_theme.is_empty() {
+        crate::cursor::current()
+    } else {
+        (s.cursor_theme.clone(), s.cursor_size)
+    };
+    let name = if theme.is_empty() { "—".to_string() } else { theme.clone() };
+    card(ui, st, b.x, y, b.w, vec![
+        row("вид", Kind::Cursor(theme)),
+        row("тема курсора", Kind::Pick(name, Act::Drop("cursor_theme"))),
+        row("размер курсора", Kind::Step(format!("{size} px"), "cursor_size")),
+    ]);
+}
+
+/// список шрифтов с поиском; возвращает низ
+fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
+    use crate::fonttab::{options, shown, value, ROWS};
+    let t = ui.t;
+    const H: i32 = 32;
+    let list = options(key, &st.font_search.text);
+    let all = R::new(b.x, b.y, b.w, 52 + ROWS as i32 * H + 10);
+    ui.cv.pxbox(all, &BoxStyle::new(t.surface, CLEAR).radius(RAD));
+    ui.zone(all, Act::SFontScroll, Cur::Default);
+    ui.field(
+        R::new(all.x + 10, all.y + 10, all.w - 20, 34),
+        &st.font_search,
+        "поиск шрифта",
+        st.field_focus == Some("font_search"),
+        false,
+        Act::SField("font_search"),
+    );
+    let top = st.font_scroll.min(list.len().saturating_sub(ROWS));
+    for (i, name) in list.iter().enumerate().skip(top).take(ROWS) {
+        let r = R::new(all.x + 10, all.y + 52 + (i - top) as i32 * H, all.w - 28, H - 2);
+        let on = name.eq_ignore_ascii_case(value(st, key));
+        if on || ui.hover(r) {
+            ui.cv
+                .pxbox(r, &BoxStyle::new(if on { t.red } else { t.surface_hi }, CLEAR).radius(r.h / 2));
+        }
+        let ink = if on { t.on_accent } else { t.text };
+        // имена семейств — как есть
+        ui.cv
+            .text_in(ui.f, PX, R::new(r.x + 14, r.y, r.w - 28, r.h), &shown(key, name), ink);
+        ui.zone(r, Act::SFont(name.clone()), Cur::Pointer);
+    }
+    if list.is_empty() {
+        ui.text_in(PX, R::new(all.x + 24, all.y + 54, all.w - 48, 24), "ничего не нашлось", t.text_dim);
+    }
+    if list.len() > ROWS {
+        let h = ROWS as i32 * H;
+        let th = (h * ROWS as i32 / list.len() as i32).max(20);
+        let ty = all.y + 52 + (h - th) * top as i32 / (list.len() - ROWS) as i32;
+        ui.cv
+            .pxbox(R::new(all.right() - 12, ty, 4, th), &BoxStyle::new(t.dim, CLEAR).radius(2));
+    }
+    all.bottom() + 12
+}
+
+fn anim(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let mut rows = vec![row(
+        "анимации",
+        Kind::Toggle(s.animations, Act::SBool("animations")),
+    )];
+    if s.animations {
+        rows.push(row(
+            "анимация закрытия",
+            Kind::Toggle(s.anim_close, Act::SBool("anim_close")),
+        ));
+        rows.push(Row {
+            name: "длительность",
+            sub: "",
+            icon: "",
+            kind: Kind::Slider(
+                (s.anim_speed - 0.3) / 1.7,
+                format!("×{:.1}", s.anim_speed),
+                Act::SSlider("anim_speed", 0.3, 2.0, 17),
+            ),
+        });
+    }
+    card(ui, st, b.x, b.y, b.w, rows);
+}
+
+/// подпись над карточкой
+pub(crate) fn caption(ui: &mut Ui, x: i32, y: i32, w: i32, text: &str) -> i32 {
+    ui.text_in(PX, R::new(x + 16, y + 2, w - 32, 20), text, ui.t.text_dim);
+    y + 28
+}
+
+fn pics<'a>(key: &'static str, cur: &str, items: &[(&'static str, &'a str)]) -> Kind<'a> {
+    Kind::Pics(key, items.iter().map(|(v, name)| (*v, *name, cur == *v, Act::SPick(key, v))).collect())
+}
+
+/// ползунок целых пикселей от lo до hi
+pub(crate) fn pixels<'a>(v: i32, lo: i32, hi: i32, step: i32, key: &'static str) -> Kind<'a> {
+    let (a, z) = (lo as f32, hi as f32);
+    Kind::Slider(
+        (v as f32 - a) / (z - a),
+        format!("{v} px"),
+        Act::SSlider(key, a, z, (hi - lo) / step),
+    )
+}
+
+pub(crate) fn flag<'a>(name: &'a str, on: bool, key: &'static str) -> Row<'a> {
+    row(name, Kind::Toggle(on, Act::SBool(key)))
+}
+
+fn dock(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let show = R::new(b.x, b.y, b.w, 130);
+    crate::dock_preview::stage(ui, st, show);
+    let y = card(ui, st, b.x, show.bottom() + 12, b.w, vec![flag("показывать док", s.dock, "dock")]);
+
+    let y = caption(ui, b.x, y, b.w, "расположение");
+    let sides = [("bottom", "снизу"), ("top", "сверху"), ("left", "слева"), ("right", "справа")];
+    let hide = [("never", "никогда"), ("smart", "умно"), ("always", "всегда")];
+    let y = card(ui, st, b.x, y, b.w, vec![
+        row("край экрана", pics("dock_side", &s.dock_side, &sides)),
+        row("прятать", pics("dock_hide", &s.dock_hide, &hide)),
+        row("отступ от края", pixels(s.dock_margin, 0, 16, 1, "dock_margin")),
+    ]);
+
+    let y = caption(ui, b.x, y, b.w, "значки");
+    let mark = if s.dock_dots { s.dock_dot_style.as_str() } else { "none" };
+    let marks = [
+        ("line", "полоска", Some("line")),
+        ("dot", "точка", Some("dot")),
+        ("squares", "по окнам", Some("squares")),
+        ("none", "нет", None),
+    ];
+    let magnify = s.dock_anim == "magnify";
+    let mut rows = vec![
+        row(
+            "метка открытых",
+            Kind::Pics("dock_mark", marks.map(|(v, name, k)| (v, name, mark == v, Act::SDockMark(k))).into()),
+        ),
+        row("размер", pixels(s.dock_size, 24, 64, 4, "dock_size")),
+        row("между значками", pixels(s.dock_gap, 0, 32, 2, "dock_gap")),
+        row(
+            "увеличение под курсором",
+            Kind::Toggle(magnify, Act::SPick("dock_anim", if magnify { "none" } else { "magnify" })),
+        ),
+    ];
+    if magnify {
+        rows.push(row(
+            "увеличивать до",
+            pixels(s.dock_magnify_size, 32, crate::config::MAG_MAX, 8, "dock_magnify_size"),
+        ));
+    }
+    rows.push(flag("названия", s.dock_labels, "dock_labels"));
+    if s.dock_labels {
+        let look = [("round", "круглое"), ("box", "плашка"), ("plain", "с тенью")];
+        rows.push(row("вид названия", pics("dock_label_style", &s.dock_label_style, &look)));
+    }
+    let y = card(ui, st, b.x, y, b.w, rows);
+
+    let y = caption(ui, b.x, y, b.w, "панель");
+    let bg = [("glass", "стекло"), ("solid", "сплошной"), ("none", "без фона")];
+    let mut rows = vec![row("фон", pics("dock_bg", &s.dock_bg, &bg))];
+    if s.dock_bg != "none" {
+        rows.push(row(
+            "непрозрачность",
+            Kind::Slider(
+                (s.dock_opacity - 0.1) / 0.9,
+                pct(s.dock_opacity),
+                Act::SSlider("dock_opacity", 0.1, 1.0, 18),
+            ),
+        ));
+        rows.push(flag("размытие", s.dock_blur, "dock_blur"));
+    }
+    // фаска и ступени остались в прежнем окне: в новом виде пикселей нет
+    let round = s.dock_shape == "round";
+    let corners = [("straight", "прямые", 0), ("soft", "мягкие", 6), ("smooth", "круглые", 12), ("capsule", "капсула", 24)];
+    rows.push(row(
+        "углы",
+        Kind::Pics(
+            "dock_shape",
+            corners.map(|(v, name, r)| (v, name, round && s.dock_radius == r, Act::SDockShape(v))).into(),
+        ),
+    ));
+    if round {
+        rows.push(row("скругление", pixels(s.dock_radius.min(24), 0, 24, 1, "dock_radius")));
+    }
+    rows.push(row("поля", pixels(s.dock_pad, 4, 24, 2, "dock_pad")));
+    rows.push(flag("рамка", s.dock_border, "dock_border"));
+    rows.push(flag("тень", s.dock_shadow, "dock_shadow"));
+    let y = card(ui, st, b.x, y, b.w, rows);
+
+    let y = caption(ui, b.x, y, b.w, "что в доке");
+    let y = card(ui, st, b.x, y, b.w, vec![
+        flag("открытые программы", s.dock_running, "dock_running"),
+        flag("кнопка лаунчера", s.dock_launcher, "dock_launcher"),
+        flag("корзина", s.dock_trash, "dock_trash"),
+        flag("разделитель", s.dock_sep, "dock_sep"),
+        flag("закреплённые не менять", s.dock_locked, "dock_locked"),
+    ]);
+
+    let y = caption(ui, b.x, y, b.w, "движение");
+    card(ui, st, b.x, y, b.w, vec![
+        flag("прыжок при запуске", s.dock_bounce, "dock_bounce"),
+        flag("прыжок, когда программа зовёт", s.dock_urgent_bounce, "dock_urgent_bounce"),
+    ]);
+}
+
+fn osd(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let y = osd_place(ui, st, b);
+    let y = card(
+        ui,
+        st,
+        b.x,
+        y,
+        b.w,
+        vec![
+            row(
+                "время на экране",
+                Kind::Slider(
+                    (s.osd_time - 0.5) / 4.5,
+                    crate::tf!("{:.1} с", "{:.1} s", s.osd_time),
+                    Act::SSlider("osd_time", 0.5, 5.0, 9),
+                ),
+            ),
+            row("показать", Kind::Press(Act::SCycle("osd_test"))),
+        ],
+    );
+    let list = crate::notif::OSD_KINDS
+        .iter()
+        .map(|(k, name)| (*name, s.osd_kinds.iter().any(|x| x == k), Act::SOsd(k)))
+        .collect();
+    let y = caption(ui, b.x, y, b.w, "на что появляется");
+    toggles(ui, b.x, y, b.w, list);
+}
+
+/// Мини-экран с обоями: OSD тащат или щёлкают, куда его поставить; возвращает низ
+fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
+    let t = ui.t;
+    let s = &st.set;
+    let w = (b.w - 32).min(420);
+    let h = w * 9 / 16;
+    let c = R::new(b.x, b.y, b.w, h + 64);
+    plate(ui, c, true, true, t.surface);
+    let p = R::new(c.x + (c.w - w) / 2, c.y + 16, w, h);
+    crate::barpop::picture(ui, p, 16, |ui| {
+        ui.cv.fill(p, t.bg.alpha(1.0));
+        if let Some(img) = crate::wall::preview(st) {
+            let k = (p.w as f32 / img.w as f32).max(p.h as f32 / img.h as f32);
+            let (iw, ih) = ((img.w as f32 * k).ceil() as i32, (img.h as f32 * k).ceil() as i32);
+            ui.cv.image_scaled(img, R::new(p.x + (p.w - iw) / 2, p.y + (p.h - ih) / 2, iw, ih), 1.0);
+        }
+        ui.cv.fill(p, t.bg.alpha(0.35));
+    });
+    // размер настоящего, уменьшенный вместе с экраном
+    let (ow, oh) = ((60 * w / 1920).max(16), (250 * w / 1920).max(56));
+    let edge = 12;
+    let spot = |col: i32, line: i32| {
+        let x = [p.x + edge, p.x + (p.w - ow) / 2, p.right() - edge - ow][col as usize];
+        let y = [p.y + edge, p.y + (p.h - oh) / 2, p.bottom() - edge - oh][line as usize];
+        R::new(x, y, ow, oh)
+    };
+    let mut to = spot(2, 1);
+    for (line, l) in crate::notif::OSD_GRID.iter().enumerate() {
+        for (col, pos) in l.iter().enumerate() {
+            let q = spot(col as i32, line as i32);
+            if s.osd_pos == *pos {
+                to = q;
+                continue;
+            }
+            let cell = R::new(p.x + col as i32 * p.w / 3, p.y + line as i32 * p.h / 3, p.w / 3, p.h / 3);
+            let k = if ui.hover(cell) { 0.55 } else { 0.25 };
+            ui.cv.smooth_rect(q, ow as f32 / 2.0, t.surface.alpha(k), t.text.alpha(k), 1.0);
+        }
+    }
+    // выбранный едет к новому месту, а не перескакивает
+    let at = &st.pop.osd;
+    let goal = (to.x as f32 - p.x as f32, to.y as f32 - p.y as f32);
+    let (x, y) = match at.get().filter(|_| st.animations()) {
+        Some((x, y, seen)) => (crate::ctlpanel::follow(x, goal.0, seen, 0.06), crate::ctlpanel::follow(y, goal.1, seen, 0.06)),
+        None => goal,
+    };
+    at.set(Some((x, y, std::time::Instant::now())));
+    ui.anim |= (x, y) != goal;
+    let r = R::new(p.x + x.round() as i32, p.y + y.round() as i32, ow, oh);
+    let rad = ow / 2;
+    ui.cv.pxbox(r, &BoxStyle::new(t.surface.alpha(1.0), CLEAR).radius(rad));
+    ui.cv.push_clip(R::new(r.x, r.y + r.h * 2 / 5, r.w, r.h));
+    ui.cv.pxbox(r, &BoxStyle::new(t.red, CLEAR).radius(rad));
+    ui.cv.pop_clip();
+    ui.zone(p, Act::Ctl(crate::ctlpanel::CtlAct::OsdPlace), Cur::Grab);
+    let name = crate::widgets::name_of(crate::notif::OSD_POS, &s.osd_pos);
+    ui.text_center(PX, R::new(c.x, p.bottom() + 12, c.w, 24), name, t.text_dim);
+    c.bottom() + 12
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Settings, font::Fonts, gfx::Canvas, wm::Wm};
+
+    fn zones(st: &State, w: i32, h: i32) -> Vec<Act> {
+        let mut f = Fonts::new();
+        // снимок с настоящими значками — по просьбе стенда
+        let theme = std::env::var("HIKARI_TEST_ICONS").unwrap_or("hicolor".into());
+        let mut icons = crate::icons::Icons::new(&theme);
+        let mut buf = vec![0; (w * h) as usize];
+        let mut ui = Ui {
+            cv: Canvas::new(&mut buf, w, h),
+            f: &mut f,
+            ic: &mut icons,
+            t: st.t,
+            zones: vec![],
+            ptr: None,
+            down: false,
+            anim: false,
+            blink: false,
+            tr: crate::i18n::tr,
+        };
+        draw(&mut ui, st, w, h);
+        let acts = ui.zones.into_iter().map(|z| z.act).collect();
+        // снимки по просьбе стенда: без Wayland и чужого экрана
+        if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+            let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                let p = buf[(y as i32 * w + x as i32) as usize];
+                image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+            });
+            let mode = if st.t.light { "light" } else { "dark" };
+            img.save(format!("{dir}/set-{}-{w}-{mode}.png", st.stab)).unwrap();
+        }
+        acts
+    }
+
+    #[test]
+    fn only_finished_tabs_and_a_way_to_the_old_window() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        assert_eq!(GROUPS.iter().sum::<usize>(), TABS.len());
+        for (w, h) in [(1240, 848), (899, 848), (800, 600), (640, 420)] {
+            for tb in all() {
+                st.stab = tb.id;
+                let z = zones(&st, w, h);
+                // прежнее окно и «о шелле» прибиты к низу: видны всегда
+                assert!(z.contains(&Act::Upd("dbg_set_old")), "{} {w}", tb.id);
+                assert!(ABOUT.iter().any(|x| z.contains(&Act::STab(x.id))));
+                assert!(z.contains(&Act::Settings));
+                // вкладок прежнего окна здесь нет
+                assert!(!z.contains(&Act::STab("notif")));
+            }
+        }
+        st.set.light = true;
+        st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, true);
+        st.stab = "color";
+        assert!(zones(&st, 1240, 848).contains(&Act::SCycle("theme_dark")));
+        // открытая раньше старая вкладка не оставляет окно пустым
+        st.stab = "notif";
+        assert!(zones(&st, 800, 600).contains(&Act::SPreset(0)));
+    }
+
+    #[test]
+    fn look_and_about_pages_are_complete() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "look";
+        for (i, n) in [("firefox", "Firefox")].iter().enumerate() {
+            st.dock_items.push(crate::dock::Item {
+                id: n.0.into(), name: n.1.into(), icon: n.0.into(), exec: String::new(),
+                terminal: false, pinned: i == 0, wins: vec![],
+            });
+        }
+        let z = zones(&st, 899, 1000);
+        for v in ["orig", "color", "tinted", "themed", "mono", "glass", "ring"] {
+            assert!(z.contains(&Act::SPick("icon_style", v)), "{v}");
+        }
+        assert!(z.contains(&Act::Drop("cursor_theme")) && z.contains(&Act::SNum("cursor_size", 1)));
+        assert!(!z.contains(&Act::SField("font_search")));
+        st.font_open = Some("font_shell");
+        let z = zones(&st, 900, 1300);
+        assert!(z.contains(&Act::SField("font_search")) && z.iter().any(|a| matches!(a, Act::SFont(_))));
+
+        st.stab = "about";
+        st.about.machine = "ThinkPad P53".into();
+        let spec = |icon, name, text: &str| crate::aboutnew::Spec { icon, name, text: text.into() };
+        st.about.specs = vec![
+            spec("cpu", "Процессор", "Intel Core i7-9850H"),
+            spec("chart", "Видеокарта", "Intel UHD Graphics 630\nNVIDIA Quadro T2000 Mobile"),
+            spec("ram", "Память", "31 ГБ"),
+            spec("save", "Хранилище", "476 ГБ, свободно 120 ГБ"),
+            spec("screen", "Экран", "1920×1080, 60 Гц"),
+            spec("bolt", "Батарея", "74 Вт·ч, 83 % от новой"),
+            spec("term", "Система", "CachyOS"),
+            spec("gear", "Ядро", "7.3.7-3-cachyos-eac"),
+        ];
+        st.about.lit.set(Some(std::time::Instant::now() - std::time::Duration::from_secs(5)));
+        let z = zones(&st, 899, 1300);
+        assert!(z.contains(&Act::SCycle("about_light")) && z.contains(&Act::CopyLog));
+        for tb in ABOUT {
+            assert!(z.contains(&Act::STab(tb.id)));
+        }
+        st.about.lit.set(Some(std::time::Instant::now() - std::time::Duration::from_millis(330)));
+        zones(&st, 640, 900);
+    }
+
+    #[test]
+    fn color_and_apps_tabs_cover_the_old_page() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "color";
+        st.set.opaque = false;
+        st.wall_cands = vec![0x3b6ea5, 0xc0563a, 0xe0c080];
+        st.hex.set("#a8d0ad");
+        let z = zones(&st, 899, 900);
+        for key in ["tint", "glass", "inner", "lift", "dim"] {
+            assert!(z.iter().any(|a| matches!(a, Act::SSlider(k, ..) if *k == key)), "{key}");
+        }
+        assert!(z.contains(&Act::SField("hex")) && z.contains(&Act::SCycle("hex_apply")));
+        assert_eq!(z.iter().filter(|a| matches!(a, Act::SWallPick(..))).count(), 3);
+        // недописанный цвет применить нельзя
+        st.hex.set("#a8d");
+        assert!(!zones(&st, 899, 901).contains(&Act::SCycle("hex_apply")));
+
+        assert!(z.contains(&Act::SCycle("color_page_apps")) && !z.contains(&Act::SThemeApp("gtk")));
+        st.color_page = 1;
+        let z = zones(&st, 899, 2600);
+        for a in crate::recolor::apps() {
+            assert_eq!(z.iter().filter(|x| **x == Act::SThemeApp(a.0)).count(), 1, "{}", a.0);
+        }
+        assert!(!z.contains(&Act::SCycle("tmpl_add")));
+        st.set.theme_apps.push("templates".into());
+        let tp = |name: &str, pending| crate::appthemes::Tmpl {
+            name: name.into(),
+            output: Some("~/.config/cava/config".into()),
+            reload: Some("pkill -USR2 cava".into()),
+            pending,
+        };
+        st.templates = vec![tp("cava.conf", false), tp("new.conf", true)];
+        let z = zones(&st, 899, 2601);
+        assert!(z.contains(&Act::STmplDel(0)) && !z.contains(&Act::STmplEnable(0)));
+        assert!(z.contains(&Act::STmplEnable(1)) && z.contains(&Act::STmplDrop(1)));
+        st.tmpl_ask = Some("cava.conf".into());
+        assert!(zones(&st, 640, 2600).contains(&Act::STmplTrash(0)));
+    }
+
+    #[test]
+    fn about_pages_keep_every_control() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "news";
+        let z = zones(&st, 899, 847);
+        let shown = z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count();
+        let all = crate::news::log().len();
+        assert!(shown < all && z.contains(&Act::NewsAll), "{shown} из {all}");
+        st.news_all = true;
+        let z = zones(&st, 900, 1300);
+        assert_eq!(z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count(), all);
+        (st.news_all, st.news_pick) = (false, all - 1);
+        assert!(zones(&st, 640, 1300).contains(&Act::NewsPick(all - 1)));
+
+        st.stab = "update";
+        for channel in ["release", "local"] {
+            st.set.upd_channel = channel.into();
+            let z = zones(&st, 899, 1400);
+            for a in ["ch_release", "ch_main", "ch_local", "restart_toggle", "all", "as_built"] {
+                assert!(z.contains(&Act::Upd(a)), "{a}");
+            }
+            for (m, _) in crate::update::MODS {
+                assert!(z.contains(&Act::UpdMod(m)), "{m}");
+            }
+            for (w, _) in crate::update::WMS {
+                assert!(z.contains(&Act::UpdWm(w)), "{w}");
+            }
+            assert_eq!(z.contains(&Act::Upd("fast")), channel == "local");
+            assert_eq!(z.contains(&Act::Upd("check")), channel != "local");
+        }
+        zones(&st, 640, 1400);
+
+        st.stab = "config";
+        st.backups = vec![crate::backups::Entry {
+            name: "a".into(), kind: "daily".into(), when: "2026-12-28 04:10".into(), size: 48_200,
+        }];
+        let z = zones(&st, 899, 847);
+        for a in [Act::Config("import"), Act::Config("export"), Act::SCycle("open_config"), Act::SCycle("bak_keep"),
+            Act::SCycle("bak_make"), Act::SBool("backup_daily"), Act::BakRestore("a".into()), Act::BakDel("a".into())] {
+            assert!(z.contains(&a), "{a:?}");
+        }
+        st.config_path_mode = Some(true);
+        let z = zones(&st, 640, 600);
+        assert!(z.contains(&Act::Config("path-cancel")) && !z.contains(&Act::Config("path-submit")));
+
+        st.stab = "debug";
+        let z = zones(&st, 899, 1100);
+        for a in ["dbg_light", "dbg_tone", "dbg_osd_volume", "dbg_osd_mic", "dbg_osd_bright", "dbg_osd_caps",
+            "dbg_osd_layout", "dbg_note", "dbg_note_long", "dbg_note_crit", "dbg_slow", "dbg_zones", "dbg_times", "dbg_restart"] {
+            assert!(z.contains(&Act::Upd(a)), "{a}");
+        }
+    }
+
+    #[test]
+    fn bar_tab_moves_modules_and_sets_up_the_button() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.set.bar_island = false;
+        st.stab = "bar";
+        st.bar_ed.zone = 2;
+        let n = st.set.bar_right.len();
+        for w in [899, 640] {
+            let z = zones(&st, w, 3000);
+            assert!(st.sscroll_h.get() < 3000, "{}", st.sscroll_h.get());
+            assert_eq!(z.iter().filter(|a| matches!(a, Act::SModDrag(2, _))).count(), n);
+            // настройки модуля раскрывает шестерёнка его строки
+            assert!(z.contains(&Act::SModGear("load".into(), st.set.bar_right.iter().position(|m| m == "load").unwrap())));
+            st.bar_ed.open = Some("load".into());
+            let l = zones(&st, w, 3000);
+            assert!(l.contains(&Act::Ctl(crate::ctlpanel::CtlAct::Load("ram"))) && l.contains(&Act::SPick("load_style", "graph")));
+            st.bar_ed.open = Some("shade".into());
+            let mut z = z;
+            z.extend(zones(&st, w, 3000));
+            st.bar_ed.open = None;
+            for (k, _) in crate::status::ITEMS {
+                assert!(z.contains(&Act::Ctl(crate::ctlpanel::CtlAct::Show(k))), "{k}");
+            }
+            for k in ["shade_bat_pct", "shade_vol_pct", "shade_active", "bar_peek"] {
+                assert!(z.contains(&Act::SBool(k)), "{k}");
+            }
+            assert!(z.contains(&Act::SPick("bar_pos", "bottom")) && z.contains(&Act::SPick("bar_hide", "always")));
+        }
+        // у каждого модуля с настройками они раскрываются на месте, без прежнего окна
+        for m in ["workspaces", "clock", "tray", "media", "bat", "tasks", "sep", "launcher", "notif", "night", "jobs"] {
+            let was = std::mem::replace(&mut st.set.bar_right, vec![m.into()]);
+            st.bar_ed.open = None;
+            let n = zones(&st, 640, 3000).len();
+            st.bar_ed.open = Some(crate::barnew::row_id(m, 2, 0));
+            assert!(zones(&st, 640, 3000).len() > n, "{m}");
+            st.set.bar_right = was;
+        }
+        // высота есть у любого вида, длина, отступ и углы — только у плашек
+        let has = |z: &[Act], k: &str| z.iter().any(|a| matches!(a, Act::SSlider(x, ..) if *x == k));
+        let z = zones(&st, 640, 3000);
+        assert!(has(&z, "bar_h") && !has(&z, "bar_margin") && z.contains(&Act::SPick("bar_shape", "island")));
+        st.set.bar_float = true;
+        let z = zones(&st, 640, 3000);
+        assert!(has(&z, "bar_h") && has(&z, "bar_margin") && has(&z, "bar_width_pc") && z.contains(&Act::SPick("bar_round", "4")));
+        st.set.bar_float = false;
+        // кнопку убрали — вкладка предлагает вернуть
+        // последний снимок — с раскрытой «системой»
+        st.bar_ed.open = Some("load".into());
+        let back = Act::SModNew("shade".into());
+        assert!(!zones(&st, 899, 3000).contains(&back));
+        st.set.bar_right.retain(|m| m != "shade");
+        assert!(zones(&st, 899, 3000).contains(&back));
+        st.bar_ed.add = Some(2);
+        zones(&st, 900, 3000);
+        st.set.bar_island = true;
+        island_page(&mut st);
+    }
+
+    /// островок настраивается целиком здесь
+    fn island_page(st: &mut State) {
+        st.bar_ed.open = None;
+        for w in [900, 641] {
+            let z = zones(st, w, 3000);
+            assert!(st.sscroll_h.get() < 3000, "{}", st.sscroll_h.get());
+            for a in [Act::IslHang(false), Act::SPick("island_edge", "bottom"), Act::SPick("bar_hide", "smart"), Act::SBool("bar_peek"),
+                Act::IslModAdd, Act::IslMod(0), Act::IslModDel(0), Act::IslSlotAdd(0), Act::IslSlotAdd(1),
+                Act::IslTile(0), Act::IslSize(0), Act::IslNew("notifs")] {
+                assert!(z.contains(&a), "{a:?}");
+            }
+            assert!(crate::island::EVENTS.iter().all(|e| z.contains(&Act::IslEvent(e.0))));
+        }
+        st.isl_ed.slot_add = Some(0);
+        assert!(zones(st, 899, 3000).contains(&Act::IslSlotNew(0, "tray")));
+        st.isl_ed.slot_add = None;
+        st.set.island_left = vec!["walls".into(), "night".into()];
+        st.set.island_right = vec!["tray".into()];
+        st.isl_ed.add = true;
+        st.set.island_mods.truncate(3);
+        st.isl_ed.gear = st.set.island_tiles.iter().position(|t| t.kind == "load");
+        let g = st.isl_ed.gear.unwrap();
+        let z = zones(st, 900, 3000);
+        assert!(z.contains(&Act::IslOpt(g, "number")) && z.iter().any(|a| matches!(a, Act::IslModNew(_))));
+    }
+
+    #[test]
+    fn wall_tab_keeps_every_control() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "wall";
+        st.wall_output_names = vec!["DP-1".into(), "eDP-1".into()];
+        st.wall_edit_out = "DP-1".into();
+        st.set.wall_outputs.insert("DP-1".into(), "/tmp/no-such.png".into());
+        for w in [1000, 640] {
+            let z = zones(&st, w, 1500);
+            for a in [
+                Act::SWall("pick"), Act::SWall("dir"), Act::SWall("reset"), Act::SWall("inherit"),
+                Act::Drop("wall_target"), Act::Drop("wall_primary"), Act::Drop("wall_fade"),
+                Act::SPick("wall_fit", "fit"), Act::SPick("wall_tone", "tint"), Act::SField("wall"),
+            ] {
+                assert!(z.contains(&a), "{a:?}");
+            }
+            assert!(z.iter().any(|a| matches!(a, Act::SSlider("wall_dim", ..))));
+            assert_eq!(z.contains(&Act::SField("wh_key")), crate::features::WALLHAVEN);
+        }
+    }
+
+    #[test]
+    fn same_named_rows_keep_their_own_fill() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.set.bar_island = false;
+        st.stab = "bar";
+        st.bar_ed.zone = 2;
+        st.bar_ed.open = Some("load".into());
+        st.set.load_style = "graph".into();
+        zones(&st, 899, 3000);
+        // второй кадр ничего не двигает: каждая заливка стоит на своём
+        let was = st.glide.places();
+        zones(&st, 899, 3000);
+        assert_eq!(st.glide.places(), was);
+        let mut keys: Vec<_> = was.iter().map(|p| p.0.clone()).collect();
+        let n = keys.len();
+        keys.dedup();
+        assert_eq!(keys.len(), n);
+        assert!(n >= 3, "{keys:?}");
+    }
+
+    #[test]
+    fn style_sample_fits_and_touches_no_settings() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "debug";
+        assert!(zones(&st, 899, 847).contains(&Act::Upd("dbg_style")));
+        st.demo.page = true;
+        for (w, light) in [(899, false), (899, true), (640, false)] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 0.0, 1.0, 0.0, 1.0, light);
+            let z = zones(&st, w, 3400);
+            assert!(st.sscroll_h.get() < 3400, "{}", st.sscroll_h.get());
+            for a in &z {
+                // всё, что нажимается на самой странице, — только образец
+                match a {
+                    Act::SBool(k) | Act::SPick(k, _) | Act::SNum(k, _) | Act::SSlider(k, ..) => assert_eq!(*k, "demo"),
+                    Act::Ctl(_) | Act::CtlTile(_) | Act::CtlVol => panic!("{a:?}"),
+                    _ => {}
+                }
+            }
+            assert!(z.iter().any(|a| matches!(a, Act::SSlider("demo", ..))));
+        }
+    }
+
+    #[test]
+    fn dock_tab_has_every_setting_and_hides_what_does_nothing() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "dock";
+        st.set.dock_shape = "round".into();
+        st.set.dock_anim = "magnify".into();
+        for (i, icon) in ["telegram", "firefox", "org.gnome.Nautilus", "spotify", "steam"].iter().enumerate() {
+            st.dock_items.push(crate::dock::Item {
+                id: icon.to_string(),
+                name: ["Telegram", "Firefox", "Файлы", "Spotify", "Steam"][i].into(),
+                icon: icon.to_string(),
+                exec: String::new(),
+                terminal: false,
+                pinned: true,
+                wins: vec![],
+            });
+        }
+        let z = zones(&st, 899, 3000);
+        if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+            let _ = std::fs::copy(format!("{dir}/set-dock-899-dark.png"), format!("{dir}/dock-all.png"));
+        }
+        for key in [
+            "dock", "dock_labels", "dock_blur", "dock_border", "dock_shadow", "dock_running", "dock_sep",
+            "dock_launcher", "dock_trash", "dock_locked", "dock_bounce", "dock_urgent_bounce",
+        ] {
+            assert!(z.contains(&Act::SBool(key)), "{key}");
+        }
+        for key in ["dock_margin", "dock_size", "dock_gap", "dock_pad", "dock_magnify_size", "dock_opacity", "dock_radius"] {
+            assert!(z.iter().any(|a| matches!(a, Act::SSlider(k, ..) if *k == key)), "{key}");
+        }
+        for (key, v) in [("dock_side", "left"), ("dock_hide", "smart"), ("dock_bg", "solid"), ("dock_label_style", "box")] {
+            assert!(z.contains(&Act::SPick(key, v)), "{key}");
+        }
+        assert!(z.contains(&Act::SDockMark(None)) && z.contains(&Act::SDockShape("capsule")));
+        (st.set.dock_bg, st.set.dock_anim, st.set.dock_labels) = ("none".into(), "none".into(), false);
+        let z = zones(&st, 899, 3000);
+        assert!(!z.contains(&Act::SBool("dock_blur")));
+        assert!(!z.iter().any(|a| matches!(a, Act::SSlider("dock_opacity" | "dock_magnify_size", ..))));
+        assert!(!z.contains(&Act::SPick("dock_label_style", "box")));
+        // уже всего окна картинки ещё помещаются
+        zones(&st, 640, 3000);
+    }
+
+    #[test]
+    fn window_never_asks_for_more_than_the_screen() {
+        assert_eq!(window_size((1920, 1044)), (1240, 848));
+        assert_eq!(window_size((947, 969)), (899, 848));
+        assert_eq!(window_size((1366, 732)), (1240, 684));
+        let b = body_rect(899, 848);
+        assert!(b.x > side_w(899) && b.right() < 899);
+    }
+
+    #[test]
+    fn search_looks_only_through_the_new_tabs() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.set_search.set("громкость");
+        let ids: Vec<_> = crate::settings::visible(&st).iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["osd"]);
+        // найденное в «О шелле» открывает его строка внизу
+        st.set_search.set("бэкап");
+        assert!(zones(&st, 800, 600).contains(&Act::STab("config")));
+        st.set_search.set("громкость");
+        st.set_new = false;
+        assert!(crate::settings::visible(&st).iter().any(|t| t.id == "sound"));
+    }
+}

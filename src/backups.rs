@@ -186,7 +186,7 @@ fn daily_due() -> bool {
 
 static CHECKED: AtomicI64 = AtomicI64::new(0);
 
-fn human(n: u64) -> String {
+pub fn human(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
     } else if n < 1024 * 1024 {
@@ -196,7 +196,7 @@ fn human(n: u64) -> String {
     }
 }
 
-fn kind_label(k: &str) -> &'static str {
+pub fn kind_label(k: &str) -> &'static str {
     match k {
         "daily" => "сама, раз в сутки",
         "before" => "до возврата",

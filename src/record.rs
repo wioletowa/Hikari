@@ -529,6 +529,7 @@ impl App {
             body: hikari_px::paths::pretty(&path),
             actions: vec![("folder".into(), crate::i18n::tr("открыть папку").into())],
             urgency: 1,
+            talk: false,
             image: None,
             timeout: -1,
         });
@@ -553,10 +554,9 @@ pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
     let down = ui.hover(rec) && ui.down && !sn.busy;
     let d = i32::from(down);
     let frame = R::new(rec.x + d, rec.y + d, rec.w, rec.h);
-    let mut style = BoxStyle::new(crate::gfx::C::hex(0xe01d28), crate::gfx::C::hex(0xfa4247))
+    let style = BoxStyle::new(crate::gfx::C::hex(0xe01d28), crate::gfx::C::hex(0xfa4247))
         .shadow(2)
         .pressed(down);
-    style.notch = 0;
     ui.cv.pxbox(frame, &style);
     let diameter = (rec.w / 2).min(14);
     let x = frame.x + (frame.w - diameter) / 2;

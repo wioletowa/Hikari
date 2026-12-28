@@ -791,7 +791,7 @@ impl App {
             return None;
         }
         if crate::bar::strip(s) {
-            return Some((0, w, h - crate::app::BAR_H, 0));
+            return Some((0, w, h - crate::bar::thick(s), 0));
         }
         let (m, side, bh) = crate::bar::geo(s, w);
         let shadow = if s.bar_float { crate::bar::SHADE } else { 0 };

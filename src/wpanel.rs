@@ -96,7 +96,6 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
         "photo" => {
             v.push(Row::PhotoAuto(w.photo.interval_mode() == "custom"));
             v.push(Row::Seg("окраска", "photo_tone", crate::wall::TONES));
-            v.push(Row::Seg("пикселизация", "photo_pixel", crate::widget_photo::PIXELS));
             v.extend([Row::Colors, Row::Size, Row::Foot]);
             return v;
         }
@@ -156,7 +155,6 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
                 "eq" => v.push(Row::Seg("эквалайзер", "style", STYLES)),
                 "card" => {
                     v.push(Row::Seg("слева", "disc", crate::widgets::DISCS));
-                    v.push(Row::Switch("пиксельная обложка", "pixel_art", w.pixel_art));
                     v.push(Row::Seg("прогресс", "progress", crate::widgets::PROGRESS));
                 }
                 _ => {}
@@ -285,7 +283,6 @@ fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
         }
         Page::Cover => {
             body.push(Row::Seg("слева","disc",crate::widgets::DISCS));
-            body.push(Row::Switch("пиксельная обложка","pixel_art",w.pixel_art));
         }
         Page::Look | Page::Place => {
             if !single { top.push(Row::Tabs(false)); }
@@ -296,7 +293,6 @@ fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
                     match &r {
                         Row::Seg(_, "look", _) => {body.push(Row::StyleLink);continue;}
                         Row::Seg(_, "disc", _) => {body.push(Row::ChoiceLink("слева","disc"));continue;}
-                        Row::Switch(_, "pixel_art", _) => continue,
                         Row::Seg(_, "progress", _) => {body.push(Row::ChoiceLink("полоса прогресса","progress"));continue;}
                         Row::Seg(label,key @ ("plate_shape"|"plate_tone"|"plate_shadow"),_) => {
                             if nav.plate_open {body.push(Row::ChoiceLink(label,key));}
@@ -627,7 +623,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let label2=crate::i18n::tr(name_of(list,cur(&w,kk)));
                 let sub=key.starts_with("plate_");
                 let ind=if sub{10}else{0};
-                let value=if *key=="disc" && w.pixel_art { crate::tf!("{} · пиксельная","{} · pixelated",label2) }else{label2.into()};
+                let value:String=label2.into();
                 if sub || ui.hover(r){ui.cv.fill(r,if ui.hover(r){t.surface_hi}else{t.surface});}
                 ui.text_in(PX,R::new(x0+ind,y,153-ind,h),label,if sub{t.text_dim}else{t.text});
                 ui.text_right(PX,R::new(x0+157,y,LW-187-ind,h),&value,t.text_hi);
@@ -1212,7 +1208,7 @@ mod presentation_tests {
                     "place"=>{assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));assert!(ui.zones.iter().any(|z|matches!(z.act,Act::GridSizeMenu(_))));}
                     "player"=>{assert!(PLATES.iter().all(|p|has("plate",p.0)));
                         for cmd in ["look_media","disc","progress","color","plate","plate_shape","plate_shadow","plate_tone"]{assert!(has("_panel",cmd),"{cmd}");}assert!(has("frame","")&&has("label",""));}
-                    "art"=>assert!(has("disc","big")&&has("pixel_art","")),
+                    "art"=>assert!(has("disc","big")&&!has("pixel_art","")),
                     "playerstyle"=>{for &(kind,_) in crate::widgets::MEDIA_LOOKS{assert!(has("look",kind));}}
                     _=>{}
                 }

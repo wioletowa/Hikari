@@ -85,7 +85,7 @@ pub fn slot(st: &State, act: &str) -> Option<Slot> {
     let name = crate::plugins::lang(&part.name, &part.name_en);
     Some(Slot {
         act: intern(act),
-        icon: if crate::gfx::icon7(&part.icon).is_some() { part.icon.clone() } else { "puzzle".into() },
+        icon: if crate::gfx::has_icon(&part.icon) { part.icon.clone() } else { "puzzle".into() },
         name: if name.is_empty() { format!("{}: {}", p.man.title(&p.id), part.id) } else { name.into() },
     })
 }

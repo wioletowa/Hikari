@@ -90,7 +90,7 @@ impl App {
                 crate::i18n::tr("предел заряда не изменён"),
             );
         }
-        if self.st.popup_is("bat") {
+        if crate::quick::battery_open(&self.st) {
             self.dirty(&SKind::Popup);
         }
     }

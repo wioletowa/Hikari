@@ -21,6 +21,14 @@ impl Series {
     pub fn max(&self) -> f32 {
         self.v.iter().copied().fold(0.0, f32::max)
     }
+    /// последние n точек; чего ещё не намеряли — первым известным: линия начинается ровной, а не
+    /// отвесной чертой от нуля
+    pub fn line(&self, n: usize) -> Vec<f32> {
+        let first = self.v.front().copied().unwrap_or(0.0);
+        let mut out = vec![first; n.saturating_sub(self.v.len())];
+        out.extend(self.v.iter().skip(self.v.len().saturating_sub(n)));
+        out
+    }
     /// последние n точек (старые — слева); недостающие — нули
     pub fn tail(&self, n: usize) -> Vec<f32> {
         let mut out = vec![0.0; n.saturating_sub(self.v.len())];
@@ -278,6 +286,8 @@ pub struct Bat {
     pub mins: Option<u32>,
     // None означает отсутствие надёжного состояния источника, не «от батареи».
     pub(crate) ac: Option<bool>,
+    /// сколько сейчас идёт в батарею или из неё, Вт (0 — нисколько или датчика нет)
+    pub watts: f32,
 }
 
 /// заряд батарей системы (не мышек и наушников: у них scope=Device); несколько — по энергии
@@ -289,6 +299,7 @@ fn read_bat_from(root: &std::path::Path) -> Option<Bat> {
     let (mut now, mut full, mut rate, mut any) = (0.0f64, 0.0f64, 0.0f64, false);
     let (mut charging, mut plugged, mut discharging) = (false, false, false);
     let mut ac = None;
+    let mut watts = 0.0f64;
     for e in fs::read_dir(root).ok()?.flatten() {
         let p = e.path();
         let rd = |k: &str| {
@@ -317,6 +328,11 @@ fn read_bat_from(root: &std::path::Path) -> Option<Bat> {
             num("energy_full").or(num("charge_full")),
         ) {
             (Some(n), Some(f)) if f > 0.0 => {
+                watts += num("power_now")
+                    .or_else(|| Some(num("current_now")? * num("voltage_now")? / 1e6))
+                    .unwrap_or(0.0)
+                    .abs()
+                    / 1e6;
                 // мощность в тех же единицах, что запас: µW к µWh, µA к µAh
                 rate += if num("energy_now").is_some() {
                     num("power_now")
@@ -356,6 +372,7 @@ fn read_bat_from(root: &std::path::Path) -> Option<Bat> {
         charging,
         plugged,
         mins,
+        watts: watts as f32,
         ac: ac.or_else(|| {
             if charging || plugged { Some(true) }
             else if discharging { Some(false) }

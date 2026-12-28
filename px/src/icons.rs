@@ -398,9 +398,21 @@ impl Icons {
         img
     }
 
+    /// значок в этом стиле, какой бы ни был выбран (образцы в настройках)
+    pub fn app_in(&mut self, name: &str, size: i32, style: &str) -> Option<std::rc::Rc<Img>> {
+        let was = std::mem::replace(&mut self.style, crate::istyle::Style::from_id(style));
+        let img = if self.style == crate::istyle::Style::Orig {
+            self.app_raw(name, size).or_else(|| self.generic(size))
+        } else {
+            self.app_styled(name, size)
+        };
+        self.style = was;
+        img
+    }
+
     /// значок на плитке выбранного стиля; знаковым стилям — символьный значок темы, если есть
     fn app_styled(&mut self, name: &str, size: i32) -> Option<std::rc::Rc<Img>> {
-        let key = (format!("\0s{name}"), size);
+        let key = (format!("\0s{:?}{name}", self.style), size);
         if let Some(i) = self.imgs.get(&key) {
             return i.clone();
         }
@@ -474,53 +486,27 @@ impl Icons {
         img
     }
 
-    /// запасной значок: окошко с полосой заголовка, клетками и в тонах палитры
+    /// запасной значок: окошко с полосой заголовка в тонах палитры
     fn generic(&mut self, size: i32) -> Option<std::rc::Rc<Img>> {
-        const ART: [&str; 12] = [
-            "oooooooooooo",
-            "o3333333232o",
-            "o3333333333o",
-            "oooooooooooo",
-            "o1111111111o",
-            "o1222222221o",
-            "o1211111121o",
-            "o1211111121o",
-            "o1222222221o",
-            "o1111111111o",
-            "o1111111111o",
-            "oooooooooooo",
-        ];
         let key = ("\0\0generic".to_string(), size);
         if let Some(i) = self.imgs.get(&key) {
             return i.clone();
         }
-        let cell = (size / 14).max(1);
-        let off = (size - 12 * cell) / 2;
-        let mut px = vec![0u32; (size * size).max(0) as usize];
-        for (y, row) in ART.iter().enumerate() {
-            for (x, ch) in row.bytes().enumerate() {
-                let c = match ch {
-                    b'o' => self.ramp[0],
-                    b'1' => self.ramp[1],
-                    b'2' => self.ramp[2],
-                    _ => self.ramp[3],
-                } | 0xff000000;
-                for dy in 0..cell {
-                    for dx in 0..cell {
-                        let (px_, py) = (off + x as i32 * cell + dx, off + y as i32 * cell + dy);
-                        if px_ >= 0 && py >= 0 && px_ < size && py < size {
-                            px[(py * size + px_) as usize] = c;
-                        }
-                    }
-                }
-            }
-        }
         let img = (size > 0).then(|| {
-            std::rc::Rc::new(Img {
-                w: size,
-                h: size,
-                px,
-            })
+            let mut px = vec![0u32; (size * size) as usize];
+            let mut cv = crate::gfx::Canvas::new(&mut px, size, size);
+            let ink = |c: u32| crate::gfx::C(c | 0xff00_0000);
+            let s = size as f32;
+            let part = |x: f32, y: f32, w: f32, h: f32| {
+                let l = |v: f32| (v * s).round() as i32;
+                crate::gfx::R::new(l(x), l(y), l(w).max(1), l(h).max(1))
+            };
+            let none = crate::gfx::C(0);
+            cv.smooth_rect(part(0.08, 0.12, 0.84, 0.76), s * 0.16, ink(self.ramp[1]), none, 0.0);
+            cv.smooth_rect(part(0.18, 0.22, 0.3, 0.08), s * 0.04, ink(self.ramp[3]), none, 0.0);
+            cv.smooth_rect(part(0.18, 0.4, 0.64, 0.36), s * 0.08, ink(self.ramp[2]), none, 0.0);
+            drop(cv);
+            std::rc::Rc::new(Img { w: size, h: size, px })
         });
         self.imgs.insert(key, img.clone());
         img
@@ -932,7 +918,7 @@ pub fn fit(img: image::RgbaImage, size: i32) -> Img {
     let filter = if k < 1.0 {
         image::imageops::FilterType::Triangle
     } else {
-        image::imageops::FilterType::Nearest
+        image::imageops::FilterType::CatmullRom
     };
     let r = image::imageops::resize(&img, nw as u32, nh as u32, filter);
     let mut px = vec![0u32; (size * size) as usize];

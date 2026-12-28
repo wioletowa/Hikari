@@ -1,7 +1,7 @@
 // Настройки дока: одинаковые вырезки на штатном пиксельном фоне и общий образец.
 use crate::app::State;
 use crate::font::PX;
-use crate::gfx::{Canvas, Img, C, R};
+use crate::gfx::{BoxStyle, Canvas, Img, C, R};
 use crate::settings::title;
 use crate::theme::Theme;
 use crate::ui::{Act, Cur, Ui};
@@ -25,6 +25,10 @@ const MARKS: [(Option<&str>, &str); 4] = [
 pub(crate) fn corner(key: &'static str, radius: i32) -> (&'static str, i32) {
     match key {
         "straight" => ("round", 0),
+        // плитки нового окна: гладкие углы готовых размеров
+        "soft" => ("round", 6),
+        "smooth" => ("round", 12),
+        "capsule" => ("round", 24),
         "round" | "steps" if radius == 0 => (key, 8),
         _ => (key, radius),
     }
@@ -67,18 +71,14 @@ enum Sample {
     Dock,
 }
 
-fn app_icon(cv: &mut Canvas, img: &Img, x: i32, y: i32, side: i32, pixel: bool) {
+fn app_icon(cv: &mut Canvas, img: &Img, x: i32, y: i32, side: i32) {
     let (w, h) = if img.w >= img.h {
         (side, (side * img.h / img.w.max(1)).max(1))
     } else {
         ((side * img.w / img.h.max(1)).max(1), side)
     };
     let r = R::new(x - w / 2, y - h, w, h);
-    if pixel {
-        cv.image_scaled(img, r, 1.0);
-    } else {
-        cv.image_smooth(img, r, 1.0);
-    }
+    cv.image_smooth(img, r, 1.0);
 }
 
 fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>) {
@@ -129,7 +129,6 @@ fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>
                     mid,
                     p.bottom() - edge - 10,
                     icon,
-                    s.icon_pixel,
                 );
             }
             if let Some(style) = mark {
@@ -163,7 +162,7 @@ fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>
                     .map_or(fallback[(i % 3) as usize], |it| it.icon.as_str());
                 let x = p.x + pad + size / 2 + i * cell;
                 if let Some(img) = ui.ic.app(name, size) {
-                    app_icon(&mut layer, &img, x, p.y + pad + size, size, s.icon_pixel);
+                    app_icon(&mut layer, &img, x, p.y + pad + size, size);
                 }
                 // Три окна, активное окно и закреплённый значок без открытых окон.
                 if s.dock_dots && i < 2 {
@@ -439,6 +438,151 @@ pub(crate) fn draw(ui: &mut Ui, st: &State, b: R) -> i32 {
     paint(ui, st, frame.inset(1), Sample::Dock, bg.as_deref());
     ui.cv.outline(frame, ui.t.border, 1);
     frame.bottom()
+}
+
+/// Пример дока для нового окна: тот же, что в прежнем, на гладком фоне со скруглёнными углами
+pub(crate) fn stage(ui: &mut Ui, st: &State, r: R) {
+    let under = ui.cv.snap(r);
+    let bg = (!ui.cv.clip_rect().empty()).then(|| backdrop(ui.t));
+    paint(ui, st, r, Sample::Dock, bg.as_deref());
+    ui.cv.unsnap_corners(&under, r, 26);
+}
+
+/// Картинка варианта для нового окна: что будет с доком, если выбрать v у настройки key
+pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
+    let t = ui.t;
+    let under = ui.cv.snap(r);
+    ui.cv.push_clip(r);
+    ui.cv.fill(r, t.surface_hi.alpha(1.0));
+    let blob = |ui: &mut Ui, r: R, rad: i32, c: C| {
+        ui.cv.pxbox(r, &BoxStyle::new(c, crate::theme::CLEAR).radius(rad));
+    };
+    let ink = t.red;
+    match key {
+        // экран, а на нём док у своего края
+        "dock_side" | "dock_hide" => {
+            let w = (r.w - 24).min(r.h * 8 / 5).max(24);
+            let scr = R::new(r.x + (r.w - w) / 2, r.y + 10, w, r.h - 20);
+            blob(ui, scr, 8, t.bg.alpha(1.0));
+            let side = if key == "dock_side" { v } else { "bottom" };
+            let long = if matches!(side, "left" | "right") { scr.h } else { scr.w } / 2;
+            let d = match side {
+                "top" => R::new(scr.x + (scr.w - long) / 2, scr.y + 4, long, 5),
+                "left" => R::new(scr.x + 4, scr.y + (scr.h - long) / 2, 5, long),
+                "right" => R::new(scr.right() - 9, scr.y + (scr.h - long) / 2, 5, long),
+                _ => R::new(scr.x + (scr.w - long) / 2, scr.bottom() - 9, long, 5),
+            };
+            if key == "dock_side" {
+                blob(ui, d, 2, ink);
+            } else {
+                let win = |bottom: i32| R::new(scr.x + 6, scr.y + 6, scr.w - 12, bottom - scr.y - 6);
+                match v {
+                    // окно не достаёт до дока; дока не видно, пока есть окно; видна одна кромка
+                    "never" => {
+                        blob(ui, win(d.y - 4), 4, t.dim);
+                        blob(ui, d, 2, ink);
+                    }
+                    "smart" => {
+                        let half = R::new(scr.x + 6, scr.y + 6, scr.w / 2 - 8, scr.h - 24);
+                        blob(ui, half, 4, t.dim);
+                        blob(ui, d, 2, ink);
+                    }
+                    _ => {
+                        blob(ui, win(scr.bottom() - 6), 4, t.dim);
+                        blob(ui, R::new(d.x, scr.bottom() - 3, d.w, 2), 1, ink);
+                    }
+                }
+            }
+        }
+        // верх экрана и бар на нём: во всю ширину, плашкой, частями, островком
+        "bar_shape" => {
+            let w = (r.w - 24).min(r.h * 8 / 5).max(24);
+            let scr = R::new(r.x + (r.w - w) / 2, r.y + 10, w, r.h - 20);
+            blob(ui, scr, 8, t.bg.alpha(1.0));
+            let bar = |x: i32, w: i32| R::new(scr.x + x, scr.y + 5, w, 7);
+            match v {
+                "strip" => {
+                    ui.cv.push_clip(R::new(scr.x, scr.y, scr.w, 9));
+                    blob(ui, scr, 8, ink);
+                    ui.cv.pop_clip();
+                }
+                "float" => blob(ui, bar(5, scr.w - 10), 3, ink),
+                "split" => {
+                    let k = scr.w / 5;
+                    for (x, w) in [(5, k), ((scr.w - k) / 2, k), (scr.w - 5 - k, k)] {
+                        blob(ui, bar(x, w), 3, ink);
+                    }
+                }
+                _ => blob(ui, R::new(scr.x + scr.w / 3, scr.y + 4, scr.w / 3, 12), 6, ink),
+            }
+        }
+        // правый нижний угол панели, крупно
+        "dock_shape" => {
+            let (_, rad) = corner(match v {
+                "straight" => "straight",
+                "soft" => "soft",
+                "capsule" => "capsule",
+                _ => "smooth",
+            }, 0);
+            let q = R::new(r.x - 60, r.y - 60, r.w * 2 / 3 + 60, r.h * 2 / 3 + 60);
+            blob(ui, q, rad, ink.fade(0.8));
+            blob(ui, R::new(q.x, q.y, q.w - 2, q.h - 2), (rad - 2).max(0), t.bg.alpha(1.0));
+        }
+        // значок с меткой — настоящие, как в доке
+        "dock_mark" => {
+            let name = st.dock_items.iter().find(|i| !i.icon.is_empty());
+            let name = name.map_or("utilities-terminal", |i| i.icon.as_str());
+            let side = (r.h - 34).clamp(20, 44);
+            let mid = r.w / 2;
+            let mut px = vec![0; (r.w * r.h) as usize];
+            let mut layer = Canvas::new(&mut px, r.w, r.h);
+            let foot = r.h - 8;
+            if let Some(img) = ui.ic.app(name, side) {
+                app_icon(&mut layer, &img, mid, foot - 12, side);
+            }
+            if v != "none" {
+                let p = R::new(0, 0, r.w, foot);
+                crate::dock::dots(&mut layer, &t, v, "bottom", 8, p, mid, 3, 0.0, false, false, false);
+            }
+            ui.cv.image(&Img { w: r.w, h: r.h, px }, r.x, r.y, 1.0);
+        }
+        // панель на фоне: просвечивает, сплошная или её нет
+        "dock_bg" => {
+            let bg = backdrop(t);
+            ui.cv.image_smooth(&bg.blur, R::new(r.right() - r.w * 2, r.bottom() - r.h * 2, r.w * 2, r.h * 2), 1.0);
+            for (x, w) in [(0, r.w / 3), (r.w / 2, r.w / 5)] {
+                blob(ui, R::new(r.x + x, r.y + r.h / 3, w, r.h), 10, t.dim);
+            }
+            let p = R::new(r.x + 14, r.y + (r.h - 30) / 2, r.w - 28, 30);
+            match v {
+                "glass" => blob(ui, p, 12, t.bg.alpha(0.55)),
+                "solid" => blob(ui, p, 12, t.bg.alpha(1.0)),
+                _ => {}
+            }
+            for i in 0..3 {
+                blob(ui, R::new(p.x + p.w / 2 - 32 + i * 24, p.y + 7, 16, 16), 8, ink);
+            }
+        }
+        // значок программы в этом стиле
+        "icon_style" => {
+            let name = st.dock_items.iter().find(|i| !i.icon.is_empty());
+            let name = name.map_or("firefox", |i| i.icon.as_str());
+            let side = (r.h - 24).min(r.w - 16).clamp(16, 56);
+            if let Some(img) = ui.ic.app_in(name, side, v) {
+                ui.cv.image(&img, r.x + (r.w - img.w) / 2, r.y + (r.h - img.h) / 2, 1.0);
+            }
+        }
+        "dock_label_style" => {
+            let name = st.dock_items.iter().map(|i| i.name.as_str()).find(|n| (3..=9).contains(&n.chars().count()));
+            let name = name.unwrap_or("Firefox").to_string();
+            let w = ui.f.width(PX, &name) + 22;
+            let l = R::new(r.x + (r.w - w) / 2, r.y + (r.h - 24) / 2, w, 24);
+            crate::dock::label_in(ui, v, l, &name, 1.0);
+        }
+        _ => {}
+    }
+    ui.cv.pop_clip();
+    ui.cv.unsnap_corners(&under, r, 16);
 }
 
 #[cfg(test)]

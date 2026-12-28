@@ -3,6 +3,7 @@
 
 use crate::app::{App, Modal, SKind};
 use crate::gfx::R;
+use crate::ctlpanel::CtlAct;
 use crate::ui::Act;
 use crate::{audio, net};
 
@@ -201,6 +202,9 @@ impl App {
             Act::DropClose | Act::DropScroll => return self.drop_close(),
             _ => {}
         }
+        if button == RMB && self.quick_open(&a) {
+            return;
+        }
         if self.snapbar_click(&a, button) || self.plug_click(&a, button) {
             return;
         }
@@ -211,26 +215,6 @@ impl App {
             return;
         }
         let (out, ax, ay) = self.anchor(sid, zone);
-        // ПКМ по бару: окна, трей и замок приватности — свои меню, в остальном месте — панель
-        // управления
-        // у островка правый щелчок — как левый (раскрыть), без старой панели
-        if kind == Some(SKind::Bar)
-            && button == RMB
-            && !crate::island::on(&self.st.set)
-            && !matches!(
-                a,
-                Act::Task(_) | Act::Tray(_) | Act::Popup("hidden") | Act::Popup("tray")
-            )
-        {
-            let (mx, my) = self.surfs.get(&sid).map(|s| s.margin).unwrap_or((0, 0));
-            // под курсором: на пустом месте бара панель встаёт у мыши, а не у края
-            let (px, py) = self
-                .ptr
-                .filter(|p| p.0 == sid)
-                .map_or((zone.x + zone.w / 2, zone.y + zone.h / 2), |p| (p.1 as i32, p.2 as i32));
-            self.toggle_control(&out, (mx + px, my + py));
-            return;
-        }
         match a {
             Act::Block => {
                 if self.st.field_focus.is_some() && kind != Some(SKind::Modal) {
@@ -281,9 +265,11 @@ impl App {
             Act::Caffeine => self.toggle_caffeine(),
             Act::PowerProfile(id) => self.power_profiles(Some(id)),
             Act::NightToggle => self.night_toggle(),
-            Act::BarWalls => self.walls_at(&out, self.at_mid(sid, zone)),
+            Act::BarWalls => self.walls_at(&out, self.at_mid(sid, zone), false),
+            Act::WallsWeb(on) => self.walls_web(on),
             Act::CtlTile(k) => self.control_tile(&k),
             Act::CtlSettings => self.control_settings(),
+            Act::Ctl(a) => self.ctl_act(a),
             Act::CtlTab(k) => self.switch_tab(k),
             Act::ScreenTimeRange(i) => {
                 if button == LMB { self.screen_time_set_range(i); }
@@ -401,6 +387,14 @@ impl App {
                 ("sys", RMB) => self.open_sysmon(),
                 // замок приватности: ЛКМ — выбрать окно, ПКМ — список скрытых
                 ("hidden", LMB) => self.hide_pick(),
+                // шторку открывает только её кнопка; свои окошки у часов, сети и других модулей ещё
+                // не переделаны
+                _ if kind == Some(SKind::Bar)
+                    && !crate::control::OLD_PAGES
+                    && k != "control"
+                    && crate::control::is_tab(k)
+                    && !crate::barpop::has(k)
+                    && !crate::island::on(&self.st.set) => {}
                 _ => {
                     // сбоку всплывашка встаёт на высоте значка
                     self.open_popup(k, &out, self.at_mid(sid, zone))
@@ -494,13 +488,19 @@ impl App {
             Act::VolMute => audio::toggle_mute(),
             Act::MicMute => audio::toggle_mic(),
             Act::AppMute(i) => audio::mute_stream(i),
-            Act::Sink(name) => audio::set_sink(&name),
-            Act::SinkPort(sink, port) => audio::set_port(&sink, &port),
-            Act::CtlOut(on) => {
-                self.st.ctl_out = on;
-                self.dirty(&SKind::Popup);
+            Act::Sink(name) => {
+                // у другого выхода своя громкость: прежнюю не держать
+                self.st.ctl_hold = None;
+                audio::set_sink(&name)
             }
-            Act::Source(name) => audio::set_source(&name),
+            Act::SinkPort(sink, port) => {
+                self.st.ctl_hold = None;
+                audio::set_port(&sink, &port)
+            }
+            Act::Source(name) => {
+                self.st.ctl_hold = None;
+                audio::set_source(&name)
+            }
             Act::MediaPlay | Act::Vinyl => self.media_ctl("play-pause"),
             // сразу на экране и в списке плееров (из него собирается показанный), плеер подтвердит
             // своей строкой
@@ -639,7 +639,7 @@ impl App {
                 }
             }
             Act::DockItem(i) => self.dock_click(i, button, sid, zone),
-            Act::DockTrash => App::open_dir("trash:///".into()),
+            Act::DockTrash => App::open_trash(),
             Act::SoundTab => {
                 self.close_popup();
                 self.open_settings_tab("sound");
@@ -673,7 +673,7 @@ impl App {
         if self.st.config_test.is_some()
             && !matches!(
                 a,
-                Act::SScroll | Act::SSideScroll | Act::Ws(_) | Act::CalMonth(_) | Act::Popup("cal")
+                Act::SScroll | Act::SSideScroll | Act::Ws(_) | Act::CalMonth(_) | Act::CalDay(_) | Act::Popup("cal")
             )
         {
             return;
@@ -702,16 +702,42 @@ impl App {
             self.dirty(&SKind::Popup);
             return;
         }
+        // поверх панели управления открыто окошко Bluetooth: колесо листает его список
+        if self.st.popup_is("control") && crate::btsheet::is_open(&self.st) {
+            self.bt_sheet_scroll(up);
+            return;
+        }
+        if self.st.popup_is("control") && crate::quick::is_open(&self.st) {
+            return self.quick_wheel(&a, up);
+        }
+        // окошки бара: ползунок — его шаг, список листается; над самим баром колесо — как всегда
+        if matches!(a, Act::Ctl(CtlAct::Slide(_))) {
+            return self.quick_wheel(&a, up);
+        }
+        if crate::barpop::rolls(&self.st)
+            && matches!(a, Act::Block | Act::Sink(_) | Act::SinkPort(..) | Act::Source(_) | Act::WifiNet(_) | Act::Wifi(_) | Act::NetEditor)
+        {
+            return self.quick_wheel(&a, up);
+        }
+        if self.st.popup_is("bt") && matches!(a, Act::Block | Act::BtOpen(_) | Act::BtDev(_)) {
+            return self.bt_sheet_scroll(up);
+        }
+        if self.st.popup_is("cal")
+            && matches!(a, Act::NotifList | Act::NotifClick(_) | Act::NotifStackOpen(_) | Act::NotifAct(..))
+        {
+            self.note_scroll(up);
+            return;
+        }
         match a {
-            Act::Popup("sound" | "media") | Act::VolSlider | Act::VolMute => {
+            Act::Popup("sound" | "media" | "control") | Act::VolSlider | Act::VolMute => {
                 self.st.flow_volume.manual_override();
                 audio::step_volume(if up { 1 } else { -1 })
             }
-            Act::CtlBright | Act::CtlBrightH => self
+            Act::CtlBright => self
                 .ctl_brightness(self.st.leds.bright.unwrap_or(0.5) + if up { 0.05 } else { -0.05 }),
-            Act::CtlVol | Act::CtlVolH => self
+            Act::CtlVol => self
                 .ctl_volume((self.st.audio.volume + if up { 0.05 } else { -0.05 }).clamp(0.0, 1.0)),
-            Act::Popup("fan") | Act::FanLevel => {
+            Act::Popup("fan") | Act::FanLevel | Act::Ctl(CtlAct::Fan(_)) => {
                 self.st.fan.step(up);
                 self.dirty(&SKind::Popup);
                 self.dirty(&SKind::Bar);
@@ -800,7 +826,8 @@ impl App {
             } else {
                 crate::wm::Kb::Next
             }),
-            Act::CalMonth(_) | Act::Popup("cal") => {
+            // и над числами тоже: они занимают почти весь календарь
+            Act::CalMonth(_) | Act::CalDay(_) | Act::Popup("cal") => {
                 self.st.cal_month += if up { -1 } else { 1 };
                 self.dirty(&SKind::Popup);
             }

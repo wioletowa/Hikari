@@ -317,7 +317,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> Option<R> {
         } {
             crate::bar::tray_icon(ui, t, ic.x - 1, r.cy() - 8, st.set.tray_pixel);
         } else if !it.icon.is_empty() {
-            if crate::gfx::icon7(&it.icon).is_some() {
+            if crate::gfx::has_icon(&it.icon) {
                 ui.cv.icon_in(
                     &it.icon,
                     ic,

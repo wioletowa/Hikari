@@ -14,6 +14,7 @@ pub const TABS: &[Tab] = &[
     tab("update", "обновление", "down", crate::update::tab, "обновление, обновить, версия, github, пересобрать, модули сборки, компоновщик, откат"),
     tab("news", "что нового", "text", crate::news::tab, "новое, что нового, изменения, релиз, версия"),
     tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации, копии, резервные, бэкап, сохранить, вернуть, восстановить, файл настроек, открыть в редакторе"),
+    tab("debug", "отладка", "bug", crate::debug::tab, "отладка, проверка, дебаг, debug, OSD, уведомление, зоны, анимации, перезапустить"),
 ];
 
 /// сколько места полоса занимает над содержимым вкладки
@@ -27,7 +28,7 @@ pub fn has(id: &str) -> bool {
 }
 
 /// о чём сказать точкой: не прочитан релиз, найдено обновление или идёт сборка
-fn news(st: &State, id: &str) -> bool {
+pub(crate) fn news(st: &State, id: &str) -> bool {
     match id {
         "update" => st.upd.avail.is_some() || st.upd.building(),
         "news" => crate::news::unread(st),
@@ -36,7 +37,7 @@ fn news(st: &State, id: &str) -> bool {
 }
 
 /// точка у подписи: сборка — мигает, не прочитан релиз — дышит, найдено обновление — горит
-fn dot(ui: &mut Ui, st: &State, id: &str, x: i32, cy: i32) {
+pub(crate) fn dot(ui: &mut Ui, st: &State, id: &str, x: i32, cy: i32) {
     let t = ui.t;
     let ms = st.started.elapsed().as_millis();
     let k = if id == "news" {
@@ -48,8 +49,7 @@ fn dot(ui: &mut Ui, st: &State, id: &str, x: i32, cy: i32) {
     } else {
         1.0
     };
-    ui.cv.fill(R::new(x - 1, cy - 4, 8, 8), t.red.alpha(k * 0.3));
-    ui.cv.fill(R::new(x + 1, cy - 2, 4, 4), t.red.alpha(k));
+    ui.cv.pxbox(R::new(x, cy - 3, 6, 6), &BoxStyle::new(t.alert.alpha(k), crate::theme::CLEAR));
 }
 
 /// кнопка «о шелле» под списком настроек; есть что-то новое — ведёт сразу туда
@@ -58,19 +58,18 @@ pub fn side_button(ui: &mut Ui, st: &State, r: R) {
     let sel = has(st.stab);
     let hov = ui.hover(r);
     if sel {
-        ui.cv.fill(r, t.selection);
-        ui.cv.fill(R::new(r.x - 8, r.y, 3, r.h), t.red);
+        ui.cv.pxbox(r, &BoxStyle::new(t.red, crate::theme::CLEAR));
     } else if hov {
-        ui.cv.fill(r, t.selection.alpha(0.5));
+        ui.cv.pxbox(r, &BoxStyle::new(t.surface, crate::theme::CLEAR));
     }
     let fg = if sel {
-        t.text_hi
+        t.on_accent
     } else if hov {
         t.text
     } else {
         t.text_dim
     };
-    ui.cv.icon("about", r.x + 8, r.y + (r.h - 14) / 2, 2, t.red);
+    ui.cv.icon("about", r.x + 8, r.y + (r.h - 14) / 2, 2, fg);
     let w = ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 34, r.h), "о шелле", fg);
     let hot = TABS.iter().map(|t| t.id).find(|id| news(st, id));
     if let Some(id) = hot {

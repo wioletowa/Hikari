@@ -462,7 +462,9 @@ mod tests {
         }
         let ca = config.colors(&a);
         let cb = config.colors(&b);
-        assert!(ca.into_iter().zip(cb).all(|(x, y)| x != y));
+        // часы и секунды следуют тону; минуты — «включённым» белым, он один на все тона
+        assert!(ca[0] != cb[0] && ca[2] != cb[2]);
+        assert_eq!(ca[1], cb[1]);
         let manual = TileClock {
             minute_color: "#e3161b".into(),
             ..config

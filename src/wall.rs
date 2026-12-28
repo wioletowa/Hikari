@@ -7,7 +7,7 @@ use crate::app::{App, Msg, SKind, State};
 use crate::config::Settings;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, Img, C, R};
-use crate::settings::{num_btn, opt_btn, title};
+use crate::settings::{opt_btn, title};
 use crate::theme::Theme;
 use crate::ui::{Act, Cur, Tone, Ui};
 use image::RgbaImage;
@@ -98,11 +98,11 @@ pub fn image_on<'a>(st: &'a State, out: &str) -> Option<&'a Img> {
         .or(st.wall.as_deref())
 }
 
-fn edit_source(st: &State) -> Option<PathBuf> {
+pub(crate) fn edit_source(st: &State) -> Option<PathBuf> {
     source_on(&st.set, &st.wall_edit_out)
 }
 
-fn preview(st: &State) -> Option<&Img> {
+pub(crate) fn preview(st: &State) -> Option<&Img> {
     if !st.wall_edit_out.is_empty() {
         return image_on(st, &st.wall_edit_out);
     }
@@ -167,42 +167,22 @@ fn accent_from_image(s: &Settings) -> bool {
     s.wall_accent
 }
 
-/// пиксельные обои в четверть экрана (шелл растягивает их ×4 без сглаживания): свечение акцента
-/// из правого нижнего угла и слабее из левого верхнего, ступенями по Байеру; редкая точечная сетка
-pub fn generate(bg: C, accent: C, dot: C, light: bool) -> RgbaImage {
+/// свои обои, когда картинки нет, в четверть экрана (растягиваются плавно): свечение акцента из
+/// правого нижнего угла и слабее из левого верхнего
+pub fn generate(bg: C, accent: C, _dot: C, light: bool) -> RgbaImage {
     let (w, h) = (480u32, 270u32);
-    let (levels, peak) = (7.0f32, if light { 0.3 } else { 0.2 });
+    let peak = if light { 0.3 } else { 0.2 };
     let diag = ((w * w + h * h) as f32).sqrt();
     let (r1, r2) = (diag * 0.75, diag * 0.45);
-    let ch = |c: C| {
-        [
-            ((c.0 >> 16) & 255) as f32,
-            ((c.0 >> 8) & 255) as f32,
-            (c.0 & 255) as f32,
-        ]
-    };
-    let (b, a, d) = (ch(bg), ch(accent), ch(dot));
+    let ch = |c: C| [(c.0 >> 16) & 255, (c.0 >> 8) & 255, c.0 & 255].map(|v| v as f32);
+    let (b, a) = (ch(bg), ch(accent));
     RgbaImage::from_fn(w, h, |x, y| {
         let (xf, yf) = (x as f32, y as f32);
         let ga = (1.0 - ((w as f32 - xf).powi(2) + (h as f32 - yf).powi(2)).sqrt() / r1).max(0.0);
         let gb = (1.0 - (xf * xf + yf * yf).sqrt() / r2).max(0.0);
-        let g = ga * ga + gb * gb * 0.4;
-        let q = (g * levels + BAYER4[((y & 3) * 4 + (x & 3)) as usize] as f32 / 16.0).floor()
-            / levels
-            * peak;
-        let mut c = [0.0f32; 3];
-        for i in 0..3 {
-            c[i] = b[i] + (a[i] - b[i]) * q;
-            if x % 10 == 5 && y % 10 == 5 {
-                c[i] += (d[i] - c[i]) * 0.6;
-            }
-        }
-        image::Rgba([
-            c[0].round() as u8,
-            c[1].round() as u8,
-            c[2].round() as u8,
-            255,
-        ])
+        let q = (ga * ga + gb * gb * 0.4) * peak;
+        let c = |i: usize| (b[i] + (a[i] - b[i]) * q).round() as u8;
+        image::Rgba([c(0), c(1), c(2), 255])
     })
 }
 
@@ -655,17 +635,10 @@ fn shrink(img: &Img, max: i32) -> Img {
     Img { w, h, px }
 }
 
-/// картинка в другом размере ближайшим соседом (прошлые обои для смены, если были уменьшены)
+/// картинка в другом размере (прошлые обои для смены, если были уменьшены)
 fn stretch(img: &Img, w: i32, h: i32) -> Img {
-    let mut px = Vec::with_capacity((w * h) as usize);
-    for y in 0..h {
-        let sy = ((y as i64 * img.h as i64) / h.max(1) as i64) as i32;
-        let row = (sy.min(img.h - 1) * img.w) as usize;
-        for x in 0..w {
-            let sx = ((x as i64 * img.w as i64) / w.max(1) as i64) as usize;
-            px.push(img.px[row + sx.min(img.w as usize - 1)]);
-        }
-    }
+    let mut px = vec![0; (w * h).max(0) as usize];
+    crate::gfx::Canvas::new(&mut px, w, h).image_scaled(img, R::new(0, 0, w, h), 1.0);
     Img { w, h, px }
 }
 
@@ -674,20 +647,16 @@ pub fn cover(ui: &mut Ui, img: &Img, w: i32, h: i32) {
     hikari_px::face::cover(ui, img, w, h);
 }
 
-/// узоры смены обоев: ключ, подпись
+/// смена обоев: ключ, подпись
 pub const FADES: &[(&str, &str)] = &[
-    ("dither", "дизеринг"),
-    ("noise", "шум"),
-    ("scan", "развёртка"),
+    ("fade", "проявление"),
     ("wipe", "диагональ"),
-    ("blocks", "крупные блоки"),
     ("none", "сразу"),
 ];
 
-/// шагов смены: клетки открываются ступенями, около 30 в секунду — длинная смена не дробится
-/// на редкие кадры, короткая не меньше 12 ступеней
+/// шагов смены: около 60 в секунду, короткая — не меньше 12
 fn fade_steps(st: &State) -> i32 {
-    ((fade_secs(st) * 30.0).round() as i32).clamp(12, 120)
+    ((fade_secs(st) * 60.0).round() as i32).clamp(12, 240)
 }
 
 /// сколько идёт смена обоев, с
@@ -712,29 +681,7 @@ pub fn fade_done(st: &State) -> bool {
     st.wall_step.get() >= fade_steps(st)
 }
 
-fn hash(x: i32, y: i32) -> u32 {
-    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2c1b_3c6d);
-    h ^ (h >> 12)
-}
-
-/// порог клетки 0..256 по узору смены
-fn threshold(style: &str, cx: i32, cy: i32, cols: i32, rows: i32) -> i32 {
-    const BAYER: [[i32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    let b = BAYER[(cy & 3) as usize][(cx & 3) as usize];
-    match style {
-        "noise" => (hash(cx, cy) & 255) as i32,
-        "scan" => {
-            [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15][(cy & 15) as usize] * 16
-                + (cx * 7 / cols.max(1)).min(15)
-        }
-        "wipe" => ((cx + cy) * 220 / (cols + rows).max(1)) + b * 2,
-        _ => b * 16 + (hash(cx, cy) & 15) as i32,
-    }
-}
-
-/// что сейчас на обоях: во время смены — новые, проступающие клетками сквозь старые, иначе просто
+/// что сейчас на обоях: во время смены — новые, плавно проступающие сквозь старые, иначе просто
 /// картинка. Тот же кадр берёт карточка панели управления
 pub fn shown(st: &State) -> Option<std::rc::Rc<Img>> {
     let new = st.wall.clone()?;
@@ -760,26 +707,22 @@ pub fn shown(st: &State) -> Option<std::rc::Rc<Img>> {
         }
     }
     st.wall_step.set(step);
-    // клетка — в точках экрана, а картинка обоев уменьшена в cell раз
-    let big = if st.set.wall_fade == "blocks" { 4 } else { 1 };
-    let cell = ((st.set.num("wall_fade_cell") * big) / cell(st.set.wall_pixel) as i32).max(1);
-    let (cols, rows) = ((new.w + cell - 1) / cell, (new.h + cell - 1) / cell);
-    let lvl = step * 256 / steps;
-    let style = st.set.wall_fade.as_str();
+    let k = step as f32 / steps as f32;
+    let wipe = st.set.wall_fade == "wipe";
+    // диагональ: мягкий край шириной в четверть пути
+    let reach = (new.w + new.h) as f32;
+    let whole = (k * k * (3.0 - 2.0 * k) * 256.0) as u32;
     let mut px = Vec::with_capacity(new.px.len());
-    // пороги — по ряду клеток один раз, дальше копирование кусками
-    let mut show = vec![false; cols as usize];
     for y in 0..new.h {
-        if y % cell == 0 {
-            for (cx, v) in show.iter_mut().enumerate() {
-                *v = threshold(style, cx as i32, y / cell, cols, rows) < lvl;
-            }
-        }
-        let row = (y * new.w) as usize;
-        for (cx, &v) in show.iter().enumerate() {
-            let a = row + cx * cell as usize;
-            let e = (a + cell as usize).min(row + new.w as usize);
-            px.extend_from_slice(if v { &new.px[a..e] } else { &old.px[a..e] });
+        let row = (y * new.w) as usize..((y + 1) * new.w) as usize;
+        for (x, (&a, &b)) in old.px[row.clone()].iter().zip(&new.px[row]).enumerate() {
+            let t = if wipe {
+                let at = (x as i32 + y) as f32 / reach;
+                (((k * 1.25 - at) / 0.25).clamp(0.0, 1.0) * 256.0) as u32
+            } else {
+                whole
+            };
+            px.push(crate::gfx::mix_premul(a, b, t));
         }
     }
     let img = std::rc::Rc::new(Img {
@@ -847,7 +790,7 @@ fn paint(ui: &mut Ui, w: i32, h: i32, img: Option<&Img>, start: Option<f32>) {
         if let Some(k) = start {
             // Узор из настроек шелла, как у панелей; под скрытыми клетками свой фон,
             // а не чужой слой. Видимые пиксели сохраняют исходную прозрачность PNG.
-            ui.cv.dissolve_to(k, 4, bg);
+            ui.cv.fade_from(k, bg);
         }
     }
 }
@@ -962,7 +905,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             );
         }
         None => {
-            ui.text_in(PX, R::new(rx, ry, rw, 20), "пиксельные из палитры", t.text);
+            ui.text_in(PX, R::new(rx, ry, rw, 20), "свои, из палитры", t.text);
             ry += 20;
             ui.text_in(
                 PX,
@@ -985,7 +928,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ry += 34;
     ui.button(
         R::new(rx, ry, rw, 28),
-        "пиксельные из палитры",
+        "свои, из палитры",
         "image",
         Tone::Plain,
         false,
@@ -1036,22 +979,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         Act::Drop("wall_tone"),
     );
     y += 38;
-    let c = cell(s.wall_pixel);
-    let ct = if c == 1 {
-        crate::i18n::tr("как есть").to_string()
-    } else {
-        format!("{c} px")
-    };
     ui.slider(
         R::new(b.x, y, half, 40),
-        "пиксельные клетки",
-        (s.wall_pixel as f32 - 1.0) / 7.0,
-        &ct,
-        7,
-        Act::SSlider("wall_pixel", 1.0, 8.0, 7),
-    );
-    ui.slider(
-        R::new(b.x + half + 20, y, half, 40),
         "затемнение",
         s.wall_dim / 0.8,
         &format!("{:.0}%", s.wall_dim * 100.0),
@@ -1072,16 +1001,9 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     opt_btn(
         ui,
         R::new(b.x, y, half, 26),
-        "узор",
+        "как сменяются",
         name_of(FADES, &s.wall_fade),
         Act::Drop("wall_fade"),
-    );
-    num_btn(
-        ui,
-        R::new(b.x + half + 20, y, half, 26),
-        "клетка",
-        s.num("wall_fade_cell"),
-        "wall_fade_cell",
     );
     y += 34;
     if s.wall_fade != "none" {
@@ -2243,8 +2165,8 @@ mod tests {
         let mid = render(&img, Some(0.5));
         let last = render(&img, None);
         assert!(first.iter().all(|&p| p == bg));
-        assert!(mid.contains(&bg) && mid.contains(&0) && mid.contains(&0xff70_22d4));
-        assert!(mid.iter().zip(&img.px).all(|(&p, &orig)| p == orig || p == bg));
+        // на полпути каждая точка — между фоном и картинкой, но ещё не картинка
+        assert!(mid.iter().zip(&img.px).all(|(&p, &orig)| p != bg && p != orig));
         assert_eq!(last, img.px);
 
         // По запросу тестового стенда сохраняем кадры действительного рендера, без Wayland.

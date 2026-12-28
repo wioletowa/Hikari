@@ -42,9 +42,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::New, Kind::Changed, Kind::Fixed];
+    pub const ALL: [Kind; 3] = [Kind::New, Kind::Changed, Kind::Fixed];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Kind::New => "новое",
             Kind::Changed => "иначе",
@@ -70,9 +70,9 @@ impl Kind {
 }
 
 pub struct Item {
-    kind: Kind,
-    ru: Vec<Span>,
-    en: Vec<Span>,
+    pub kind: Kind,
+    pub ru: Vec<Span>,
+    pub en: Vec<Span>,
 }
 
 pub struct Release {
@@ -86,7 +86,7 @@ impl Release {
         self.head.split_whitespace().next().unwrap_or("")
     }
 
-    fn count(&self, k: Kind) -> usize {
+    pub fn count(&self, k: Kind) -> usize {
         self.items.iter().filter(|i| i.kind == k).count()
     }
 }
@@ -438,7 +438,7 @@ fn head(ui: &mut Ui, st: &State, b: R, mut y: i32, rel: &Release) -> i32 {
 }
 
 /// строка журнала: значок вида и слова с переносом; начало жирное, ссылки подчёркнуты акцентом
-fn item(
+pub fn item(
     ui: &mut Ui,
     b: R,
     y: i32,
@@ -612,6 +612,9 @@ impl App {
         self.st.search_focus = None;
         self.st.search_seek.set(false);
         self.st.stab = tg.tab;
+        // вкладка уже переделана и искать в ней строку не надо — остаёмся в новом окне
+        let own = tg.key.is_none() && tg.module.is_none() && crate::setnew::has(tg.tab);
+        self.st.set_new &= own;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
         // у полки своя страница на месте вкладки «бар»

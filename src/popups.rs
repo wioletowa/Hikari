@@ -40,20 +40,23 @@ impl State {
 
 /// открытая всплывашка рисует плеер (время, полоса позиции)
 pub fn shows_player(st: &State) -> bool {
-    st.popup_is("media") || (st.popup_is("sound") && sound_media(st))
+    st.popup_is("media")
 }
 
 /// открытая всплывашка рисует эквалайзер (ему нужен захват звука): у вкладки музыки свой (ctl_viz),
 /// у плеера во всплывашке звука — тот же, что в баре (media_viz)
 pub fn shows_viz(st: &State) -> bool {
-    (st.popup_is("media") && st.set.ctl_viz != "off")
-        || (st.popup_is("sound") && sound_media(st) && st.set.media_viz != "off")
+    st.popup_is("media") && st.set.ctl_viz != "off"
 }
 
 /// размер всплывашки; вкладки панели управления — все одного размера, со столбиком вкладок
 pub fn size(kind: &str, st: &State) -> (i32, i32) {
     if kind == "island" {
         crate::island::panel_size(st)
+    } else if kind == "control" {
+        crate::ctlpanel::size(st)
+    } else if crate::barpop::has(kind) {
+        crate::barpop::size(kind, st)
     } else if crate::control::is_tab(kind) {
         // у островка панели управления нет: вкладка (сеть, bluetooth) — одна, без столбика вкладок
         let rail = if crate::island::on(&st.set) {
@@ -115,7 +118,6 @@ fn base_size(kind: &str, st: &State) -> (i32, i32) {
                 0
             },
         ),
-        "wallhaven" => (crate::wallhaven::SIZE.0 + 38, crate::wallhaven::SIZE.1 + 30),
         "fan" => (crate::fan::SIZE.0 + 38, crate::fan::SIZE.1 + 30),
         "hidden" => {
             let (w, h) = crate::hide::size(st);
@@ -129,6 +131,14 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let Some(p) = &st.popup else { return };
     if p.kind == "island" {
         crate::island::draw_panel(ui, st, &p.out, w, h);
+        return;
+    }
+    if p.kind == "control" {
+        crate::ctlpanel::draw(ui, st, w, h);
+        return;
+    }
+    if crate::barpop::has(p.kind) {
+        crate::barpop::draw(ui, st, p.kind, w, h);
         return;
     }
     let fr = R::new(0, 0, w - 6, h - 6);
@@ -152,11 +162,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         crate::screen_time_ui::KIND => crate::screen_time_ui::draw(ui, st, body),
         "bat" => battery(ui, st, body),
         "tray" => tray(ui, st, body),
-        "control" => crate::control::draw(ui, st, body),
         "weather" => crate::weather::draw(ui, st, body),
         "calc" => crate::calc::draw(ui, st, body),
         "clock" => crate::watch::draw(ui, st, body),
-        "wallhaven" => crate::wallhaven::draw(ui, st, body),
         "fan" => crate::fan::draw(ui, st, body),
         "hidden" => crate::hide::draw(ui, st, body),
         "jobs" => crate::jobs::draw(ui, st, body),

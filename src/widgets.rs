@@ -76,7 +76,6 @@ pub const DISCS: &[(&str, &str)] = &[
 pub const PROGRESS: &[(&str, &str)] = &[
     ("snake", "змейка"),
     ("flat", "плоская"),
-    ("pixel", "пиксели"),
 ];
 
 /// стиль виджета музыки (пусто — обычный)
@@ -1062,7 +1061,6 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
                 "eq" => items.push(MItem::chips("эквалайзер", ch("style", STYLES, &w.style))),
                 "card" => {
                     items.push(MItem::chips("слева", ch("disc", DISCS, or(&w.disc, "cover"))));
-                    items.push(tog("пиксельная обложка", "pixel_art", w.pixel_art));
                     items.push(MItem::chips(
                         "прогресс",
                         ch("progress", PROGRESS, or(&w.progress, "snake")),
@@ -2293,7 +2291,7 @@ fn calendar_day_tile(ui: &mut Ui, r: R, now: &hikari_px::time::Tm, english: bool
         ui.cv.text_shade = None;
     }
     let fg = ui.t.text_hi;
-    let accent = calendar_accent(ui.t.red, ui.t.bg);
+    let accent = calendar_accent(ui.t.alert, ui.t.bg);
     let inset = compact_tile_inset(r);
     let wd = calendar_weekday(now.wday, english);
     let label_y = r.y + inset;
@@ -2902,6 +2900,72 @@ impl App {
 mod tests {
     use super::*;
 
+    /// все виджеты и циферблаты одним листом в обеих темах — снимок по просьбе стенда
+    #[test]
+    fn sheet_of_every_widget() {
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let mut list: Vec<Widget> = vec![];
+        let mut add = |kind: &str, set: &dyn Fn(&mut Widget)| {
+            let mut w = Widget::new(list.len() as u32 + 1, kind);
+            set(&mut w);
+            list.push(w);
+        };
+        for (style, _) in CLOCK_STYLES {
+            add("clock", &|w| w.style = style.to_string());
+        }
+        for (look, _) in MEDIA_LOOKS {
+            add("media", &|w| w.look = look.to_string());
+        }
+        for (style, _) in STYLES {
+            add("graph", &|w| w.style = style.to_string());
+        }
+        for (kind, _) in KINDS.iter().filter(|k| !["clock", "media", "graph", "plugin", "wallclock"].contains(&k.0)) {
+            add(kind, &|w| w.text = "купить хлеб\nпозвонить".into());
+        }
+        let grid = crate::widget_layout::Grid::new(crate::widget_layout::Preset::Medium, (1920, 1080), R::new(0, 0, 1920, 1080)).unwrap();
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        (st.media.title, st.media.artist, st.media.length) = ("Resonance".into(), "HOME".into(), 212.0);
+        for i in 0..90 {
+            st.sys.h_cpu.push(0.4 + 0.3 * (i as f32 * 0.4).sin());
+        }
+        st.set.widgets = list;
+        let mut f = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            let mut img = image::RgbImage::from_fn(1500, 2700, |x, y| image::Rgb([70 + (x / 24) as u8, 84 + (y / 40) as u8, 104]));
+            let (mut x, mut y, mut low) = (12, 12, 0);
+            for w in &st.set.widgets {
+                let span = crate::widget_layout::catalog(w).default;
+                let r = grid.rect(0, 0, span).unwrap();
+                if x + r.w > 1488 {
+                    (x, y, low) = (12, y + low + 12, 0);
+                }
+                let (ww, hh) = (r.w + 4, r.h + 4);
+                let mut buf = vec![0u32; (ww * hh) as usize];
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut buf, ww, hh), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                draw(&mut ui, &st, w.id, ww, hh);
+                for (i, v) in buf.iter().enumerate() {
+                    let (px, py) = (x + i as i32 % ww, y + i as i32 / ww);
+                    if px < 1500 && py < 2700 {
+                        let q = img.get_pixel_mut(px as u32, py as u32);
+                        let a = v >> 24;
+                        for (c, s) in q.0.iter_mut().zip([16, 8, 0]) {
+                            *c = ((v >> s & 255) + *c as u32 * (255 - a) / 255).min(255) as u8;
+                        }
+                    }
+                }
+                x += r.w + 12;
+                low = low.max(r.h);
+            }
+            img.save(format!("{dir}/widgets-{}.png", if light { "light" } else { "dark" })).unwrap();
+        }
+    }
+
     #[test]
     fn days_until_reads_in_russian() {
         assert_eq!(days_until(0), "");
@@ -2973,15 +3037,19 @@ mod tests {
         calendar_day_tile(&mut ui, r, &now, english, true);
         assert!(ui.zones.is_empty());
         drop(ui);
-        let accent = calendar_accent(t.red, t.bg).0;
+        // сглаженные тонкие буквы редко дают чистый цвет: день недели узнаём по красноте,
+        // число — по тому, что оно заметно отличается от плитки
+        let ch = |p: u32, s: u32| (p >> s & 255) as i32;
+        let red = |p: u32| ch(p, 16) > ch(p, 8) + 40 && ch(p, 16) > ch(p, 0) + 40;
+        let ink = |p: u32| (ch(p, 8) - ch(t.bg.0, 8)).abs() > 90;
         let mut label = false;
         let mut numeral = false;
         for y in 0..hh {
             for x in 0..ww {
                 let p = px[(y * ww + x) as usize];
                 assert!(p == 0 || r.contains(f64::from(x), f64::from(y)));
-                label |= p == accent && y < r.y + r.h / 3 && x > r.x + r.w / 2;
-                numeral |= p == t.text_hi.0 && y > r.y + r.h / 3;
+                label |= p >> 24 == 255 && red(p) && y < r.y + r.h / 3 && x > r.x + r.w / 2;
+                numeral |= p >> 24 == 255 && ink(p) && y > r.y + r.h / 3;
             }
         }
         assert!(label && numeral, "{day}/{english}/{w}×{h}");
@@ -2995,7 +3063,7 @@ mod tests {
         assert_eq!(calendar_weekday(6, false), "СБ");
         assert_eq!(calendar_weekday(6, true), "SAT");
         assert_eq!(calendar_weekday(0, false), "ВС");
-        for name in ["Tiny5", "DotGothic16", "Hikari Nonexistent Calendar Test Font"] {
+        for name in ["Geist", "serif", "Hikari Nonexistent Calendar Test Font"] {
             let mut f = font::Fonts::with(name);
             f.set_ui_size(29); // эта величина не должна обрезать кегль в маленькой плитке
             for (day, english, w, h) in [
@@ -3013,10 +3081,14 @@ mod tests {
     fn calendar_uses_current_ui_face_for_both_digit_and_weekday() {
         let t = Theme::new(0xee424a, 0.3, 0.9, 0.4, 1.0, false);
         let frame = |name| calendar_font_raster(&mut font::Fonts::with(name), t, 19, true, 93, 93);
-        let first = frame("Tiny5");
-        let next = frame("DotGothic16");
+        let first = frame("Geist");
         assert_eq!(first, frame("Hikari Nonexistent Calendar Test Font"));
         let row = 93 + 8;
+        // второго шрифта может не быть в системе — тогда сравнивать не с чем
+        if font::Fonts::for_widget("DejaVu Serif").is_none() {
+            return;
+        }
+        let next = frame("DejaVu Serif");
         assert_ne!(&first[5*row..34*row], &next[5*row..34*row]); // день недели
         assert_ne!(&first[35*row..82*row], &next[35*row..82*row]); // цифры
     }

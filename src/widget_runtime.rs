@@ -219,7 +219,7 @@ impl App {
                 .then(|| {
                     (
                         crate::bar::edge(&self.st.set),
-                        crate::bar::geo_on(&self.st.set, size.0, size.1).0 + crate::app::BAR_H,
+                        crate::bar::geo_on(&self.st.set, size.0, size.1).0 + crate::bar::thick(&self.st.set),
                     )
                 });
             let dock = self

@@ -49,7 +49,7 @@ pub(crate) fn bar_mains(ui: &mut Ui, x: i32, h: i32, measure: bool) -> i32 {
         } else {
             ui.t.text_dim
         };
-        ui.cv.icon("power_plug", x + 2, (h - 1) / 2 - 7, 2, fg);
+        ui.cv.icon_px("power_plug", x + 1, (h - 1) / 2 - 8, 16, fg);
         ui.zone(r, Act::Popup("bat"), Cur::Pointer);
     }
     WIDTH
@@ -89,6 +89,13 @@ impl Profiles {
                 .ok()?
                 .to_owned(),
         })
+    }
+
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.available.iter().map(|m| m.0).collect()
+    }
+    pub fn active(&self) -> &str {
+        &self.active
     }
 
     pub fn draw(&self, ui: &mut Ui, r: R, busy: bool) {

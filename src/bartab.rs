@@ -32,6 +32,8 @@ pub struct BarEd {
     pub areas: std::cell::Cell<[R; 3]>,
     /// открытое окошко: настройки модуля (имя) или список «добавить» для колонки
     pub gear: Option<String>,
+    /// новое окно: под строкой этого модуля раскрыты его настройки
+    pub open: Option<String>,
     /// у какой строки открытой зоны окошко (разделителей бывает несколько); None — по имени
     pub gear_at: Option<usize>,
     pub add: Option<usize>,
@@ -141,7 +143,7 @@ pub const GPU_VRAM: &[(&str, &str)] = &[
 ];
 
 /// есть ли у модуля свои настройки (шестерёнка)
-fn has_opts(m: &str) -> bool {
+pub(crate) fn has_opts(m: &str) -> bool {
     matches!(
         m,
         "workspaces"
@@ -690,7 +692,6 @@ fn gear_body(ui: &mut Ui, st: &State, d: R, m: &str) -> i32 {
                 );
                 y += 18;
             }
-            tog(ui, &mut y, "значки клетками", s.tray_pixel, "tray_pixel");
         }
         "media" => {
             let eq = if s.media_viz == "off" {
@@ -860,7 +861,7 @@ fn live_preview(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
         return live_preview_v(ui, st, b, frame, &out);
     }
     let inner = frame.inset(1);
-    ui.cv.pxbox(frame, &BoxStyle::new(t.bg, t.border));
+    ui.cv.pxbox(frame, &BoxStyle::new(t.surface_hi.alpha(1.0), crate::theme::CLEAR).radius(0));
     ui.cv.push_clip(inner);
     // обои — как на столе, по заполнению
     if let Some(img) = &crate::wall::shown(st) {

@@ -315,7 +315,12 @@ impl App {
         let widget_painted;
         // раскрытый островок собирается сам (island::draw_panel): без всплытия и проявления
         let island = s.kind == SKind::Popup && s.anchor_side == "island";
+        // OSD въезжает от своего края экрана пружинкой: тоже без проявления
+        let slides = s.kind == SKind::Osd && s.anchor_side.starts_with("osd-");
+        // панель управления раскрывается шторкой: содержимое стоит, едет только край
+        let shade = s.kind == SKind::Popup && s.anchor_side == "shade";
         let rise = match s.kind {
+            _ if slides => 0,
             _ if island || s.anchor_side.starts_with("launcher") => 0,
             SKind::Modal | SKind::Popup => 12,
             SKind::Widget(_) => crate::widgets::RISE,
@@ -370,9 +375,12 @@ impl App {
             };
             ui.cv.clear(CLEAR);
             let st = &self.st;
+            let paint_started = Instant::now();
             st.viz_live.set(false);
             // появление: пиксельное проявление по Байеру + плавное всплытие
             let (k, finished) = match s.kind {
+                _ if slides => crate::notif::osd_slide(st, s.born, s.closing),
+                _ if shade => crate::ctlpanel::shade_at(st, s.born, s.closing),
                 // бар тоже проявляется и рассыпается: смена бар ↔ островок, автоскрытие
                 SKind::Modal
                 | SKind::Popup
@@ -420,7 +428,7 @@ impl App {
             if s.closing && finished {
                 done_closing = true;
             }
-            ui.cv.opacity = if island && !s.closing {
+            ui.cv.opacity = if slides || shade || island && !s.closing {
                 1.0
             } else {
                 (0.35 + 0.65 * k).min(1.0)
@@ -431,10 +439,15 @@ impl App {
                 && pw > bw
                 && finished
                 && !s.closing
-                && !st.set.scanlines
                 && !(s.kind == SKind::Modal && st.modal == Some(Modal::Clipboard));
             // закрывается: последний кадр (снят со всплытием rise) — с тем же погружением
             let snap = s.closing.then(|| s.last.take()).flatten();
+            if shade {
+                ui.cv.oy = rise;
+            }
+            if slides {
+                (ui.cv.ox, ui.cv.oy) = crate::notif::osd_place(&s.anchor_side, w, h, k, snap.is_none());
+            }
             match &s.kind {
                 _ if snap.is_some() => {
                     if let Some(img) = &snap {
@@ -490,6 +503,7 @@ impl App {
                     }
                     None => {}
                 },
+                SKind::Settings if st.set_new => crate::setnew::draw(&mut ui, st, w, h),
                 SKind::Settings => crate::settings::draw(&mut ui, st, w, h),
                 SKind::ConfigTest => crate::config_ui::overlay(&mut ui, st, w, h),
                 SKind::Tip => crate::privacy::draw_tip(&mut ui, st, w, h),
@@ -572,30 +586,8 @@ impl App {
                         | SKind::Bar
                         | SKind::OvMedia
                 );
-            // развёртка — только панели, не обои; у снимка она уже есть
-            if st.set.scanlines
-                && !sensitive
-                && snap.is_none()
-                && !matches!(
-                    s.kind,
-                    SKind::Dim
-                        | SKind::Catcher
-                        | SKind::Wall
-                        | SKind::WallClock
-                        | SKind::WallObj
-                        | SKind::EditGrid
-                        | SKind::EditHandles
-                        | SKind::DockEdge
-                        | SKind::DockDrag
-                        | SKind::PeekEdge
-                        | SKind::ShelfEdge
-                        | SKind::Snap
-                        | SKind::Annotate
-                        | SKind::RecordFrame(_)
-                        | SKind::ConfigTest
-                )
-            {
-                ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });
+            if !matches!(s.kind, SKind::Wall | SKind::WallObj) && !sensitive && snap.is_none() {
+                crate::debug::overlay(&mut ui, paint_started);
             }
             if keep {
                 // в прежний буфер, если размер тот же: без выделения памяти на каждый кадр
@@ -618,15 +610,40 @@ impl App {
             if let Some(img) = snap {
                 s.last = Some(img);
             }
-            if k < 1.0 && !matches!(s.kind, SKind::Dim | SKind::Catcher) && !(island && !s.closing)
+            if shade && !replay {
+                s.shade = st.ctl_shade.get();
+            }
+            let mut shade_blur = None;
+            if shade && k < 1.0 {
+                // у закрывающейся — свои размеры: рядом уже может открываться другое окошко
+                let (top, ph) = s.shade;
+                let up = crate::bar::low(&st.set);
+                let r = R::new(0, rise + top, w, ph);
+                let shown = (ph as f32 * k).round() as i32;
+                ui.cv.curtain(r, shown, 38, up);
+                // размытие — только под открытой частью. Прежнюю область (blur_set) не трогаем: с ней
+                // сравнивается новая, иначе композитор не узнал бы, что она уменьшилась
+                let all = if replay { s.blur_set.clone() } else { std::mem::take(&mut ui.cv.blur) };
+                shade_blur = Some(crate::ctlpanel::shade_blur(&all, r, shown, up));
+            }
+            if k < 1.0 && !slides && !shade && !matches!(s.kind, SKind::Dim | SKind::Catcher) && !(island && !s.closing)
             {
-                ui.cv.dissolve(k, 2);
+                if s.kind == SKind::Bar {
+                    // полоса во всю ширину экрана: рост был бы виден как съехавшие края
+                    ui.cv.fade_from(k, CLEAR);
+                } else {
+                    // растёт от своего края: у дока и нижнего бара — снизу
+                    let low = s.kind == SKind::Dock || st.set.bar_pos == "bottom";
+                    ui.cv.appear(k, 0.5, if low { 1.0 } else { 0.0 });
+                }
             }
             // размытие — с первой трети проявления (#18: раньше ждало конца анимации и появлялось
             // рывком): под почти пустыми клетками ещё не нужно, дальше идёт вместе с панелью
             // (прямоугольники размытия сдвигаются с её всплытием); при закрытии гаснет так же
-            blur = if !st.set.blur_on() || k < 0.35 {
+            blur = if !st.set.blur_on() || k < 0.35 && !shade {
                 vec![]
+            } else if let Some(b) = shade_blur {
+                b
             } else if replay {
                 // снимок не знает своих областей размытия — прежние, пока панель не погасла
                 s.blur_set.clone()
@@ -860,7 +877,7 @@ pub fn reveal_at(
         return (if closing { 0.0 } else { 1.0 }, true);
     }
     // закрытие быстрее открытия
-    let dur = dur_ms * set.anim_speed.max(0.1) * if closing { 0.7 } else { 1.0 };
+    let dur = dur_ms * set.anim_speed.max(0.1) * crate::debug::slow() * if closing { 0.7 } else { 1.0 };
     reveal_timed(born, closing, dur)
 }
 

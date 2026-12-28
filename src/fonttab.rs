@@ -10,7 +10,7 @@ use crate::ui::{Act, Cur, Ui};
 use std::sync::OnceLock;
 
 /// строк списка на виду
-const ROWS: usize = 10;
+pub(crate) const ROWS: usize = 10;
 const ROW_H: i32 = 26;
 
 /// установленные семейства (один раз за жизнь шелла)
@@ -36,18 +36,18 @@ pub(crate) fn installed() -> &'static Vec<String> {
 }
 
 /// подпись значения (у виджетов "" — как у шелла)
-fn shown(key: &str, v: &str) -> String {
+pub(crate) fn shown(key: &str, v: &str) -> String {
     match v {
         "" if key == "font_widgets" => crate::i18n::tr("как у шелла").to_string(),
-        "" => crate::i18n::tr("Tiny5 (пиксельный)").to_string(),
+        "" => crate::i18n::tr("Geist").to_string(),
         "sans" => crate::i18n::tr("системный").to_string(),
-        "tiny5" => crate::i18n::tr("Tiny5 (пиксельный)").to_string(),
+        "tiny5" => crate::i18n::tr("Geist").to_string(),
         _ => v.to_string(),
     }
 }
 
 /// варианты под поиск: "" (Tiny5 или «как у шелла»), у виджетов ещё Tiny5, "sans", установленные
-fn options(key: &str, q: &str) -> Vec<String> {
+pub(crate) fn options(key: &str, q: &str) -> Vec<String> {
     let q = q.trim().to_lowercase();
     let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
     let head: &[&str] = if key == "font_widgets" {
@@ -64,7 +64,7 @@ fn options(key: &str, q: &str) -> Vec<String> {
     v
 }
 
-fn value<'a>(st: &'a State, key: &str) -> &'a str {
+pub(crate) fn value<'a>(st: &'a State, key: &str) -> &'a str {
     if key == "font_widgets" {
         &st.set.font_widgets
     } else {

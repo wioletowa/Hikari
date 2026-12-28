@@ -27,7 +27,7 @@ const RESTART_IN: Duration = Duration::from_secs(10);
 const LOG_MAX: usize = 600;
 
 /// модули, которые включает кнопка «all» и install.sh --all: все, кроме вентилятора
-fn in_all() -> impl Iterator<Item = &'static str> {
+pub fn in_all() -> impl Iterator<Item = &'static str> {
     MODS.iter().map(|m| m.0).filter(|m| *m != "fan")
 }
 
@@ -71,7 +71,7 @@ fn built_mods() -> Vec<&'static str> {
     .collect()
 }
 
-fn built_wm() -> &'static str {
+pub(crate) fn built_wm() -> &'static str {
     use crate::features::*;
     if SWAY {
         "sway"
@@ -104,6 +104,8 @@ pub struct Upd {
     pub status: String,
     rx: Option<Receiver<Line>>,
     pub pid: u32,
+    /// готовый бинарник идущей сборки
+    built: PathBuf,
     pub log: Vec<String>,
     pub started: Option<Instant>,
     pub took: Option<Duration>,
@@ -128,6 +130,7 @@ impl Default for Upd {
             status: String::new(),
             rx: None,
             pid: 0,
+            built: PathBuf::new(),
             log: vec![],
             started: None,
             took: None,
@@ -155,7 +158,7 @@ impl Upd {
 }
 
 /// сколько потоков даёт ползунок «потоки сборки»: 1, половина ядер, все
-fn threads(level: u8) -> usize {
+pub fn threads(level: u8) -> usize {
     let n = std::thread::available_parallelism().map_or(1, |n| n.get());
     match level {
         1 => 1,
@@ -166,6 +169,33 @@ fn threads(level: u8) -> usize {
 
 fn src_dir() -> PathBuf {
     hikari_px::paths::cache_dir().join("hikari/src")
+}
+
+/// папка локальной сборки: из настроек или та, из которой собран этот шелл
+pub fn local_dir(set: &crate::config::Settings) -> Option<PathBuf> {
+    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let d = match set.upd_dir.trim() {
+        "" => own,
+        s => match s.strip_prefix("~/") {
+            Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+            None => PathBuf::from(s),
+        },
+    };
+    (d.join("install.sh").is_file() && d.join("Cargo.toml").is_file()).then_some(d)
+}
+
+/// что лежит в папке: «main 1a2b3c4, изменено файлов: 5»
+fn probe_local(dir: &std::path::Path) -> Result<Option<String>, String> {
+    let d = dir.to_string_lossy();
+    let head = git(&["-C", &d, "log", "-1", "--format=%h"])?;
+    let branch = git(&["-C", &d, "rev-parse", "--abbrev-ref", "HEAD"])?;
+    let n = git(&["-C", &d, "status", "--porcelain"])?.lines().count();
+    let v = format!("{} {}", branch.trim(), head.trim());
+    Ok(Some(if n > 0 {
+        crate::tf!("{}, изменено файлов: {}", "{}, files changed: {}", v, n)
+    } else {
+        v
+    }))
 }
 
 /// куда ставить: на место работающего бинарника; запущен из target/ (разработка) — ~/.local/bin
@@ -264,6 +294,18 @@ export CARGO_TERM_COLOR=never CARGO_TERM_PROGRESS_WHEN=never
 exec ./install.sh --no-install "$@"
 "#;
 
+/// сборка прямо в папке, со всем незакоммиченным: git не трогает, ничего не скачивает
+const LOCAL: &str = r#"exec 2>&1
+src="$1"; fast="$2"; features="$3"; shift 3
+command -v cargo >/dev/null || { echo "cargo не найден: нужен Rust (https://rustup.rs)"; exit 3; }
+cd "$src" || exit 1
+export CARGO_TERM_COLOR=never CARGO_TERM_PROGRESS_WHEN=never
+if [ "$fast" = 1 ]; then
+    exec cargo build --features "$features"
+fi
+exec ./install.sh --no-install "$@"
+"#;
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -282,9 +324,14 @@ impl App {
             return;
         }
         let main = self.st.set.upd_channel == "main";
+        let local = (self.st.set.upd_channel == "local").then(|| local_dir(&self.st.set));
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(probe(main));
+            let _ = tx.send(match local {
+                Some(Some(d)) => probe_local(&d),
+                Some(None) => Err(crate::i18n::select("нет папки с исходниками", "no source folder").into()),
+                None => probe(main),
+            });
         });
         self.st.upd.check = Some(rx);
         self.st.set.upd_last = unix_now();
@@ -296,8 +343,17 @@ impl App {
         if self.st.upd.building() {
             return;
         }
+        let local = self.st.set.upd_channel == "local" && !rebuild;
+        let folder = if local { local_dir(&self.st.set) } else { None };
+        if local && folder.is_none() {
+            self.st.upd.status =
+                crate::i18n::select("нет папки с исходниками", "no source folder").into();
+            return;
+        }
         let u = &self.st.upd;
-        let refs = if rebuild {
+        let refs = if local {
+            "local".to_string()
+        } else if rebuild {
             [COMMIT.to_string(), format!("v{VERSION}"), "origin/main".into()]
                 .into_iter()
                 .filter(|r| !r.is_empty())
@@ -316,24 +372,38 @@ impl App {
         }
         // всегда по одному флагу: --all не включает fan
         flags.extend(u.mods.iter().map(|m| format!("--{m}")));
-        let src = src_dir();
+        let src = folder.clone().unwrap_or_else(src_dir);
+        let fast = local && self.st.set.upd_fast;
+        let features = u
+            .mods
+            .iter()
+            .copied()
+            .chain((u.wm != "niri").then_some(u.wm))
+            .collect::<Vec<_>>()
+            .join(",");
         let level = self.st.set.upd_threads;
         let mut cmd = std::process::Command::new("sh");
         // через окружение, не флагом: старый install.sh (откат, прошлый тег) флага не знает.
         // 1 — профиль как в Cargo.toml (fat LTO); иначе thin LTO и потоки по ползунку,
         // codegen-units постоянный — чтобы бинарник не зависел от числа ядер
-        if level >= 2 {
+        if fast {
+            cmd.env("CARGO_BUILD_JOBS", threads(level).to_string());
+        } else if level >= 2 {
             cmd.env("CARGO_PROFILE_RELEASE_LTO", "thin")
                 .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
                 .env("CARGO_BUILD_JOBS", threads(level).to_string());
         }
-        cmd.arg("-c")
-            .arg(SCRIPT)
-            .arg("sh")
-            .arg(&src)
-            .arg(REPO)
-            .arg(&refs)
-            .args(&flags)
+        if local {
+            cmd.arg("-c")
+                .arg(LOCAL)
+                .arg("sh")
+                .arg(&src)
+                .arg(if fast { "1" } else { "0" })
+                .arg(&features);
+        } else {
+            cmd.arg("-c").arg(SCRIPT).arg("sh").arg(&src).arg(REPO).arg(&refs);
+        }
+        cmd.args(&flags)
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -352,7 +422,10 @@ impl App {
         u.total = std::fs::read_to_string(src.join("Cargo.lock"))
             .map(|t| t.matches("[[package]]").count() as u32)
             .unwrap_or(0);
-        u.log.push(format!(
+        u.built = src.join(if fast { "target/debug/hikari" } else { "target/release/hikari" });
+        u.log.push(if fast {
+            format!("$ cargo build --features {features}   ({})", src.display())
+        } else { format!(
             "$ install.sh --no-install {}   ({}, {})",
             flags.join(" "),
             refs.split(' ').next().unwrap_or(""),
@@ -361,7 +434,7 @@ impl App {
             } else {
                 "fat LTO".into()
             }
-        ));
+        )});
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -431,7 +504,7 @@ impl App {
 
     /// собранное — на место работающего, прошлое — в .old
     fn upd_install(&mut self) -> Result<PathBuf, String> {
-        let built = src_dir().join("target/release/hikari");
+        let built = self.st.upd.built.clone();
         let dst = install_path();
         if let Some(d) = dst.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -455,6 +528,7 @@ impl App {
     }
 
     pub(crate) fn upd_tick(&mut self) {
+        self.st.dbg_surfaces = self.surfs.len();
         let mut dirty = false;
         // проверка
         if let Some(rx) = &self.st.upd.check {
@@ -469,9 +543,13 @@ impl App {
                 match r {
                     Ok(Some(v)) => {
                         let fresh = self.st.upd.avail.as_deref() != Some(&v);
-                        self.st.upd.status = crate::tf!("есть {}", "{} is out", v);
+                        self.st.upd.status = if self.st.set.upd_channel == "local" {
+                            v.clone()
+                        } else {
+                            crate::tf!("есть {}", "{} is out", v)
+                        };
                         self.st.upd.avail = Some(v.clone());
-                        if fresh && !self.st.settings_shown {
+                        if fresh && !self.st.settings_shown && self.st.set.upd_channel != "local" {
                             self.toast_note(
                                 crate::i18n::select("есть обновление шелла", "shell update available"),
                                 &crate::tf!(
@@ -551,6 +629,7 @@ impl App {
         }
         // сама раз в день
         if self.st.set.upd_check == "day"
+            && self.st.set.upd_channel != "local"
             && !self.st.upd.busy()
             && unix_now().saturating_sub(self.st.set.upd_last) > 86_400
             && self.st.started.elapsed() > Duration::from_secs(60)
@@ -578,7 +657,10 @@ impl App {
         match &r {
             Ok(p) => {
                 self.st.upd.log.push(crate::tf!("установлено: {}", "installed: {}", p.display()));
-                self.st.upd.avail = None;
+                // из папки можно собирать снова и снова
+                if self.st.set.upd_channel != "local" {
+                    self.st.upd.avail = None;
+                }
                 if self.st.set.upd_restart {
                     self.st.upd.restart_at = Some(Instant::now() + RESTART_IN);
                 }
@@ -632,16 +714,24 @@ impl App {
                     }
                     self.settings_changed();
                 }
-                "ch_release" | "ch_main" => {
-                    self.st.set.upd_channel = if *c == "ch_main" { "main" } else { "release" }.into();
+                "ch_release" | "ch_main" | "ch_local" => {
+                    self.st.set.upd_channel = c.trim_start_matches("ch_").into();
                     self.st.upd.avail = None;
                     self.st.upd.status.clear();
+                    self.settings_changed();
+                    if *c == "ch_local" {
+                        self.upd_check();
+                    }
+                }
+                "fast" => {
+                    self.st.set.upd_fast = !self.st.set.upd_fast;
                     self.settings_changed();
                 }
                 "auto_day" | "auto_off" => {
                     self.st.set.upd_check = if *c == "auto_day" { "day" } else { "off" }.into();
                     self.settings_changed();
                 }
+                d if d.starts_with("dbg_") => return self.debug_click(d),
                 _ => return false,
             },
             Act::UpdMod(m) => {
@@ -690,9 +780,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let mut y = b.y + 40;
     // канал и как часто проверять — кнопки рядом
     let half = (b.w - 12) / 2;
-    let seg = |ui: &mut Ui, x: i32, y: i32, w: i32, label: &str, opts: [(&str, bool, Act); 2]| {
+    let seg = |ui: &mut Ui, x: i32, y: i32, w: i32, label: &str, opts: Vec<(&str, bool, Act)>| {
         ui.text_in(PX, R::new(x, y, w, 20), label, t.text_dim);
-        let bw = (w - 6) / 2;
+        let n = opts.len() as i32;
+        let bw = (w - 6 * (n - 1)) / n;
         for (i, (name, on, act)) in opts.into_iter().enumerate() {
             ui.button(
                 R::new(x + i as i32 * (bw + 6), y + 22, bw, 26),
@@ -706,15 +797,17 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         }
     };
     let main = s.upd_channel == "main";
+    let local = s.upd_channel == "local";
     seg(
         ui,
         b.x,
         y,
         half,
-        "что считать обновлением",
-        [
-            ("релизы", !main, Act::Upd("ch_release")),
-            ("коммиты main", main, Act::Upd("ch_main")),
+        "откуда обновлять",
+        vec![
+            ("релизы", !main && !local, Act::Upd("ch_release")),
+            ("main", main, Act::Upd("ch_main")),
+            ("папка", local, Act::Upd("ch_local")),
         ],
     );
     let day = s.upd_check == "day";
@@ -724,7 +817,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         y,
         half,
         "проверять",
-        [
+        vec![
             ("раз в день", day, Act::Upd("auto_day")),
             ("только по кнопке", !day, Act::Upd("auto_off")),
         ],
@@ -732,6 +825,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     y += 60;
     // проверка и установка
     let checking = u.checking();
+    if !local {
     ui.button(
         R::new(b.x, y, half, 30),
         if checking {
@@ -758,17 +852,49 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         if u.avail.is_some() { t.red } else { t.text_dim },
     );
     y += 38;
-    if let Some(a) = &u.avail {
+    }
+    let ready = if local { local_dir(s).map(|_| String::new()) } else { u.avail.clone() };
+    if let Some(a) = &ready {
         ui.button(
             R::new(b.x, y, half, 30),
-            &crate::tf!("установить {}", "install {}", a),
+            &if local {
+                crate::i18n::select("собрать и поставить", "build and install").to_string()
+            } else {
+                crate::tf!("установить {}", "install {}", a)
+            },
             "down",
             Tone::Primary,
             false,
             !u.building(),
             Act::Upd("install"),
         );
+        if local && !u.status.is_empty() {
+            ui.cv.text_in(
+                ui.f,
+                PX,
+                R::new(b.x + half + 12, y + 5, half, 20),
+                &u.status,
+                t.text_dim,
+            );
+        }
         y += 38;
+    }
+    if local {
+        let dir = local_dir(s).map_or_else(
+            || crate::i18n::select("папка не найдена: задай updDir в settings.json", "folder not found: set updDir in settings.json").to_string(),
+            |d| d.display().to_string(),
+        );
+        ui.cv
+            .text_in(ui.f, PX, R::new(b.x, y, b.w, 20), &dir, t.text_dim);
+        y += 26;
+        ui.toggle(
+            R::new(b.x, y, b.w, 26),
+            "быстрая сборка",
+            "отладочная: собирается намного быстрее, работает чуть медленнее",
+            s.upd_fast,
+            Act::Upd("fast"),
+        );
+        y += 48;
     }
     ui.toggle(
         R::new(b.x, y, b.w, 26),
@@ -855,7 +981,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             true,
             Act::Upd("stop"),
         );
-    } else {
+    } else if !local {
         ui.button(
             R::new(b.x, y, third, 30),
             "пересобрать текущую",
@@ -885,17 +1011,21 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.zone(R::new(b.x, y, b.w, 1), Act::Block, Cur::Default);
 }
 
+/// чем занята или кончилась сборка
+pub fn progress(u: &Upd) -> String {
+    let el = u.took.or(u.started.map(|s| s.elapsed())).unwrap_or_default();
+    match (&u.result, u.building()) {
+        (_, true) => crate::tf!("сборка · {}", "building · {}", mmss(el)),
+        (Some(Ok(_)), _) => crate::tf!("готово за {}", "done in {}", mmss(el)),
+        (Some(Err(e)), _) => crate::tf!("не вышло · {} · {}", "failed · {} · {}", mmss(el), e),
+        _ => String::new(),
+    }
+}
+
 fn log_pane(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     let t = ui.t;
     let u = &st.upd;
-    let el = u.took.or(u.started.map(|s| s.elapsed())).unwrap_or_default();
-    let (head, hc) = match (&u.result, u.building()) {
-        (_, true) => (crate::tf!("сборка · {}", "building · {}", mmss(el)), t.text),
-        (Some(Ok(_)), _) => (crate::tf!("готово за {}", "done in {}", mmss(el)), t.red),
-        (Some(Err(e)), _) => (crate::tf!("не вышло · {} · {}", "failed · {} · {}", mmss(el), e), t.text),
-        _ => (String::new(), t.text),
-    };
-    ui.cv.text_in(ui.f, PX, R::new(b.x, y, b.w - 260, 20), &head, hc);
+    ui.cv.text_in(ui.f, PX, R::new(b.x, y, b.w - 260, 20), &progress(u), t.text);
     // отсчёт и перезапуск
     if let Some(at) = u.restart_at {
         let left = at.saturating_duration_since(Instant::now()).as_secs() + 1;
@@ -930,36 +1060,91 @@ fn log_pane(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
             Act::Upd("restart"),
         );
     }
-    let y = y + 28;
+    log_box(ui, st, b, y + 28)
+}
+
+/// окошко журнала сборки; возвращает низ
+pub fn log_box(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
+    let t = ui.t;
+    let u = &st.upd;
     let lh = ui.f.line(PX) + 1;
     let rows = 12;
     let box_r = R::new(b.x, y, b.w, rows * lh + 12);
     ui.cv
-        .pxbox(box_r, &BoxStyle::new(t.bg.alpha(0.85), t.border));
+        .pxbox(box_r, &BoxStyle::new(t.bg.alpha(0.85), t.border).radius(18));
     ui.zone(box_r, Act::UpdLog, Cur::Default);
     let n = u.log.len() as i32;
     let end = (n - u.scroll).max(0);
-    let start = (end - rows).max(0);
-    ui.cv.push_clip(R::new(box_r.x + 6, box_r.y + 4, box_r.w - 12, box_r.h - 8));
-    for (i, l) in u.log[start as usize..end as usize].iter().enumerate() {
+    // длинная строка переносится; от последней видимой вверх, пока не заполнится окошко
+    let (pad, hang) = (12, 14);
+    let mut lines: Vec<(String, i32, crate::gfx::C)> = vec![];
+    for l in u.log[..end as usize].iter().rev() {
         let lo = l.to_lowercase();
         let c = if lo.starts_with("error") || lo.contains("не найден") || lo.contains("упала") {
-            t.red
+            t.alert
         } else if lo.trim_start().starts_with("compiling") {
             t.text_faint
         } else {
             t.text_dim
         };
+        let parts = log_wrap(l, box_r.w - 2 * pad, hang, |s| ui.f.width(PX, s));
+        for (i, s) in parts.into_iter().enumerate().rev() {
+            lines.push((s, if i > 0 { hang } else { 0 }, c));
+        }
+        if lines.len() as i32 >= rows {
+            break;
+        }
+    }
+    lines.truncate(rows as usize);
+    ui.cv.push_clip(R::new(box_r.x + 6, box_r.y + 4, box_r.w - 12, box_r.h - 8));
+    for (i, (s, dx, c)) in lines.iter().rev().enumerate() {
         ui.cv
-            .text(ui.f, PX, box_r.x + 8, box_r.y + 6 + i as i32 * lh, l, c);
+            .text(ui.f, PX, box_r.x + pad + dx, box_r.y + 6 + i as i32 * lh, s, *c);
     }
     ui.cv.pop_clip();
     box_r.bottom() + 8
 }
 
+/// строка журнала по ширине max: рвётся после пробела, запятой или «/», иначе — где придётся;
+/// продолжения уже на hang
+fn log_wrap(s: &str, max: i32, hang: i32, mut width: impl FnMut(&str) -> i32) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut cur = String::new();
+    for word in s.split_inclusive([' ', ',', '/']) {
+        let room = |out: &Vec<String>| (if out.is_empty() { max } else { max - hang }).max(1);
+        if !cur.is_empty() && width(&format!("{cur}{}", word.trim_end())) > room(&out) {
+            out.push(std::mem::take(&mut cur));
+        }
+        for ch in word.chars() {
+            // слово само шире окошка
+            cur.push(ch);
+            if ch != ' ' && cur.chars().count() > 1 && width(&cur) > room(&out) {
+                cur.pop();
+                out.push(std::mem::take(&mut cur));
+                cur.push(ch);
+            }
+        }
+    }
+    out.push(cur);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_log_lines_wrap_and_lose_nothing() {
+        let w = |s: &str| s.trim_end().chars().count() as i32 * 10;
+        let s = "$ cargo build --features launcher,clipboard,snap,desktop,weather";
+        let v = log_wrap(s, 300, 20, w);
+        assert_eq!(v, ["$ cargo build --features ", "launcher,clipboard,snap,", "desktop,weather"]);
+        assert_eq!(v.concat(), s);
+        let long = "я".repeat(95);
+        let v = log_wrap(&long, 300, 20, w);
+        assert!(v.iter().all(|l| w(l) <= 300) && v.concat() == long);
+        assert_eq!(log_wrap("", 300, 20, w), [""]);
+    }
 
     #[test]
     fn after_rollback_the_main_binary_is_the_target() {

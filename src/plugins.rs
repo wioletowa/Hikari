@@ -1130,7 +1130,7 @@ pub fn bar_module(ui: &mut Ui, st: &State, m: &str, x: i32, h: i32, measure: boo
     }
     let r = R::new(x, 0, w, h - 1);
     if ui.hover(r) {
-        ui.cv.fill(r, t.surface_hi);
+        crate::ctlpanel::blob(ui, R::new(x, 3, w, h - 7), 12, t.surface_hi.alpha(1.0));
     }
     let mut cx = x + 8;
     if iw > 0 {
@@ -1523,7 +1523,7 @@ mod tests {
             let m = read_manifest(&e.path()).unwrap_or_else(|x| panic!("{:?}: {x}", e.path()));
             assert!(e.path().join(&m.exec).is_file());
             for x in m.shot_tool.iter().chain(&m.shot_action) {
-                assert!(!x.id.is_empty() && crate::gfx::icon7(&x.icon).is_some(), "{}", x.icon);
+                assert!(!x.id.is_empty() && crate::gfx::has_icon(&x.icon), "{}", x.icon);
             }
             n += 1;
         }

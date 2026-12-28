@@ -168,6 +168,8 @@ pub struct Surf {
     pub(crate) inhibitor: Option<crate::caffeine::Inhibitor>,
     /// док: у какого края стоит
     pub anchor_side: String,
+    /// шторка: верх и высота видимого (ctl_shade своего последнего кадра)
+    pub shade: (i32, i32),
     /// физических пикселей на логический (wp_fractional_scale): буфер рисуется в нём,
     /// логический холст увеличивается ближайшим соседом — на HiDPI пиксели чёткие
     pub scale: f64,
@@ -250,6 +252,7 @@ pub enum Msg {
     Pam(bool),
     /// яркость и лампочки клавиатуры (leds.rs)
     Leds(crate::leds::Leds, crate::leds::Changes),
+    Lights(Vec<crate::leds::Light>),
     ProfilesRefresh,
     Profiles(Option<crate::profiles::Profiles>, bool, bool),
     BatteryHistory(u64, crate::battery_history::View),
@@ -267,6 +270,8 @@ pub enum Msg {
     /// свои шаблоны программ (tmpltab.rs): заметка (Ok("") — ничего не выбрали) и нужна ли
     /// перекраска — после включения или удаления, но не после добавления
     Templates(Result<String, String>, bool),
+    /// железо для страницы «о шелле» прочитано
+    About(Vec<crate::aboutnew::Spec>, String),
     /// обои готовы: номер задания, картинка, цвета и канонический путь
     Wall(u64, Option<crate::gfx::Img>, Vec<u32>, Option<String>),
     /// Обои отдельного выхода: имя, номер задания, картинка.
@@ -380,6 +385,10 @@ pub struct Popup {
 }
 
 pub struct State {
+    /// сколько поверхностей открыто (вкладка «отладка»)
+    pub dbg_surfaces: usize,
+    /// новое окно настроек (setnew.rs); false — прежнее, со всеми вкладками
+    pub set_new: bool,
     pub(crate) flow: crate::flow::Flow,
     #[cfg(all(feature = "connect-preview", target_os = "linux"))]
     pub(crate) connect_discovery: crate::connect_ui::Session,
@@ -410,6 +419,10 @@ pub struct State {
     pub stab: &'static str,
     /// прокрутка содержимого настроек: сдвиг и вкладка, к которой он относится
     pub sscroll: (i32, &'static str),
+    pub about: crate::aboutnew::About,
+    pub demo: crate::style::Demo,
+    /// уровень на OSD, как он нарисован: догоняет настоящий
+    pub osd_fill: std::cell::Cell<Option<(&'static str, f32, Instant)>>,
     /// высота содержимого открытой вкладки и списка вкладок с прошлого кадра
     pub sscroll_h: std::cell::Cell<i32>,
     pub stab_scroll: i32,
@@ -417,6 +430,8 @@ pub struct State {
     /// «новое» (news.rs): какой релиз открыт (номер в журнале), какой вид строк оставлен; вопрос
     /// «добавить модуль в бар?» (адрес ссылки)
     pub news_pick: usize,
+    /// «ещё N»: показаны все версии
+    pub news_all: bool,
     pub news_kind: Option<crate::news::Kind>,
     pub news_ask: Option<&'static str>,
     /// подсветка настройки после перехода по ссылке: ключ и когда началась
@@ -458,8 +473,30 @@ pub struct State {
     /// ползунок панели управления тянут: до этого времени на экране — его значение (ответ системы
     /// приходит позже и со старым), и OSD громкости и яркости молчит
     pub ctl_hold: Option<Instant>,
-    /// панель управления: открыты карточки выхода и микрофона
-    pub ctl_out: bool,
+    /// панель управления: правка плиток и сколько пикселей по высоте ей доступно
+    pub ctl_edit: Option<crate::ctlpanel::Edit>,
+    pub ctl_room: i32,
+    /// какой ползунок сейчас трогают и какую яркость вернёт повторное нажатие на солнце
+    pub ctl_touch: Option<crate::ctlpanel::Touch>,
+    pub ctl_dim: Option<f32>,
+    /// заливки ползунков на экране: громкость, яркость
+    pub ctl_fill: std::cell::Cell<[Option<crate::ctlpanel::Fill>; 2]>,
+    pub ctl_anim: crate::ctlpanel::Anim,
+    /// список уведомлений панели и то, которое тянут вбок
+    pub note_list: crate::notelist::List,
+    pub note_pull: Option<crate::notelist::Pull>,
+    /// плитка Bluetooth и её окошко
+    pub ctl_bt: crate::btsheet::Bt,
+    pub ctl_quick: crate::quick::Quick,
+    /// окошки модулей бара
+    pub pop: crate::barpop::Pop,
+    /// «не беспокоить» в прошлом тике и его остаток в минутах
+    pub dnd_seen: Option<(bool, Option<u64>)>,
+    /// где в поверхности панели сама панель: верх и высота (для шторки)
+    pub ctl_shade: std::cell::Cell<(i32, i32)>,
+    pub glide: crate::glide::Glide,
+    /// экраны и клавиатуры с подсветкой
+    pub lights: Vec<crate::leds::Light>,
     /// открытый выпадающий список
     pub drop: Option<crate::dropdown::Drop>,
     pub wh: crate::wallhaven::Wh,
@@ -858,8 +895,9 @@ impl State {
     }
 
     pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
-        hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&set.reveal), set.reveal_grain);
         State {
+            dbg_surfaces: 0,
+            set_new: false,
             flow: crate::flow::Flow::load_default(),
             #[cfg(all(feature = "connect-preview", target_os = "linux"))]
             connect_discovery: Default::default(),
@@ -897,10 +935,14 @@ impl State {
             power_cur: 0,
             stab: "color",
             sscroll: (0, ""),
+            about: Default::default(),
+            demo: Default::default(),
+            osd_fill: Default::default(),
             sscroll_h: Default::default(),
             stab_scroll: 0,
             stab_h: Default::default(),
             news_pick: 0,
+            news_all: false,
             news_kind: None,
             news_ask: None,
             flash: None,
@@ -930,7 +972,21 @@ impl State {
             leds: Default::default(),
             camera: vec![],
             ctl_hold: None,
-            ctl_out: false,
+            ctl_edit: None,
+            ctl_room: 0,
+            ctl_touch: None,
+            ctl_dim: None,
+            ctl_fill: Default::default(),
+            ctl_bt: Default::default(),
+            ctl_quick: Default::default(),
+            pop: Default::default(),
+            dnd_seen: None,
+            ctl_shade: Default::default(),
+            glide: Default::default(),
+            lights: vec![],
+            ctl_anim: Default::default(),
+            note_list: Default::default(),
+            note_pull: None,
             drop: None,
             wh: Default::default(),
             fan: Default::default(),
@@ -1119,6 +1175,10 @@ pub fn run() {
         .insert_source(rx, |e, _, app: &mut App| {
             if let channel::Event::Msg(m) = e {
                 app.on_msg(m);
+                // сеть нашлась, программа зазвучала — окошко модуля меняет высоту
+                if crate::barpop::open(&app.st) {
+                    app.resize_popup();
+                }
             }
         })
         .expect("message channel");
@@ -1162,8 +1222,8 @@ pub fn run() {
             set.light,
         )
         .icon_ramp(),
-        set.icon_pixel,
-        set.icon_tint,
+        false,
+        false,
     );
     icons.set_look(&set.icon_style, set.accent_rgb(), set.light);
     let set_font = set.font_shell.clone();
@@ -1176,6 +1236,7 @@ pub fn run() {
     let wm = Wm::new();
 
     let mut st = State::new(set, wm);
+    st.set_new = true;
     // «вход в сессию» — только при настоящем запуске, не после hikari restart
     if !inherited_shell { st.flow.start_login(); }
     st.night.gamma_available = globals.contents().with_list(|list| {
@@ -1565,6 +1626,8 @@ impl App {
         kind: SKind,
         app_id: &str,
         title: &str,
+        size: (i32, i32),
+        // отдельно от size: ниже минимума компоновщик окно не сожмёт
         min: (i32, i32),
     ) -> Option<u32> {
         let xdg = self.xdg.as_ref()?;
@@ -1594,7 +1657,7 @@ impl App {
             kind,
             crate::shellsurf::Shell::Window(win),
             &out,
-            min,
+            size,
             (0, 0, 0, 0),
             viewport,
             frac,
@@ -1654,6 +1717,7 @@ impl App {
                 fx: None,
                 blur_set: vec![],
                 anchor_side: String::new(),
+                shade: (0, 0),
                 scale: 1.0,
                 frac,
                 drawn: 0,

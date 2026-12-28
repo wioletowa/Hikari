@@ -170,7 +170,7 @@ impl Default for Widget {
             look: String::new(),
             progress: String::new(),
             disc: String::new(),
-            pixel_art: true,
+            pixel_art: false,
             tile_clock: Default::default(),
             photo: Default::default(),
             bt_fixed_slots: false,
@@ -259,14 +259,8 @@ pub struct Settings {
     pub animations: bool,
     /// множитель длительности анимаций: 0.5 — быстрее, 2 — медленнее
     pub anim_speed: f32,
-    /// узор проявления: dither | scan | noise | wipe | blocks (hikari-px gfx::Reveal)
-    pub reveal: String,
-    /// крупность клеток проявления, 1–4
-    pub reveal_grain: i32,
     /// закрывать панели с анимацией (иначе — сразу)
     pub anim_close: bool,
-    /// строки развёртки поверх панелей шелла
-    pub scanlines: bool,
     /// снегопад на столе (snow.rs): когда (off | winter | always), скин, плотность 0.1–1,
     /// скорость 0.3–2, цвет (white | accent), над значками и виджетами, кадров в секунду (0 — как у монитора)
     pub snow_skin: String,
@@ -324,10 +318,6 @@ pub struct Settings {
     /// край маски объекта: + шире, − уже (px маски 1024); мягкость — размытие края, px
     pub cut_edge: f32,
     pub cut_soft: f32,
-    /// значки программ пиксельными: чистая сетка 16–30 клеток (hikari-px pixelate)
-    pub icon_pixel: bool,
-    /// пиксельные значки — в 4 тонах палитры, а не в своих цветах
-    pub icon_tint: bool,
     /// стиль значков программ на плитке (hikari-px istyle): orig | color | tinted | themed | mono | glass | ring
     pub icon_style: String,
     /// тема значков системы до нашей hikari-icons (icontheme.rs): «как в теме» возвращает её
@@ -405,12 +395,21 @@ pub struct Settings {
     /// «обновление» (update.rs): канал release — теги vX.Y.Z, main — каждый коммит; проверка сама
     /// раз в день (day) или только по кнопке (off); перезапуск после установки; когда проверяли
     pub upd_channel: String,
+    /// канал local: папка с исходниками ("" — та, из которой собран шелл) и быстрая ли сборка
+    /// (отладочный профиль: секунды вместо минут)
+    pub upd_dir: String,
+    pub upd_fast: bool,
     pub upd_check: String,
     pub upd_restart: bool,
     pub upd_last: u64,
     /// потоки сборки при обновлении: 1 — fat LTO как в Cargo.toml (дольше, код быстрее всего),
     /// 2 — thin LTO на половине ядер, 3 — thin LTO на всех
     pub upd_threads: u8,
+    /// на сколько минут включается кофеин; 0 — пока не выключат
+    pub caffeine_mins: u32,
+    /// то же для «не беспокоить» и когда оно выключится само (секунды с 1970; 0 — никогда)
+    pub dnd_mins: u32,
+    pub dnd_until: u64,
     /// модуль bat показывает оставшееся время (1ч20м) вместо процентов, когда оно известно
     pub bat_time: bool,
     /// чужие программы в цветах палитры (recolor::APPS; настройки → цвет → программы); по умолчанию
@@ -456,6 +455,14 @@ pub struct Settings {
     /// версия раскладки бара: 0 — разделители ещё ставились сами по группам (переносим)
     #[serde(default)]
     pub bar_v: u32,
+    /// кнопка панели в баре (status.rs): что показывает, проценты, режимы только включённые
+    pub shade_show: Vec<String>,
+    pub shade_bat_pct: bool,
+    pub shade_vol_pct: bool,
+    pub shade_active: bool,
+    /// модуль «система» в баре (loadmod.rs): что показывает и как — number, gauge, graph
+    pub load_show: Vec<String>,
+    pub load_style: String,
     /// бар отдельной плашкой: отступ от краёв экрана, рамка со всех сторон, тень
     pub bar_float: bool,
     /// ширина бара в процентах ширины монитора (100 — во всю ширину; меньше — по центру)
@@ -464,6 +471,8 @@ pub struct Settings {
     pub bar_margin: i32,
     /// скругление углов плашки ступеньками по 2 px, в ступеньках; 0 — фаска как у панелей
     pub bar_radius: i32,
+    /// высота бара (у бокового — ширина), px
+    pub bar_h: i32,
     /// «раздельный»: левая, средняя и правая части — отдельные плашки со своим фоном
     #[serde(default)]
     pub bar_split: bool,
@@ -582,6 +591,8 @@ pub struct Settings {
     pub launcher: serde_json::Value,
     /// плитки панели управления (control::TILES), от 1 до 6
     pub control_tiles: Vec<String>,
+    /// плитки новой панели управления по порядку, «ключ:ШxВ» (ctlpanel::KINDS)
+    pub ctl_tiles: Vec<String>,
     /// страницы ленты панели управления (control::TABS без «control» — она есть всегда)
     pub control_pages: Vec<String>,
     /// ползунки внизу панели: vol | bright | mic, по порядку
@@ -758,6 +769,8 @@ pub(crate) fn bar_module_kind(id: &str) -> &str {
 }
 
 pub const ALL_MODULES: &[(&str, &str)] = &[
+    ("shade", "панель"),
+    ("load", "система"),
     ("flow", "автоматизация"),
     ("launcher", "лаунчер"),
     ("workspaces", "столы"),
@@ -766,7 +779,7 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("tray", "трей"),
     ("net", "сеть"),
     ("netspeed", "скорость сети"),
-    ("bt", "bluetooth"),
+    ("bt", "Bluetooth"),
     ("kb", "раскладка"),
     ("cpu", "процессор"),
     ("ram", "память"),
@@ -798,8 +811,8 @@ const RETIRED: &[&str] = &[];
 
 /// числа в пикселях, что меняются стрелками в настройках: ключ, от, до, шаг
 pub const NUMS: &[(&str, i32, i32, i32)] = &[
-    ("bar_pad_l", 0, 64, 2),
-    ("bar_pad_r", 0, 64, 2),
+    ("bar_pad_l", 12, 64, 2),
+    ("bar_pad_r", 12, 64, 2),
     ("bar_gap", 0, 32, 2),
     ("bar_sep_w", 2, 32, 2),
     ("bar_mid", 0, 64, 2),
@@ -808,8 +821,8 @@ pub const NUMS: &[(&str, i32, i32, i32)] = &[
     ("bar_width_pc", 30, 100, 5),
     ("bar_margin", 0, 32, 2),
     ("bar_radius", 0, 8, 1),
+    ("bar_h", 28, 56, 2),
     ("cursor_size", 8, 96, 4),
-    ("reveal_grain", 1, 4, 1),
     ("night_temp", 2500, 6000, 250),
     ("night_on_h", 0, 23, 1),
     ("night_off_h", 0, 23, 1),
@@ -824,11 +837,11 @@ impl Default for Settings {
         let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         Settings {
             lang: String::new(),
-            palette: "blood".into(),
+            palette: "mono".into(),
             accent: String::new(),
             tint: 1.0,
             light: false,
-            glass: 0.78,
+            glass: 1.0,
             opaque: false,
             lift: 0.0,
             inner: 1.0,
@@ -836,10 +849,7 @@ impl Default for Settings {
             blur_shell: true,
             animations: true,
             anim_speed: 1.0,
-            reveal: "dither".into(),
-            reveal_grain: 1,
             anim_close: true,
-            scanlines: false,
             snow_skin: "pixel".into(),
             snow_density: 0.5,
             snow_speed: 1.0,
@@ -866,9 +876,7 @@ impl Default for Settings {
             cut_tier: "normal".into(),
             cut_edge: 0.0,
             cut_soft: 0.0,
-            icon_pixel: true,
-            icon_tint: false,
-            icon_style: "orig".into(),
+            icon_style: "mono".into(),
             icon_theme_prev: String::new(),
             wallpaper: String::new(),
             wall_primary: String::new(),
@@ -878,7 +886,7 @@ impl Default for Settings {
             walls_sort: "new".into(),
             wallhaven_key: String::new(),
             wallhaven_dir: String::new(),
-            wall_fade: "dither".into(),
+            wall_fade: "fade".into(),
             wall_fade_time: 1.2,
             wall_fade_cell: 8,
             wall_pixel: 1,
@@ -901,8 +909,7 @@ impl Default for Settings {
                 "sep",
                 "net",
                 "kb",
-                "cpu",
-                "ram",
+                "load",
                 "bat",
                 "sep",
                 "vol",
@@ -911,6 +918,7 @@ impl Default for Settings {
                 "sep",
                 "settings",
                 "power",
+                "shade",
             ]),
             cpu_style: "gauge".into(),
             gpu_style: "inherit".into(),
@@ -927,10 +935,15 @@ impl Default for Settings {
             bat_hide_full: false,
             news_seen: String::new(),
             upd_channel: "release".into(),
+            upd_dir: String::new(),
+            upd_fast: true,
             upd_check: "day".into(),
             upd_restart: true,
             upd_last: 0,
             upd_threads: 2,
+            caffeine_mins: 0,
+            dnd_mins: 0,
+            dnd_until: 0,
             bat_time: false,
             theme_apps: vec![],
             clock_seconds: false,
@@ -957,11 +970,18 @@ impl Default for Settings {
             bar_mid: 12,
             bar_task_gap: 4,
             bar_v: 1,
+            shade_show: ["net", "vol", "bat"].map(String::from).to_vec(),
+            shade_bat_pct: true,
+            shade_vol_pct: false,
+            shade_active: true,
+            load_show: ["cpu", "ram"].map(String::from).to_vec(),
+            load_style: "gauge".into(),
             bar_float: false,
             bar_width_pc: 100,
             bar_outputs: vec![],
             bar_margin: 6,
             bar_radius: 0,
+            bar_h: 32,
             bar_split: false,
             bar_center_align: "center".into(),
             bar_pos: "top".into(),
@@ -997,7 +1017,7 @@ impl Default for Settings {
             notif_timeout: 7,
             notif_pos: "top-right".into(),
             notif_mode: "normal".into(),
-            osd_pos: "bottom".into(),
+            osd_pos: "right".into(),
             osd_kinds: crate::notif::OSD_KINDS
                 .iter()
                 .map(|k| k.0.to_string())
@@ -1038,10 +1058,11 @@ impl Default for Settings {
                 .map(String::from)
                 .to_vec(),
             control_sliders: vec!["vol".into(), "bright".into()],
-            control_seconds: true,
+            control_seconds: false,
             control_date: true,
-            control_uptime: true,
+            control_uptime: false,
             control_coffee: true,
+            ctl_tiles: crate::ctlpanel::default_tiles(),
             control_tiles: ["wifi", "bt", "dnd", "night", "theme"]
                 .map(String::from)
                 .to_vec(),
@@ -1185,6 +1206,10 @@ impl Settings {
         let mut s = Settings::lenient(&t);
         s.migrate(&t);
         s.migrate_seps();
+        s.migrate_shade(&t);
+        if !t.contains("\"loadShow\"") {
+            s.merge_load();
+        }
         s.widgets.retain(|w| w.kind != "agent");
         s.sanitize();
         s
@@ -1287,6 +1312,9 @@ impl Settings {
         if !matches!(self.bar_hide.as_str(), "smart" | "always") {
             self.bar_hide = "never".into();
         }
+        if crate::ctlpanel::parse(&self.ctl_tiles).is_empty() {
+            self.ctl_tiles = crate::ctlpanel::default_tiles();
+        }
         self.control_tiles
             .retain(|k| crate::control::TILES.iter().any(|t| t.0 == k));
         self.control_tiles.dedup();
@@ -1302,7 +1330,21 @@ impl Settings {
             .retain(|k| crate::control::SLIDERS.iter().any(|t| t.0 == k));
         self.control_sliders.dedup();
         if !crate::wall::FADES.iter().any(|f| f.0 == self.wall_fade) {
-            self.wall_fade = "dither".into();
+            self.wall_fade = "fade".into();
+        }
+        // пикселизации больше нет: прежние настройки её не вернут
+        self.wall_pixel = 1;
+        self.tray_pixel = false;
+        for m in [&mut self.caffeine_mins, &mut self.dnd_mins] {
+            if !crate::caffeine::MINS.contains(m) {
+                *m = 0;
+            }
+        }
+        for w in &mut self.widgets {
+            w.pixel_art = false;
+            if w.progress == "pixel" {
+                w.progress = "flat".into();
+            }
         }
         self.wall_fade_time = self.wall_fade_time.clamp(0.3, 4.0);
         crate::fxset::migrate(self);
@@ -1343,6 +1385,9 @@ impl Settings {
         }
         if !crate::bartab::GPU_VRAM.iter().any(|(v, _)| *v == self.gpu_vram.as_str()) {
             self.gpu_vram = "off".into();
+        }
+        if !crate::loadmod::STYLES.iter().any(|x| x.0 == self.load_style) {
+            self.load_style = "gauge".into();
         }
         if !matches!(self.fan_style.as_str(), "graph" | "number" | "rpm") {
             self.fan_style = "gauge".into();
@@ -1405,7 +1450,7 @@ impl Settings {
             .iter()
             .any(|(k, _)| *k == self.osd_pos)
         {
-            self.osd_pos = "bottom".into();
+            self.osd_pos = "right".into();
         }
     }
 
@@ -1479,13 +1524,13 @@ impl Settings {
             "bar_mid" => self.bar_mid,
             "bar_task_gap" => self.bar_task_gap,
             "task_width" => self.task_width,
-            "reveal_grain" => self.reveal_grain,
             "night_temp" => self.night_temp,
             "night_on_h" => self.night_on_h,
             "night_off_h" => self.night_off_h,
             "bar_width_pc" => self.bar_width_pc,
             "bar_margin" => self.bar_margin,
             "bar_radius" => self.bar_radius,
+            "bar_h" => self.bar_h,
             "cursor_size" => self.cursor_size,
             "notif_offset" => self.notif_offset,
             "notif_offset_x" => self.notif_offset_x,
@@ -1513,13 +1558,13 @@ impl Settings {
             "bar_mid" => self.bar_mid = v,
             "bar_task_gap" => self.bar_task_gap = v,
             "task_width" => self.task_width = v,
-            "reveal_grain" => self.reveal_grain = v,
             "night_temp" => self.night_temp = v,
             "night_on_h" => self.night_on_h = v,
             "night_off_h" => self.night_off_h = v,
             "bar_width_pc" => self.bar_width_pc = v,
             "bar_margin" => self.bar_margin = v,
             "bar_radius" => self.bar_radius = v,
+            "bar_h" => self.bar_h = v,
             "cursor_size" => self.cursor_size = v,
             "notif_offset" => self.notif_offset = v,
             "notif_offset_x" => self.notif_offset_x = v,
@@ -1650,6 +1695,14 @@ impl Settings {
         }
     }
 
+    /// шторку открывает только кнопка в баре: у прежних настроек её нет — поставить, один раз
+    fn migrate_shade(&mut self, raw: &str) {
+        let has = [&self.bar_left, &self.bar_center, &self.bar_right].iter().any(|l| l.iter().any(|m| m == crate::status::ID));
+        if !has && !raw.contains("\"shadeShow\"") {
+            self.bar_right.push(crate::status::ID.into());
+        }
+    }
+
     /// раньше бар сам ставил разделитель между группами модулей; теперь это модуль "sep"
     fn migrate_seps(&mut self) {
         if self.bar_v >= 1 {
@@ -1777,6 +1830,8 @@ mod tests {
             "barLeft": ["phone", "workspaces"],
             "barCenter": ["flow", "phone", "clock"],
             "barRight": ["phone", "bt"],
+            "shadeShow": [],
+            "loadShow": [],
             "barHidden": ["phone", "cpu"],
             "islandMods": ["phone", "bt", "clock"],
             "islandLeft": ["phone", "walls"],
@@ -1831,9 +1886,11 @@ mod tests {
     fn separator_legacy_visibility_migrates_all_instances_once() {
         let v = serde_json::json!({
             "barV": 1,
+            "loadShow": [],
             "barLeft": ["cpu", "sep", "clock"],
             "barCenter": ["sep", "ram", "sep:hidden"],
             "barRight": ["temp", "sep", "settings"],
+            "shadeShow": [],
             "barHidden": ["sep", "cpu", "sep"]
         });
         let mut s = Settings::parse_disk(v.as_object().unwrap().clone());
@@ -1857,6 +1914,8 @@ mod tests {
             "barLeft": ["cpu", "sep:hidden", "ram", "sep", "settings"],
             "barCenter": ["clock", "sep:hidden", "vol"],
             "barRight": ["temp", "sep:hidden", "power"],
+            "shadeShow": [],
+            "loadShow": [],
             "barHidden": ["vol"]
         })).unwrap());
         // Drag moves the raw element, not all other values with the same spelling.

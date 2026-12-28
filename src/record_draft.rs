@@ -621,6 +621,7 @@ impl App {
                     ("record-delete".into(), crate::i18n::tr("Удалить").into()),
                 ],
                 urgency: 1,
+                talk: false,
                 image: None,
                 timeout: -1,
             });

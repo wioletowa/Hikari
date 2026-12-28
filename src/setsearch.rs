@@ -54,10 +54,7 @@ entries! {
         "animations" => "включить анимации" ; "enable animations",
         "anim_close" => "анимация закрытия" ; "closing animation",
         "anim_speed" => "скорость анимаций" ; "animation speed",
-        "reveal" => "стиль появления панелей" ; "panel reveal animation style",
-        "reveal_grain" => "размер клеток появления" ; "reveal cell size",
         "blur_shell" => "размытие под панелями" ; "blur behind shell panels",
-        "scanlines" => "строки развёртки" ; "scanlines",
     }
     "color"/"palette" {
         "tint" => "насыщенность фона" ; "background tint",
@@ -70,8 +67,6 @@ entries! {
         "font_shell" => "шрифт шелла" ; "shell font",
         "font_size" => "размер шрифта" ; "font size",
         "icon_style" => "стиль значков" ; "icon style",
-        "icon_pixel" => "пиксельные значки" ; "pixel icons",
-        "icon_tint" => "значки в цвет палитры" ; "tinted icons",
         "cursor_theme" => "тема курсора" ; "cursor theme",
         "cursor_size" => "размер курсора" ; "cursor size",
     }
@@ -105,7 +100,6 @@ entries! {
         "wall_fit" => "подгонка обоев" ; "wallpaper fit",
         "wall_tone" => "окраска обоев" ; "wallpaper tone",
         "wall_dim" => "затемнение обоев" ; "wallpaper dimming",
-        "wall_pixel" => "пиксельные клетки обоев" ; "wallpaper pixel size",
         "wall_fade" => "стиль смены обоев" ; "wallpaper transition",
         "wall_fade_time" => "длительность смены обоев" ; "wallpaper transition duration",
     }
@@ -291,6 +285,10 @@ fn rank(q: &str, labels: [&str; 2]) -> Option<u8> {
 }
 
 pub fn hits(st: &State, q: &str) -> Vec<usize> {
+    // у нового окна поиск по вкладкам, без отдельных строк
+    if st.set_new {
+        return vec![];
+    }
     let q = norm(q.trim());
     if q.is_empty() {
         return vec![];

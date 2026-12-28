@@ -449,28 +449,11 @@ fn look_icons(ui: &mut Ui, st: &State, col: R) -> i32 {
         style,
         Act::Drop("icon_style"),
     );
-    ui.toggle(
-        R::new(col.x, y + 32, col.w, 26),
-        "пиксельные значки",
-        "",
-        s.icon_pixel,
-        Act::SBool("icon_pixel"),
-    );
-    ui.toggle(
-        R::new(col.x, y + 58, col.w, 26),
-        "значки в цвет палитры",
-        "",
-        s.icon_tint,
-        Act::SBool("icon_tint"),
-    );
-    let y = y + 84;
-    let hint = if st.icons_job.is_some() {
-        "собираю тему значков для системы…"
-    } else if s.icon_pixel && s.icon_style != "orig" {
-        "пиксельные значки перекрывают выбранный стиль"
-    } else {
+    let y = y + 36;
+    if st.icons_job.is_none() {
         return y;
-    };
+    }
+    let hint = "собираю тему значков для системы…";
     ui.wrap(
         hikari_px::font::px(12),
         R::new(col.x, y, col.w, 40),
@@ -481,6 +464,21 @@ fn look_icons(ui: &mut Ui, st: &State, col: R) -> i32 {
     y + 40
 }
 
+/// образцы курсора: стрелка, рука, текст, ожидание, перенос, размер
+pub(crate) const SHAPES: [&[&str]; 6] = [
+    &["default", "left_ptr", "arrow"],
+    &["pointer", "hand2", "hand1", "pointing_hand"],
+    &["text", "xterm", "ibeam"],
+    &["wait", "watch", "progress", "left_ptr_watch"],
+    &["move", "fleur", "all-scroll", "grabbing"],
+    &[
+        "nwse-resize",
+        "size_fdiag",
+        "bottom_right_corner",
+        "se-resize",
+    ],
+];
+
 fn look_cursor(ui: &mut Ui, st: &State, col: R) {
     let s = &st.set;
     let (theme, size) = if s.cursor_theme.is_empty() {
@@ -489,19 +487,6 @@ fn look_cursor(ui: &mut Ui, st: &State, col: R) {
         (s.cursor_theme.clone(), s.cursor_size)
     };
     let (preview, cells) = look_preview(ui, col, "курсор");
-    const SHAPES: [&[&str]; 6] = [
-        &["default", "left_ptr", "arrow"],
-        &["pointer", "hand2", "hand1", "pointing_hand"],
-        &["text", "xterm", "ibeam"],
-        &["wait", "watch", "progress", "left_ptr_watch"],
-        &["move", "fleur", "all-scroll", "grabbing"],
-        &[
-            "nwse-resize",
-            "size_fdiag",
-            "bottom_right_corner",
-            "se-resize",
-        ],
-    ];
     let sample_theme = if theme.is_empty() { "default" } else { &theme };
     for (c, names) in cells.into_iter().zip(SHAPES) {
         if let Some(img) = crate::cursor::shot(sample_theme, names, 48) {
@@ -565,22 +550,7 @@ pub(crate) fn tab_anim(ui: &mut Ui, st: &State, b: R) {
         17,
         Act::SSlider("anim_speed", 0.3, 2.0, 17),
     );
-    y += 50;
-    opt_btn(
-        ui,
-        R::new(b.x, y, half, 26),
-        "появление",
-        reveal_name(&s.reveal),
-        Act::Drop("reveal"),
-    );
-    num_btn(
-        ui,
-        R::new(b.x + half + 20, y, half, 26),
-        "размер клеток",
-        s.num("reveal_grain"),
-        "reveal_grain",
-    );
-    y += 46;
+    y += 60;
     y = title(ui, b.x, y, b.w, "панели");
     // размытие рисует компоновщик (ext-background-effect), если оно включено в его конфиге
     ui.toggle(
@@ -590,25 +560,6 @@ pub(crate) fn tab_anim(ui: &mut Ui, st: &State, b: R) {
         s.blur_shell,
         Act::SBool("blur_shell"),
     );
-    y += 34;
-    ui.toggle(
-        R::new(b.x, y, b.w, 26),
-        "строки развёртки",
-        "",
-        s.scanlines,
-        Act::SBool("scanlines"),
-    );
-}
-
-/// подпись узора проявления (gfx::Reveal)
-pub(crate) fn reveal_name(id: &str) -> &'static str {
-    match id {
-        "scan" => "развёртка",
-        "noise" => "шум",
-        "wipe" => "диагональ",
-        "blocks" => "блоки",
-        _ => "дизеринг",
-    }
 }
 
 pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {

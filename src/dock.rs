@@ -989,8 +989,6 @@ pub fn draw(
                     let still = (isz_f - sz as f32).abs() < 0.01 && up == 0.0;
                     if still && img.w == isz {
                         ui.cv.image(&img, ic.x, ic.y, alpha);
-                    } else if st.set.icon_pixel {
-                        ui.cv.image_scaled(&img, ic, alpha);
                     } else {
                         ui.cv
                             .image_smooth_at(&img, icf.0, icf.1, isz_f, isz_f, alpha);
@@ -1117,13 +1115,7 @@ pub fn draw_drag(ui: &mut Ui, st: &State, _w: i32, _h: i32) {
     let (x0, y0) = ((n - isz) / 2.0, (n - isz) * 0.85);
     let src = ((icon_px(st) as f32 * mag_k(st).max(1.2)).ceil() as i32).max(icon_px(st));
     if let Some(img) = ui.ic.app(&d.icon, src) {
-        if st.set.icon_pixel {
-            let k = isz.round() as i32;
-            ui.cv
-                .image_scaled(&img, R::new(x0.round() as i32, y0.round() as i32, k, k), 1.0);
-        } else {
-            ui.cv.image_smooth_at(&img, x0, y0, isz, isz, 1.0);
-        }
+        ui.cv.image_smooth_at(&img, x0, y0, isz, isz, 1.0);
     }
     if let Some(dd) = st.dock_drag.borrow_mut().as_mut() {
         dd.drawn = d.size;
@@ -1199,14 +1191,14 @@ pub(crate) fn panel_bg(
                 shadow: if s.dock_shadow { 4 } else { 0 },
             };
             if blur && b.shadow == 0 {
-                cv.blur_steps(p, &b);
+                cv.blur_rounded(p, crate::gfx::auto_radius(p, 0));
             }
             cv.round_box(p, &b);
         }
         _ => {
             let mut b = BoxStyle::new(fill, line);
             if blur && !s.dock_shadow {
-                cv.blur_rect(p, b.notch);
+                cv.blur_rounded(p, crate::gfx::auto_radius(p, 0));
             }
             if s.dock_shadow {
                 b = b.shadow(4);

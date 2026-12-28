@@ -1,21 +1,22 @@
-// Wallhaven (wallhaven.cc): поиск обоев всплывашкой из модуля бара, как плагин Noctalia — теги,
+// Wallhaven (wallhaven.cc): вкладка окна обоев (walls.rs), как плагин Noctalia — теги,
 // категории, чистота (NSFW — только с ключом API), сортировка, соотношение сторон, разрешение,
 // страницы. Щелчок по миниатюре скачивает картинку в папку обоев и ставит её. Сеть — curl в нитях
 // (только https); миниатюры — в кеше ~/.cache/hikari/wallhaven. Ключ — настройки → обои.
 
 use crate::app::{App, Msg, SKind, State};
+use crate::ctlpanel::{blob, icon_mid};
 use crate::font::PX;
-use crate::gfx::{BoxStyle, Img, R};
-use crate::ui::{Act, Cur, Field, Tone, Ui};
+use crate::gfx::{Img, R};
+use crate::setnew::pill;
+use crate::ui::{Act, Cur, Field, Ui};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SIZE: (i32, i32) = (760, 700);
 const API: &str = "https://wallhaven.cc/api/v1/search";
-/// сетка 4×5: своя страница — 20 картинок; у API страница — 24, своя собирается из одной-двух его
-const COLS: i32 = 4;
-const ROWS: i32 = 5;
+/// сетка 4×4: своя страница — 16 картинок; у API страница — 24, своя собирается из одной-двух его
+const COLS: i32 = crate::walls::COLS as i32;
+const ROWS: i32 = crate::walls::ROWS as i32;
 const PER: usize = (COLS * ROWS) as usize;
 const API_PER: usize = 24;
 
@@ -70,6 +71,8 @@ pub struct Wh {
     pub items: Vec<Item>,
     pub thumbs: HashMap<String, Option<Rc<Img>>>,
     pub loading: bool,
+    /// раскрыт ли отбор
+    pub tune: bool,
     pub err: String,
     /// качаем и ставим эту
     pub applying: Option<String>,
@@ -94,6 +97,7 @@ impl Default for Wh {
             items: vec![],
             thumbs: HashMap::new(),
             loading: false,
+            tune: false,
             err: String::new(),
             applying: None,
             gen: 0,
@@ -158,7 +162,7 @@ fn search(params: &[(&'static str, String)], key: &str) -> Result<(Vec<Item>, u3
                 .collect()
         })
         .unwrap_or_default();
-    // всего найдено — из него число своих страниц по 20
+    // всего найдено — из него число своих страниц
     Ok((items, v["meta"]["total"].as_u64().unwrap_or(0) as u32))
 }
 
@@ -192,242 +196,142 @@ fn thumb(it: &Item, w: u32, h: u32) -> Option<Img> {
     )))
 }
 
-/// клетка i сетки при первом видимом ряде top; не на виду — None
-fn cell(area: R, i: i32, top: i32) -> Option<R> {
-    let (gap, cw) = (10, (area.w - (COLS - 1) * 10) / COLS);
-    let ch = (area.h - (ROWS - 1) * gap) / ROWS;
-    let row = i / COLS - top;
-    (0..ROWS).contains(&row).then(|| {
-        R::new(
-            area.x + (i % COLS) * (cw + gap),
-            area.y + row * (ch + gap),
-            cw,
-            ch,
-        )
-    })
+/// клетка i на экране
+fn cell(i: i32) -> R {
+    use crate::walls::{GAP, TH, TW};
+    let g = crate::walls::grid();
+    R::new(g.x + (i % COLS) * (TW + GAP), g.y + i / COLS * (TH + GAP), TW, TH)
 }
 
-/// окно миниатюры (клетка без рамки) — под него режутся картинки
-fn thumb_size() -> (u32, u32) {
-    let g = grid(R::new(0, 0, SIZE.0, SIZE.1));
-    let r = cell(g, 0, 0)
-        .map(|r| r.inset(3))
-        .unwrap_or(R::new(0, 0, 170, 96));
-    (r.w as u32, r.h as u32)
-}
-
-fn grid(b: R) -> R {
-    R::new(b.x, b.y + 106, b.w, b.h - 106 - 36)
-}
-
-pub fn draw(ui: &mut Ui, st: &State, b: R) {
+/// поиск и кнопка отбора в верхней строке окна обоев
+pub fn head(ui: &mut Ui, st: &State, top: R) {
     let t = ui.t;
     let wh = &st.wh;
-    let s = &st.set;
-    // строка поиска
-    let focused = st.field_focus == Some("wh_query");
-    ui.field(
-        R::new(b.x, b.y, b.w - 96, 28),
-        &wh.query,
-        "теги: природа, ночной город…",
-        focused,
-        false,
-        Act::SField("wh_query"),
-    );
-    ui.button(
-        R::new(b.right() - 88, b.y + 1, 88, 26),
-        "найти",
-        "search",
-        Tone::Primary,
-        false,
-        !wh.loading,
-        Act::WhSearch,
-    );
-    // фильтры: категории и чистота — фишками
+    // поиск: лупа в конце поля, за ним отбор
+    let tune = R::new(top.right() - top.h, top.y, top.h, top.h);
+    let f = R::new(top.x, top.y, tune.x - 8 - top.x, top.h);
+    let on = st.field_focus == Some("wh_query");
+    ui.field(f, &wh.query, "forest, night city…", on, false, Act::SField("wh_query"));
+    let go = R::new(f.right() - f.h + 3, f.y + 3, f.h - 6, f.h - 6);
+    blob(ui, go, go.h / 2, if wh.loading { t.border } else { t.red });
+    icon_mid(ui, go, "search", 18, if wh.loading { t.text_faint } else { t.on_accent });
+    ui.zone(go, if wh.loading { Act::Block } else { Act::WhSearch }, Cur::Pointer);
+    let c = if wh.tune { t.red } else if ui.hover(tune) { t.dim } else { t.surface_hi.alpha(1.0) };
+    blob(ui, tune, tune.h / 2, c);
+    icon_mid(ui, tune, "faders", 20, if wh.tune { t.on_accent } else { t.text_hi });
+    ui.zone(tune, Act::WhTune, Cur::Pointer);
+}
+
+/// вкладка «wallhaven» под верхней строкой; fr — всё окно
+pub fn draw(ui: &mut Ui, st: &State, fr: R) {
+    let t = ui.t;
+    let wh = &st.wh;
+    let g = crate::walls::grid();
+    // отбор ложится поверх картинок: окно от него не растёт
+    let card = R::new(g.x - 6, g.y - 6, g.w + 12, 96);
+    let over = wh.tune && ui.hover(card);
+    if wh.items.is_empty() {
+        let (msg, ink) = if wh.loading {
+            (crate::i18n::tr("ищу…"), t.text_dim)
+        } else if !wh.err.is_empty() {
+            (wh.err.as_str(), t.alert)
+        } else {
+            (crate::i18n::tr("ничего не нашлось"), t.text_dim)
+        };
+        ui.cv.text_center(ui.f, PX, R::new(g.x, g.cy() - 12, g.w, 24), msg, ink);
+    }
+    for (i, it) in wh.items.iter().take(PER).enumerate() {
+        let r = cell(i as i32);
+        let hov = ui.hover(r) && !over;
+        let busy = wh.applying.as_deref() == Some(it.id.as_str());
+        crate::walls::tile(ui, r, busy, hov, |ui, r| {
+            ui.cv.fill(r, t.surface.alpha(1.0));
+            match wh.thumbs.get(&it.id) {
+                Some(Some(img)) => ui.cv.image(img, r.x, r.y, 1.0),
+                Some(None) => icon_mid(ui, r, "image", 24, t.text_faint),
+                None => icon_mid(ui, r, "image", 24, t.dim),
+            }
+            if busy {
+                crate::walls::label(ui, r, crate::i18n::tr("ставлю…"));
+            } else if hov {
+                crate::walls::label(ui, r, &it.res);
+            } else if matches!(it.purity.as_str(), "sketchy" | "nsfw") {
+                crate::walls::label(ui, r, crate::i18n::tr(if it.purity == "nsfw" { "18+" } else { "смелые" }));
+            }
+        });
+        ui.zone(r, Act::WhPick(it.id.clone()), Cur::Pointer);
+    }
+    if wh.tune {
+        filters(ui, st, card);
+    }
+    // страницы
+    let b = crate::walls::foot(fr);
+    let text = crate::tf!("страница {} из {}", "page {} of {}", wh.page, wh.last);
+    // картинка не скачалась, а список остался — сказать об этом здесь
+    let (text, ink) = if !wh.err.is_empty() && !wh.items.is_empty() { (wh.err.clone(), t.alert) } else { (text, t.text_dim) };
+    ui.cv.text_center(ui.f, PX, b, &text, ink);
+    let w = ui.w(PX, "дальше").max(ui.w(PX, "назад")) + 32;
+    pill(ui, R::new(b.x, b.y, w, b.h), "назад", false, !wh.loading && wh.page > 1, Act::WhPage(-1));
+    pill(ui, R::new(b.right() - w, b.y, w, b.h), "дальше", false, !wh.loading && wh.page < wh.last, Act::WhPage(1));
+}
+
+/// отбор двумя строками на своей карточке
+fn filters(ui: &mut Ui, st: &State, c: R) {
+    const H: i32 = 32;
+    let t = ui.t;
+    let wh = &st.wh;
+    let lift = R::new(c.x - 2, c.y + 2, c.w + 4, c.h + 4);
+    blob(ui, lift, 24, crate::gfx::C::hex(0x000000).alpha(if t.light { 0.12 } else { 0.4 }));
+    blob(ui, c, 22, t.surface.alpha(1.0));
+    ui.zone(c, Act::Block, Cur::Default);
+    let b = R::new(c.x + 12, c.y + 12, c.w - 24, c.h - 24);
+    // что искать: каждая кнопка сама по себе
+    let key = !st.set.wallhaven_key.trim().is_empty();
     let mut x = b.x;
-    let y = b.y + 38;
-    let chip = |ui: &mut Ui, x: &mut i32, label: &str, on: bool, enabled: bool, act: Act| {
-        let w = ui.w(PX, label) + 20;
-        ui.button(
-            R::new(*x, y, w, 24),
-            label,
-            "",
-            Tone::Plain,
-            on,
-            enabled,
-            act,
-        );
+    let chip = |ui: &mut Ui, x: &mut i32, name: &str, on: bool, live: bool, act: Act| {
+        let w = ui.w(PX, name) + 24;
+        pill(ui, R::new(*x, b.y, w, H), name, on, live, act);
         *x += w + 6;
     };
-    ui.text_in(PX, R::new(x, y, 80, 24), "категории", t.text_dim);
-    x += ui.w(PX, crate::i18n::tr("категории")) + 10;
     for (i, n) in ["общее", "аниме", "люди"].iter().enumerate() {
         chip(ui, &mut x, n, wh.cats[i], true, Act::WhCat(i));
     }
-    x += 12;
-    ui.text_in(PX, R::new(x, y, 80, 24), "чистота", t.text_dim);
-    x += ui.w(PX, crate::i18n::tr("чистота")) + 10;
-    let key = !s.wallhaven_key.trim().is_empty();
-    for (i, n) in ["SFW", "сомнительно", "NSFW"].iter().enumerate() {
-        chip(
-            ui,
-            &mut x,
-            n,
-            wh.purity[i] && (i < 2 || key),
-            i < 2 || key,
-            Act::WhPurity(i),
-        );
+    ui.cv.fill(R::new(x + 5, b.y + 8, 1, H - 16), t.dim);
+    x += 17;
+    for (i, n) in ["обычные", "смелые", "18+"].iter().enumerate() {
+        // последние — только с ключом
+        let live = i < 2 || key;
+        chip(ui, &mut x, n, wh.purity[i] && live, live, Act::WhPurity(i));
     }
-    // сортировка, соотношение, разрешение
-    let y2 = y + 32;
-    let third = (b.w - 20) / 3;
-    crate::settings::opt_btn(
-        ui,
-        R::new(b.x, y2, third - 30, 26),
-        "сортировка",
-        crate::widgets::name_of(SORTS, SORTS[wh.sort].0),
-        Act::Drop("wh_sort"),
-    );
-    ui.button(
-        R::new(b.x + third - 26, y2, 26, 26),
-        "",
-        if wh.desc { "down" } else { "up" },
-        Tone::Plain,
-        false,
-        true,
-        Act::WhOrder,
-    );
-    crate::settings::opt_btn(
-        ui,
-        R::new(b.x + third + 10, y2, third, 26),
-        "стороны",
-        RATIOS[wh.ratio].1,
-        Act::Drop("wh_ratio"),
-    );
-    let rx = b.x + 2 * (third + 10);
-    let rw = b.right() - rx;
-    ui.button(
-        R::new(rx, y2, 72, 26),
-        if wh.exact { "ровно" } else { "от" },
-        "",
-        Tone::Ghost,
-        false,
-        true,
-        Act::WhExact,
-    );
-    let fw = (rw - 72 - 6 - 14 - 6) / 2;
-    ui.field(
-        R::new(rx + 78, y2, fw, 26),
-        &wh.width,
-        "ширина",
-        st.field_focus == Some("wh_w"),
-        false,
-        Act::SField("wh_w"),
-    );
-    ui.text_center(PX, R::new(rx + 78 + fw, y2, 14, 26), "×", t.text_faint);
-    ui.field(
-        R::new(rx + 78 + fw + 14 + 6, y2, fw, 26),
-        &wh.height,
-        "высота",
-        st.field_focus == Some("wh_h"),
-        false,
-        Act::SField("wh_h"),
-    );
-    // сетка миниатюр
-    let g = grid(b);
-    if wh.items.is_empty() {
-        let msg = if wh.loading {
-            crate::i18n::tr("ищу…").to_string()
-        } else if !wh.err.is_empty() {
-            wh.err.clone()
-        } else {
-            crate::i18n::tr("ничего не нашлось").to_string()
-        };
-        ui.text_center(
-            PX,
-            R::new(g.x, g.y + g.h / 2 - 10, g.w, 20),
-            &msg,
-            if wh.err.is_empty() {
-                t.text_faint
-            } else {
-                t.ember
-            },
-        );
+    // порядок, стороны, размер
+    let y = b.y + H + 8;
+    let mut x = b.x;
+    for (name, act) in [
+        (SORTS[wh.sort].1, Act::Drop("wh_sort")),
+        (if wh.ratio == 0 { "любые стороны" } else { RATIOS[wh.ratio].1 }, Act::Drop("wh_ratio")),
+    ] {
+        let w = ui.w(PX, name) + 42;
+        let r = R::new(x, y, w, H);
+        blob(ui, r, H / 2, if ui.hover(r) { t.dim } else { t.border });
+        ui.text_in(PX, R::new(r.x + 12, y, w - 34, H), name, t.text);
+        icon_mid(ui, R::new(r.right() - 28, y, 22, H), "down", 18, t.text_dim);
+        ui.zone(r, act, Cur::Pointer);
+        x += w + 6;
     }
-    for (i, it) in wh.items.iter().enumerate() {
-        let Some(r) = cell(g, i as i32, 0) else {
-            continue;
-        };
-        let hov = ui.hover(r);
-        let busy = wh.applying.as_deref() == Some(it.id.as_str());
-        // рамка по чистоте: сомнительные — жёлтая, NSFW — красная
-        let edge = match it.purity.as_str() {
-            "nsfw" => crate::privacy::RED,
-            "sketchy" => t.warn,
-            _ if hov => t.red,
-            _ => t.border,
-        };
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(t.code_bg, if busy { t.ember } else { edge }).shadow(if hov {
-                2
-            } else {
-                0
-            }),
-        );
-        if it.purity != "sfw" && !it.purity.is_empty() {
-            ui.cv.outline(r.inset(1), edge, 1);
-        }
-        let inner = r.inset(3);
-        match wh.thumbs.get(&it.id) {
-            Some(Some(img)) => ui.cv.image(img, inner.x, inner.y, 1.0),
-            Some(None) => ui.cv.icon_in("image", inner, 2, t.text_faint),
-            None => ui.cv.icon_in("image", inner, 2, t.border),
-        }
-        if hov || busy {
-            let band = R::new(inner.x, inner.bottom() - 18, inner.w, 18);
-            ui.cv.fill(band, t.bg.alpha(0.8));
-            let label = if busy {
-                crate::i18n::tr("ставлю…").to_string()
-            } else {
-                it.res.clone()
-            };
-            ui.cv.text_in(
-                ui.f,
-                PX,
-                R::new(band.x + 6, band.y, band.w - 8, band.h),
-                &label,
-                t.text,
-            );
-        }
-        ui.zone(r, Act::WhPick(it.id.clone()), Cur::Pointer);
-    }
-    // страницы
-    let fy = b.bottom() - 28;
-    ui.button(
-        R::new(b.x, fy, 90, 26),
-        "назад",
-        "left",
-        Tone::Plain,
-        false,
-        !wh.loading && wh.page > 1,
-        Act::WhPage(-1),
-    );
-    ui.button(
-        R::new(b.right() - 90, fy, 90, 26),
-        "дальше",
-        "right",
-        Tone::Plain,
-        false,
-        !wh.loading && wh.page < wh.last,
-        Act::WhPage(1),
-    );
-    ui.text_center(
-        PX,
-        R::new(b.x + 100, fy, b.w - 200, 26),
-        &crate::tf!("страница {} из {}", "page {} of {}", wh.page, wh.last),
-        t.text_dim,
-    );
+    let order = R::new(x, y, H, H);
+    blob(ui, order, H / 2, if ui.hover(order) { t.dim } else { t.border });
+    icon_mid(ui, order, if wh.desc { "down" } else { "up" }, 18, t.text_hi);
+    ui.zone(order, Act::WhOrder, Cur::Pointer);
+    let focus = |k: &str| st.field_focus == Some(k);
+    let fw = 74;
+    let mut x = b.right() - 2 * fw - 18;
+    ui.field(R::new(x, y, fw, H), &wh.width, "ширина", focus("wh_w"), false, Act::SField("wh_w"));
+    ui.text_center(PX, R::new(x + fw, y, 18, H), "×", t.text_dim);
+    ui.field(R::new(x + fw + 18, y, fw, H), &wh.height, "высота", focus("wh_h"), false, Act::SField("wh_h"));
+    let name = if wh.exact { "ровно" } else { "не меньше" };
+    let w = ui.w(PX, name) + 24;
+    x -= w + 6;
+    pill(ui, R::new(x, y, w, H), name, false, true, Act::WhExact);
 }
 
 impl App {
@@ -480,7 +384,7 @@ impl App {
                 format!("{w}x{h}"),
             ));
         }
-        // своя страница — картинки [from, from + 20) общего списка: одна-две страницы API
+        // своя страница — картинки [from, from + PER) общего списка: одна-две страницы API
         let from = (wh.page as usize - 1) * PER;
         let (a1, a2) = (from / API_PER + 1, (from + PER - 1) / API_PER + 1);
         let (gen, tx) = (wh.gen, self.tx.clone());
@@ -513,7 +417,7 @@ impl App {
             let items = r.as_ref().map(|x| x.0.clone()).unwrap_or_default();
             let _ = tx.send(Msg::WhResults(gen, r));
             // миниатюры по одной, ровно под окно клетки сетки
-            let (tw, th) = thumb_size();
+            let (tw, th) = (crate::walls::TW as u32, crate::walls::TH as u32);
             for it in items {
                 let img = thumb(&it, tw, th);
                 if tx.send(Msg::WhThumb(gen, it.id.clone(), img)).is_err() {
@@ -521,7 +425,7 @@ impl App {
                 }
             }
         });
-        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Modal);
     }
 
     pub fn wh_results(&mut self, gen: u64, r: Result<(Vec<Item>, u32), String>) {
@@ -541,13 +445,13 @@ impl App {
                 wh.err = e;
             }
         }
-        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Modal);
     }
 
     pub fn wh_thumb(&mut self, gen: u64, id: String, img: Option<Img>) {
         if gen == self.st.wh.gen {
             self.st.wh.thumbs.insert(id, img.map(Rc::new));
-            self.dirty(&SKind::Popup);
+            self.dirty(&SKind::Modal);
         }
     }
 
@@ -591,7 +495,7 @@ impl App {
             };
             let _ = tx.send(Msg::WhApplied(r));
         });
-        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Modal);
     }
 
     pub fn wh_applied(&mut self, r: Result<PathBuf, String>) {
@@ -600,7 +504,7 @@ impl App {
             Ok(p) => self.set_wall(&p.to_string_lossy()),
             Err(e) => self.st.wh.err = e,
         }
-        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Modal);
     }
 
     /// клики всплывашки Wallhaven; true — обработано
@@ -612,6 +516,11 @@ impl App {
             Act::WhPurity(i) => wh.purity[*i] = !wh.purity[*i],
             Act::WhOrder => wh.desc = !wh.desc,
             Act::WhExact => wh.exact = !wh.exact,
+            Act::WhTune => {
+                wh.tune = !wh.tune;
+                self.dirty(&SKind::Modal);
+                return true;
+            }
             Act::WhPage(d) => {
                 let p = (wh.page as i32 + d).clamp(1, wh.last as i32) as u32;
                 self.wh_search(p);
@@ -651,7 +560,7 @@ impl App {
                 App::edit_field(field, e, &mods);
             }
         }
-        self.dirty(&SKind::Popup);
+        self.dirty(&SKind::Modal);
         true
     }
 }

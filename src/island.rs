@@ -73,7 +73,7 @@ pub const TILES: &[(&str, &str, (i32, i32), (i32, i32))] = &[
 
 /// счётчики «нагрузки»
 pub const COUNTERS: &[(&str, &str)] = &[
-    ("cpu", "цп"),
+    ("cpu", "процессор"),
     ("fan", "вентилятор"),
     ("ram", "память"),
     ("temp", "температура"),
@@ -94,7 +94,7 @@ pub const EVENTS: &[(&str, &str)] = &[
     ("num", "Num Lock"),
     ("touchpad", "тачпад"),
     ("power", "зарядка"),
-    ("bt", "bluetooth"),
+    ("bt", "Bluetooth"),
 ];
 
 pub fn default_tiles() -> Vec<ITile> {
@@ -147,6 +147,12 @@ pub fn tile_info(
     kind: &str,
 ) -> Option<&'static (&'static str, &'static str, (i32, i32), (i32, i32))> {
     TILES.iter().find(|t| t.0 == kind)
+}
+
+/// новая плитка на своём месте: x, y, w, h
+fn new_tile(kind: &str, (x, y, w, h): (i32, i32, i32, i32)) -> ITile {
+    let opts = if kind == "load" { vec!["cpu".into(), "fan".into(), "ram".into()] } else { vec![] };
+    ITile { kind: kind.into(), x, y, w, h, opts }
 }
 
 /// островок включён (только у верхнего края)
@@ -342,6 +348,8 @@ pub struct IslEd {
     /// фишки свёрнутого: прямоугольники без той, что в руке, и ряд целиком
     pub chips: std::cell::RefCell<Vec<R>>,
     pub chip_row: Cell<R>,
+    /// модули свёрнутого стоят строками (новое окно), а не фишками в ряд
+    pub lines: Cell<bool>,
     /// окошко настроек плитки и список «добавить модуль»
     pub gear: Option<usize>,
     pub add: bool,
@@ -2849,6 +2857,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     }
     *ed.chips.borrow_mut() = rects;
     ed.chip_row.set(row);
+    ed.lines.set(false);
     let add = R::new(row.right() - 94, row.y + 6, 88, CHIP_H);
     ui.button(
         add,
@@ -3552,7 +3561,7 @@ impl App {
                 let (ow, _) = self.output_size(&out);
                 self.close_popup_now();
                 if *k == "walls" {
-                    self.walls_at(&out, (ow / 2, 0));
+                    self.walls_at(&out, (ow / 2, 0), false);
                 } else {
                     self.open_popup(k, &out, (ow / 2, 0));
                 }
@@ -3637,6 +3646,23 @@ impl App {
                 }
             }
             Act::IslHang(h) => s.island_hang = *h,
+            // щелчок по плитке из списка: на первое свободное место, тесно — самой маленькой
+            Act::IslNew(k) => {
+                let Some(info) = tile_info(k) else { return true };
+                let spot = [(2, 2), (2, 1), info.2]
+                    .into_iter()
+                    .map(|(w, h)| (w.clamp(info.2 .0, info.3 .0), h.clamp(info.2 .1, info.3 .1)))
+                    .find_map(|(w, h)| {
+                        (0..MAX_ROWS * COLS)
+                            .map(|c| (c % COLS, c / COLS, w, h))
+                            .find(|p| fits(&s.island_tiles, None, p.0, p.1, w, h))
+                    });
+                let Some(at) = spot.filter(|_| !s.island_tiles.iter().any(|t| t.kind == *k)) else {
+                    return true;
+                };
+                s.island_tiles.push(new_tile(k, at));
+                compact(&mut s.island_tiles);
+            }
             Act::IslDel(i) => {
                 if *i < s.island_tiles.len() {
                     s.island_tiles.remove(*i);
@@ -3834,6 +3860,7 @@ impl App {
             DragWhat::Mod(..) => {
                 let row = self.st.isl_ed.chip_row.get();
                 let near = R::new(row.x - 20, row.y - 30, row.w + 40, row.h + 60);
+                let lines = self.st.isl_ed.lines.get();
                 // по строкам: всё выше строки курсора и левее его в ней
                 d.slot = near.contains(x as f64, y as f64).then(|| {
                     self.st
@@ -3841,7 +3868,13 @@ impl App {
                         .chips
                         .borrow()
                         .iter()
-                        .filter(|r| r.bottom() < y || (r.y <= y && r.x + r.w / 2 < x))
+                        .filter(|r| {
+                            if lines {
+                                r.cy() < y
+                            } else {
+                                r.bottom() < y || (r.y <= y && r.x + r.w / 2 < x)
+                            }
+                        })
                         .count()
                 });
             }
@@ -3874,19 +3907,7 @@ impl App {
             DragWhat::New(k) => {
                 if let Some((x, y, w, h)) = d.cell {
                     if fits(&s.island_tiles, None, x, y, w, h) {
-                        let opts = if k == "load" {
-                            vec!["cpu".into(), "fan".into(), "ram".into()]
-                        } else {
-                            vec![]
-                        };
-                        s.island_tiles.push(ITile {
-                            kind: k.into(),
-                            x,
-                            y,
-                            w,
-                            h,
-                            opts,
-                        });
+                        s.island_tiles.push(new_tile(k, (x, y, w, h)));
                     }
                 }
             }

@@ -9,6 +9,9 @@ use crate::ui::Act;
 impl App {
     /// клики внутри настроек; true — обработано
     pub fn settings_click(&mut self, a: &Act) -> bool {
+        if self.style_click(a) {
+            return true;
+        }
         if crate::screen_time_ui::settings_action(a) {
             self.screen_time_settings_click(a);
             return true;
@@ -75,7 +78,9 @@ impl App {
                     self.toast_note("лог не скопирован", "hikari log");
                 }
             }
+            Act::NewsAll => self.st.news_all = !self.st.news_all,
             Act::NewsPick(i) => {
+                self.st.news_all = false;
                 self.st.news_pick = *i;
                 self.st.news_kind = None;
             }
@@ -215,12 +220,12 @@ impl App {
             Act::SBool(k) => {
                 match *k {
                     "animations" => s.animations = !s.animations,
+                    "shade_bat_pct" => s.shade_bat_pct = !s.shade_bat_pct,
+                    "shade_vol_pct" => s.shade_vol_pct = !s.shade_vol_pct,
+                    "shade_active" => s.shade_active = !s.shade_active,
                     "anim_close" => s.anim_close = !s.anim_close,
-                    "scanlines" => s.scanlines = !s.scanlines,
                     "cut_on" => s.cut_on = !s.cut_on,
                     "cut_auto" => s.cut_auto = !s.cut_auto,
-                    "icon_pixel" => s.icon_pixel = !s.icon_pixel,
-                    "icon_tint" => s.icon_tint = !s.icon_tint,
                     "bar_float" => s.bar_float = !s.bar_float,
                     "bar_peek" => s.bar_peek = !s.bar_peek,
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
@@ -356,6 +361,7 @@ impl App {
                 }
                 "color_page_pal" | "color_page_apps" => {
                     self.st.color_page = u8::from(*k == "color_page_apps");
+                    self.st.sscroll = (0, self.st.stab);
                     if self.st.color_page == 1 {
                         self.templates_refresh(true);
                     }
@@ -365,6 +371,7 @@ impl App {
                 "tmpl_add" => self.template_add(),
                 "tmpl_keep" => self.template_ask(None),
                 "hex_apply" => self.apply_hex(),
+                "about_light" => self.st.about.lit.set(None),
                 "theme_dark" | "theme_light" => {
                     s.light = *k == "theme_light";
                     self.settings_changed();
@@ -508,7 +515,9 @@ impl App {
                 // клик в списке «добавить»: в конец своей колонки (без списка — в привычное место)
                 s.migrate_hidden_separators();
                 let m = crate::config::bar_module_kind(m).to_owned();
-                match self.st.bar_ed.add.take() {
+                // в новом окне список остаётся открытым: добавляют и по нескольку
+                let add = if self.st.set_new { self.st.bar_ed.add } else { self.st.bar_ed.add.take() };
+                match add {
                     Some(si) => s.side_mut(si).push(m),
                     None if m == "tasks" => s.bar_center.push(m),
                     None if matches!(m.as_str(), "launcher" | "workspaces") => s.bar_left.push(m),
@@ -527,6 +536,11 @@ impl App {
                 if crate::bartab::apply_bar_visibility(s, a) {
                     self.settings_changed();
                 }
+            }
+            Act::SModGear(m, i) if self.st.set_new => {
+                let id = crate::barnew::row_id(m, self.st.bar_ed.zone.min(2), *i);
+                let o = &mut self.st.bar_ed.open;
+                *o = if o.as_ref() == Some(&id) { None } else { Some(id) };
             }
             Act::SModGear(m, i) => {
                 self.st.bar_ed.gear_at = Some(*i);

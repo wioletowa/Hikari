@@ -16,7 +16,7 @@ pub struct Drop {
     pub top: usize,
 }
 
-const ROW: i32 = 26;
+const ROW: i32 = 34;
 
 /// всего два варианта: кнопка просто переключает, без списка
 pub fn pair(key: &str) -> bool {
@@ -65,16 +65,6 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             s.clip_limit.to_string(),
         ),
         "notif_history" => (nums(&[10, 20, 50, 100, 200]), s.notif_history.to_string()),
-        "reveal" => (
-            list(&[
-                ("dither", "дизеринг"),
-                ("scan", "развёртка"),
-                ("noise", "шум"),
-                ("wipe", "диагональ"),
-                ("blocks", "блоки"),
-            ]),
-            s.reveal.clone(),
-        ),
         "lang" => (
             vec![
                 (String::new(), crate::i18n::tr("авто").to_string()),
@@ -251,9 +241,9 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
         "media_viz" => (list(&eq), s.media_viz.clone()),
         "bar_sep" => (
             list(&[
-                ("dots", "точки"),
+                ("dots", "точка"),
                 ("line", "черта"),
-                ("blocks", "клетки"),
+                ("blocks", "три точки"),
                 ("gap", "пусто"),
             ]),
             s.bar_sep.clone(),
@@ -295,7 +285,7 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &SKind, w: i32, h: i32) {
     // щелчок мимо — закрыть
     ui.zone(R::new(0, 0, w, h), Act::DropClose, Cur::Default);
     let n = opts.len().min(SHOWN);
-    let lh = n as i32 * ROW + 8;
+    let lh = n as i32 * ROW + 12;
     let below = d.at.bottom() + 4 + lh <= h - 4;
     let y = if below {
         d.at.bottom() + 4
@@ -304,7 +294,7 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &SKind, w: i32, h: i32) {
     };
     let lw = opts
         .iter()
-        .map(|o| ui.w(PX, &o.1) + 50)
+        .map(|o| ui.w(PX, &o.1) + 60)
         .max()
         .unwrap_or(0)
         .max(d.at.w)
@@ -312,32 +302,48 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &SKind, w: i32, h: i32) {
     let x = d.at.x.min(w - lw - 4).max(4);
     let r = R::new(x, y, lw, lh);
     ui.cv
-        .pxbox(r, &BoxStyle::new(t.glass_panel(), t.red).shadow(4));
+        .pxbox(r, &BoxStyle::new(t.surface_hi.alpha(1.0), crate::theme::CLEAR).shadow(4).radius(22));
     ui.zone(r, Act::DropScroll, Cur::Default);
     let top = d.top.min(opts.len().saturating_sub(SHOWN));
     for (i, (v, name)) in opts.iter().enumerate().skip(top).take(SHOWN) {
-        let rr = R::new(r.x + 4, r.y + 4 + (i - top) as i32 * ROW, r.w - 8, ROW);
+        let rr = R::new(r.x + 6, r.y + 6 + (i - top) as i32 * ROW, r.w - 12, ROW);
         let on = *v == cur;
         if on || ui.hover(rr) {
-            ui.cv.fill(rr, if on { t.selection } else { t.surface_hi });
+            crate::ctlpanel::blob(ui, rr, ROW / 2, if on { t.red } else { t.dim });
         }
         if on {
-            ui.cv.icon("check", rr.x + 6, rr.cy() - 7, 2, t.ember);
+            ui.cv.icon_px("check", rr.right() - 28, rr.cy() - 8, 16, t.on_accent);
         }
-        ui.cv.text_in(
-            ui.f,
+        ui.text_in(
             PX,
-            R::new(rr.x + 28, rr.y, rr.w - 32, rr.h),
+            R::new(rr.x + 14, rr.y, rr.w - 44, rr.h),
             name,
-            if on { t.text_hi } else { t.text },
+            if on { t.on_accent } else { t.text },
         );
         ui.zone(rr, Act::DropPick(v.clone()), Cur::Pointer);
     }
     if opts.len() > SHOWN {
         let th = (r.h - 8) * SHOWN as i32 / opts.len() as i32;
         let ty = r.y + 4 + (r.h - 8 - th) * top as i32 / (opts.len() - SHOWN) as i32;
-        ui.cv.fill(R::new(r.right() - 5, ty, 3, th), t.red);
+        crate::ctlpanel::blob(ui, R::new(r.right() - 5, ty, 3, th), 1, t.text_dim);
     }
+}
+
+/// вид бара: strip, float, split или island; false — здесь такого не бывает
+fn set_shape(s: &mut crate::config::Settings, v: &str) -> bool {
+    let island = v == "island";
+    // островок — только у верхнего и нижнего края
+    if island && matches!(s.bar_pos.as_str(), "left" | "right") {
+        return false;
+    }
+    s.bar_island = island;
+    if !island {
+        (s.bar_float, s.bar_split) = (v != "strip", v == "split");
+        if v != "float" {
+            s.bar_width_pc = 100;
+        }
+    }
+    true
 }
 
 impl App {
@@ -410,6 +416,18 @@ impl App {
             self.set_wall_target(v);
             return;
         }
+        if key == "bar_shape" {
+            let was = self.st.set.bar_island;
+            if set_shape(&mut self.st.set, &v) {
+                if self.st.set.bar_island != was {
+                    // прежний бар уходит, новый проявляется, а не перекраивается на месте
+                    self.st.bar_ed.shelf = false;
+                    self.close_kind(&SKind::Bar);
+                }
+                self.settings_changed();
+            }
+            return;
+        }
         if key == "fx_target" {
             self.set_fx_target(v);
             return;
@@ -427,7 +445,6 @@ impl App {
             "record_size" => s.record_settings.size = crate::record_opts::Size::from_key(&v),
             "clip_limit" => s.clip_limit = num.clamp(10, 1000),
             "notif_history" => s.notif_history = num.max(1),
-            "reveal" => s.reveal = v,
             "lang" => s.lang = v,
             "dock_side" => s.dock_side = v,
             "ovm_side" => s.ovm_side = v,
@@ -448,6 +465,8 @@ impl App {
             }
             "wall_fit" => s.wall_fit = v,
             "wall_tone" => s.wall_tone = v,
+            "load_style" => s.load_style = v,
+            "bar_round" => s.bar_radius = num as i32,
             "wall_fade" => s.wall_fade = v,
             "snow_mode" => s.fx_for_mut(&self.st.fx_edit_out).snow_mode = v,
             k if k.starts_with("launcher.") => crate::launchset::drop_pick(s, k, &v),
@@ -517,5 +536,28 @@ impl App {
         }
         self.settings_changed();
         self.notif_edit_finished(preview);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bar_shape_can_be_picked_from_any_other() {
+        let all = ["strip", "float", "split", "island"];
+        for from in all {
+            for to in all {
+                let mut s = crate::config::Settings::default();
+                assert!(set_shape(&mut s, from) && set_shape(&mut s, to));
+                assert_eq!(crate::barnew::shape(&s), to, "{from} → {to}");
+                assert_eq!(crate::island::on(&s), to == "island");
+            }
+        }
+        // сбоку островка нет: вид остаётся прежним
+        let mut s = crate::config::Settings::default();
+        s.bar_pos = "left".into();
+        assert!(set_shape(&mut s, "split") && !set_shape(&mut s, "island"));
+        assert_eq!(crate::barnew::shape(&s), "split");
     }
 }

@@ -1,4 +1,5 @@
-// Тема из одного акцента: все оттенки выводятся из него.
+// Тема в духе Nothing OS: тёмный или светлый фон в тон палитры, плитки с лёгким тоном, включённое —
+// белым (в светлой — чёрным), красный только для важного. Тон (seed) — один цвет.
 // Набор цветов уходит в ~/.local/state/hikari/palette.json — по нему tools/theme.py
 // перекрашивает Qt, KDE, GTK, kitty, fastfetch, рамки niri и рисует обои.
 
@@ -10,41 +11,42 @@ pub struct Preset {
     pub accent: u32,
 }
 
+/// цвета тона; первый — без тона. Оттенки сняты с Nothing OS
 pub const PRESETS: &[Preset] = &[
     Preset {
-        id: "blood",
-        name: "кровь",
-        accent: 0xc4161c,
+        id: "mono",
+        name: "монохром",
+        accent: 0xffffff,
     },
     Preset {
-        id: "ash",
-        name: "пепел",
-        accent: 0xa8a29c,
+        id: "rose",
+        name: "роза",
+        accent: 0xf9b6ae,
     },
     Preset {
-        id: "sakura",
-        name: "сакура",
-        accent: 0xd9577c,
+        id: "peach",
+        name: "персик",
+        accent: 0xf5b994,
     },
     Preset {
-        id: "amber",
-        name: "янтарь",
-        accent: 0xd98e1f,
+        id: "sand",
+        name: "песок",
+        accent: 0xdec487,
     },
     Preset {
-        id: "venom",
-        name: "яд",
-        accent: 0x5fae34,
+        id: "sage",
+        name: "шалфей",
+        accent: 0xa8d0ad,
     },
     Preset {
-        id: "ice",
-        name: "лёд",
-        accent: 0x3a9fd0,
+        id: "sky",
+        name: "небо",
+        accent: 0x9ecedc,
     },
     Preset {
-        id: "dusk",
-        name: "сумрак",
-        accent: 0x8a5cf0,
+        id: "lilac",
+        name: "сирень",
+        accent: 0xc4c3ed,
     },
 ];
 
@@ -57,7 +59,12 @@ pub struct Theme {
     pub code_bg: C,
     pub border: C,
     pub dim: C,
+    /// цвет тона, из которого выведены плитки: образцы палитры, перекраска программ
+    pub seed: C,
+    /// «включено» и главное на экране: белый в тёмной теме, почти чёрный в светлой
     pub red: C,
+    /// настоящий красный: запись, ошибки, опасные кнопки, выходной день. От тона не зависит
+    pub alert: C,
     /// второй акцент: вторые линии графиков (отдача сети, уровень вентилятора). Свой — из
     /// обоев (with_accent2), иначе — напротив акцента по кругу оттенков
     pub accent2: C,
@@ -71,7 +78,7 @@ pub struct Theme {
     pub on_accent: C,
     /// самый контрастный текст (наведение, выбранное): белый в тёмной теме, почти чёрный в светлой
     pub text_hi: C,
-    /// жёсткая пиксельная тень под панелями и кнопками
+    /// мягкая тень под панелями
     pub shade: C,
     pub ok: C,
     pub warn: C,
@@ -158,98 +165,91 @@ pub fn parse_hex(s: &str) -> Option<u32> {
     u32::from_str_radix(h, 16).ok()
 }
 
+/// Нейтральный цвет яркости level, чуть сдвинутый к тону seed: так Nothing OS красит плитки.
+/// k — сила сдвига; у очень ярких тонов она ограничена, иначе плитки станут цветными.
+fn tone(level: f32, seed: C, k: f32) -> C {
+    let (r, g, b) = seed.rgbf();
+    let mean = (r + g + b) / 3.0;
+    let chroma = r.max(g).max(b) - r.min(g).min(b);
+    let k = if chroma > 0.32 { k * 0.32 / chroma } else { k };
+    let ch = |v: f32| (level / 255.0 + (v - mean) * k).clamp(0.0, 1.0);
+    C::from_f(ch(r), ch(g), ch(b))
+}
+
 impl Theme {
-    /// lift — насколько поднять тёмные фоны к светлому графиту; inner — плотность карточек и
-    /// графиков внутри панелей (0.2 — почти прозрачные, 1 — сплошные); light — светлая тема
-    pub fn new(accent: u32, tint: f32, glass: f32, lift: f32, inner: f32, light: bool) -> Theme {
-        if light {
-            return Theme::light(accent, tint, glass, lift, inner);
-        }
-        let a = C::hex(accent);
-        let light = C::hex(0x4a4242).lerp(a, 0.12 * tint);
-        let lift = lift.clamp(0.0, 1.0) * 0.55;
-        let mix = |base: u32, k: f32| C::hex(base).lerp(a, k).lerp(light, lift);
+    /// seed — тон фона и плиток, tint — его сила (0 — чисто серая), lift — насколько поднять
+    /// яркость плиток, inner — плотность карточек внутри панелей, light — светлая тема
+    pub fn new(seed: u32, tint: f32, glass: f32, lift: f32, inner: f32, light: bool) -> Theme {
+        let seed = C::hex(seed);
+        let tint = tint.clamp(0.0, 1.0);
+        let lift = lift.clamp(0.0, 1.0);
         let inner = inner.clamp(0.2, 1.0);
-        let bg = mix(0x080707, 0.035 * tint);
-        let panel = mix(0x0e0c0c, 0.055 * tint);
+        if light {
+            return Theme::light(seed, tint, glass, lift, inner);
+        }
+        let n = |level: f32| tone(level + lift * 22.0, seed, 0.17 * tint);
+        let ink = |level: f32| tone(level, seed, 0.10 * tint);
+        // фон — самый тёмный оттенок того же тона, а не чёрный: иначе все палитры на одно лицо, и в
+        // перекрашенных программах тоже
+        let bg = tone(15.0 + lift * 12.0, seed, 0.17 * tint);
         Theme {
             bg,
-            panel,
-            surface: mix(0x161313, 0.08 * tint).alpha(inner),
-            surface_hi: mix(0x1f1b1b, 0.12 * tint).alpha(inner.max(0.5)),
-            code_bg: mix(0x050404, 0.02 * tint).alpha(inner),
-            border: panel.lerp(a, 0.3),
-            dim: panel.lerp(a, 0.45),
-            red: a,
-            blood: scale_v(a, 1.0 / 1.6),
-            glow: scale_v(a, 1.0 / 1.15),
-            ember: scale_v(a, 1.3),
-            selection: bg.lerp(a, 0.55),
-            text: mix(0xebe5e4, 0.05),
-            text_dim: mix(0x8c8282, 0.12),
-            text_faint: mix(0x5c5252, 0.1),
-            on_accent: if lightness(a) > 0.6 {
-                C::hex(0x0b0909)
-            } else {
-                WHITE
-            },
+            panel: bg,
+            surface: n(32.0).alpha(inner),
+            surface_hi: n(53.0).alpha(inner.max(0.5)),
+            code_bg: n(23.0).alpha(inner),
+            border: n(53.0),
+            dim: n(75.0),
+            seed,
+            red: C::hex(0xf2f2f2),
+            alert: C::hex(0xe0242c),
+            blood: n(70.0),
+            glow: ink(214.0),
+            ember: WHITE,
+            selection: n(58.0),
+            text: ink(240.0),
+            text_dim: ink(166.0),
+            text_faint: ink(122.0),
+            on_accent: C::hex(0x0c0d0b),
             text_hi: WHITE,
-            shade: C(0xb4000000),
-            ok: C::hex(0x78c878),
-            warn: C::hex(0xffaa28),
+            shade: C(0x59000000),
+            ok: C::hex(0x2fb866),
+            warn: C::hex(0xf0a63a),
             glass,
             light: false,
-            accent2: opposite(a),
+            accent2: ink(140.0),
         }
     }
 
-    /// светлая тема: бумага вместо графита. Акцент темнеет, пока не станет читаться на светлом
-    /// фоне (пепел, янтарь, лёд иначе сливаются), «ярче» здесь значит «глубже»: наведение
-    /// уводит цвет в темноту, а не в белое. lift — насколько приглушить белизну к серому.
-    fn light(accent: u32, tint: f32, glass: f32, lift: f32, inner: f32) -> Theme {
-        let src = C::hex(accent);
-        let mut a = src;
-        for _ in 0..12 {
-            if lightness(a) <= 0.46 {
-                break;
-            }
-            a = scale_v(a, 0.9);
-        }
-        let grey = C::hex(0xb9b2ae).lerp(src, 0.1 * tint);
-        let lift = lift.clamp(0.0, 1.0) * 0.45;
-        let mix = |base: u32, k: f32| C::hex(base).lerp(src, k).lerp(grey, lift);
-        let inner = inner.clamp(0.2, 1.0);
-        let bg = mix(0xf4f0ed, 0.04 * tint);
-        let panel = mix(0xebe6e2, 0.06 * tint);
-        let text = C::hex(0x1c1717).lerp(a, 0.06);
+    fn light(seed: C, tint: f32, glass: f32, lift: f32, inner: f32) -> Theme {
+        let n = |level: f32| tone(level - lift * 14.0, seed, 0.2 * tint);
+        let ink = |level: f32| tone(level, seed, 0.08 * tint);
         Theme {
-            bg,
-            panel,
-            surface: mix(0xddd6d1, 0.08 * tint).alpha(inner),
-            surface_hi: mix(0xd0c8c2, 0.12 * tint).alpha(inner.max(0.5)),
-            code_bg: mix(0xfbf9f7, 0.02 * tint).alpha(inner),
-            border: panel.lerp(a, 0.38),
-            dim: panel.lerp(a, 0.55),
-            red: a,
-            blood: scale_v(a, 1.0 / 1.35),
-            glow: scale_v(a, 1.0 / 1.1),
-            ember: scale_v(a, 0.82),
-            selection: bg.lerp(src, 0.3),
-            text,
-            text_dim: C::hex(0x5e5555).lerp(a, 0.1),
-            text_faint: C::hex(0x958c89).lerp(a, 0.08),
-            on_accent: if lightness(a) > 0.6 {
-                C::hex(0x0b0909)
-            } else {
-                WHITE
-            },
+            bg: n(226.0),
+            panel: n(226.0),
+            surface: n(241.0).alpha(inner),
+            surface_hi: n(208.0).alpha(inner.max(0.5)),
+            code_bg: n(250.0).alpha(inner),
+            border: n(208.0),
+            dim: n(182.0),
+            seed: readable_on_light(seed),
+            red: C::hex(0x1c1c1c),
+            alert: C::hex(0xc4141c),
+            blood: n(74.0),
+            glow: ink(60.0),
+            ember: C::hex(0x000000),
+            selection: n(196.0),
+            text: ink(28.0),
+            text_dim: ink(92.0),
+            text_faint: ink(130.0),
+            on_accent: WHITE,
             text_hi: C::hex(0x000000),
-            shade: text.alpha(0.32),
-            ok: C::hex(0x2e8b3a),
-            warn: C::hex(0xb86a00),
+            shade: C(0x26000000),
+            ok: C::hex(0x1d8a48),
+            warn: C::hex(0xa86200),
             glass,
             light: true,
-            accent2: readable_on_light(opposite(src)),
+            accent2: ink(120.0),
         }
     }
 
@@ -310,7 +310,7 @@ impl Theme {
             ("codeBg", self.code_bg),
             ("border", self.border),
             ("dim", self.dim),
-            ("accent", self.red),
+            ("accent", self.seed),
             ("deep", self.blood),
             ("glow", self.glow),
             ("bright", self.ember),

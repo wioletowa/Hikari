@@ -71,7 +71,6 @@ impl App {
         )
         .with_accent2(s.accent2_rgb())
         .apply();
-        hikari_px::gfx::set_reveal(hikari_px::gfx::Reveal::from_id(&s.reveal), s.reveal_grain);
         // набор значков системы сменился — собрать заново
         let iset = crate::icontheme::source_theme(&s.icon_theme_prev);
         if iset != self.res.iset {
@@ -80,7 +79,7 @@ impl App {
         }
         self.res
             .icons
-            .set_style(self.st.t.icon_ramp(), s.icon_pixel, s.icon_tint);
+            .set_style(self.st.t.icon_ramp(), false, false);
         self.res
             .icons
             .set_look(&s.icon_style, s.accent_rgb(), s.light);
@@ -350,6 +349,9 @@ impl App {
 
     /// ползунок настроек: значение в настройки, всё зависящее — следом
     pub fn slider_set(&mut self, key: &str, v: f32) {
+        if self.style_slide(key, v) {
+            return;
+        }
         let preview = self.notif_edit_capture(key == "notif_timeout");
         if crate::fxset::get_f32(self.st.set.fx_for(&self.st.fx_edit_out), key).is_some() {
             crate::fxset::set_f32(self.st.set.fx_for_mut(&self.st.fx_edit_out), key, v);

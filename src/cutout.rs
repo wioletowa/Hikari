@@ -963,7 +963,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) -> i32 {
         (c.err.clone(), true)
     } else if src.is_none() {
         (
-            crate::i18n::tr("пиксельные обои из палитры — объекты не нужны").to_string(),
+            crate::i18n::tr("обои из палитры — объекты не нужны").to_string(),
             false,
         )
     } else if !s.cut_on {

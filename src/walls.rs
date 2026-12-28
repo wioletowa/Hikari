@@ -8,9 +8,11 @@
 
 use crate::app::{App, Modal, Msg, SKind, State};
 use crate::config;
-use crate::font::PX;
+use crate::ctlpanel::{blob, icon_mid};
+use crate::font::{px, PX};
+use crate::theme::CLEAR;
 use crate::gfx::{BoxStyle, Img, R};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use std::collections::HashMap;
@@ -19,16 +21,19 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 
-pub const SIZE: (i32, i32) = (780, 574);
-const COLS: usize = 4;
-const ROWS: usize = 4;
+pub const SIZE: (i32, i32) = (704, 512);
+pub const COLS: usize = 4;
+pub const ROWS: usize = 4;
 /// клетка 16:9 и зазор между клетками
-const TW: i32 = 172;
-const TH: i32 = 97;
-const GAP: i32 = 12;
+pub const TW: i32 = 161;
+pub const TH: i32 = 90;
+pub const GAP: i32 = 8;
 /// откуда начинается сетка
-const GX: i32 = 25;
-const GY: i32 = 90;
+pub const GX: i32 = 18;
+pub const GY: i32 = 66;
+/// высота верхней строки и низа
+pub const HEAD: i32 = 36;
+pub const FOOT: i32 = 32;
 /// больше картинок из одной папки не показываем
 const MAX: usize = 500;
 /// строк про запас сверху и снизу видимых
@@ -74,6 +79,12 @@ pub struct Walls {
     pub back: bool,
     /// сколько картинок не поместилось в MAX
     pub more: usize,
+    /// вкладка Wallhaven вместо своих картинок
+    pub web: bool,
+    /// где строки на экране: догоняют top
+    seen: std::cell::Cell<Option<(f32, std::time::Instant)>>,
+    /// где окно между вкладками: 0 — свои, ширина окна — Wallhaven
+    tab_at: std::cell::Cell<Option<(f32, std::time::Instant)>>,
     worker: Option<Worker>,
 }
 
@@ -161,7 +172,7 @@ fn window(top: usize, n: usize, spare: usize) -> std::ops::Range<usize> {
 fn make(p: &Path) -> Option<Img> {
     let mtime = std::fs::metadata(p).ok()?.mtime();
     let t = crate::icons::thumb(p, mtime, 192)?;
-    let (w, h) = ((TW - 6) as u32, (TH - 6) as u32);
+    let (w, h) = (TW as u32, TH as u32);
     // наибольший кусок с пропорциями клетки, как обои «заполнить»
     let (x, y, cw, ch) = crate::wall::cover_rect(t.width(), t.height(), w, h);
     let crop = image::imageops::crop_imm(&t, x, y, cw, ch).to_image();
@@ -226,246 +237,241 @@ fn tile_rect(i: usize, top: usize) -> Option<R> {
     Some(R::new(GX + c * (TW + GAP), GY + r * (TH + GAP), TW, TH))
 }
 
+/// карточка картинки: круглые углы, кольцо у выбранной и у той, что под мышью или клавиатурой
+pub fn tile(ui: &mut Ui, r: R, on: bool, near: bool, body: impl FnOnce(&mut Ui, R)) {
+    let t = ui.t;
+    if on || near {
+        let ring = R::new(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
+        ui.cv.smooth_rect(ring, 20.0, CLEAR, if on { t.red } else { t.text_faint }, 2.0);
+    }
+    crate::barpop::picture(ui, r, 16, |ui| body(ui, r));
+}
+
+/// подпись в углу картинки
+pub fn label(ui: &mut Ui, r: R, s: &str) {
+    let t = ui.t;
+    let w = (ui.f.width(px(14), s) + 20).min(r.w - 12);
+    let b = R::new(r.x + 6, r.bottom() - 30, w, 24);
+    blob(ui, b, 12, t.bg.alpha(0.82));
+    ui.cv.text_center(ui.f, px(14), R::new(b.x + 6, b.y, b.w - 12, b.h), s, t.text_hi);
+}
+
+/// круглая кнопка окна
+fn round(ui: &mut Ui, r: R, icon: &str, live: bool, act: Act) {
+    let t = ui.t;
+    let c = if live && ui.hover(r) { t.dim } else { t.surface_hi.alpha(1.0) };
+    blob(ui, r, r.h / 2, c);
+    icon_mid(ui, r, icon, 20, if live { t.text_hi } else { t.text_faint });
+    if live {
+        ui.zone(r, act, Cur::Pointer);
+    }
+}
+
+/// место сетки обеих вкладок
+pub fn grid() -> R {
+    R::new(GX, GY, COLS as i32 * (TW + GAP) - GAP, ROWS as i32 * (TH + GAP) - GAP)
+}
+
+/// нижняя строка окна
+pub fn foot(fr: R) -> R {
+    R::new(GX, fr.bottom() - 16 - FOOT, fr.w - 2 * GX, FOOT)
+}
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
     let wl = &st.walls;
-    let loading = wl.tiles.is_empty();
-    let fr = R::new(0, 0, w - 6, h - 6);
-    ui.frame(fr, false);
-    // путь папки — в шапке, как есть (не переводится)
-    let title = if wl.target.is_empty() {
-        crate::i18n::tr("обои").to_string()
-    } else {
-        crate::tf!("обои · {}", "wallpaper · {}", wl.target)
-    };
-    ui.header(
-        R::new(1, 1, fr.w - 2, 30),
-        "image",
-        &title,
-        &hikari_px::paths::pretty(&wl.dir),
-    );
-    ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::WallsBack);
-    // папка — как есть (путь не переводится), кнопки справа: «вверх» и (режим «папка») «эта папка»
-    let up_w = ui.w(PX, "вверх") + 36;
-    let here_w = if wl.dir_mode {
-        ui.w(PX, "эта папка") + 36
-    } else {
-        0
-    };
-    let mut bx = fr.right() - GX;
-    if wl.dir_mode {
-        bx -= here_w;
-        ui.button(
-            R::new(bx, 48, here_w, 26),
-            "эта папка",
-            "check",
-            Tone::Primary,
-            false,
-            !loading,
-            Act::WallsHere,
-        );
-        bx -= 8;
+    let fr = R::new(0, 0, w, h);
+    ui.cv.pxbox(fr, &BoxStyle::new(t.glass_bg(), CLEAR).shadow(4).radius(38));
+    ui.zone(fr, Act::Block, Cur::Default);
+    // одна строка: вкладки, поиск или путь папки, закрыть
+    let y = 16;
+    let close = R::new(fr.right() - GX - HEAD, y, HEAD, HEAD);
+    round(ui, close, "close", true, Act::WallsBack);
+    let mut x = GX;
+    if crate::features::WALLHAVEN && !wl.dir_mode {
+        let items = [("мои", !wl.web, Act::WallsWeb(false)), ("wallhaven", wl.web, Act::WallsWeb(true))];
+        x += options(ui, st, "walls", x, y, HEAD, &items) + 8;
     }
-    bx -= up_w;
-    ui.button(
-        R::new(bx, 48, up_w, 26),
-        "вверх",
-        "up",
-        Tone::Plain,
-        false,
-        wl.dir.parent().is_some(),
-        Act::WallsUp,
-    );
-    let sort = if st.set.walls_sort == "name" {
-        "по имени"
-    } else {
-        "сначала новые"
+    let mid = R::new(x, y, close.x - 8 - x, HEAD);
+    // вкладки лежат рядом, и окно съезжает от одной к другой вслед за их капсулой
+    let to = if wl.web { w as f32 } else { 0.0 };
+    let at = match wl.tab_at.get().filter(|_| st.animations()) {
+        Some((v, seen)) => crate::ctlpanel::follow(v, to, seen, 0.055),
+        None => to,
     };
-    let sort_w = ui.w(PX, sort) + 36;
-    bx -= sort_w + 8;
-    ui.button(
-        R::new(bx, 48, sort_w, 26),
-        sort,
-        "menu",
-        Tone::Ghost,
-        false,
-        true,
-        Act::WallsSort,
-    );
-    // слева — как показывать: окраска и пиксели, как во вкладке «обои»
-    let s = &st.set;
-    let room = bx - GX - 12;
-    let tw = (room * 5 / 9).min(240);
-    crate::settings::opt_btn(
-        ui,
-        R::new(GX, 48, tw, 26),
-        "окраска",
-        crate::widgets::name_of(crate::wall::TONES, &s.wall_tone),
-        Act::Drop("wall_tone"),
-    );
-    let c = crate::wall::cell(s.wall_pixel);
-    let ct = if c == 1 {
-        crate::i18n::tr("как есть").to_string()
-    } else {
-        format!("{c} px")
-    };
-    ui.slider(
-        R::new(GX + tw + 12, 38, (room - tw - 12).max(80), 40),
-        "пиксели",
-        (s.wall_pixel as f32 - 1.0) / 7.0,
-        &ct,
-        7,
-        Act::SSlider("wall_pixel", 1.0, 8.0, 7),
-    );
-    // сетка: под клетками — зона для колеса
-    let grid = R::new(
-        GX,
-        GY,
-        COLS as i32 * (TW + GAP) - GAP,
-        ROWS as i32 * (TH + GAP) - GAP,
-    );
-    ui.zone(grid, Act::WallsScroll, Cur::Default);
-    let own = crate::wall::source_on(&st.set, &wl.target);
-    let mut hovered = None;
-    for i in window(wl.top, wl.tiles.len(), 0) {
-        let Some(r) = tile_rect(i, wl.top) else {
+    wl.tab_at.set(Some((at, std::time::Instant::now())));
+    ui.anim |= at != to;
+    let whole = ui.cv.opacity;
+    for web in [false, true] {
+        let off = ((if web { w as f32 } else { 0.0 }) - at).round() as i32;
+        if off.abs() >= w {
             continue;
-        };
+        }
+        let n = ui.zones.len();
+        ui.cv.opacity = whole * (1.0 - off.abs() as f32 / w as f32);
+        ui.cv.ox += off;
+        // верхняя строка едет только в своём месте: вкладки и крестик стоят
+        ui.cv.push_clip(R::new(mid.x - off, 0, mid.w, GY - 6));
+        page_head(ui, st, mid, web);
+        ui.cv.pop_clip();
+        ui.cv.push_clip(R::new(6 - off, GY - 6, w - 12, h - GY));
+        page(ui, st, fr, web);
+        ui.cv.pop_clip();
+        ui.cv.ox -= off;
+        // нажимается только та, к которой едем
+        if web != wl.web {
+            ui.zones.truncate(n);
+        }
+    }
+    ui.cv.opacity = whole;
+    crate::dropdown::draw(ui, st, &SKind::Modal, w, h);
+}
+
+/// своё место вкладки в верхней строке: поиск или путь папки
+fn page_head(ui: &mut Ui, st: &State, mid: R, web: bool) {
+    let wl = &st.walls;
+    if web {
+        crate::wallhaven::head(ui, st, mid);
+    } else {
+        // путь папки — как есть (не переводится)
+        let mut path = hikari_px::paths::pretty(&wl.dir);
+        if !wl.target.is_empty() {
+            path = format!("{} · {path}", wl.target);
+        }
+        let c = ui.t.text_dim;
+        ui.cv.text_in(ui.f, PX, R::new(mid.x + 8, mid.y, mid.w - 8, HEAD), &path, c);
+    }
+}
+
+/// содержимое вкладки под верхней строкой
+fn page(ui: &mut Ui, st: &State, fr: R, web: bool) {
+    if web {
+        crate::wallhaven::draw(ui, st, fr);
+    } else {
+        mine(ui, st, fr);
+    }
+}
+
+/// варианты капсулой по ширине подписей; возвращает её ширину
+fn options(ui: &mut Ui, st: &State, key: &str, x: i32, y: i32, h: i32, items: &[(&str, bool, Act)]) -> i32 {
+    let t = ui.t;
+    let mut cx = x + 3;
+    let cells: Vec<(R, Act)> = items
+        .iter()
+        .map(|i| {
+            let w = ui.w(PX, i.0) + 24;
+            cx += w;
+            (R::new(cx - w, y + 3, w, h - 6), i.2.clone())
+        })
+        .collect();
+    blob(ui, R::new(x, y, cx + 3 - x, h), h / 2, t.surface.alpha(1.0));
+    let now = items.iter().position(|i| i.1);
+    crate::glide::track(ui, st, key, &cells, now, t.text, &|ui, i, c, ink| {
+        ui.text_center(PX, c, items[i].0, ink);
+    });
+    cx + 3 - x
+}
+
+fn mine(ui: &mut Ui, st: &State, fr: R) {
+    let t = ui.t;
+    let wl = &st.walls;
+    let s = &st.set;
+    let loading = wl.tiles.is_empty();
+    let area = grid();
+    ui.zone(area, Act::WallsScroll, Cur::Default);
+    // строки едут к своему месту, а не перескакивают
+    let to = wl.top as f32;
+    let at = match wl.seen.get().filter(|_| st.animations()) {
+        Some((v, at)) => crate::ctlpanel::follow(v, to, at, 0.07),
+        None => to,
+    };
+    ui.anim |= at != to;
+    wl.seen.set(Some((at, std::time::Instant::now())));
+    let own = crate::wall::source_on(s, &wl.target);
+    let mut hovered = None;
+    // кольцо выходит за клетку на 4
+    let view = R::new(area.x - 5, area.y - 5, area.w + 10, area.h + 10);
+    ui.cv.push_clip(view);
+    let step = TH + GAP;
+    let first = at.floor() as usize;
+    for i in (first * COLS).min(wl.tiles.len())..((first + ROWS + 1) * COLS).min(wl.tiles.len()) {
+        let y = area.y + ((i / COLS) as f32 * step as f32 - at * step as f32).round() as i32;
+        let r = R::new(area.x + (i % COLS) as i32 * (TW + GAP), y, TW, TH);
+        let seen = r.inter(&view);
+        if seen.empty() {
+            continue;
+        }
         let folder = i >= 1 && i <= wl.dirs;
-        let on = if i == 0 {
-            own.is_none()
-        } else {
-            own.as_deref() == Some(wl.tiles[i].as_path())
-        };
-        let hov = ui.hover(r);
+        let on = if i == 0 { own.is_none() } else { own.as_deref() == Some(wl.tiles[i].as_path()) };
+        let hov = ui.hover(seen);
         if hov {
             hovered = Some(i);
         }
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(
-                t.code_bg,
-                if on {
-                    t.red
-                } else if hov {
-                    t.text_dim
-                } else {
-                    t.border
-                },
-            )
-            .shadow(if hov { 2 } else { 0 }),
-        );
-        let inner = r.inset(3);
-        if folder {
-            ui.cv.icon_in(
-                "folder",
-                R::new(inner.x, inner.y, inner.w, inner.h - 18),
-                4,
-                if hov { t.red } else { t.text_dim },
-            );
-            let band = R::new(inner.x, inner.bottom() - 18, inner.w, 18);
-            ui.cv.fill(band, t.bg.alpha(0.78));
-            ui.cv.text_in(
-                ui.f,
-                PX,
-                R::new(band.x + 6, band.y, band.w - 8, band.h),
-                &file_name(&wl.tiles[i]),
-                t.text,
-            );
-            if wl.cur == i {
-                ui.cv
-                    .outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), t.ember, 1);
+        tile(ui, r, on, hov || wl.cur == i, |ui, r| {
+            ui.cv.fill(r, t.surface.alpha(1.0));
+            if folder {
+                icon_mid(ui, R::new(r.x, r.y, r.w, r.h - 24), "folder", 34, if hov { t.text_hi } else { t.text_dim });
+                let line = R::new(r.x + 12, r.bottom() - 34, r.w - 24, 24);
+                ui.cv.text_center(ui.f, px(14), line, &file_name(&wl.tiles[i]), t.text);
+                return;
             }
-            ui.zone(r, Act::WallPick(i), Cur::Pointer);
-            continue;
+            match wl.thumbs.get(&i) {
+                Some(Some(img)) => ui.cv.image(img, r.x, r.y, 1.0),
+                // не вышло (битая или огромная): значок, щёлкнуть всё равно можно
+                Some(None) => icon_mid(ui, r, "image", 26, t.text_faint),
+                None => icon_mid(ui, r, "image", 26, t.dim),
+            }
+            if i == 0 {
+                label(ui, r, crate::i18n::tr("из палитры"));
+            }
+        });
+        if on && !folder {
+            let c = R::new(r.right() - 32, r.y + 8, 24, 24);
+            blob(ui, c, 12, t.red);
+            icon_mid(ui, c, "check", 16, t.on_accent);
         }
-        match wl.thumbs.get(&i) {
-            Some(Some(img)) => ui.cv.image(img, inner.x, inner.y, 1.0),
-            // не вышло (битая или огромная): значок, щёлкнуть всё равно можно
-            Some(None) => ui.cv.icon_in("image", inner, 2, t.text_faint),
-            None => ui.cv.icon_in("image", inner, 2, t.border),
-        }
-        if i == 0 {
-            // пиксельные: подпись на полосе внизу
-            let band = R::new(inner.x, inner.bottom() - 18, inner.w, 18);
-            ui.cv.fill(band, t.bg.alpha(0.78));
-            ui.text_in(
-                PX,
-                R::new(band.x + 6, band.y, band.w - 8, band.h),
-                "из палитры",
-                t.text,
-            );
-        }
-        if on {
-            ui.cv
-                .fill(R::new(inner.right() - 17, inner.y + 2, 15, 15), t.red);
-            ui.cv
-                .icon("check", inner.right() - 13, inner.y + 6, 1, t.on_accent);
-        }
-        if wl.cur == i {
-            ui.cv
-                .outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), t.ember, 1);
-        }
-        ui.zone(r, Act::WallPick(i), Cur::Pointer);
+        ui.zone(seen, Act::WallPick(i), Cur::Pointer);
     }
+    ui.cv.pop_clip();
+    let mid = R::new(area.x, area.y + TH + GAP + 20, area.w, 24);
     if loading {
-        ui.text_center(
-            PX,
-            R::new(grid.x, GY + TH + GAP, grid.w, 24),
-            "читаю папку…",
-            t.text_faint,
-        );
+        ui.text_center(PX, mid, "читаю папку…", t.text_dim);
     } else if wl.tiles.len() == 1 {
-        ui.text_center(
-            PX,
-            R::new(grid.x, GY + TH + GAP, grid.w, 24),
-            "в папке нет картинок (png, jpg, webp) и папок",
-            t.text_faint,
-        );
-        ui.text_center(
-            PX,
-            R::new(grid.x, GY + TH + GAP + 24, grid.w, 24),
-            "«вверх» — на уровень выше",
-            t.text_faint,
-        );
+        ui.text_center(PX, mid, "здесь нет картинок и папок", t.text_dim);
     }
     // полоса прокрутки, если строк больше, чем видно
     let rows = wl.tiles.len().div_ceil(COLS);
     if rows > ROWS {
-        let tr = R::new(grid.right() + 9, GY, 4, grid.h);
-        ui.cv.fill(tr, t.border.fade(0.5));
-        let th = (tr.h * ROWS as i32 / rows as i32).max(12);
-        let ty = tr.y + (tr.h - th) * wl.top as i32 / (rows - ROWS) as i32;
-        ui.cv.fill(R::new(tr.x, ty, 4, th), t.red);
+        let tr = R::new(area.right() + 7, area.y, 4, area.h);
+        blob(ui, tr, 2, t.dim.fade(0.5));
+        let th = (tr.h * ROWS as i32 / rows as i32).max(24);
+        let ty = tr.y + ((tr.h - th) as f32 * at / (rows - ROWS) as f32).round() as i32;
+        blob(ui, R::new(tr.x, ty, 4, th), 2, t.text_dim);
     }
-    // низ: имя картинки под курсором (или под клавиатурой), подсказка
-    let fy = fr.bottom() - 34;
-    ui.cv.fill(R::new(1, fy - 8, fr.w - 2, 1), t.border);
-    let name = match hovered.unwrap_or(wl.cur) {
-        _ if loading => String::new(),
-        0 => crate::i18n::tr("пиксельные из палитры").to_string(),
-        i => wl.tiles.get(i).map(|p| file_name(p)).unwrap_or_default(),
+    // низ: слева окраска, справа папка вверх, порядок и (выбор папки) «эта папка»
+    let b = foot(fr);
+    let mut x = b.right();
+    if wl.dir_mode {
+        let w = ui.w(PX, "эта папка") + 28;
+        x -= w;
+        crate::setnew::pill(ui, R::new(x, b.y, w, b.h), "эта папка", true, !loading, Act::WallsHere);
+        x -= 6;
+    }
+    let sort = if s.walls_sort == "name" { "по имени" } else { "сначала новые" };
+    let w = ui.w(PX, sort) + 28;
+    x -= w;
+    crate::setnew::pill(ui, R::new(x, b.y, w, b.h), sort, false, true, Act::WallsSort);
+    x -= 6 + b.h;
+    round(ui, R::new(x, b.y, b.h, b.h), "up", wl.dir.parent().is_some(), Act::WallsUp);
+    let name = match hovered {
+        Some(i) if i > 0 => wl.tiles.get(i).map(|p| file_name(p)).unwrap_or_default(),
+        _ if wl.more > 0 => crate::tf!("ещё {}", "{} more", wl.more),
+        _ => String::new(),
     };
-    ui.cv
-        .text_in(ui.f, PX, R::new(GX, fy, fr.w / 2, 24), &name, t.text);
-    let hint = if wl.more > 0 {
-        crate::tf!(
-            "показаны первые {}, ещё {}",
-            "the first {} shown, {} more",
-            MAX,
-            wl.more
-        )
-    } else {
-        crate::i18n::tr("Enter — поставить или войти, Backspace — вверх, Esc — закрыть").to_string()
-    };
-    ui.cv.text_right(
-        ui.f,
-        PX,
-        R::new(fr.w / 2, fy, fr.w / 2 - GX, 24),
-        &hint,
-        t.text_faint,
-    );
-    crate::dropdown::draw(ui, st, &SKind::Modal, w, h);
+    let tones: Vec<(&str, bool, Act)> =
+        crate::wall::TONES.iter().map(|x| (x.1, x.0 == s.wall_tone, Act::SPick("wall_tone", x.0))).collect();
+    let nx = b.x + options(ui, st, "wall-tone", b.x, b.y, b.h, &tones) + 10;
+    ui.cv.text_in(ui.f, px(14), R::new(nx, b.y, x - nx - 8, b.h), &name, t.text_dim);
 }
 
 impl App {
@@ -489,6 +495,7 @@ impl App {
             }
         }
         let gen = self.st.walls.gen + 1;
+        let web = self.st.walls.web;
         let shown = go.clone().unwrap_or_default();
         let target = if go.is_some() {
             self.st.walls.target.clone()
@@ -503,6 +510,7 @@ impl App {
             dir_mode,
             target,
             dir: shown,
+            web,
             ..Default::default()
         };
         // последняя открытая папка, если она ещё есть; иначе папка обоев
@@ -577,15 +585,15 @@ impl App {
         spawn(tiles.clone(), q.clone(), move |i, img| {
             tx.send(Msg::WallThumb(gen, i, img)).is_ok()
         });
-        let (back, dir_mode) = (self.st.walls.back, self.st.walls.dir_mode);
+        let (back, dir_mode, web) = (self.st.walls.back, self.st.walls.dir_mode, self.st.walls.web);
         let target = self.st.walls.target.clone();
         let t = &self.st.t;
         let pal = crate::wall::generate(t.bg, t.red, t.border, t.light);
         let small = image::imageops::resize(
             &pal,
-            (TW - 6) as u32,
-            (TH - 6) as u32,
-            image::imageops::FilterType::Nearest,
+            TW as u32,
+            TH as u32,
+            image::imageops::FilterType::Triangle,
         );
         let mut thumbs = HashMap::new();
         thumbs.insert(0, Some(Rc::new(crate::icons::from_rgba(&small))));
@@ -601,6 +609,10 @@ impl App {
             back,
             more,
             thumbs,
+            web,
+            seen: Default::default(),
+            // папка дочиталась посреди перехода: он доедет
+            tab_at: std::mem::take(&mut self.st.walls.tab_at),
             worker: Some(Worker(q)),
         };
         self.dirty_panels();
@@ -713,10 +725,16 @@ impl App {
         self.walls_back();
     }
 
-    /// модуль «обои» в баре: выбор под баром у курсора, своим размером, без затемнения
-    pub fn walls_at(&mut self, out: &str, at: (i32, i32)) {
+    /// модули «обои» и Wallhaven в баре: выбор под баром у курсора, своим размером, без затемнения
+    pub fn walls_at(&mut self, out: &str, at: (i32, i32), web: bool) {
         if self.st.modal == Some(Modal::Walls) {
-            self.close_modal();
+            if self.st.walls.web == web || self.st.walls.dir_mode {
+                self.close_modal();
+            } else {
+                // зовут другую вкладку: окно на месте, меняется она
+                self.walls_web(web);
+                self.dirty(&SKind::Bar);
+            }
             return;
         }
         self.close_all();
@@ -745,7 +763,21 @@ impl App {
             -1,
             KeyboardInteractivity::Exclusive,
         );
+        self.st.walls.web = web;
         self.walls_start(false, false, None);
+        if web {
+            self.wh_opened();
+        }
+    }
+
+    /// вкладка окна: свои картинки или Wallhaven
+    pub fn walls_web(&mut self, on: bool) {
+        self.st.walls.web = on;
+        self.st.field_focus = None;
+        if on {
+            self.wh_opened();
+        }
+        self.dirty_panels();
     }
 
     /// перейти в другую папку, не закрывая выбор
@@ -771,6 +803,12 @@ impl App {
     pub fn walls_key(&mut self, e: &KeyEvent) {
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
+        }
+        if self.st.walls.web {
+            if !self.wh_key(e) && e.keysym == Keysym::Escape {
+                self.walls_back();
+            }
+            return;
         }
         let n = self.st.walls.tiles.len();
         let cur = self.st.walls.cur;
@@ -847,7 +885,7 @@ mod tests {
         // любая картинка — ровно в окно клетки, пропорции любые; битая — None
         for p in &v[..3] {
             let img = make(p).unwrap();
-            assert_eq!((img.w, img.h), (TW - 6, TH - 6), "{}", p.display());
+            assert_eq!((img.w, img.h), (TW, TH), "{}", p.display());
         }
         assert!(make(&v[3]).is_none());
         // второй раз — из кеша
@@ -908,5 +946,87 @@ mod tests {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         ));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn both_tabs_offer_their_pictures() {
+        use crate::{config::Settings, font::Fonts, gfx::Canvas, wm::Wm};
+        let pic = |n: u32| {
+            let i = image::RgbaImage::from_fn(TW as u32, TH as u32, |x, y| {
+                image::Rgba([(x * 255 / 184) as u8, (y * 2) as u8, (n * 37 % 255) as u8, 255])
+            });
+            Some(Rc::new(crate::icons::from_rgba(&i)))
+        };
+        let paint = |st: &State, name: &str| {
+            let (w, h) = SIZE;
+            let mut f = Fonts::new();
+            let mut ic = crate::icons::Icons::new("hicolor");
+            let mut buf = vec![0; (w * h) as usize];
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![], ptr: None,
+                down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            draw(&mut ui, st, w, h);
+            let z: Vec<Act> = ui.zones.into_iter().map(|z| z.act).collect();
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                    let p = buf[(y as i32 * w + x as i32) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                });
+                img.save(format!("{dir}/walls-{name}.png")).unwrap();
+            }
+            z
+        };
+        for light in [false, true] {
+            let mut st = State::new(Settings::default(), Wm::default());
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            let names = ["", "/w/аниме", "/w/леса"].map(PathBuf::from).into_iter();
+            st.walls.tiles = names.chain((0..30).map(|i| PathBuf::from(format!("/w/{i}.png")))).collect();
+            st.walls.dirs = 2;
+            st.walls.dir = "/w".into();
+            st.set.wallpaper = "/w/2.png".into();
+            st.walls.cur = 5;
+            for i in 0..20 {
+                st.walls.thumbs.insert(i, pic(i as u32));
+            }
+            let z = paint(&st, &format!("mine-{light}"));
+            assert_eq!(z.iter().filter(|a| matches!(a, Act::WallPick(_))).count(), COLS * ROWS);
+            assert!(z.contains(&Act::WallsUp) && z.contains(&Act::WallsSort) && !z.contains(&Act::WallsHere));
+            assert_eq!(z.contains(&Act::WallsWeb(true)), crate::features::WALLHAVEN);
+            // без перехода: он проверяется ниже
+            st.walls.web = true;
+            st.walls.tab_at.set(None);
+            for i in 0..16 {
+                let id = format!("a{i}");
+                st.wh.items.push(crate::wallhaven::Item {
+                    id: id.clone(), thumb: String::new(), full: String::new(), res: "3840x2160".into(),
+                    purity: if i == 3 { "sketchy" } else { "sfw" }.into(),
+                });
+                st.wh.thumbs.insert(id, pic(i));
+            }
+            st.wh.last = 9;
+            let z = paint(&st, &format!("web-{light}"));
+            assert_eq!(z.iter().filter(|a| matches!(a, Act::WhPick(_))).count(), 16);
+            // отбор спрятан, пока его не позвали
+            assert!(z.contains(&Act::WhSearch) && z.contains(&Act::WhTune) && !z.contains(&Act::WhCat(2)));
+            st.wh.tune = true;
+            let z = paint(&st, &format!("tune-{light}"));
+            for a in [Act::WhSearch, Act::WhCat(2), Act::WhPurity(1), Act::WhOrder, Act::WhExact, Act::WhPage(1), Act::Drop("wh_sort"), Act::Drop("wh_ratio"), Act::SField("wh_w")] {
+                assert!(z.contains(&a), "{a:?}");
+            }
+            // переход: обе вкладки на экране, а нажимается только та, к которой едем
+            st.walls.web = false;
+            st.walls.tab_at.set(None);
+            paint(&st, &format!("move0-{light}"));
+            st.walls.web = true;
+            for i in 1..4 {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                let z = paint(&st, &format!("move{i}-{light}"));
+                assert!(!z.iter().any(|a| matches!(a, Act::WallPick(_))), "кадр {i}");
+                assert!(z.contains(&Act::WallsWeb(false)) && z.contains(&Act::WallsBack));
+            }
+            // без ключа 18+ не включить
+            assert!(!z.contains(&Act::WhPurity(2)));
+        }
     }
 }

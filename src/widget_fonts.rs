@@ -48,7 +48,7 @@ pub(crate) fn label(value: &str) -> &str {
     crate::i18n::tr(match value {
         "" => "по умолчанию",
         SHELL => "шрифт шелла",
-        "tiny5" => "Tiny5 (пиксельный)",
+        "tiny5" => "Geist",
         "sans" => "системный",
         family => return family,
     })
@@ -222,7 +222,7 @@ mod tests {
         assert!(!cache.loaded.contains_key(missing));
         let tiny = cache.pick(Some(&w), false, PX.px, &mut shell, &mut desktop);
         let cjk = tiny.glyph(px(32), '界').unwrap();
-        assert!(!cjk.cov.is_empty()); // Вшитая запасная DotGothic16.
+        assert!(!cjk.cov.is_empty()); // запасной шрифт с иероглифами из системы
         assert!(cache.loaded["tiny5"].is_some());
 
         let mut invalid = String::from("-h:foo");

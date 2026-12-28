@@ -370,10 +370,10 @@ fn parse_line(l: &str, cap: (bool, bool)) -> MediaState {
     }
 }
 
-/// сторона гладкой обложки для карточки музыки без пикселизации
+/// сторона обложки: хватает самой крупной карточке
 pub const ART_BIG: u32 = 256;
 
-/// обложка: файл или ссылка → 64×64 клетками по 2 px
+/// обложка: файл или ссылка → квадрат ART_BIG, гладкий
 /// net: обложки по сети разрешены (агенты → «обложки из сети»)
 pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
     std::thread::spawn(move || {
@@ -420,11 +420,7 @@ pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
                     rgba = image::imageops::crop_imm(&rgba, (w - s) / 2, (h - s) / 2, s, s)
                         .to_image();
                 }
-                let small =
-                    image::imageops::resize(&rgba, 32, 32, image::imageops::FilterType::Triangle);
-                let big =
-                    image::imageops::resize(&small, 64, 64, image::imageops::FilterType::Nearest);
-                // гладкая — для плашки в обзоре (ovmedia.rs): там обложка не пикселизуется
+                // маленькая — для плашки в обзоре (ovmedia.rs)
                 let hd = image::imageops::resize(
                     &rgba,
                     crate::ovmedia::ART,
@@ -438,7 +434,7 @@ pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
                     image::imageops::FilterType::Lanczos3,
                 );
                 (
-                    crate::icons::from_rgba(&big),
+                    crate::icons::from_rgba(&large),
                     crate::icons::from_rgba(&hd),
                     crate::icons::from_rgba(&large),
                 )
