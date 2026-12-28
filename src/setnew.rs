@@ -24,6 +24,7 @@ pub const TABS: &[Tab] = &[
     tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
     tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
+    tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
 ];
 
@@ -37,7 +38,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 4];
+const GROUPS: &[usize] = &[4, 5];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -1321,7 +1322,7 @@ mod tests {
                 assert!(ABOUT.iter().any(|x| z.contains(&Act::STab(x.id))));
                 assert!(z.contains(&Act::Settings));
                 // вкладок прежнего окна здесь нет
-                assert!(!z.contains(&Act::STab("notif")));
+                assert!(!z.contains(&Act::STab("sound")));
             }
         }
         st.set.light = true;
@@ -1329,7 +1330,7 @@ mod tests {
         st.stab = "color";
         assert!(zones(&st, 1240, 848).contains(&Act::SCycle("theme_dark")));
         // открытая раньше старая вкладка не оставляет окно пустым
-        st.stab = "notif";
+        st.stab = "sound";
         assert!(zones(&st, 800, 600).contains(&Act::SPreset(0)));
     }
 
@@ -1589,6 +1590,36 @@ mod tests {
         }
         st.font_open = Some("font_widgets");
         assert!(zones(&st, 900, 1700).contains(&Act::SField("font_search")));
+    }
+
+    #[test]
+    fn notif_tab_keeps_every_control() {
+        use crate::notif::{Mode, POSITIONS};
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab) = (true, "notif");
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for w in [898, 639] {
+                let z = zones(&st, w, 1500);
+                assert!(POSITIONS.iter().all(|p| z.contains(&Act::SNotifPos(p))));
+                assert!(Mode::ALL.iter().all(|m| z.contains(&Act::SNotifMode(*m))));
+                for k in ["notif_images", "dnd", "cast_dnd", "notif_hover_pause", "notif_critical_stay"] {
+                    assert!(z.contains(&Act::SBool(k)), "{k}");
+                }
+                assert!(z.contains(&Act::Drop("notif_max")) && z.contains(&Act::Drop("notif_history")));
+                assert!(z.contains(&Act::SNum("notif_offset", 1)) && z.contains(&Act::SNum("notif_offset_x", -1)));
+                assert!(z.iter().any(|a| matches!(a, Act::SSlider("notif_timeout", ..))));
+            }
+            zones(&st, 641, 420);
+        }
+        // по центру бокового отступа нет; заглушённую программу можно вернуть
+        st.set.notif_pos = "bottom".into();
+        st.set.notif_mode = "sender".into();
+        st.set.notif_history_only.insert("desktop:tg".into(), "Telegram".into());
+        let z = zones(&st, 900, 1500);
+        assert!(!z.contains(&Act::SNum("notif_offset_x", 1)));
+        assert!(z.contains(&Act::NotifMuteApp("desktop:tg".into())));
     }
 
     #[test]

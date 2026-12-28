@@ -459,6 +459,19 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
     };
     let ink = t.red;
     match key {
+        "notif_mode" => {
+            use crate::notif::Mode;
+            let mode = Mode::ALL.into_iter().find(|m| m.id() == v).unwrap_or(Mode::Normal);
+            let w = (r.w - 24).min(112);
+            let h = match mode {
+                Mode::Minimal => 20,
+                Mode::Sender => 30,
+                Mode::Normal => 48,
+            };
+            let c = R::new(r.x + (r.w - w) / 2, r.cy() - h / 2, w, h);
+            blob(ui, c, (h / 2).min(14), t.bg.alpha(1.0));
+            crate::notifnew::sketch(ui, c, mode, st.set.notif_images, t.text_hi);
+        }
         // экран, а на нём док у своего края
         "dock_side" | "dock_hide" => {
             let w = (r.w - 24).min(r.h * 8 / 5).max(24);

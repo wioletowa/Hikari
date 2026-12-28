@@ -116,6 +116,7 @@ mod notes;
 mod notelist;
 mod notif;
 mod notif_settings;
+mod notifnew;
 mod ocr;
 mod ovmedia;
 mod shelf;

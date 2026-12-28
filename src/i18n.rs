@@ -1440,6 +1440,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("картинки в карточках", "pictures in cards"),
     ("значки и превью от программ", "icons and previews from apps"),
     ("на экране сразу", "on screen at once"),
+    ("история уведомлений", "notification history"),
     ("в истории", "kept in history"),
     ("версия", "version"),
     ("модули", "modules"),
