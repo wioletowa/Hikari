@@ -1026,6 +1026,10 @@ fn viz_thread(tx: Sender<Msg>) {
                 let _ = c.kill();
                 let _ = c.wait();
                 let _ = tx.send(Msg::Viz(vec![]));
+                // захват оборвался сам (звуковой сервер перезапускают): не плодить процессы без паузы
+                if VIZ_ON.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
             }
         })
         .ok();
