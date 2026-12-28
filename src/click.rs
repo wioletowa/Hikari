@@ -86,7 +86,7 @@ impl App {
         }
         if self.st.config_test.is_some() {
             if let Act::STab(
-                id @ ("config" | "color" | "look" | "anim" | "bar" | "dock" | "desktop"),
+                id @ ("config" | "about" | "color" | "look" | "anim" | "bar" | "dock" | "desktop"),
             ) = a
             {
                 self.st.stab = id;

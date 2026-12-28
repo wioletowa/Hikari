@@ -533,7 +533,7 @@ impl App {
                         ui.zones.iter().map(|z| z.r).collect()
                     });
                 }
-                SKind::DockEdge | SKind::PeekEdge => {}
+                SKind::DockEdge | SKind::PeekEdge | SKind::ShelfEdge => {}
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
                 SKind::OvMedia => crate::ovmedia::draw(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)
@@ -588,6 +588,7 @@ impl App {
                         | SKind::DockEdge
                         | SKind::DockDrag
                         | SKind::PeekEdge
+                        | SKind::ShelfEdge
                         | SKind::Snap
                         | SKind::Annotate
                         | SKind::RecordFrame(_)

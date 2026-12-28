@@ -475,8 +475,8 @@ impl App {
                             self.toast_note(
                                 crate::i18n::select("есть обновление шелла", "shell update available"),
                                 &crate::tf!(
-                                    "{} — настройки › обновление",
-                                    "{} — settings › update",
+                                    "{} — о шелле › обновление",
+                                    "{} — about shell › update",
                                     v
                                 ),
                             );
@@ -669,38 +669,6 @@ impl App {
 }
 
 // ── вкладка ─────────────────────────────────────────────────────────────────
-
-/// кнопка «обновление» под «новым»; есть обновление — точка
-pub fn side_button(ui: &mut Ui, st: &State, r: R) {
-    let t = ui.t;
-    let sel = st.stab == "update";
-    let hov = ui.hover(r);
-    if sel {
-        ui.cv.fill(r, t.selection);
-        ui.cv.fill(R::new(r.x - 8, r.y, 3, r.h), t.red);
-    } else if hov {
-        ui.cv.fill(r, t.selection.alpha(0.5));
-    }
-    let fg = if sel {
-        t.text_hi
-    } else if hov {
-        t.text
-    } else {
-        t.text_dim
-    };
-    ui.cv.icon("down", r.x + 8, r.y + (r.h - 14) / 2, 2, t.red);
-    let w = ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 34, r.h), "обновление", fg);
-    let u = &st.upd;
-    if u.avail.is_some() || u.building() {
-        let x = (r.x + 30 + w + 8).min(r.right() - 12);
-        // сборка — точка мигает, найдено обновление — горит
-        let on = !u.building() || (st.started.elapsed().as_millis() / 400) % 2 == 0;
-        if on {
-            ui.cv.fill(R::new(x + 1, r.cy() - 2, 4, 4), t.red);
-        }
-    }
-    ui.zone(r, Act::STab("update"), Cur::Pointer);
-}
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;

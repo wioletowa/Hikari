@@ -107,6 +107,8 @@ pub enum SKind {
     DockDrag,
     /// полоса у верхнего края над полноэкранным окном: подержать курсор — бар поверх (peek.rs)
     PeekEdge,
+    /// полоска между краем экрана и плавающим баром: задержать курсор — откроется полка (shelf_call.rs)
+    ShelfEdge,
     /// плашка плеера над баром, пока открыт обзор niri (ovmedia.rs)
     OvMedia,
     /// снегопад на столе: одна поверхность на монитор (snow.rs)
@@ -412,8 +414,10 @@ pub struct State {
     pub sscroll_h: std::cell::Cell<i32>,
     pub stab_scroll: i32,
     pub stab_h: std::cell::Cell<i32>,
-    /// «новое» (news.rs): показать и прошлые релизы; вопрос «добавить модуль в бар?» (адрес ссылки)
-    pub news_old: bool,
+    /// «новое» (news.rs): какой релиз открыт (номер в журнале), какой вид строк оставлен; вопрос
+    /// «добавить модуль в бар?» (адрес ссылки)
+    pub news_pick: usize,
+    pub news_kind: Option<crate::news::Kind>,
     pub news_ask: Option<&'static str>,
     /// подсветка настройки после перехода по ссылке: ключ и когда началась
     pub flash: Option<(&'static str, std::time::Instant)>,
@@ -531,6 +535,8 @@ pub struct State {
     /// рабочий стол (desk.rs)
     pub desk: crate::desk::Desk,
     pub shelf: crate::shelf::Shelf,
+    /// сценка «как пользоваться полкой» в настройках (shelf_demo.rs)
+    pub shelf_demo: crate::shelf_demo::Demo,
     /// виджеты-таймеры (timer.rs): состояние по id и когда крутили колесо (разгон шага)
     pub timers: HashMap<u32, crate::timer::Timer>,
     /// вкладка калькулятора (calc.rs): выражение и история
@@ -894,7 +900,8 @@ impl State {
             sscroll_h: Default::default(),
             stab_scroll: 0,
             stab_h: Default::default(),
-            news_old: false,
+            news_pick: 0,
+            news_kind: None,
             news_ask: None,
             flash: None,
             flash_seek: Default::default(),
@@ -975,6 +982,7 @@ impl State {
             bt_shown: Default::default(),
             procs: Default::default(),
             shelf: Default::default(),
+            shelf_demo: Default::default(),
             desk: Default::default(),
             timers: crate::timer::load(),
             calc: crate::calc::Calc::load(),

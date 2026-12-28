@@ -146,6 +146,8 @@ pub struct Shelf {
     /// недокрученное колесо (тачпад)
     wheel: f64,
     liquid: RefCell<Liquid>,
+    /// как её зовут мышью (shelf_call.rs)
+    pub call: crate::shelf_call::Call,
 }
 
 #[derive(Clone, Debug)]
@@ -930,7 +932,7 @@ impl App {
         self.shelf_open_on(out, auto);
     }
 
-    fn shelf_open_on(&mut self, out: String, auto: bool) {
+    pub(crate) fn shelf_open_on(&mut self, out: String, auto: bool) {
         if self.st.shelf.open || self.st.locked {
             return;
         }
@@ -1508,6 +1510,7 @@ fn page_at(x: f64, y: f64) -> Option<bool> {
 pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) {
     use crate::ui::{Act, Field, Tone};
     let s = &st.set;
+    let y = crate::shelf_demo::draw(ui, st, b, y);
     let mut y = crate::settings::title(ui, b.x, y, b.w, "полка");
     let row = |ui: &mut Ui, y: &mut i32, text, on, key| {
         ui.toggle(R::new(b.x, *y, b.w, 26), text, "", on, Act::SBool(key));
@@ -1518,6 +1521,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) {
         return;
     }
     row(ui, &mut y, "закрывать автоматически", s.shelf_autoclose, "shelf_autoclose");
+    row(ui, &mut y, "открывать средней кнопкой по бару", s.shelf_middle, "shelf_middle");
+    row(ui, &mut y, "открывать, задержав курсор у середины края", s.shelf_hover, "shelf_hover");
     row(ui, &mut y, "открывать после записи видео", s.shelf_clip_open, "shelf_clip_open");
     y = crate::settings::title(ui, b.x, y + 6, b.w, "папка для картинок из браузера");
     // набранное действует сразу; не в фокусе — то, что в настройках

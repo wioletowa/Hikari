@@ -29,6 +29,7 @@ pub struct Peek {
 impl App {
     /// полоса у края: нужна, пока включено, в фокусе окно на весь экран и бар не поднят
     pub fn peek_sync(&mut self) {
+        self.shelf_edge_sync();
         let out = self.focus_out();
         // и нижний бар: полоса — у того края, где он
         let base = !self.st.peek.on && !self.st.bar_hidden && self.bar_on(&out);
@@ -146,7 +147,7 @@ impl App {
     }
 
     /// сколько держать курсор у края сейчас
-    fn peek_hold(&self) -> Duration {
+    pub(crate) fn peek_hold(&self) -> Duration {
         if self.st.game.fullscreen {
             HOLD
         } else {

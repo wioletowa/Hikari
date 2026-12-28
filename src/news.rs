@@ -1,13 +1,15 @@
-// «Новое»: журнал изменений (CHANGELOG.md вшит в бинарник) во вкладке настроек. Кнопка внизу
-// списка вкладок; пока последний релиз не прочитан — рядом дышит точка акцентного цвета.
+// «Что нового»: журнал изменений (CHANGELOG.md вшит в бинарник) на странице «о шелле»
+// (about.rs); пока последний релиз не прочитан — у кнопки страницы дышит точка.
 //
 // Слова-ссылки в строках журнала ([батарея](bar.battery.time)) ведут прямо к настройке: вкладка,
 // окошко модуля бара, прокрутка к строке и мигающая рамка вокруг неё (settings::draw). Куда
 // ведёт адрес — таблица TARGETS; нужного модуля нет в баре — сперва спросить, добавить ли.
+//
+// Вид вкладки (кнопки релизов, счётчики, строки по видам) — как «что нового» в yami.
 
 use crate::app::{App, State};
 use crate::font::PX;
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::{BoxStyle, C, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -19,28 +21,73 @@ pub const FLASH: Duration = Duration::from_millis(2100);
 /// полупериод мигания
 const BLINK_MS: u128 = 350;
 
-pub enum Span {
-    Text(&'static str),
-    /// слово-ссылка и её адрес
-    Link(&'static str, &'static str),
+/// кусок строки журнала
+#[derive(Clone, Copy)]
+pub struct Span {
+    text: &'static str,
+    /// адрес слова-ссылки
+    link: Option<&'static str>,
+    /// `код`: команда или ключ настройки
+    code: bool,
+    /// жирное начало строки — о чём она
+    lead: bool,
 }
 
-pub struct Section {
-    pub ru: &'static str,
-    pub en: &'static str,
-    /// строки: русская и английская
-    pub items: Vec<(Vec<Span>, Vec<Span>)>,
+/// вид строки: «-» — новое, «- ~» — стало иначе, «- !» — исправлено
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    New,
+    Changed,
+    Fixed,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::New, Kind::Changed, Kind::Fixed];
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::New => "новое",
+            Kind::Changed => "иначе",
+            Kind::Fixed => "исправлено",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Kind::New => "plus",
+            Kind::Changed => "reboot",
+            Kind::Fixed => "check",
+        }
+    }
+
+    fn color(self, t: crate::theme::Theme) -> C {
+        match self {
+            Kind::New => t.red,
+            Kind::Changed => t.text_dim,
+            Kind::Fixed => t.ok,
+        }
+    }
+}
+
+pub struct Item {
+    kind: Kind,
+    ru: Vec<Span>,
+    en: Vec<Span>,
 }
 
 pub struct Release {
     /// «0.2.0 — 2026-12-14»: версия до тире, дальше дата
     pub head: &'static str,
-    pub sections: Vec<Section>,
+    pub items: Vec<Item>,
 }
 
 impl Release {
     pub fn version(&self) -> &'static str {
         self.head.split_whitespace().next().unwrap_or("")
+    }
+
+    fn count(&self, k: Kind) -> usize {
+        self.items.iter().filter(|i| i.kind == k).count()
     }
 }
 
@@ -81,7 +128,7 @@ pub const TARGETS: &[Target] = &[
     t("bar.pos", "bar", None, Some("bar_pos"), "бар › край экрана", "bar › screen edge"),
     t("tab.flow", "flow", None, None, "настройки › автоматизация", "settings › automation"),
     t("tab.notif", "notif", None, None, "настройки › уведомления", "settings › notifications"),
-    t("tab.config", "config", None, None, "настройки › конфигурация", "settings › configuration"),
+    t("tab.config", "config", None, None, "о шелле › конфигурация", "about shell › configuration"),
     t("tab.color", "color", None, None, "настройки › тема и цвет", "settings › theme and colour"),
     t("bar.island", "bar", None, None, "бар › режим островка", "bar › island mode"),
     t("bar.corners", "bar", None, Some("bar_float"), "бар › форма бара", "bar › bar shape"),
@@ -112,8 +159,8 @@ pub const TARGETS: &[Target] = &[
     t("tab.pip", "media", None, Some("pip_follow"), "звук и плееры › картинка в картинке", "sound and players › picture-in-picture"),
     t("tab.sound", "sound", None, None, "настройки › звук", "settings › sound"),
     t("tab.plugins", "plugins", None, None, "настройки › плагины", "settings › plugins"),
-    t("tab.update", "update", None, None, "настройки › обновление", "settings › update"),
-    t("tab.backups", "config", None, None, "настройки › конфигурация", "settings › configuration"),
+    t("tab.update", "update", None, None, "о шелле › обновление", "about shell › update"),
+    t("tab.backups", "config", None, None, "о шелле › конфигурация", "about shell › configuration"),
     t("tab.osd", "notif", None, Some("osd_pos"), "настройки › уведомления", "settings › notifications"),
     t("tab.lock", "system", None, None, "настройки › блокировка", "settings › lock"),
     t("lock.layout", "system", None, None, "настройки › блокировка", "settings › lock"),
@@ -144,61 +191,96 @@ fn parse(src: &'static str) -> Vec<Release> {
             comment = !l.contains("-->");
             continue;
         }
-        if let Some(h) = l.strip_prefix("### ") {
-            let (ru, en) = h.split_once(" · ").unwrap_or((h, h));
-            if let Some(r) = out.last_mut() {
-                r.sections.push(Section {
-                    ru: ru.trim(),
-                    en: en.trim(),
-                    items: vec![],
-                });
-            }
-        } else if let Some(h) = l.strip_prefix("## ") {
+        // разделы (###) — для чтения файла; вкладка собирает строки по видам
+        if let Some(h) = l.strip_prefix("## ") {
             out.push(Release {
                 head: h.trim(),
-                sections: vec![],
+                items: vec![],
             });
         } else if let Some(it) = l.strip_prefix("- ") {
+            let (kind, it) = if let Some(r) = it.strip_prefix("~ ") {
+                (Kind::Changed, r)
+            } else if let Some(r) = it.strip_prefix("! ") {
+                (Kind::Fixed, r)
+            } else {
+                (Kind::New, it)
+            };
             let it = it.strip_prefix("ru:").unwrap_or(it);
             let (ru, en) = it.split_once("| en:").unwrap_or((it, it));
-            let Some(r) = out.last_mut() else { continue };
-            if r.sections.is_empty() {
-                r.sections.push(Section {
-                    ru: "",
-                    en: "",
-                    items: vec![],
+            if let Some(r) = out.last_mut() {
+                r.items.push(Item {
+                    kind,
+                    ru: lead(spans(ru.trim())),
+                    en: lead(spans(en.trim())),
                 });
-            }
-            if let Some(s) = r.sections.last_mut() {
-                s.items.push((spans(ru.trim()), spans(en.trim())));
             }
         }
     }
     out
 }
 
-/// «текст [слово](адрес) текст» → куски
+/// «текст [слово](адрес) `код` текст» → куски
 fn spans(mut s: &'static str) -> Vec<Span> {
+    let span = |text, link, code| Span {
+        text,
+        link,
+        code,
+        lead: false,
+    };
     let mut v = vec![];
-    while let Some(a) = s.find('[') {
+    while let Some(a) = s.find(['[', '`']) {
         let rest = &s[a..];
-        let parsed = rest.find("](").and_then(|m| {
-            let close = rest[m..].find(')')? + m;
-            Some((&rest[1..m], &rest[m + 2..close], close))
-        });
-        let Some((word, addr, close)) = parsed else {
+        let parsed = if let Some(r) = rest.strip_prefix('`') {
+            r.find('`').map(|e| (span(&r[..e], None, true), e + 2))
+        } else {
+            rest.find("](").and_then(|m| {
+                let close = rest[m..].find(')')? + m;
+                Some((span(&rest[1..m], Some(&rest[m + 2..close]), false), close + 1))
+            })
+        };
+        let Some((sp, len)) = parsed else {
             break;
         };
         if a > 0 {
-            v.push(Span::Text(&s[..a]));
+            v.push(span(&s[..a], None, false));
         }
-        v.push(Span::Link(word, addr));
-        s = &rest[close + 1..];
+        v.push(sp);
+        s = &rest[len..];
     }
     if !s.is_empty() {
-        v.push(Span::Text(s));
+        v.push(span(s, None, false));
     }
     v
+}
+
+/// начало строки — до первого «: », «. », « — » или «; » — жирное; нет их — вся строка
+fn lead(v: Vec<Span>) -> Vec<Span> {
+    let mut out = Vec::with_capacity(v.len() + 1);
+    let mut on = true;
+    for mut s in v {
+        let cut = if on && s.link.is_none() && !s.code {
+            [": ", ". ", " — ", "; "]
+                .iter()
+                .filter_map(|p| s.text.find(p))
+                .min()
+        } else {
+            None
+        };
+        if let Some(c) = cut {
+            if c > 0 {
+                out.push(Span {
+                    text: &s.text[..c],
+                    lead: true,
+                    ..s
+                });
+            }
+            s.text = &s.text[c..];
+            on = false;
+        }
+        s.lead = on;
+        out.push(s);
+    }
+    out
 }
 
 /// последний релиз ещё не открывали
@@ -229,94 +311,25 @@ pub fn act_key(a: &Act) -> Option<&'static str> {
     }
 }
 
-/// кнопка «новое» внизу списка вкладок; точка дышит, пока релиз не прочитан
-pub fn side_button(ui: &mut Ui, st: &State, r: R) {
-    let t = ui.t;
-    let sel = st.stab == "news";
-    let hov = ui.hover(r);
-    if sel {
-        ui.cv.fill(r, t.selection);
-        ui.cv.fill(R::new(r.x - 8, r.y, 3, r.h), t.red);
-    } else if hov {
-        ui.cv.fill(r, t.selection.alpha(0.5));
-    }
-    let fg = if sel {
-        t.text_hi
-    } else if hov {
-        t.text
-    } else {
-        t.text_dim
-    };
-    ui.cv.icon("spark", r.x + 8, r.y + (r.h - 14) / 2, 2, t.red);
-    let w = ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 34, r.h), "новое", fg);
-    if unread(st) {
-        // дыхание: яркость по синусу, период ~2 с
-        let ph = st.started.elapsed().as_secs_f32() * std::f32::consts::TAU / 2.0;
-        let k = 0.25 + 0.75 * (0.5 + 0.5 * ph.sin());
-        let x = (r.x + 30 + w + 8).min(r.right() - 12);
-        ui.cv
-            .fill(R::new(x - 1, r.cy() - 4, 8, 8), t.red.alpha(k * 0.3));
-        ui.cv.fill(R::new(x + 1, r.cy() - 2, 4, 4), t.red.alpha(k));
-    }
-    ui.zone(r, Act::STab("news"), Cur::Pointer);
-}
-
-/// вкладка «новое»
+/// вкладка «что нового»: кнопки релизов, шапка выбранного со счётчиками-фильтрами и строки по видам
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let en = crate::i18n::en();
     let all = log();
-    let Some(last) = all.first() else {
+    let pick = st.news_pick.min(all.len().saturating_sub(1));
+    let Some(rel) = all.get(pick) else {
         ui.text_in(PX, R::new(b.x, b.y, b.w, 20), "журнал пуст", t.text_faint);
         return;
     };
-    // шапка: версия и дата; справа — прошлые релизы (если они есть)
-    let face = crate::font::px(24);
-    ui.cv.text(ui.f, face, b.x, b.y, &format!("v{}", last.version()), t.red);
-    let date = last.head.split_once('—').map_or("", |d| d.1.trim());
-    let lw = ui.f.width(face, &format!("v{}", last.version()));
-    ui.cv.text_in(
-        ui.f,
-        PX,
-        R::new(b.x + lw + 12, b.y + 4, 200, 20),
-        date,
-        t.text_faint,
-    );
-    if all.len() > 1 {
-        let label = if st.news_old {
-            "только последний"
-        } else {
-            "прошлые релизы"
-        };
-        let bw = ui.f.width(PX, (ui.tr)(label)) + 44;
-        ui.button(
-            R::new(b.right() - bw, b.y, bw, 26),
-            label,
-            "clock",
-            Tone::Plain,
-            st.news_old,
-            true,
-            Act::NewsOld,
-        );
-    }
-    let mut y = b.y + 40;
+    let mut y = chips(ui, b, all, pick);
+    y = head(ui, st, b, y, rel);
     let mut tip: Option<(&'static Target, R)> = None;
-    let shown = if st.news_old { all.len() } else { 1 };
-    for (ri, rel) in all.iter().take(shown).enumerate() {
-        if ri > 0 {
-            y += 10;
-            y = crate::settings::title(ui, b.x, y, b.w, &format!("v{}", rel.head));
+    for k in Kind::ALL {
+        if st.news_kind.is_some_and(|f| f != k) {
+            continue;
         }
-        for sec in &rel.sections {
-            let name = if en { sec.en } else { sec.ru };
-            if !name.is_empty() {
-                y = section_head(ui, b, y, name);
-            }
-            for (ru, enl) in &sec.items {
-                let sp = if en { enl } else { ru };
-                y = item(ui, b, y, sp, &mut tip);
-            }
-            y += 6;
+        for it in rel.items.iter().filter(|i| i.kind == k) {
+            y = item(ui, b, y, k, if en { &it.en } else { &it.ru }, &mut tip);
         }
     }
     // зона до низа: прокрутка знает, где конец
@@ -329,34 +342,122 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
-fn section_head(ui: &mut Ui, b: R, y: i32, name: &str) -> i32 {
+/// кнопки релизов рядами с переносом, новые впереди; отдаёт y под ними
+fn chips(ui: &mut Ui, b: R, all: &[Release], pick: usize) -> i32 {
+    const H: i32 = 26;
+    const GAP: i32 = 8;
     let t = ui.t;
-    ui.cv.fill(R::new(b.x, y + 7, 6, 6), t.red);
-    ui.cv
-        .text_in(ui.f, PX, R::new(b.x + 14, y, b.w - 14, 20), name, t.text);
-    y + 24
+    let (mut x, mut y) = (b.x, b.y);
+    for (i, r) in all.iter().enumerate() {
+        let s = r.version();
+        let w = ui.w(PX, s) + 20;
+        if x + w > b.right() && x > b.x {
+            x = b.x;
+            y += H + GAP;
+        }
+        let c = R::new(x, y, w, H);
+        let (sel, hov) = (i == pick, ui.hover(c));
+        let fill = if sel {
+            t.selection
+        } else if hov {
+            t.surface_hi
+        } else {
+            t.surface
+        };
+        let border = if sel { t.red } else { t.border.alpha(0.5) };
+        ui.cv.pxbox(c, &BoxStyle::new(fill, border));
+        let fg = if sel {
+            t.text_hi
+        } else if hov {
+            t.text
+        } else {
+            t.text_dim
+        };
+        ui.text_center(PX, c, s, fg);
+        ui.zone(c, Act::NewsPick(i), Cur::Pointer);
+        x += w + GAP;
+    }
+    y + H + 18
 }
 
-/// строка журнала: маркер и слова с переносом; ссылки — подчёркнутые акцентом
+/// версия с датой; справа — сколько чего, щелчок оставляет только этот вид (второй — снова всё)
+fn head(ui: &mut Ui, st: &State, b: R, mut y: i32, rel: &Release) -> i32 {
+    const H: i32 = 26;
+    let t = ui.t;
+    let face = crate::font::px(24);
+    let name = format!("v{}", rel.version());
+    let mut left = ui.cv.text_in(ui.f, face, R::new(b.x, y, b.w, H), &name, t.text_hi);
+    if let Some((_, date)) = rel.head.split_once('—') {
+        let r = R::new(b.x + left + 12, y + 2, 120, H);
+        left += 12 + ui.cv.text_in(ui.f, PX, r, date.trim(), t.text_faint);
+    }
+    let tags: Vec<(Kind, String, i32)> = Kind::ALL
+        .into_iter()
+        .filter(|k| rel.count(*k) > 0)
+        .map(|k| {
+            let s = format!("{} {}", (ui.tr)(k.label()), rel.count(k));
+            let w = ui.f.width(PX, &s) + 14 + 6 + 12;
+            (k, s, w)
+        })
+        .collect();
+    let total: i32 = tags.iter().map(|t| t.2 + 6).sum::<i32>() - 6;
+    let mut x = b.right() - total;
+    if x < b.x + left + 16 {
+        // рядом с версией не встали — своим рядом
+        y += H + 6;
+        x = b.x;
+    }
+    for (k, s, w) in tags {
+        let r = R::new(x, y, w, H);
+        let (sel, hov) = (st.news_kind == Some(k), ui.hover(r));
+        if sel {
+            ui.cv.pxbox(r, &BoxStyle::new(t.selection, t.red));
+        } else if hov {
+            ui.cv.fill(r, t.selection.alpha(0.5));
+        }
+        // выбран один вид — остальные гаснут
+        let off = st.news_kind.is_some() && !sel && !hov;
+        let fg = if sel {
+            t.text_hi
+        } else if hov {
+            t.text
+        } else if off {
+            t.text_faint
+        } else {
+            t.text_dim
+        };
+        let ic = if off { t.text_faint } else { k.color(t) };
+        ui.cv.icon(k.icon(), r.x + 6, r.y + (H - 14) / 2, 2, ic);
+        ui.cv
+            .text_in(ui.f, PX, R::new(r.x + 26, r.y, w - 26, H), &s, fg);
+        ui.zone(r, Act::NewsKind(k), Cur::Pointer);
+        x += w + 6;
+    }
+    ui.cv.fill(R::new(b.x, y + H + 10, b.w, 1), t.border);
+    y + H + 24
+}
+
+/// строка журнала: значок вида и слова с переносом; начало жирное, ссылки подчёркнуты акцентом
 fn item(
     ui: &mut Ui,
     b: R,
     y: i32,
+    kind: Kind,
     sp: &[Span],
     tip: &mut Option<(&'static Target, R)>,
 ) -> i32 {
     let t = ui.t;
     let lh = ui.f.line(PX) + 3;
-    let x0 = b.x + 14;
-    ui.cv.fill(R::new(b.x + 2, y + lh / 2 - 2, 3, 3), t.text_faint);
+    let x0 = b.x + 32;
+    ui.cv
+        .icon(kind.icon(), b.x + 6, y + (lh - 3 - 14) / 2, 2, kind.color(t));
     let right = b.right();
     let space = ui.f.width(PX, " ");
     let (mut x, mut y) = (x0, y);
     for s in sp {
-        let (text, link) = match s {
-            Span::Text(s) => (*s, None),
-            Span::Link(w, a) => (*w, target(a)),
-        };
+        let text = s.text;
+        // жирное — тем же шрифтом со сдвигом на точку, каждое слово на точку шире
+        let fat = s.lead as i32;
         // слова по одному: перенос на границе слова; пробелы на краях куска сохраняем. Сначала
         // раскладка, потом рисование: ссылка из нескольких слов подсвечивается целиком
         let lead = text.starts_with(' ');
@@ -367,8 +468,10 @@ fn item(
                 x += space;
                 gap = space;
             }
-            let ww = ui.f.width(PX, w);
-            if x + ww > right && x > x0 {
+            let ww = ui.f.width(PX, w) + fat;
+            // знак сразу за куском («[слово](…),») на новую строку не уходит
+            let glued = i == 0 && !lead && w.chars().all(|c| c.is_ascii_punctuation());
+            if x + ww > right && x > x0 && !glued {
                 x = x0;
                 y += lh;
                 gap = 0;
@@ -378,34 +481,36 @@ fn item(
             placed.push((w, x, R::new(x - pad, y, ww + pad, lh - 2)));
             x += ww;
         }
-        match link {
-            Some(tg) => {
-                let hov = placed.iter().any(|p| ui.hover(p.2));
-                let c = if hov { t.ember } else { t.red };
-                for (w, wx, r) in &placed {
-                    ui.cv.text(ui.f, PX, *wx, r.y, w, c);
-                    ui.cv
-                        .fill(R::new(r.x, r.y + lh - 4, r.w, 1), c.alpha(0.8));
-                    ui.zone(*r, Act::NewsLink(tg.addr), Cur::Pointer);
-                }
-                if hov {
-                    if let Some(p) = placed.first() {
-                        *tip = Some((tg, p.2));
-                    }
-                }
+        let link = s.link.and_then(target);
+        let hov = link.is_some() && placed.iter().any(|p| ui.hover(p.2));
+        let c = if hov {
+            t.ember
+        } else if link.is_some() || s.code {
+            t.red
+        } else if s.lead {
+            t.text_hi
+        } else {
+            t.text_dim
+        };
+        for (w, wx, r) in &placed {
+            for d in 0..=fat {
+                ui.cv.text(ui.f, PX, *wx + d, r.y, w, c);
             }
-            None => {
-                for (w, wx, r) in &placed {
-                    ui.cv.text(ui.f, PX, *wx, r.y, w, t.text_dim);
-                }
+            if let Some(tg) = link {
+                ui.cv
+                    .fill(R::new(r.x, r.y + lh - 4, r.w, 1), c.alpha(0.8));
+                ui.zone(*r, Act::NewsLink(tg.addr), Cur::Pointer);
             }
+        }
+        if let (true, Some(tg), Some(p)) = (hov, link, placed.first()) {
+            *tip = Some((tg, p.2));
         }
         // кусок кончился пробелом — следующий начнётся через пробел
         if text.ends_with(' ') && x > x0 {
             x += space;
         }
     }
-    y + lh + 2
+    y + lh + 12
 }
 
 /// подсказка «куда ведёт» под словом
@@ -476,7 +581,7 @@ fn ask(ui: &mut Ui, st: &State, b: R, addr: &'static str) {
 }
 
 impl App {
-    /// вкладку «новое» открыли — релиз прочитан, точка гаснет
+    /// вкладку «что нового» открыли — релиз прочитан, точка гаснет
     pub fn news_seen(&mut self) {
         if let Some(r) = log().first() {
             if self.st.set.news_seen != r.version() {

@@ -11,7 +11,7 @@ pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
 use crate::settabs::{
-    tab_about, tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif,
+    tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif,
     tab_place, tab_svc, tab_system,
 };
 use crate::setsearch;
@@ -46,7 +46,7 @@ pub struct Tab {
     pub keys: &'static str,
 }
 
-const fn tab(
+pub(crate) const fn tab(
     id: &'static str,
     name: &'static str,
     icon: &'static str,
@@ -117,21 +117,9 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, перечитать"),
         ],
     ),
-    (
-        "hikari",
-        &[
-            tab("config", "конфигурация", "save", crate::config_ui::tab, "конфигурация, импорт, экспорт, JSON, тест конфигурации, копии, резервные, бэкап, сохранить, вернуть, восстановить, файл настроек, открыть в редакторе"),
-            tab("about", "о шелле", "about", tab_about, "о шелле, версия, память, модули"),
-        ],
-    ),
 ];
 
-/// «новое» — не в группах: своя кнопка внизу списка (news.rs)
-pub const NEWS: Tab = tab("news", "новое", "spark", crate::news::tab, "новое, что нового, изменения, релиз, версия");
-
-pub const UPDATE: Tab = tab("update", "обновление", "down", crate::update::tab, "обновление, обновить, версия, github, пересобрать, модули сборки, компоновщик, откат");
-
-/// все вкладки подряд
+/// все вкладки групп подряд (страница «о шелле» — отдельно, about::TABS)
 pub fn tabs() -> impl Iterator<Item = &'static Tab> {
     GROUPS
         .iter()
@@ -167,7 +155,10 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
 /// вкладки, что видны в сайдбаре сейчас (с учётом поиска)
 pub fn visible(st: &State) -> Vec<&'static Tab> {
     let q = st.set_search.text.trim().to_lowercase();
-    tabs().filter(|t| search_hit(t, &q).is_some()).collect()
+    tabs()
+        .chain(crate::about::TABS)
+        .filter(|t| search_hit(t, &q).is_some())
+        .collect()
 }
 
 /// вкладка по ключу (из IPC)
@@ -179,13 +170,14 @@ pub fn find(id: &str) -> Option<&'static Tab> {
         "backups" => "config",
         _ => id,
     };
-    tabs().chain([&NEWS, &UPDATE]).find(|t| t.id == id)
+    tabs().chain(crate::about::TABS).find(|t| t.id == id)
 }
 
 /// где рисовать содержимое (видимая часть) — общее для рисования и колеса
-fn body_rect(w: i32, h: i32) -> R {
-    let fr = R::new(0, 0, w, h);
-    R::new(1 + SIDE_W + 20, 48, fr.right() - SIDE_W - 1 - 48, fr.h - 64)
+fn body_rect(w: i32, h: i32, stab: &str) -> R {
+    // над вкладками «о шелле» — полоса корешков, она не листается
+    let top = if crate::about::has(stab) { crate::about::STRIP_H } else { 0 };
+    R::new(1 + SIDE_W + 20, 48 + top, w - SIDE_W - 1 - 48, h - 64 - top)
 }
 
 fn side_rect(h: i32) -> R {
@@ -195,8 +187,8 @@ fn side_rect(h: i32) -> R {
 /// поле поиска над списком вкладок
 const SEARCH_H: i32 = 42;
 
-/// кнопка «новое» под списком
-const NEWS_H: i32 = 66;
+/// кнопка «о шелле» под списком
+const NEWS_H: i32 = 38;
 
 /// список вкладок под полем поиска (листается)
 fn list_rect(h: i32) -> R {
@@ -231,10 +223,16 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
+pub(crate) const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
+
+pub(crate) fn experimental(ui: &mut Ui, m: R) {
+    ui.cv.fill(m, ALERT);
+    ui.cv.fill(R::new(m.x + 6, m.y + 3, 2, 5), WHITE);
+    ui.cv.fill(R::new(m.x + 6, m.y + 9, 2, 2), WHITE);
+}
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
@@ -303,7 +301,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         }
         y += 8;
     }
-    for (gname, tabs) in GROUPS {
+    // «о шелле» стоит под списком своей кнопкой, но поиск находит и её вкладки
+    let found = [("о шелле", crate::about::TABS)];
+    let extra = if q.is_empty() { &[][..] } else { &found[..] };
+    for (gname, tabs) in GROUPS.iter().chain(extra) {
         let hits: Vec<(&Tab, &str)> = tabs
             .iter()
             .filter(|t| tab_on(t.id))
@@ -362,9 +363,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             ui.zone(r, Act::STab(tb.id), Cur::Pointer);
             if EXPERIMENTAL.contains(&tb.id) {
                 let m = R::new(r.right() - 20, r.y + (ROW_H - 2 - 14) / 2, 14, 14);
-                ui.cv.fill(m, ALERT);
-                ui.cv.fill(R::new(m.x + 6, m.y + 3, 2, 5), WHITE);
-                ui.cv.fill(R::new(m.x + 6, m.y + 9, 2, 2), WHITE);
+                experimental(ui, m);
                 // своя зона: наведение перерисовывает окно, щелчок открывает ту же вкладку
                 ui.zone(m, Act::STab(tb.id), Cur::Pointer);
                 if ui.hover(m) && ui.hover(list) {
@@ -394,13 +393,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         side_full,
         st.stab_scroll,
     );
-    // «новое» — под списком, отделено чертой
+    // «о шелле» — под списком, отделена чертой
     let nb = R::new(side.x, list.bottom(), side.w, NEWS_H);
     ui.cv.fill(R::new(nb.x, nb.y, nb.w, 1), t.border);
-    crate::news::side_button(ui, st, R::new(nb.x + 8, nb.y + 6, nb.w - 16, ROW_H));
-    crate::update::side_button(ui, st, R::new(nb.x + 8, nb.y + 6 + ROW_H + 2, nb.w - 16, ROW_H));
+    crate::about::side_button(ui, st, R::new(nb.x + 8, nb.y + 6, nb.w - 16, ROW_H));
     // содержимое: фон-зона для колеса, вкладка со сдвигом, полоса прокрутки справа
-    let body = body_rect(w, h);
+    let body = body_rect(w, h, st.stab);
     let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
     let flash = st.flash.filter(|_| crate::news::flashing(st)).map(|f| f.0);
     let focus = st.search_focus.and_then(|f| f.entry(st).map(|e| (f, e)));
@@ -444,6 +442,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         Act::SScroll,
         Cur::Default,
     );
+    if crate::about::has(st.stab) {
+        alert = alert.or(crate::about::strip(ui, st, R::new(body.x, 42, body.w, 0)));
+    }
     ui.cv
         .push_clip(R::new(body.x - 4, body.y - 4, body.w + 8, body.h + 8));
     ui.cv.reach = i32::MIN;
@@ -494,7 +495,13 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             "Экспериментальная функция. Об ошибках сообщать на GitHub",
             "Experimental feature. Report bugs on GitHub",
         );
-        let r = R::new(m.right() + 8, m.cy() - 12, ui.f.width(PX, s) + 18, 24);
+        // справа от значка; у вкладок «о шелле» места там нет — под ним
+        let tw = ui.f.width(PX, s) + 18;
+        let r = if m.right() + 8 + tw <= w {
+            R::new(m.right() + 8, m.cy() - 12, tw, 24)
+        } else {
+            R::new((w - tw - 8).max(0), m.bottom() + 8, tw, 24)
+        };
         ui.cv.pxbox(r, &BoxStyle::new(ALERT, ALERT.lerp(WHITE, 0.3)).shadow(3));
         ui.cv.text_in(ui.f, PX, R::new(r.x + 9, r.y + 1, r.w - 10, 22), s, WHITE);
     }
@@ -589,7 +596,7 @@ impl App {
     pub fn settings_scroll(&mut self, d: i32) -> bool {
         self.drop_close();
         let (w, h) = self.settings_size();
-        let view = body_rect(w, h).h;
+        let view = body_rect(w, h, self.st.stab).h;
         let max = (self.st.sscroll_h.get() - view).max(0);
         if max == 0 || find(self.st.stab).is_some_and(|t| t.own_scroll) {
             return false;
@@ -739,25 +746,7 @@ impl App {
     pub fn tab_probe(&mut self) {
         if self.st.stab != "flow" { self.st.flow_ui.leave_page(); }
         self.sound_sync();
-        if self.st.stab == "config" && self.st.set_search.text.is_empty() {
-            // Ensure Configuration is visible when opened through the preview
-            // overlay or selected by keyboard; do not reset scrolling on draws.
-            let mut y = 2;
-            for (_, group) in GROUPS {
-                let shown: Vec<_> = group.iter().filter(|t| tab_on(t.id)).collect();
-                if shown.is_empty() {
-                    continue;
-                }
-                y += HEAD_H;
-                if let Some(i) = shown.iter().position(|t| t.id == "config") {
-                    let at = y + i as i32 * ROW_H;
-                    let h = list_rect(self.settings_size().1).h;
-                    self.st.stab_scroll = self.st.stab_scroll.max(at + ROW_H - h).min(at).max(0);
-                    break;
-                }
-                y += shown.len() as i32 * ROW_H + 8;
-            }
-        }
+        self.shelf_demo_sync();
         if self.st.stab == "config" {
             self.bak_refresh();
         }
@@ -950,7 +939,7 @@ impl App {
             // листать вкладку: страница, начало, конец
             Keysym::Page_Down | Keysym::Page_Up => {
                 let (w, h) = self.settings_size();
-                let page = (body_rect(w, h).h - 40) / WHEEL;
+                let page = (body_rect(w, h, self.st.stab).h - 40) / WHEEL;
                 self.settings_scroll(if e.keysym == Keysym::Page_Down {
                     page
                 } else {
@@ -987,7 +976,7 @@ mod umbriel_window_tests {
             let (w, h) = umbriel_window_size(output, reserved);
             assert_eq!((w, h), expected);
             assert!(w < output.0 - reserved.0 && h < output.1 - reserved.1);
-            assert!(body_rect(w, h).h > WHEEL && list_rect(h).h > WHEEL);
+            assert!(body_rect(w, h, "news").h > WHEEL && list_rect(h).h > WHEEL);
         }
         assert_eq!(umbriel_window_size((1920, 1080), (0, 32)), SIZE);
     }
@@ -998,6 +987,15 @@ mod merged_tab_tests {
     use super::*;
 
     #[test]
+    fn about_page_tabs_open_by_name_and_are_not_in_the_list() {
+        for id in ["about", "update", "news", "config"] {
+            assert_eq!(find(id).map(|t| t.id), Some(id));
+            assert!(tabs().all(|t| t.id != id));
+        }
+        assert!(crate::about::TABS.iter().any(|t| search_hit(t, "бэкап").is_some()));
+    }
+
+    #[test]
     fn old_names_open_the_tab_they_moved_to() {
         for (old, new, word) in [
             ("ovm", "media", "плеер в обзоре"),
@@ -1006,7 +1004,7 @@ mod merged_tab_tests {
         ] {
             assert_eq!(find(old).map(|t| t.id), Some(new));
             assert!(tabs().all(|t| t.id != old));
-            assert!(tabs().any(|t| t.id == new && search_hit(t, word).is_some()), "{word}");
+            assert!(tabs().chain(crate::about::TABS).any(|t| t.id == new && search_hit(t, word).is_some()), "{word}");
         }
     }
 }

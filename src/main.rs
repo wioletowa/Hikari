@@ -7,6 +7,7 @@
 
 pub use hikari_px::{font, gfx, icons, theme};
 
+mod about;
 mod app;
 mod appthemes;
 mod atmo;
@@ -101,6 +102,8 @@ mod notif_settings;
 mod ocr;
 mod ovmedia;
 mod shelf;
+mod shelf_call;
+mod shelf_demo;
 mod shelf_liquid;
 mod shelf_web;
 mod pam;

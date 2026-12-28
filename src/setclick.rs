@@ -65,6 +65,7 @@ impl App {
                     self.news_seen();
                 }
             }
+            Act::ShelfDemo(d) => self.shelf_demo_turn(*d),
             Act::NewsLink(addr) => self.news_go(addr, false),
             Act::CopyLog => {
                 let s = format!("{}\n{}", crate::cmd::log_head(), hikari_px::log::tail(300));
@@ -74,7 +75,13 @@ impl App {
                     self.toast_note("лог не скопирован", "hikari log");
                 }
             }
-            Act::NewsOld => self.st.news_old = !self.st.news_old,
+            Act::NewsPick(i) => {
+                self.st.news_pick = *i;
+                self.st.news_kind = None;
+            }
+            Act::NewsKind(k) => {
+                self.st.news_kind = (self.st.news_kind != Some(*k)).then_some(*k);
+            }
             Act::NewsAsk(yes) => match self.st.news_ask.take() {
                 Some(addr) if *yes => self.news_go(addr, true),
                 _ => {}
@@ -283,6 +290,8 @@ impl App {
                     }
                     "shelf_autoclose" => s.shelf_autoclose = !s.shelf_autoclose,
                     "shelf_clip_open" => s.shelf_clip_open = !s.shelf_clip_open,
+                    "shelf_middle" => s.shelf_middle = !s.shelf_middle,
+                    "shelf_hover" => s.shelf_hover = !s.shelf_hover,
                     "clip_blur" => s.clip_blur = !s.clip_blur,
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,
@@ -383,6 +392,7 @@ impl App {
                     self.st.bar_ed.add = None;
                     self.st.field_focus = None;
                     self.st.sscroll = (0, "bar");
+                    self.shelf_demo_sync();
                 }
                 "record_dir_reset" if !self.st.record_dir_picking => {
                     self.st.set.record_settings.directory.clear();

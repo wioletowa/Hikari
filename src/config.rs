@@ -685,6 +685,9 @@ pub struct Settings {
     pub shelf: bool,
     pub shelf_autoclose: bool,
     pub shelf_clip_open: bool,
+    /// открывать без бинда: средней кнопкой по бару; задержав курсор у середины края
+    pub shelf_middle: bool,
+    pub shelf_hover: bool,
     pub shelf_quality: String,
     /// куда складывать картинки, брошенные из браузера; пусто — «Загрузки»
     pub shelf_dir: String,
@@ -1110,6 +1113,8 @@ impl Default for Settings {
             shelf: true,
             shelf_autoclose: true,
             shelf_clip_open: false,
+            shelf_middle: false,
+            shelf_hover: false,
             shelf_quality: "mid".into(),
             shelf_dir: String::new(),
             pip_windows: vec![],
