@@ -460,6 +460,14 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                             if (i+j)%3!=0{ui.cv.fill(R::new(q.x+i*8,q.y+j*7,4,4),ink);}
                         }} }
                         "cover" => ui.cv.icon_in("music",q,4,ink),
+                        "poster" => {
+                            blob(ui,R::new(q.x,q.y,q.h,q.h),6,t.surface_hi);
+                            ui.cv.icon_in("music",R::new(q.x,q.y,q.h,q.h),2,ink);
+                            let (x,w)=(q.x+q.h+6,q.w-q.h-6);
+                            blob(ui,R::new(x,q.y+3,w,4),2,t.text_hi);
+                            blob(ui,R::new(x,q.y+11,w*2/3,3),1,t.text_dim);
+                            blob(ui,R::new(x+w/2-7,q.bottom()-13,14,12),4,ink);
+                        }
                         _ => {
                             ui.cv.fill(R::new(q.x,q.y+3,28,28),t.surface_hi);
                             ui.cv.icon_in("music",R::new(q.x,q.y+3,28,28),2,ink);
@@ -983,7 +991,7 @@ mod presentation_tests {
     fn all_original_controls_are_present_without_exposing_their_choices_on_open() {
         for kind in KINDS {
             for st in ["plain","stack","matrix","monoblock","tonal"] {
-                for look in ["eq","card","dot","cover"] {
+                for look in ["eq","card","dot","cover","poster"] {
                     for has_plate in [false,true] {
                         let mut w=Widget::new(1,kind.0); w.style=st.into(); w.look=look.into();w.frame=has_plate;w.tile_clock.show_seconds=true;
                         let before:BTreeSet<_>=rows(&w,true).iter().flat_map(actions).collect();

@@ -25,11 +25,12 @@ pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
     let mut step = u64::MAX;
     for w in &st.set.widgets {
         // «обложка»: змейка — пока известна длина трека и если размер её вмещает
-        if w.on && w.kind == "media" && crate::widgets::media_look(w) == "cover" {
+        let look = crate::widgets::media_look(w);
+        if w.on && w.kind == "media" && matches!(look, "cover" | "poster") {
             let fits = st
                 .widget_frames
                 .get(&w.id)
-                .is_some_and(|(_, r)| crate::widget_media_styles::cover_has_snake(*r));
+                .is_some_and(|(_, r)| crate::widget_media_styles::has_snake(*r, look));
             if wave && st.media.length > 0.0 && fits {
                 ids.push(w.id);
                 step = step.min(33);

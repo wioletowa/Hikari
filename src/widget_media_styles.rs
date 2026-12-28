@@ -1,4 +1,4 @@
-//! Два оформления существующего музыкального виджета.
+//! Оформления существующего музыкального виджета.
 //! Источник, обложка, состояние и маршруты нажатий остаются общими с плеером.
 use crate::app::State;
 use crate::font::{px, Face};
@@ -20,6 +20,7 @@ pub fn draw(ui: &mut Ui, st: &State, r: R, look: &str, accent: C, id: u32) {
     ui.cv.push_clip(r);
     match look {
         "cover" => cover(ui, st, r, accent, id),
+        "poster" => poster(ui, st, r, accent, id),
         "dot" => {
             use crate::widget_music_pages::MusicFeedback;
             let snap = st.widget_music_pages.snapshot(id, &st.set, &st.media);
@@ -351,9 +352,152 @@ fn cover_track(q: R) -> (i32, R) {
     (nav, track)
 }
 
-/// в «обложке» такого размера есть змейка — ей нужны частые кадры (vinyl::frames)
-pub(crate) fn cover_has_snake(r: R) -> bool {
+/// в виджете такого размера есть змейка — ей нужны частые кадры (vinyl::frames)
+pub(crate) fn has_snake(r: R, look: &str) -> bool {
+    if look == "poster" {
+        return !poster_is_tiny(r) && snake_fits(Poster::new(r).track);
+    }
     !cover_is_tiny(r) && snake_fits(cover_track(cover_inner(r)).1)
+}
+
+fn poster_is_tiny(r: R) -> bool {
+    r.w < 156 || r.h < 76
+}
+
+/// «Постер»: обложка во всю высоту слева тает в подложку, справа название, змейка и кнопки
+struct Poster {
+    art: R,
+    title: R,
+    artist: R,
+    track: R,
+    play: R,
+    /// ширина и высота соседних кнопок и зазор до них
+    side: i32,
+    gap: i32,
+}
+
+impl Poster {
+    fn new(r: R) -> Self {
+        // в высокой рамке содержимое не разъезжается, а стоит по середине
+        let h = r.h.min(r.w / 2);
+        let y = r.y + (r.h - h) / 2;
+        let pad = (h / 9).clamp(8, 24);
+        let art = R::new(r.x, r.y, (r.h * 6 / 5).min(r.w * 9 / 20), r.h);
+        // обложка к своему краю уже прозрачна: текст начинается чуть раньше него
+        let x = art.right() - art.w / 10;
+        let w = (r.right() - pad - x).max(1);
+        let big = (h * 17 / 100).clamp(13, 34);
+        let small = (big * 4 / 5).max(12);
+        let title = R::new(x, y + pad, w, big + 4);
+        let artist = R::new(x, title.bottom(), w, small + 4);
+        let ph = (h * 27 / 100).clamp(22, 64);
+        let pw = ph * 5 / 4;
+        let low = y + h - pad;
+        let play = R::new(x + (w - pw) / 2, low - ph, pw, ph);
+        // змейка — ровно посередине между подписью и кнопками
+        let room = play.y - artist.bottom();
+        let th = room.clamp(0, 26);
+        let track = R::new(x, artist.bottom() + (room - th) / 2, w, th);
+        Poster { art, title, artist, track, play, side: ph, gap: (ph / 2).min(w / 12) }
+    }
+}
+
+thread_local! {
+    /// обложки, уже срезанные и растворённые: по одной на виджет, прежние вытесняются
+    static POSTERS: RefCell<VecDeque<(Weak<Img>, i32, i32, i32, Rc<Img>)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// обложка на w×h: углы слева круглые, к правому краю тает
+fn make_poster(img: &Img, w: i32, h: i32, rad: i32) -> Img {
+    let (ox, oy, sx, sy) = sample_span(img.w, img.h, w, h);
+    let mut px = vec![0u32; (w * h) as usize];
+    Canvas::new(&mut px, w, h).image_smooth_at(
+        img,
+        (-ox * w as f64 / sx) as f32,
+        (-oy * h as f64 / sy) as f32,
+        (img.w as f64 * w as f64 / sx) as f32,
+        (img.h as f64 * h as f64 / sy) as f32,
+        1.0,
+    );
+    let rad = rad as f32;
+    for (i, p) in px.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % w) as f32 + 0.5, (i as i32 / w) as f32 + 0.5);
+        let u = ((x / w as f32 - 0.42) / 0.58).clamp(0.0, 1.0);
+        let melt = 1.0 - u * u * (3.0 - 2.0 * u);
+        let (dx, dy) = ((rad - x).max(0.0), (rad - y).max(y - (h as f32 - rad)).max(0.0));
+        let edge = (rad + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+        let k = (melt * edge * 256.0) as u32;
+        // умноженный цвет: гаснут все четыре доли сразу
+        *p = [24, 16, 8, 0].iter().fold(0, |a, s| a | ((*p >> s & 255) * k >> 8) << s);
+    }
+    Img { w, h, px }
+}
+
+fn poster_art(ui: &mut Ui, st: &State, r: R, rad: i32) -> bool {
+    let whole = |i: &&Rc<Img>| i.w > 0 && i.h > 0 && i.px.len() >= i.w as usize * i.h as usize;
+    let Some(img) = photo(st).filter(whole) else { return false };
+    let src = Rc::downgrade(img);
+    let made = POSTERS.with(|all| {
+        let mut all = all.borrow_mut();
+        if let Some(p) = all.iter().find(|p| p.0.ptr_eq(&src) && (p.1, p.2, p.3) == (r.w, r.h, rad)) {
+            return p.4.clone();
+        }
+        let made = Rc::new(make_poster(img, r.w, r.h, rad));
+        if all.len() >= 3 {
+            all.pop_front();
+        }
+        all.push_back((src, r.w, r.h, rad, made.clone()));
+        made
+    });
+    ui.cv.image(&made, r.x, r.y, 1.0);
+    true
+}
+
+fn poster(ui: &mut Ui, st: &State, r: R, accent: C, id: u32) {
+    let t = ui.t;
+    let rad = radius(r, 5);
+    rounded(ui, r, rad, t.surface.alpha(1.0));
+    if poster_is_tiny(r) {
+        tiny(ui, st, r, accent);
+        return;
+    }
+    let p = Poster::new(r);
+    if !poster_art(ui, st, p.art, rad) {
+        let side = p.art.w.min(p.art.h) * 2 / 5;
+        crate::ctlpanel::icon_mid(ui, R::new(p.art.x, p.art.y, p.art.w * 9 / 10, p.art.h), "music", side, t.text_faint);
+    }
+    let m = &st.media;
+    let title = if m.title.is_empty() { crate::i18n::tr("тишина") } else { m.title.as_str() };
+    ui.text_in(px((p.title.h - 4) as u16), p.title, title, t.text_hi);
+    ui.text_in(px((p.artist.h - 4) as u16), p.artist, &m.artist, t.text_dim);
+    track(ui, st, p.track, accent, Some(id));
+
+    // чернила на кнопке — по её цвету, а не по теме: цвет виджета бывает любым
+    let light = |c: C| [(16, 0.30), (8, 0.59), (0, 0.11)].iter().map(|(s, k)| (c.0 >> s & 255) as f32 * k).sum::<f32>() > 140.0;
+    let mut key = |b: R, icon: &str, act: Act, main: bool| {
+        let live = m.can_widget(&act);
+        let hot = live && !st.editing && ui.hover(b);
+        if main {
+            let fill = if live { accent } else { t.dim };
+            rounded(ui, b, b.h * 3 / 10, if hot { fill.lerp(t.surface.alpha(1.0), 0.18) } else { fill });
+        } else if hot {
+            rounded(ui, b, b.h / 2, t.surface_hi);
+        }
+        let ink = match (live, main) {
+            (false, _) => t.text_faint,
+            (_, true) if light(accent) => DARK,
+            (_, true) => WHITE,
+            _ => t.text_hi,
+        };
+        crate::ctlpanel::icon_mid(ui, b, icon, b.h * 3 / 5, ink);
+        if live && !st.editing {
+            ui.zone(b, act, Cur::Pointer);
+        }
+    };
+    let b = p.play;
+    key(R::new(b.x - p.gap - p.side, b.y, p.side, b.h), "prev", Act::MediaPrev, false);
+    key(b, playing_icon(st), Act::MediaPlay, true);
+    key(R::new(b.right() + p.gap, b.y, p.side, b.h), "next", Act::MediaNext, false);
 }
 
 fn cover(ui: &mut Ui, st: &State, r: R, accent: C, id: u32) {
@@ -1074,6 +1218,52 @@ mod tests {
         (ui.cv.buf.to_vec(), ui.zones, ui.anim)
     }
 
+    /// постер: обложка слева, справа ничего не налезает друг на друга; снимок — обе темы и размеры
+    #[test]
+    fn poster_parts_keep_apart_at_every_size() {
+        for (w, h) in [(156, 76), (240, 96), (340, 164), (516, 164), (692, 164), (692, 340), (860, 340), (1040, 340)] {
+            let r = R::new(3, 5, w, h);
+            let p = Poster::new(r);
+            let left = R::new(p.play.x - p.gap - p.side, p.play.y, p.side, p.play.h);
+            let right = R::new(p.play.right() + p.gap, p.play.y, p.side, p.play.h);
+            for q in [p.art, p.title, p.artist, p.track, p.play, left, right] {
+                assert_eq!(q.inter(&r), q, "{w}×{h}: {q:?}");
+            }
+            assert!(p.title.bottom() <= p.artist.y && p.artist.bottom() <= p.track.y && p.track.bottom() <= p.play.y, "{w}×{h}");
+            assert!(left.x >= p.title.x - 4, "{w}×{h}: кнопка на обложке");
+            assert!(w < 340 || snake_fits(p.track), "{w}×{h}: змейке тесно");
+        }
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        for light in [false, true] {
+            let mut st = media();
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            // обложка поярче заглушки теста
+            let img = Img { w: 300, h: 300, px: (0..90000).map(|i| {
+                let (x, y) = (i % 300, i / 300);
+                let ring = (((x - 150) * (x - 150) + (y - 130) * (y - 130)) as f32).sqrt();
+                if ring < 70.0 { 0xfff2_c14e } else { 0xff00_0000 | (40 + y as u32 / 3) << 16 | 40 << 8 | (110 + x as u32 / 3) }
+            }).collect() };
+            st.art_big.insert(st.media.art.clone(), Rc::new(img));
+            (st.media.title, st.media.artist) = ("All I Want for Christmas Is You".into(), "Mariah Carey".into());
+            let (sw, sh) = (1100, 720);
+            let mut data = vec![if light { 0xffd0_c8c8 } else { 0xff7a_3040u32 }; (sw * sh) as usize];
+            let (mut f, mut ic) = (crate::font::Fonts::new(), crate::icons::Icons::new(""));
+            let mut ui = Ui {
+                cv: Canvas::new(&mut data, sw, sh), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            let c = st.t.red;
+            for (n, q) in [R::new(10, 10, 516, 164), R::new(540, 10, 340, 164), R::new(890, 10, 200, 90),
+                R::new(10, 190, 692, 164), R::new(10, 370, 692, 340)].into_iter().enumerate() {
+                draw(&mut ui, &st, q, "poster", if n == 1 { C::hex(0xa8d0ad) } else { c }, 7);
+            }
+            drop(ui);
+            let rgb = data.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+            image::RgbImage::from_raw(sw as u32, sh as u32, rgb).unwrap()
+                .save(format!("{dir}/poster-{}.png", if light { "light" } else { "dark" })).unwrap();
+        }
+    }
+
     #[test]
     fn artwork_crop_preserves_proportions_and_rounded_alpha() {
         for (dw, dh) in [(710, 89), (200, 300), (36, 32), (3000, 36), (38, 2300)] {
@@ -1114,9 +1304,9 @@ mod tests {
     /// мелкая «обложка» без полосы частых кадров не просит
     #[test]
     fn only_a_cover_with_a_track_has_a_snake() {
-        assert!(!cover_has_snake(R::new(0, 0, 120, 50)));
-        assert!(!cover_has_snake(R::new(0, 0, 131, 90)));
-        assert!(cover_has_snake(R::new(0, 0, 180, 90)));
+        assert!(!has_snake(R::new(0, 0, 120, 50), "cover"));
+        assert!(!has_snake(R::new(0, 0, 131, 90), "cover"));
+        assert!(has_snake(R::new(0, 0, 180, 90), "cover"));
     }
 
     /// играет — змейка изогнута по всей пройденной части, а не только у бегунка; пауза — прямая
@@ -1234,7 +1424,7 @@ mod tests {
             if n == 3 {
                 st.media.length = f64::NAN;
             }
-            for style in ["cover", "dot"] {
+            for style in ["cover", "poster", "dot"] {
                 let r = R::new(7, 9, w, h);
                 let (data, z) = raster(&st, w, h, style);
                 assert!(data.iter().any(|&p| p != 0));

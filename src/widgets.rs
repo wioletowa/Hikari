@@ -58,14 +58,14 @@ pub const MEDIA_SIZES: &[(&str, &str)] = &[
 
 /// стили виджета музыки
 pub const MEDIA_LOOKS: &[(&str, &str)] = &[
-    ("eq", "обычный"), ("card", "карточка"), ("cover", "обложка"), ("dot", "точечный"),
+    ("eq", "обычный"), ("card", "карточка"), ("cover", "обложка"), ("poster", "постер"), ("dot", "точечный"),
 ];
 pub const TILE_DIRECTIONS: &[(&str, &str)] = &[
     ("horizontal", "горизонтально"), ("vertical", "вертикально"),
 ];
 
 pub fn styled_media(w: &Widget) -> bool {
-    w.kind == "media" && matches!(media_look(w), "cover" | "dot")
+    w.kind == "media" && matches!(media_look(w), "cover" | "poster" | "dot")
 }
 /// пройденная часть полосы у карточки музыки
 pub const PROGRESS: &[(&str, &str)] = &[
@@ -622,7 +622,7 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         if tileclock.vertical { (100, 100*n) } else { (100*n, 100) }
     } else if w.kind == "media" && media_look(w) == "dot" {
         (100, 100)
-    } else if w.kind == "media" && media_look(w) == "cover" {
+    } else if w.kind == "media" && matches!(media_look(w), "cover" | "poster") {
         (200, 100)
     } else if w.w > 0 && w.h > 0 {
         // растянутый за угол — свой размер, у любого вида
@@ -1249,7 +1249,7 @@ pub fn apply_contrast(ui: &mut Ui, st: &State, w: &Widget) -> Option<Theme> {
     }
     // Плиточные часы и квадратный плеер сами рисуют непрозрачную подложку:
     // яркость обоев не должна менять ни их палитру шелла, ни тени текста.
-    if matches!(w.kind.as_str(),"tileclock" | "photo") || (w.kind == "media" && media_look(w) == "dot") {
+    if matches!(w.kind.as_str(),"tileclock" | "photo") || (w.kind == "media" && matches!(media_look(w), "poster" | "dot")) {
         return None;
     }
     let auto = !w.frame && w.contrast.unwrap_or(st.set.widget_contrast);

@@ -125,6 +125,9 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
         ("media", _) if widget.look == "cover" => {
             S::new((2, 1), &[(2, 1), (3, 1), (4, 2), (6, 3)], (108, 48))
         }
+        ("media", _) if widget.look == "poster" => {
+            S::new((3, 1), &[(2, 1), (3, 1), (4, 1), (4, 2), (5, 2), (6, 2)], (156, 76))
+        }
         ("media", _) if widget.look == "dot" => S::new((1, 1), &[(1, 1), (2, 2)], (48, 48)),
         ("media", _) if widget.look == "card" => {
             S::new((3, 2), &[(3, 1), (3, 2), (4, 2)], (156, 82))
@@ -191,7 +194,7 @@ mod tests {
             assert!(spans.allowed.iter().all(|s| u16::from(s.w) * u16::from(default.h) == u16::from(s.h) * u16::from(default.w)));
         }
         let mut media = Widget::new(2, "media");
-        for (look, span, options) in [("dot", (1,1), 2),("cover", (2,1), 4),("eq",(2,1),5),("card",(3,2),3)] {
+        for (look, span, options) in [("dot", (1,1), 2),("cover", (2,1), 4),("poster", (3,1), 6),("eq",(2,1),5),("card",(3,2),3)] {
             media.look = look.into();
             let spans = catalog(&media);
             assert_eq!(spans.default, Span::new(span.0, span.1));

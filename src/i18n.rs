@@ -1262,6 +1262,7 @@ const PAIRS: &[(&str, &str)] = &[
     // скриншоты
     ("рамка", "frame"),
     ("обложка", "cover"),
+    ("постер", "poster"),
     ("от края", "from the edge"),
     ("палитра", "palette"),
     ("темы", "themes"),

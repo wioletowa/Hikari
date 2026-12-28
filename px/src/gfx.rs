@@ -1086,8 +1086,8 @@ impl<'a> Canvas<'a> {
     /// строка от левого края; y — верх строки высотой face.line(). Возвращает ширину.
     pub fn text(&mut self, fonts: &mut Fonts, face: Face, x: i32, y: i32, s: &str, c: C) -> i32 {
         if let Some(sh) = self.text_shade.take() {
-            // сдвиг — на «пиксель» шрифта: у Tiny5 это 1/8 кегля, у мелкого текста — 1 px
-            let d = (fonts.line(face) / 16).max(1);
+            // тень, а не вторая надпись: у крупных цифр она не растёт вместе с кеглем
+            let d = (fonts.line(face) / 16).clamp(1, 2);
             self.text(fonts, face, x + d, y + d, s, sh);
             self.text_shade = Some(sh);
         }
