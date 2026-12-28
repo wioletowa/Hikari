@@ -366,7 +366,6 @@ pub enum Act {
     WSet(u32, &'static str, &'static str),
     WFontFocus,
     WFont(u32, String),
-    GridSizeMenu(u32),
     WidgetGridPreset(crate::widget_layout::Preset),
     WDel(u32),
     WMenu(u32),

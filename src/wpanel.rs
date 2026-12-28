@@ -1,4 +1,4 @@
-// Панель виджета: оформление, под ним размер и слой; подробности только по выбору.
+// Панель виджета: оформление, под ним слой; подробности только по выбору.
 use crate::app::State;
 use crate::config::Widget;
 use crate::ctlpanel::blob;
@@ -53,7 +53,6 @@ enum Row {
     TileColor(&'static str, &'static str, usize, &'static str),
     /// плитки циферблатов выбранного вида
     Faces,
-    Size,
     Foot,
 }
 
@@ -85,7 +84,7 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
         "photo" => {
             v.push(Row::PhotoAuto(w.photo.interval_mode() == "custom"));
             v.push(Row::Seg("окраска", "photo_tone", crate::wall::TONES));
-            v.extend([Row::Colors, Row::Size, Row::Foot]);
+            v.extend([Row::Colors, Row::Foot]);
             return v;
         }
         "tileclock" => {
@@ -96,13 +95,11 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
             if w.tile_clock.show_seconds {
                 v.push(Row::TileColor("цвет секунд", "tile_second_color", 2, "#d9d8d1"));
             }
-            v.push(Row::Size);
             v.push(Row::Foot);
             return v;
         }
         "btbattery" => {
             v.push(Row::Switch("всегда четыре слота", "bt_fixed_slots", w.bt_fixed_slots));
-            v.push(Row::Size);
             plate_rows(&mut v, w, contrast_def);
             v.push(Row::Foot);
             return v;
@@ -126,12 +123,15 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
                 v.push(Row::Switch("басы в середине", "viz_mirror", w.visual.mirror));
             }
             v.push(Row::Switch("подложка", "plain_plate", w.frame));
-            v.extend([Row::Colors, Row::Size, Row::Foot]);
+            v.extend([Row::Colors, Row::Foot]);
             return v;
         }
         "clock" | "wallclock" => {
             v.push(Row::Faces);
             let style = crate::widgets::clock_style_of(w);
+            if style == "plain" {
+                v.push(Row::Switch("вертикально", "clock_vertical", w.clock_vertical));
+            }
             if crate::widgets::clock_face_shows_seconds(w) {
                 v.push(Row::Switch(
                     "секунды",
@@ -170,7 +170,6 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
     if matches!(w.kind.as_str(), "graph" | "net" | "media") && !crate::widgets::styled_media(w) {
         v.push(Row::Switch("подпись", "label", w.label));
     }
-    v.push(Row::Size);
     if crate::widgets::styled_media(w) {
         v.push(Row::Colors);
         v.push(Row::Foot);
@@ -231,7 +230,7 @@ impl Nav {
 }
 
 fn placing(r: &Row) -> bool {
-    matches!(r, Row::Size | Row::Seg(_, "layer", _) | Row::Switch(_, "auto" | "contrast", _))
+    matches!(r, Row::Seg(_, "layer", _) | Row::Switch(_, "auto" | "contrast", _))
 }
 
 fn ink_key(r: &Row) -> Option<(&'static str, &'static str)> {
@@ -297,7 +296,7 @@ fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
                 let pos = body.iter().position(|r| matches!(r, Row::PlateLink)).unwrap_or(body.len());
                 body.insert(pos, Row::FontLink);
             }
-            // где и какого размера — после оформления
+            // где стоит — после оформления
             let (place, look): (Vec<_>, Vec<_>) = body.into_iter().partition(placing);
             body = look.into_iter().chain(place).collect();
             end.push(Row::Foot);
@@ -348,7 +347,7 @@ pub(crate) fn page_step(m:&crate::menu::MenuState, sign:i32) -> Option<&'static 
 }
 
 pub(crate) fn focusable(a: &Act) -> bool {
-    matches!(a, Act::WSet(..) | Act::WFont(..) | Act::WFontFocus | Act::WDel(_) | Act::GridSizeMenu(_))
+    matches!(a, Act::WSet(..) | Act::WFont(..) | Act::WFontFocus | Act::WDel(_))
 }
 
 fn row_h(r: &Row, _w: &Widget) -> i32 {
@@ -627,11 +626,6 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 ui.text_in(PX, R::new(x0, y, LW-56, h), label, t.text);
                 switch(ui, R::new(x0+LW-36,r.cy()-10,36,20), *on);
                 ui.zone(r,set(key,""),Cur::Pointer);
-            }
-            Row::Size => {
-                ui.text_in(PX,R::new(x0,y,cx-x0-8,h),"размер",t.text);
-                let size=crate::widget_editor::size_label(st,&w);
-                ui.button(R::new(cx,y+4,CW,h-8),&size,"down",Tone::Plain,false,true,Act::GridSizeMenu(id));
             }
             Row::TileColor(label, key, role, legacy) => {
                 use crate::widget_clock_tiles::{TileClock, AUTO};
@@ -921,7 +915,7 @@ mod presentation_tests {
     fn actions(row:&Row)->BTreeSet<&'static str>{
         match row {
             Row::Seg(_,k,_)|Row::Switch(_,k,_)|Row::TileColor(_,k,..)=>[*k].into(),
-            Row::Size=>["size"].into(),Row::Colors=>["color"].into(),
+            Row::Colors=>["color"].into(),
             Row::Faces=>["style"].into(),Row::PhotoAuto(_)=>["photo_auto"].into(),_=>BTreeSet::new()
         }
     }
@@ -943,7 +937,7 @@ mod presentation_tests {
         let mut icons = crate::icons::Icons::new("");
         for kind in ["folder", "clock", "wallclock", "cal", "graph", "btbattery"] {
             let mut w = Widget::new(1, kind);
-            if is_clock(&w) { w.style = "stack".into(); }
+            if is_clock(&w) { w.style = "plain".into(); }
             let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
             st.set.widgets = vec![w.clone()];
             let mut m = crate::menu::MenuState::new("synthetic", 0, 0, "", vec![]);
@@ -959,6 +953,7 @@ mod presentation_tests {
             assert_eq!(has("layer"), is_clock(&w), "{kind}");
             assert_eq!(has("auto"), kind == "wallclock");
             assert!(kind != "wallclock" || has("contrast"));
+            assert_eq!(has("clock_vertical"), is_clock(&w), "{kind}");
             drop(ui);
             // шапка не торчит из-под скругления
             let right = (ww - 5) as usize;
@@ -987,7 +982,7 @@ mod presentation_tests {
     #[test]
     fn all_original_controls_are_present_without_exposing_their_choices_on_open() {
         for kind in KINDS {
-            for st in ["stack","matrix","monoblock","tonal"] {
+            for st in ["plain","stack","matrix","monoblock","tonal"] {
                 for look in ["eq","card","dot","cover"] {
                     for has_plate in [false,true] {
                         let mut w=Widget::new(1,kind.0); w.style=st.into(); w.look=look.into();w.frame=has_plate;w.tile_clock.show_seconds=true;
@@ -1153,7 +1148,7 @@ mod presentation_tests {
                 if matches!(page,Page::Look|Page::Faces) {assert!(!matches!(hit(PAD+40,57),Some(Act::EditBarDrag)));}
                 let has=|key:&str,val:&str|ui.zones.iter().any(|z|matches!(z.act,Act::WSet(_,k,v) if k==key&&v==val));
                 match file{
-                    "clock"=>{assert!(has("_panel","faces"));assert!(has("_panel","color"));assert!(!has("style","monoblock"));assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));assert!(ui.zones.iter().any(|z|matches!(z.act,Act::GridSizeMenu(_))));}
+                    "clock"=>{assert!(has("_panel","faces"));assert!(has("_panel","color"));assert!(!has("style","monoblock"));assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));}
                     "faces"=>{for &(face,_) in crate::widgets::CLOCK_STYLES{assert!(has("style",face));}}
                     "color"=>{for &(key,_) in COLORS{assert!(has("color",key));}assert!(has("hex_focus","")&&has("hex_apply","")&&has("color","wall"));}
                     "player"=>{assert!(PLATES.iter().all(|p|has("plate",p.0)));

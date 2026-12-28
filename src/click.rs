@@ -659,7 +659,6 @@ impl App {
                 }
             }
             Act::EditDone => self.widget_editor_finish(),
-            Act::GridSizeMenu(id) => self.widget_size_menu(id, sid, zone),
             Act::LockField => {}
             _ => {}
         }

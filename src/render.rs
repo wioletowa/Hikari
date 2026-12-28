@@ -811,6 +811,12 @@ impl App {
                 }
             }
         }
+        // карточка папки появилась или вернулась на место: папке под ней исчезнуть или показаться
+        let folder = (s.kind == SKind::Folder).then(|| self.st.folder.as_ref().map(|o| (o.id, o.over.get()))).flatten();
+        if let Some((id, _)) = folder.filter(|f| s.folder_over != f.1) {
+            self.dirty(&SKind::Widget(id));
+        }
+        s.folder_over = folder.is_some_and(|f| f.1);
         let drawn_kind = (!s.closing).then(|| (s.kind.clone(), s.output.clone(), s.w, s.h));
         self.surfs.insert(id, s);
         if let Some((k, out, w, h)) = drawn_kind {

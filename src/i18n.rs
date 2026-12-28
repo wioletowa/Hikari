@@ -145,6 +145,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("нет подключений", "No connected devices"),
     ("горизонтально", "horizontal"),
     ("вертикально", "vertical"),
+    ("простые", "plain"),
     ("раскладка плиток", "tile layout"),
     ("из темы", "from theme"),
     ("цвет часов", "hours color"),

@@ -193,6 +193,7 @@ const GAP: i32 = 10;
 
 /// стили часов (поле style)
 pub const CLOCK_STYLES: &[(&str, &str)] = &[
+    ("plain", "простые"),
     ("stack", "стопка"),
     ("matrix", "Терминал"),
     ("monoblock", "Моноблок"),
@@ -410,6 +411,7 @@ pub(crate) fn clock_fit_with_contrast(
         }
     };
     match style {
+        "plain" => plain(ui, w, &tm, inner, c),
         "stack" => {
             // секунды — третьей строкой вдвое мельче, цветом акцента
             let parts = if w.seconds { 5 } else { 4 };
@@ -442,6 +444,55 @@ pub(crate) fn clock_fit_with_contrast(
             draw_date(ui, y + 2 * h1 + GAP + sh);
         }
         _ => tonal(ui, w, &tm, inner, c, &hm),
+    }
+}
+
+/// простые: одни цифры своим шрифтом, самые крупные для этой рамки; в строку или друг под другом
+fn plain(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, r: R, c: C) {
+    let mut parts = vec![format!("{:02}", hikari_px::time::hour(tm)), format!("{:02}", tm.min)];
+    if w.seconds {
+        parts.push(format!("{:02}", tm.sec));
+    }
+    // мерка — самая широкая цифра: от минуты к минуте размер и место не меняются
+    let probe = font::px(96);
+    let wide = ('0'..='9').max_by_key(|d| ui.f.advance(probe, *d)).unwrap_or('0');
+    let pair = wide.to_string().repeat(2);
+    let (lines, model) = if w.clock_vertical {
+        (parts.clone(), pair)
+    } else {
+        (vec![parts.join(":")], vec![pair; parts.len()].join(":"))
+    };
+    let n = lines.len() as f32;
+    let date_h = if w.clock_date() { (r.h as f32 * 0.16).clamp(14.0, 40.0) } else { 0.0 };
+    let gap = if date_h > 0.0 { date_h * 0.6 } else { 0.0 };
+    let room = r.h as f32 - date_h - gap;
+    // между строками — седьмая часть их высоты
+    let tall = |h: i32| h as f32 * (n + (n - 1.0) / 7.0);
+    let i = ink(ui.f, probe, &model);
+    let k = (r.w as f32 / i.3.max(1) as f32).min(room / tall(i.1.max(1)));
+    let mut size = ((96.0 * k) as i32).clamp(8, 900);
+    while size > 8 {
+        let i = ink(ui.f, font::px(size as u16), &model);
+        if i.3 <= r.w && tall(i.1) <= room {
+            break;
+        }
+        size -= 1;
+    }
+    let face = font::px(size as u16);
+    let i = ink(ui.f, face, &model);
+    let step = i.1 as f32 * 8.0 / 7.0;
+    let cx = r.x + r.w / 2;
+    let top = r.y as f32 + (r.h as f32 - tall(i.1) - date_h - gap) / 2.0;
+    for (n, s) in lines.iter().enumerate() {
+        let own = ink(ui.f, face, s);
+        ui.text(face, cx - own.3 / 2 - own.2, (top + n as f32 * step).round() as i32 - i.0, s, c);
+    }
+    if date_h > 0.0 {
+        let d = date_plain(tm);
+        let own = ink(ui.f, probe, &d);
+        let size = (96.0 * (date_h / own.1.max(1) as f32).min(r.w as f32 / own.3.max(1) as f32)) as i32;
+        let ink_c = ui.t.text_dim;
+        ink_center(ui, font::px(size.clamp(8, 64) as u16), cx, (top + tall(i.1) + gap) as i32, &d, ink_c);
     }
 }
 
@@ -641,6 +692,7 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.h = 0;
         }
         "weather" => w.weather = !w.weather,
+        "clock_vertical" => w.clock_vertical = !w.clock_vertical,
         // «за объектом»: место само; выключили — остаются, где стоят (wallclock.rs)
         "auto" => {
             w.auto = !w.auto;
@@ -671,6 +723,7 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.seconds = d.seconds;
             w.date = d.date;
             w.terminal_black = d.terminal_black;
+            w.clock_vertical = d.clock_vertical;
             w.anim = d.anim;
             w.w = 0;
             w.h = 0;
@@ -2321,6 +2374,50 @@ mod tests {
     use super::*;
 
     /// все виджеты и циферблаты одним листом в обеих темах — снимок по просьбе стенда
+    /// простые часы занимают любую рамку целиком и не вылезают за неё
+    #[test]
+    fn plain_clock_fills_any_frame() {
+        let (sw, sh) = (1500, 760);
+        let mut px = vec![0xff30_2028u32; (sw * sh) as usize];
+        let st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let mut icons = crate::icons::Icons::new("hicolor");
+        let frames = [
+            (0, 0, 520, 164), (530, 0, 164, 164), (700, 0, 340, 164), (1050, 0, 440, 90),
+            (0, 180, 340, 340), (350, 180, 164, 520), (530, 180, 520, 340), (1060, 180, 420, 560), (0, 540, 80, 60),
+        ];
+        for (n, (x, y, w, h)) in frames.into_iter().enumerate() {
+            let mut c = Widget::new(1, "clock");
+            c.style = "plain".into();
+            (c.seconds, c.date) = (n % 4 == 2, Some(n == 4 || n == 7));
+            c.clock_vertical = matches!(n, 1 | 4 | 5 | 7);
+            let mut f = crate::font::Fonts::with(if n % 3 == 1 { "DejaVu Serif" } else { "" });
+            let r = R::new(x, y, w, h);
+            let mut own = vec![0u32; (sw * sh) as usize];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut own, sw, sh), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            clock_fit(&mut ui, &c, r, st.t.text_hi);
+            drop(ui);
+            let (mut x0, mut y0, mut x1, mut y1) = (sw, sh, 0, 0);
+            for (i, p) in own.iter().enumerate().filter(|(_, p)| **p >> 24 > 0) {
+                let (px_, py) = (i as i32 % sw, i as i32 / sw);
+                (x0, y0, x1, y1) = (x0.min(px_), y0.min(py), x1.max(px_ + 1), y1.max(py + 1));
+                px[i] = *p | 0xff00_0000;
+            }
+            let ink = R::new(x0, y0, x1 - x0, y1 - y0);
+            assert_eq!(ink.inter(&r), ink, "{n}: {ink:?} {r:?}");
+            assert!(ink.w * 10 >= r.w * 7 || ink.h * 10 >= r.h * 7, "{n}: пусто {ink:?} {r:?}");
+            // рамка для снимка
+            for (a, b) in (x..x + w).flat_map(|a| [(a, y), (a, y + h - 1)]).chain((y..y + h).flat_map(|b| [(x, b), (x + w - 1, b)])) {
+                px[(b * sw + a) as usize] = 0xff80_6070;
+            }
+        }
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        image::RgbImage::from_raw(sw as u32, sh as u32, rgb).unwrap().save(format!("{dir}/plain-clock.png")).unwrap();
+    }
+
     #[test]
     fn sheet_of_every_widget() {
         let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
@@ -2333,6 +2430,7 @@ mod tests {
         for (style, _) in CLOCK_STYLES {
             add("clock", &|w| w.style = style.to_string());
         }
+        add("clock", &|w| (w.style, w.clock_vertical, w.date) = ("plain".into(), true, Some(false)));
         for (look, _) in MEDIA_LOOKS {
             add("media", &|w| w.look = look.to_string());
         }

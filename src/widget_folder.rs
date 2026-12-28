@@ -7,6 +7,7 @@ use crate::gfx::{Canvas, Img, R};
 use crate::motion::{key, Feel, Motion, CALM, LIVELY, QUICK};
 use crate::ui::{Act, Cur, Ui};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -49,11 +50,13 @@ pub struct Open {
     ran: Option<usize>,
     /// с какого времени закрывается. Щелчок на ходу разворачивает её с того же места
     pub shut: Option<Instant>,
+    /// карточка на экране: закрытая папка под ней не рисуется, она сама в неё и превратилась
+    pub over: Cell<bool>,
     motion: Motion,
 }
 
 pub fn opened(id: u32, from: R) -> Open {
-    Open { id, from, drag: None, ran: None, shut: None, motion: Motion::default() }
+    Open { id, from, drag: None, ran: None, shut: None, over: Cell::new(false), motion: Motion::default() }
 }
 
 pub struct Folder<'a> {
@@ -353,6 +356,10 @@ pub fn widget(ui: &mut Ui, st: &State, w: &Widget, r: R) {
         }
         return;
     }
+    if st.folder.as_ref().is_some_and(|o| o.id == w.id && o.over.get()) {
+        ui.zone(q, Act::FolderOpen(w.id), Cur::Pointer);
+        return;
+    }
     let m = &st.folder_motion;
     let part = |p: u32| w.id.wrapping_mul(8).wrapping_add(p);
     let over = m.one(ui, st, key(part(0), 0), 0.0, if st.folder_over == Some(w.id) { 1.0 } else { 0.0 }, QUICK);
@@ -425,8 +432,14 @@ pub fn draw_screen(ui: &mut Ui, st: &State, w: i32, h: i32) -> (bool, Option<Vec
     if shut {
         let r = between(from, to, e);
         ui.zone(r, Act::FolderOpen(o.id), Cur::Pointer);
-        return (e == 0.0, Some(vec![r]));
+        // вернулась в свою форму: сначала показать папку на столе и только следующим кадром уйти
+        let home = e == 0.0;
+        let gone = home && !o.over.get();
+        o.over.set(!home);
+        ui.anim |= home && !gone;
+        return (gone, Some(vec![r]));
     }
+    o.over.set(true);
     ui.zone(R::new(0, 0, w, h), Act::FolderClose, Cur::Default);
     // пока карточка едет, щелчок где угодно возвращает её обратно
     if e > 0.95 {
@@ -538,6 +551,7 @@ impl App {
             self.destroy(old);
         }
         self.st.folder = Some(opened(id, from));
+        self.dirty_where(|k| matches!(k, SKind::Widget(_)));
         // часть стола: на слое виджетов, под окнами; клавиатуру не берёт
         self.mk(SKind::Folder, &out, Layer::Bottom, "hikari-folder", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
     }
@@ -558,6 +572,7 @@ impl App {
                 self.destroy(id);
             }
             self.st.folder = None;
+            self.dirty_where(|k| matches!(k, SKind::Widget(_)));
         }
     }
 

@@ -159,7 +159,7 @@ fn nine_catalogs_and_plugin_metadata_are_discrete_and_valid() {
         "wallclock",
     ] {
         for style in [
-            "stack", "matrix", "monoblock", "standby", "tonal",
+            "plain", "stack", "matrix", "monoblock", "standby", "tonal",
         ] {
             let mut w = Widget::new(1, k);
             w.style = style.into();

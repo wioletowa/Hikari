@@ -242,7 +242,7 @@ mod tests {
             w.style = style.into();
             assert!(!supports(&w), "{style}");
         }
-        for style in ["stack", "tonal"] {
+        for style in ["plain", "stack", "tonal"] {
             w.style = style.into();
             assert!(supports(&w), "{style}");
         }

@@ -136,7 +136,15 @@ fn looks(st: &State, group: usize) -> Vec<(String, Widget, Span)> {
     };
     for kind in g.2 {
         match *kind {
-            "clock" => CLOCK_STYLES.iter().for_each(|s| add(tr(s.1), new(kind, s.0), None)),
+            "clock" => {
+                for (style, name) in CLOCK_STYLES {
+                    let mut w = new(kind, style);
+                    if *style == "plain" {
+                        (w.seconds, w.date) = (false, Some(false));
+                    }
+                    add(tr(name), w, None);
+                }
+            }
             "graph" => STYLES.iter().for_each(|s| add(tr(s.1), new(kind, s.0), None)),
             "net" => add(tr("сеть"), new(kind, "line"), None),
             "media" => {

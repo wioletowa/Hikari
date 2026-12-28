@@ -7,7 +7,6 @@ mod stage;
 use crate::app::{App, SKind, State};
 use crate::config::Widget;
 use crate::gfx::R;
-use crate::menu::{MAct, MItem, MenuState};
 use crate::ui::Act;
 use crate::widget_layout::{Grid, Position, Preset, Span, MIN_FREE_H, MIN_FREE_W};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
@@ -16,7 +15,6 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 pub(crate) enum Motion {
     Move,
     Edge(u8),
-    Choose(Span),
 }
 
 #[derive(Clone)]
@@ -51,7 +49,6 @@ pub struct Editor {
     gesture: Option<Gesture>,
     view: Option<View>,
     notice: bool,
-    px_preview: Option<(u32, R)>,
     history: Option<history::History>,
     removed_photos: std::collections::BTreeSet<String>,
     last_id: u32,
@@ -101,24 +98,6 @@ fn widget_custom(st: &State, id: u32) -> bool {
         .as_ref()
         .and_then(|l| l.entries.get(&id))
         .is_some_and(|e| is_custom(e.position))
-}
-
-pub(crate) fn size_label(st: &State, w: &Widget) -> String {
-    let custom = st
-        .widget_editor
-        .px_preview
-        .filter(|(id, _)| *id == w.id)
-        .map(|(_, r)| r)
-        .or_else(|| {
-            widget_custom(st, w.id)
-                .then(|| st.widget_frames.get(&w.id).map(|(_, r)| *r))
-                .flatten()
-        });
-    if let Some(r) = custom {
-        return format!("{}×{} px", r.w, r.h);
-    }
-    let s = actual_span(st, w);
-    format!("{}×{}", s.w, s.h)
 }
 
 pub(crate) fn resize_moved(edge: u8, dx: f64, dy: f64) -> bool {
@@ -305,12 +284,6 @@ fn calculate(
             let (x, y) = anchored(g.from, edge, w, h);
             (span, x, y, false)
         }
-        Motion::Choose(span) => {
-            if !spec.fits(grid, span) {
-                return None;
-            }
-            (span, g.from.x, g.from.y, false)
-        }
     };
     Some((span, grid.propose(span, x, y, free, &others)))
 }
@@ -466,7 +439,7 @@ impl App {
             self.press = None;
         }
         let e = &mut self.st.widget_editor;
-        e.gesture = None; e.view = None; e.px_preview = None; e.notice = false;
+        e.gesture = None; e.view = None; e.notice = false;
         self.dirty(&SKind::EditStage);
     }
 
@@ -512,7 +485,6 @@ impl App {
         };
         let id = g.id;
         let output = g.output.clone();
-        let mut px_preview = None;
         if g.over {
             self.st.widget_editor.view = None;
             self.st.widget_editor.notice = false;
@@ -520,7 +492,6 @@ impl App {
             return;
         }
         let view = calculate(&self.st, &g, self.mods.shift).map(|(span, mut p)| {
-            px_preview = p.target.filter(|(pos, _)| is_custom(*pos)).map(|(_, r)| (id, r));
             let auto = p.target.and_then(|(pos, _)| {
                 self.st.set.widgets.iter().find(|w| w.id == id && keeps_auto(w, g.motion, pos)).cloned()
             });
@@ -533,7 +504,6 @@ impl App {
             }
             View { target: p.target.map(|(_, r)| r) }
         });
-        self.st.widget_editor.px_preview = px_preview;
         self.st.widget_editor.notice = view.as_ref().is_none_or(|v| v.target.is_none());
         self.st.widget_editor.view = view;
         self.dirty(&SKind::EditStage);
@@ -557,7 +527,6 @@ impl App {
             return;
         };
         self.st.widget_editor.view = None;
-        self.st.widget_editor.px_preview = None;
         self.st.widget_editor.notice = false;
         self.dirty(&SKind::EditStage);
         if g.over {
@@ -585,16 +554,6 @@ impl App {
         self.st.widget_editor.notice = !self.widget_apply_gesture(&g, shift);
         self.select_widget(g.id);
         self.media_sync();
-    }
-    pub(crate) fn widget_editor_size(&mut self, id: u32, span: Span) {
-        let Some((output, from)) = self.st.widget_frames.get(&id).cloned() else {
-            return;
-        };
-        self.st.widget_editor.notice = !self.widget_apply_gesture(
-            &Gesture::new(id, output, from, Motion::Choose(span)),
-            false,
-        );
-        self.dirty(&SKind::EditStage);
     }
     pub(crate) fn widget_editor_key(&mut self, e: &KeyEvent) {
         if !self.st.editing {
@@ -832,46 +791,6 @@ impl App {
         self.widget_history_note();
     }
 
-    pub(crate) fn widget_size_menu(&mut self, id: u32, sid: u32, zone: R) {
-        let Some(w) = self.st.set.widgets.iter().find(|w| w.id == id) else {
-            return;
-        };
-        let spec = crate::widget_runtime::span_spec(&self.st, w);
-        let cur = (!widget_custom(&self.st, id)).then(|| actual_span(&self.st, w));
-        let Some(s) = self.surfs.get(&sid) else {
-            return;
-        };
-        let frame = self.st.widget_frames.get(&id);
-        let mut items = vec![];
-        let Some(grid) = frame.and_then(|(o, _)| self.st.widget_grids.get(o)) else {
-            return;
-        };
-        for span in spec.allowed.iter().copied().filter(|&s| spec.fits(grid, s)) {
-            let mut item = MItem::new(
-                &format!("{}×{}", span.w, span.h),
-                "",
-                MAct::WidgetSpan(id, span),
-            )
-            .check(Some(span) == cur);
-            item.enabled = frame.is_some_and(|(output, from)| {
-                calculate(
-                    &self.st,
-                    &Gesture::new(id, output.clone(), *from, Motion::Choose(span)),
-                    false,
-                )
-                .is_some_and(|(_, p)| p.target.is_some())
-            });
-            items.push(item);
-        }
-        let m = MenuState::new(
-            &s.output,
-            s.margin.0 + zone.x,
-            s.margin.1 + zone.bottom(),
-            "размер",
-            items,
-        );
-        self.open_menu(m);
-    }
     pub(crate) fn widget_place_by(&mut self, w: Widget, source: Option<u32>) -> bool {
         self.widget_place(w, source, None)
     }
@@ -1035,10 +954,6 @@ mod tests {
             assert!(is_custom(p));
             assert_eq!(r, expected);
             st.widget_frames.insert(1, (g.output, r));
-            assert_eq!(
-                size_label(&st, &st.set.widgets[0]),
-                format!("{}×{} px", r.w, r.h)
-            );
         }
     }
 
@@ -1115,8 +1030,6 @@ mod tests {
         g.from = frame;
         g.dx = -1000;
         assert_eq!(calculate(&st, &g, true).unwrap().1.target.unwrap().1.w, MIN_FREE_W);
-        g.motion = Motion::Choose(Span::new(2,1));
-        assert!(calculate(&st, &g, false).is_none());
     }
 
     #[test]
@@ -1172,13 +1085,6 @@ mod tests {
         g.dx = 17;
         let (_, snapped) = calculate(&st, &g, false).unwrap();
         assert!(matches!(snapped.target.unwrap().0, Position::Grid { .. }));
-        g.motion = Motion::Choose(Span::new(2, 2));
-        g.dx = 0;
-        g.dy = 0;
-        assert!(commit_gesture(&mut st, &g, true)); // меню использует сетку даже с Shift
-        let (pos, snapped) = result(&st, &grid);
-        assert!(matches!(pos, Position::Grid { .. }));
-        assert_eq!((snapped.w, snapped.h), grid.size(Span::new(2, 2)).unwrap());
     }
 
     #[test]
@@ -1290,7 +1196,6 @@ mod tests {
             st.widget_frames.insert(id, (out.into(), r));
             assert_eq!(actual_span(&st, &w), span);
             for motion in [
-                Motion::Choose(span),
                 Motion::Edge(0),
                 Motion::Edge(1),
                 Motion::Edge(2),
@@ -1320,12 +1225,7 @@ mod tests {
         st.set.widgets = vec![w.clone()];
         let former = g.rect(1, 1, Span::new(2, 1)).unwrap();
         st.widget_frames.insert(1, ("fixture".into(), former));
-        let gesture = Gesture::new(1, "fixture".into(), former, Motion::Choose(Span::new(2, 1)));
-        assert!(calculate(&st, &gesture, false).is_none());
-        let grip = Gesture {
-            motion: Motion::Edge(3),
-            ..gesture
-        };
+        let grip = Gesture::new(1, "fixture".into(), former, Motion::Edge(3));
         if let Some((s, _)) = calculate(&st, &grip, false) {
             assert!(crate::widget_runtime::span_spec(&st, &w).fits(&g, s));
         }

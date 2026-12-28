@@ -146,6 +146,8 @@ pub struct Surf {
     pub born: Instant,
     /// вход и выход редактора виджетов: слои, которые двигает композитор
     pub layers: Option<crate::widget_editor::layers::Layers>,
+    /// папка: закрытая под этой карточкой сейчас спрятана
+    pub folder_over: bool,
     pub viewport: Option<wp_viewport::WpViewport>,
     pub margin: (i32, i32),
     /// отложенный сдвиг при ресайзе `(x, y, w, h, к_правому, к_нижнему)`: применяется
@@ -1727,6 +1729,7 @@ impl App {
                 closing: false,
                 born: Instant::now(),
                 layers: None,
+                folder_over: false,
                 viewport,
                 margin: (margin.3, margin.0),
                 pending_margin: None,

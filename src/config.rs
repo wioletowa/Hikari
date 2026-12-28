@@ -120,6 +120,9 @@ pub struct Widget {
     pub folder: crate::widget_folder::Set,
     #[serde(default, skip_serializing_if = "visual_default")]
     pub visual: crate::widget_viz::Visual,
+    /// простые часы: минуты под часами
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clock_vertical: bool,
     #[serde(default, deserialize_with = "crate::widget_photo::read_album", skip_serializing_if = "crate::widget_photo::Album::empty")]
     pub photo: crate::widget_photo::Album,
     /// Bluetooth: дополнить сетку до четырёх мест, пока есть подключённое устройство.
@@ -171,6 +174,7 @@ impl Default for Widget {
             pixel_art: false,
             tile_clock: Default::default(),
             visual: Default::default(),
+            clock_vertical: false,
             folder: Default::default(),
             photo: Default::default(),
             bt_fixed_slots: false,

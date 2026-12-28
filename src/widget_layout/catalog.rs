@@ -103,6 +103,11 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
             (true, true) => S::new((1, 3), &[(1, 3), (2, 6)], (48, 144)),
         },
         ("btbattery", _) => S::new((1, 1), &[(1, 1)], (36, 32)),
+        // цифры сами встают под рамку: годится любая
+        ("clock" | "wallclock", "plain") => {
+            let all: Vec<(u8, u8)> = (1..=6).flat_map(|h| (1..=12).map(move |w| (w, h))).collect();
+            S::new(if widget.clock_vertical { (2, 2) } else { (3, 1) }, &all, (48, 40))
+        }
         ("clock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2)], (138, 120)),
         // Терминал сохраняет все прежние размеры Matrix, в том числе старые 2×1.
         ("clock", "matrix" | "terminal") => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (124, 76)),

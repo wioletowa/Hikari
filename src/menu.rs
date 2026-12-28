@@ -15,7 +15,6 @@ pub enum MAct {
     Tray(String, String, i32),
     Widget(u32, &'static str, String),
     WidgetDel(u32),
-    WidgetSpan(u32, crate::widget_layout::Span),
     MoveToWs(u64, u64),
     Dock(String, &'static str),
     /// смешанный трей: закрепить или открепить программу (ключ — popups::tray_key)
@@ -430,14 +429,13 @@ impl App {
     }
 
     pub fn menu_act(&mut self, a: MAct) {
-        let widget = matches!(a, MAct::WidgetSpan(..) | MAct::Widget(..) | MAct::WidgetDel(_));
+        let widget = matches!(a, MAct::Widget(..) | MAct::WidgetDel(_));
         self.run_menu_act(a);
         if widget { self.widget_history_note(); }
     }
 
     fn run_menu_act(&mut self, a: MAct) {
         match a {
-            MAct::WidgetSpan(id,span) => self.widget_editor_size(id,span),
             MAct::MoveToWs(id, target) => {
                 let wm = &self.st.wm;
                 if let Some(ws) = wm.ws.iter().find(|x| x.id == target) {

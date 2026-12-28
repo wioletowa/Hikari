@@ -236,7 +236,12 @@ impl crate::app::App {
             }
             "edit" => {
                 self.close_all();
-                self.set_editing(!self.st.editing);
+                // выход любым путём сохраняет
+                if self.st.editing {
+                    self.widget_editor_finish();
+                } else {
+                    self.set_editing(true);
+                }
             }
             "reload" => {
                 if self.save_now().is_err() {
