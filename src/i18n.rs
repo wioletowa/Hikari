@@ -131,7 +131,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("автопозиция", "Auto-position"),
     ("показывать дату", "Show date"),
     ("цвет цифр", "Digit color"),
-    ("размещение", "Placement"),
     ("оформление", "Appearance"),
     ("циферблат", "Clock face"),
     ("Терминал", "Terminal"),

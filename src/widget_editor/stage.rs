@@ -274,7 +274,7 @@ pub fn board(ui: &mut Ui, s: &Stage, wall: Option<&Img>) {
         Some(img) => ui.cv.image_smooth(img, d, 1.0),
         None => ui.cv.fill(d, t.bg.alpha(1.0)),
     });
-    ui.cv.smooth_rect(d, 32.0, CLEAR, C(0xffffffff).alpha(0.28), 1.5);
+    ui.cv.smooth_rect(d, 32.0, CLEAR, C(0xffffffff).alpha(0.28), 1.0);
 }
 
 /// ручки по серединам сторон: зона и капсула
@@ -351,22 +351,6 @@ pub fn landing(ui: &mut Ui, s: &Stage, [x, y, w, h]: [f32; 4], a: f32, lit: f32)
     // тёмный кант держит рамку видимой и на светлом виджете
     ui.cv.smooth_rect(R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), rad + 1.0, CLEAR, C(0xff000000).alpha(0.35 * a), 1.0);
     ui.cv.smooth_rect(r, rad, ink.alpha(lit * a), ink.alpha(0.95 * a), 2.0);
-}
-
-/// размер на рамке: «3×2»
-pub fn chip(ui: &mut Ui, [x, y, w, h]: [f32; 4], text: &str, a: f32) {
-    let t = ui.t;
-    let cw = ui.w(PX, text) + 28;
-    let r = R::new((x + w / 2.0) as i32 - cw / 2, (y + h / 2.0) as i32 - 17, cw, 34);
-    blob(ui, r, 17, t.bg.alpha(0.92 * a));
-    ui.text_center(PX, r, text, t.text_hi.fade(a));
-}
-
-/// откуда начали растягивать
-pub fn origin(ui: &mut Ui, s: &Stage, r: R, a: f32) {
-    let r = s.put(r);
-    let rad = s.rad(26.0).min(r.w.min(r.h) as f32 / 2.0);
-    ui.cv.smooth_rect(r, rad, C(0xff000000).alpha(0.10 * a), C(0xffffffff).alpha(0.60 * a), 1.0);
 }
 
 /// расстояние между рамками, 0 — касаются или пересекаются

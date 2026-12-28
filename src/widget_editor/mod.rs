@@ -43,8 +43,6 @@ impl Gesture {
 #[derive(Default)]
 struct View {
     target: Option<R>,
-    /// новый размер словами: «3×2» или в пикселях
-    label: String,
 }
 
 #[derive(Default)]
@@ -532,11 +530,7 @@ impl App {
                     }
                 }
             }
-            let label = match px_preview {
-                Some((_, r)) => format!("{}×{}", r.w, r.h),
-                None => format!("{}×{}", span.w, span.h),
-            };
-            View { target: p.target.map(|(_, r)| r), label }
+            View { target: p.target.map(|(_, r)| r) }
         });
         self.st.widget_editor.px_preview = px_preview;
         self.st.widget_editor.notice = view.as_ref().is_none_or(|v| v.target.is_none());

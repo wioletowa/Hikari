@@ -1,6 +1,7 @@
-// Панель виджета: текущее оформление и размещение, подробности только по выбору.
+// Панель виджета: оформление, под ним размер и слой; подробности только по выбору.
 use crate::app::State;
 use crate::config::Widget;
+use crate::ctlpanel::blob;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Tone, Ui};
@@ -23,7 +24,6 @@ const LAYERS: &[(&str, &str)] = &[("clock", "над обоями"), ("wallclock"
 /// строки раскладки: одна и та же для размера и для рисования
 enum Row {
     Head,
-    Tabs,
     StyleLink,
     InkLink(&'static str, &'static str),
     PlateLink,
@@ -199,7 +199,7 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    Look, Place, Faces, Ink(&'static str), Choice(&'static str), Font,
+    Look, Faces, Ink(&'static str), Choice(&'static str), Font,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -214,12 +214,11 @@ impl Default for Nav {
     fn default() -> Self { Self { page: Page::Look, part: 0, plate_open:false, height: 704 } }
 }
 impl Nav {
-    pub fn detail(self) -> bool { !matches!(self.page, Page::Look | Page::Place) }
+    pub fn detail(self) -> bool { self.page != Page::Look }
     pub fn go(&mut self, w: &Widget, cmd: &'static str) {
         match cmd {
             "next" => { self.part = self.part.saturating_add(1); return; },
             "prev" => { self.part = self.part.saturating_sub(1); return; },
-            "place" => self.page = Page::Place,
             "font" if crate::widget_fonts::supports(w) => self.page = Page::Font,
             "faces" => self.page = Page::Faces,
             "plate" => { self.plate_open=!self.plate_open; self.part=0; return; }
@@ -231,12 +230,8 @@ impl Nav {
     }
 }
 
-fn category(r: &Row) -> Page {
-    match r {
-        Row::Size | Row::Seg(_, "layer", _) | Row::Switch(_, "auto" | "contrast", _) => Page::Place,
-
-        _ => Page::Look,
-    }
+fn placing(r: &Row) -> bool {
+    matches!(r, Row::Size | Row::Seg(_, "layer", _) | Row::Switch(_, "auto" | "contrast", _))
 }
 
 fn ink_key(r: &Row) -> Option<(&'static str, &'static str)> {
@@ -257,8 +252,7 @@ fn choices(key:&str)->(&'static str,&'static str,&'static [(&'static str,&'stati
     }
 }
 fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
-    let single = w.kind == "btbattery";
-    let page = if single && nav.page == Page::Place { Page::Look } else { nav.page };
+    let page = nav.page;
     let mut top = vec![Row::Head];
     let mut body = Vec::new();
     let mut end = Vec::new();
@@ -280,34 +274,32 @@ fn layout(w: &Widget, contrast: bool, nav: Nav, font_count: usize) -> Vec<Row> {
             let (_,key,list)=choices(key);
             body.extend(list.iter().map(|(value,name)|Row::Opt(key,value,name)));
         }
-        Page::Look | Page::Place => {
-            if !single { top.push(Row::Tabs); }
+        Page::Look => {
             for r in rows(w, contrast) {
                 if matches!(r, Row::Head | Row::Foot | Row::Sec(_)) {continue;}
-                let cat = category(&r);
-                if page==Page::Look {
-                    match &r {
-                        Row::Seg(_, "look", _) => {body.push(Row::StyleLink);continue;}
-                        Row::Seg(_, "progress", _) => {body.push(Row::ChoiceLink("полоса прогресса","progress"));continue;}
-                        Row::Seg(label,key @ ("plate_shape"|"plate_tone"|"plate_shadow"),_) => {
-                            if nav.plate_open {body.push(Row::ChoiceLink(label,key));}
-                            continue;
-                        }
-                        _=>{}
+                match &r {
+                    Row::Seg(_, "look", _) => {body.push(Row::StyleLink);continue;}
+                    Row::Seg(_, "progress", _) => {body.push(Row::ChoiceLink("полоса прогресса","progress"));continue;}
+                    Row::Seg(label,key @ ("plate_shape"|"plate_tone"|"plate_shadow"),_) => {
+                        if nav.plate_open {body.push(Row::ChoiceLink(label,key));}
+                        continue;
                     }
+                    _=>{}
                 }
-                if page == Page::Look && matches!(r, Row::Switch(_, "frame", _)) {
+                if matches!(r, Row::Switch(_, "frame", _)) {
                     body.push(Row::PlateLink); continue;
                 }
-                if cat != page && !single { continue; }
                 if matches!(r, Row::Faces) { body.push(Row::StyleLink); }
                 else if let Some((label, key))=ink_key(&r) { body.push(Row::InkLink(label,key)); }
                 else { body.push(r); }
             }
-            if page == Page::Look && crate::widget_fonts::supports(w) {
+            if crate::widget_fonts::supports(w) {
                 let pos = body.iter().position(|r| matches!(r, Row::PlateLink)).unwrap_or(body.len());
                 body.insert(pos, Row::FontLink);
             }
+            // где и какого размера — после оформления
+            let (place, look): (Vec<_>, Vec<_>) = body.into_iter().partition(placing);
+            body = look.into_iter().chain(place).collect();
             end.push(Row::Foot);
         }
     }
@@ -363,7 +355,6 @@ fn row_h(r: &Row, _w: &Widget) -> i32 {
     match r {
         Row::Head => 42,
         Row::Sec(_) => 28,
-        Row::Tabs => 44,
         Row::StyleLink => 82,
         Row::Plates => 72,
         Row::ChoiceLink(_, "plate_shape" | "plate_tone" | "plate_shadow") => 34,
@@ -433,8 +424,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     Page::Faces => "циферблат", Page::Ink(_) => "цвет", Page::Font => "шрифт",
                     Page::Choice(key)=>choices(key).0, _ => name_of(KINDS,&w.kind),
                 };
-                let head=R::new(1,1,fr.w-2,h-1);
-                ui.cv.fill(head,t.surface);
+                // шапка срезана по углам самого окошка и доходит до его края
+                let head=R::new(0,0,fr.w,h);
+                ui.cv.rounded(fr,crate::gfx::auto_radius(fr,4),|cv| cv.fill(head,t.surface));
                 ui.zone(head,Act::EditBarDrag,Cur::Grab);
                 // Видимая ручка не отбирает место у названия; вся пустая шапка за неё работает.
                 for j in 0..2 {for i in 0..3 {
@@ -448,20 +440,6 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     ui.text_in(crate::font::px(14),R::new(52+tw,0,(LW-112-tw).max(0),h),"настройки виджета",t.text_dim);
                 }
                 ui.button(R::new(fr.w-39,3,36,h-6),"","close",Tone::Ghost,false,true,set("close",""));
-            }
-            Row::Tabs => {
-                let page = st.menu.as_ref()?.nav.page;
-                let (names, cmds, active) =
-                    (["оформление","размещение"],["look","place"],usize::from(page == Page::Place));
-                ui.cv.fill(R::new(1,y+h-5,fr.w-2,1),t.border);
-                for i in 0..2 {
-                    let r=R::new(x0+i as i32*124,y,124,h-4);
-                    let on=i==active;
-                    if ui.hover(r) { ui.cv.fill(r.inset(2),t.surface_hi); }
-                    ui.text_center(PX,r,names[i],if on {t.text_hi} else {t.text_dim});
-                    if on { ui.cv.fill(R::new(r.x,r.bottom()-2,r.w,2),t.red); }
-                    ui.zone(r,set("_panel",cmds[i]),Cur::Pointer);
-                }
             }
             Row::StyleLink => {
                 let r=R::new(x0,y+6,LW,h-12);
@@ -512,13 +490,13 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     "wall" => "из обоев", "" | "auto" => "из темы", s if s.starts_with('#') => s,
                     s => name_of(COLORS, s),
                 };
-                if ui.hover(r) {ui.cv.fill(r,t.surface_hi);}
+                if ui.hover(r) {blob(ui,r,10,t.surface_hi);}
                 let title = if *key=="color" && is_clock(&w) {"цвет цифр"} else {*label};
                 ui.text_in(PX,R::new(x0,y,LW/2,h),title,t.text);
                 let tw=ui.f.width(PX,crate::i18n::tr(name)).min(LW/2-34);
                 let xx=r.right()-28-tw;
-                ui.cv.fill(R::new(xx-21,r.cy()-7,14,14),t.text_dim);
-                ui.cv.fill(R::new(xx-20,r.cy()-6,12,12),ink);
+                blob(ui,R::new(xx-21,r.cy()-7,14,14),7,t.text_dim);
+                blob(ui,R::new(xx-20,r.cy()-6,12,12),6,ink);
                 ui.text_in(PX,R::new(xx,y,tw+3,h),name,t.text_hi);
                 ui.cv.icon_in("right",R::new(r.right()-19,y,19,h),2,t.text_dim);
                 ui.zone(r,set("_panel",key),Cur::Pointer);
@@ -526,7 +504,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             }
             Row::FontLink => {
                 let r = R::new(x0, y, LW, h - 1);
-                if ui.hover(r) { ui.cv.fill(r, t.surface_hi); }
+                if ui.hover(r) { blob(ui,r,10,t.surface_hi); }
                 ui.text_in(PX, R::new(x0, y, 147, h), "шрифт", t.text);
                 let name = crate::widget_fonts::label(&w.font_family);
                 let limit = LW - 180;
@@ -544,9 +522,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let name = &menu.widget_fonts.options[*i];
                 let r = R::new(x0, y+1, LW, h-2);
                 let on = name.eq_ignore_ascii_case(&w.font_family);
-                if on || ui.hover(r) { ui.cv.fill(r, t.surface_hi); }
+                if on || ui.hover(r) { blob(ui,r,10,t.surface_hi); }
                 if on {
-                    ui.cv.fill(R::new(x0, r.y, 3, r.h), t.red);
+                    blob(ui, R::new(x0, r.y+8, 3, r.h-16), 1, t.red);
                     ui.cv.icon_in("check", R::new(r.right()-33,r.y,28,r.h), 2, t.red);
                 }
                 ui.cv.text_in(ui.f, PX, R::new(r.x+12,y,LW-55,h),
@@ -593,7 +571,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             Row::PlateMore => {
                 let r=R::new(x0,y,LW,h);
                 let open=menu.nav.plate_open;
-                if ui.hover(r){ui.cv.fill(r,t.surface_hi);}
+                if ui.hover(r){blob(ui,r,10,t.surface_hi);}
                 ui.text_in(PX,R::new(x0,y,LW-150,h),"настроить вручную",t.text);
                 if plate_preset(&w).is_none() {
                     ui.text_right(PX,R::new(r.right()-150,y,112,h),"своя",t.text_hi);
@@ -608,7 +586,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let sub=key.starts_with("plate_");
                 let ind=if sub{10}else{0};
                 let value:String=label2.into();
-                if sub || ui.hover(r){ui.cv.fill(r,if ui.hover(r){t.surface_hi}else{t.surface});}
+                if sub || ui.hover(r){blob(ui,r,10,if ui.hover(r){t.surface_hi}else{t.surface});}
                 ui.text_in(PX,R::new(x0+ind,y,153-ind,h),label,if sub{t.text_dim}else{t.text});
                 ui.text_right(PX,R::new(x0+157,y,LW-187-ind,h),&value,t.text_hi);
                 ui.cv.icon_in("right",R::new(r.right()-19-ind,y,18,h),2,t.text_dim);
@@ -616,15 +594,15 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             }
             Row::Opt(key,value,name) => {
                 let r=R::new(x0,y+2,LW,h-4); let on=*value==cur(&w,key);
-                if on || ui.hover(r){ui.cv.fill(r,if on{t.surface_hi}else{t.surface});}
-                if on{ui.cv.fill(R::new(x0,r.y,3,r.h),t.red);ui.cv.icon_in("check",R::new(r.right()-33,r.y,28,r.h),2,t.red);}
+                if on || ui.hover(r){blob(ui,r,10,if on{t.surface_hi}else{t.surface});}
+                if on{blob(ui,R::new(x0,r.y+8,3,r.h-16),1,t.red);ui.cv.icon_in("check",R::new(r.right()-33,r.y,28,r.h),2,t.red);}
                 ui.text_in(PX,R::new(r.x+12,y,LW-55,h),name,t.text);
                 ui.zone(r,set(key,value),Cur::Pointer);
             }
             Row::Face(k) => {
                 let r=R::new(x0,y+2,LW,h-4); let on=*k==crate::widgets::clock_style_of(&w);
-                if on || ui.hover(r) {ui.cv.fill(r,if on{t.surface_hi}else{t.surface});}
-                if on { ui.cv.fill(R::new(x0,y+2,3,r.h),t.red); ui.cv.icon_in("check",R::new(r.right()-32,r.y,28,r.h),2,t.red); }
+                if on || ui.hover(r) {blob(ui,r,10,if on{t.surface_hi}else{t.surface});}
+                if on { blob(ui,R::new(x0,r.y+8,3,r.h-16),1,t.red); ui.cv.icon_in("check",R::new(r.right()-32,r.y,28,r.h),2,t.red); }
                 ui.text_in(PX,R::new(x0+13,y,LW-58,h),name_of(CLOCK_STYLES,k),if on {t.text_hi}else{t.text});
                 ui.zone(r,set("style",k),Cur::Pointer);
             }
@@ -645,7 +623,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             Row::Switch(label, key, on) => {
                 let r=R::new(x0,y,LW,h);
                 let label=if *key=="date"{"показывать дату"}else if *key=="auto"{"автопозиция"}else{*label};
-                if ui.hover(r){ui.cv.fill(r,t.surface_hi);}
+                if ui.hover(r){blob(ui,r,10,t.surface_hi);}
                 ui.text_in(PX, R::new(x0, y, LW-56, h), label, t.text);
                 switch(ui, R::new(x0+LW-36,r.cy()-10,36,20), *on);
                 ui.zone(r,set(key,""),Cur::Pointer);
@@ -872,9 +850,9 @@ fn seg(
             let on = *k == now;
             let hov = ui.hover(s);
             if on {
-                ui.cv.fill(s.inset(2), t.red);
+                blob(ui, s.inset(2), s.h / 2 - 2, t.red);
             } else if hov {
-                ui.cv.fill(s.inset(2), t.surface_hi);
+                blob(ui, s.inset(2), s.h / 2 - 2, t.surface_hi);
             }
             ui.text_center(PX, s, nm, if on { t.on_accent } else { t.text });
             ui.zone(s, Act::WSet(id, key, k), Cur::Pointer);
@@ -890,7 +868,7 @@ fn seg(
     for (b, icon, v) in [(l, "left", prev), (rr, "right", next)] {
         let hov = ui.hover(b);
         if hov {
-            ui.cv.fill(b.inset(2), t.surface_hi);
+            blob(ui, b.inset(2), 11, t.surface_hi);
         }
         ui.cv.icon(
             icon,
@@ -909,7 +887,7 @@ fn seg(
     );
 }
 
-/// переключатель: дорожка и пиксельный бегунок
+/// переключатель: дорожка и круглый бегунок
 fn switch(ui: &mut Ui, r: R, on: bool) {
     let t = ui.t;
     let hov = ui.hover(r);
@@ -928,8 +906,10 @@ fn switch(ui: &mut Ui, r: R, on: bool) {
     );
     let k = r.h - 8;
     let kx = if on { r.right() - 4 - k } else { r.x + 4 };
-    ui.cv.fill(
+    blob(
+        ui,
         R::new(kx, r.y + 4, k, k),
+        k / 2,
         if on { t.on_accent } else { t.text_dim },
     );
 }
@@ -954,8 +934,39 @@ mod presentation_tests {
         photo.photo.set_interval_mode("custom");
         assert!(layout(&photo, true, nav, 0).iter().any(|r| matches!(r, Row::PhotoAuto(true))));
         assert!(size(&photo, nav, 0).1 <= nav.height);
-        assert!(layout(&photo, true, Nav {page: Page::Place, ..nav}, 0)
-            .iter().all(|r| !matches!(r, Row::PhotoAuto(_))));
+    }
+
+    /// настройки одной страницей: слой, место и размер — под оформлением
+    #[test]
+    fn panel_looks() {
+        let mut fonts = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("");
+        for kind in ["folder", "clock", "wallclock", "cal", "graph", "btbattery"] {
+            let mut w = Widget::new(1, kind);
+            if is_clock(&w) { w.style = "stack".into(); }
+            let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            st.set.widgets = vec![w.clone()];
+            let mut m = crate::menu::MenuState::new("synthetic", 0, 0, "", vec![]);
+            (m.widget, m.panel) = (Some(1), Some(w.clone()));
+            let (ww, hh) = crate::menu::size(&m, &mut fonts);
+            let hh = hh + 4;
+            st.menu = Some(m);
+            let mut px = vec![0u32; (ww * hh) as usize];
+            let mut ui = Ui {cv: crate::gfx::Canvas::new(&mut px, ww, hh), f: &mut fonts, ic: &mut icons, t: st.t,
+                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr};
+            crate::menu::draw(&mut ui, &st, ww, hh).unwrap();
+            let has = |key: &str| ui.zones.iter().any(|z| matches!(z.act, Act::WSet(_, k, _) if k == key));
+            assert_eq!(has("layer"), is_clock(&w), "{kind}");
+            assert_eq!(has("auto"), kind == "wallclock");
+            assert!(kind != "wallclock" || has("contrast"));
+            drop(ui);
+            // шапка не торчит из-под скругления
+            let right = (ww - 5) as usize;
+            assert_eq!((px[2] >> 24, px[ww as usize * 2 + 1] >> 24, px[right - 2] >> 24), (0, 0, 0), "{kind}");
+            let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { continue };
+            let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+            image::RgbImage::from_raw(ww as u32, hh as u32, rgb).unwrap().save(format!("{dir}/wpanel-{kind}.png")).unwrap();
+        }
     }
 
     #[test]
@@ -982,7 +993,7 @@ mod presentation_tests {
                         let mut w=Widget::new(1,kind.0); w.style=st.into(); w.look=look.into();w.frame=has_plate;w.tile_clock.show_seconds=true;
                         let before:BTreeSet<_>=rows(&w,true).iter().flat_map(actions).collect();
                         let mut seen=BTreeSet::new();
-                        for page in [Page::Look,Page::Place,Page::Faces,
+                        for page in [Page::Look,Page::Faces,
                               Page::Ink("color"),Page::Ink("tile_hour_color"),Page::Ink("tile_minute_color"),Page::Ink("tile_second_color"),
                               Page::Choice("look_media"),Page::Choice("progress"),
                               Page::Choice("plate_shape"),Page::Choice("plate_tone"),Page::Choice("plate_shadow")] {
@@ -1009,10 +1020,8 @@ mod presentation_tests {
         }
         let mut w=Widget::new(2,"clock");w.style="monoblock".into();
         let original=w.clone();let mut nav=Nav::default();
-        for cmd in ["faces","look","color","look","place"]{nav.go(&w,cmd);}
+        for cmd in ["faces","look","color","look"]{nav.go(&w,cmd);}
         assert_eq!(w,original);
-        let b=Widget::new(3,"btbattery");
-        assert!(!layout(&b,true,Nav::default(),0).iter().any(|r|matches!(r,Row::Tabs)));
     }
 
     #[test]
@@ -1126,7 +1135,7 @@ mod presentation_tests {
             for (file,w,page,plate) in [
                 ("clock",&clock,Page::Look,false),("faces",&clock,Page::Faces,false),
                 ("color",&clock,Page::Ink("color"),false),
-                ("place",&clock,Page::Place,false),("player",&player,Page::Look,true),
+                ("player",&player,Page::Look,true),
                 ("playerstyle",&player,Page::Choice("look_media"),false)
             ] {
                 let mut m=crate::menu::MenuState::new("synthetic",0,0,"",crate::widgets::widget_menu(w));
@@ -1141,13 +1150,12 @@ mod presentation_tests {
                 let hit=|x:i32,y:i32| ui.zones.iter().rev().find(|z|z.r.contains(x as f64,y as f64)).map(|z|&z.act);
                 assert_eq!(hit(ww-62,21),Some(&Act::EditBarDrag),"шапку можно тащить на любой странице");
                 assert!(matches!(hit(ww-20,21),Some(Act::WSet(_,"close",""))));
-                if matches!(page,Page::Look|Page::Place|Page::Faces) {assert!(!matches!(hit(PAD+40,57),Some(Act::EditBarDrag)));}
+                if matches!(page,Page::Look|Page::Faces) {assert!(!matches!(hit(PAD+40,57),Some(Act::EditBarDrag)));}
                 let has=|key:&str,val:&str|ui.zones.iter().any(|z|matches!(z.act,Act::WSet(_,k,v) if k==key&&v==val));
                 match file{
-                    "clock"=>{assert!(has("_panel","faces"));assert!(has("_panel","color"));assert!(!has("style","monoblock"));}
+                    "clock"=>{assert!(has("_panel","faces"));assert!(has("_panel","color"));assert!(!has("style","monoblock"));assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));assert!(ui.zones.iter().any(|z|matches!(z.act,Act::GridSizeMenu(_))));}
                     "faces"=>{for &(face,_) in crate::widgets::CLOCK_STYLES{assert!(has("style",face));}}
                     "color"=>{for &(key,_) in COLORS{assert!(has("color",key));}assert!(has("hex_focus","")&&has("hex_apply","")&&has("color","wall"));}
-                    "place"=>{assert!(has("layer","clock")&&has("auto","")&&has("contrast",""));assert!(ui.zones.iter().any(|z|matches!(z.act,Act::GridSizeMenu(_))));}
                     "player"=>{assert!(PLATES.iter().all(|p|has("plate",p.0)));
                         for cmd in ["look_media","progress","color","plate","plate_shape","plate_shadow","plate_tone"]{assert!(has("_panel",cmd),"{cmd}");}assert!(has("frame","")&&has("label",""));}
                     "playerstyle"=>{for &(kind,_) in crate::widgets::MEDIA_LOOKS{assert!(has("look",kind));}}

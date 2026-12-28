@@ -384,7 +384,13 @@ impl App {
                     let (k, fin) = reveal_of(st, &s, dur);
                     (k, fin)
                 }
-                SKind::EditStage => reveal_of(st, &s, 460.0),
+                // ход ровный: разгон и остановку рисует сам экран
+                SKind::EditStage if st.animations() => {
+                    let dur = if s.closing { 0.48 } else { 0.62 } * st.set.anim_speed.max(0.1) * crate::debug::slow();
+                    let t = (s.born.elapsed().as_secs_f32() / dur).min(1.0);
+                    (if s.closing { 1.0 - t } else { t }, t >= 1.0)
+                }
+                SKind::EditStage => (if s.closing { 0.0 } else { 1.0 }, true),
                 SKind::Folder => reveal_of(st, &s, 420.0),
                 _ => (1.0, true),
             };
