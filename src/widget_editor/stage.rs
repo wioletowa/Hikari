@@ -4,6 +4,7 @@ use crate::app::State;
 use crate::config::Widget;
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::{px, PX};
+use crate::motion::{self, key, Motion};
 use crate::gfx::{Canvas, Img, C, R};
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Field, Ui};
@@ -131,11 +132,16 @@ pub fn trim(img: Img) -> Img {
     Img { w: x1 - x0, h: y1 - y0, px: (y0..y1).flat_map(|y| img.px[row(y)].iter().copied()).collect() }
 }
 
+/// место под картинку стиля
+pub fn look_box(s: &Stage) -> (i32, i32) {
+    (s.side.w - 2 * EDGE - 48, LOOK - 76)
+}
+
 /// целиком и по середине места
-fn fit(ui: &mut Ui, img: &Img, r: R) {
-    let k = (r.w as f32 / img.w as f32).min(r.h as f32 / img.h as f32).min(1.0);
+fn fit(ui: &mut Ui, img: &Img, r: R, grow: f32) {
+    let k = (r.w as f32 / img.w as f32).min(r.h as f32 / img.h as f32).min(1.0) * grow;
     let (w, h) = (img.w as f32 * k, img.h as f32 * k);
-    ui.cv.image_smooth_at(img, r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + (r.h as f32 - h) / 2.0, w, h, 1.0);
+    ui.cv.image_quick(img, r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + (r.h as f32 - h) / 2.0, w, h, 1.0);
 }
 
 /// Виды в списке: название, значок и какие виджеты внутри
@@ -172,6 +178,10 @@ pub fn thumb(ui: &mut Ui, st: &State, kind: &str) -> Option<Img> {
     Some(if kind == "clock" { trim(img) } else { img })
 }
 
+fn quick(ui: &mut Ui, img: &Img, r: R) {
+    ui.cv.image_quick(img, r.x as f32, r.y as f32, r.w as f32, r.h as f32, 1.0);
+}
+
 /// содержимое крупного виджета; b — весь виджет, видна только его часть
 fn big(ui: &mut Ui, card: &Card, b: R) {
     let t = ui.t;
@@ -184,15 +194,15 @@ fn big(ui: &mut Ui, card: &Card, b: R) {
         // цифры во весь виджет, вторая половина за краем
         ("clock", Some(img)) => {
             let h = 92.0;
-            ui.cv.image_smooth_at(img, (b.x + 22) as f32, (b.y + 40) as f32, img.w as f32 * h / img.h as f32, h, 1.0);
+            ui.cv.image_quick(img, (b.x + 22) as f32, (b.y + 40) as f32, img.w as f32 * h / img.h as f32, h, 1.0);
         }
-        ("cal", Some(img)) => ui.cv.image_smooth(img, at(0, -6, BIG * 4 / 5, BIG * 4 / 5), 1.0),
-        ("folder", Some(img)) => ui.cv.image_smooth(img, at(40, 32, 112, 112), 1.0),
+        ("cal", Some(img)) => quick(ui, img, at(0, -6, BIG * 4 / 5, BIG * 4 / 5)),
+        ("folder", Some(img)) => quick(ui, img, at(40, 32, 112, 112)),
         ("plugin", Some(img)) => {
             let k = (150.0 / img.w as f32).max(110.0 / img.h as f32).min(1.0);
-            ui.cv.image_smooth_at(img, (b.x + 14) as f32, (b.y + 14) as f32, img.w as f32 * k, img.h as f32 * k, 1.0);
+            ui.cv.image_quick(img, (b.x + 14) as f32, (b.y + 14) as f32, img.w as f32 * k, img.h as f32 * k, 1.0);
         }
-        (_, Some(img)) => ui.cv.image_smooth_at(img, b.x as f32, b.y as f32, img.w as f32, img.h as f32, 1.0),
+        (_, Some(img)) => ui.cv.image_quick(img, b.x as f32, b.y as f32, img.w as f32, img.h as f32, 1.0),
         ("media", _) => {
             blob(ui, at(18, 18, 74, 74), 16, lit);
             icon_mid(ui, at(18, 18, 74, 74), "music", 38, t.text_hi);
@@ -244,12 +254,6 @@ fn big(ui: &mut Ui, card: &Card, b: R) {
     }
 }
 
-/// виджет, который ведут мышью: рамка на столе и место, куда он встанет
-pub struct Held {
-    pub at: R,
-    pub target: Option<R>,
-}
-
 /// размытые обои под дымкой
 pub fn back(ui: &mut Ui, blurred: &Img, w: i32, h: i32) {
     ui.cv.image_smooth(blurred, R::new(0, 0, w, h), 1.0);
@@ -282,56 +286,87 @@ fn grips(r: R) -> [(R, R); 4] {
     [tall(r.x), wide(r.y), tall(r.right()), wide(r.bottom())]
 }
 
-/// рамка и ручки виджета под мышью
-pub fn handles(ui: &mut Ui, r: R, id: u32) {
+/// рамка и ручки виджета под мышью; a — насколько проявились
+pub fn handles(ui: &mut Ui, r: R, id: u32, a: f32) {
     let t = ui.t;
     let rad = (r.w.min(r.h) as f32 / 2.0).min(24.0);
-    ui.cv.smooth_rect(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), rad, CLEAR, C(0xffffffff).alpha(0.75), 2.0);
+    ui.cv.smooth_rect(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), rad, CLEAR, C(0xffffffff).alpha(0.75 * a), 2.0);
     for (edge, (hit, cap)) in grips(r).into_iter().enumerate() {
-        blob(ui, R::new(cap.x - 1, cap.y - 1, cap.w + 2, cap.h + 2), 4, t.bg.alpha(0.5));
-        blob(ui, cap, 3, C(0xffffffff));
-        ui.zone(hit, Act::WResize(id, edge as u8), Cur::Resize);
+        blob(ui, R::new(cap.x - 1, cap.y - 1, cap.w + 2, cap.h + 2), 4, t.bg.alpha(0.5 * a));
+        blob(ui, cap, 3, C(0xffffffff).alpha(a));
+        if a > 0.4 {
+            ui.zone(hit, Act::WResize(id, edge as u8), Cur::Resize);
+        }
     }
 }
 
 /// короткое слово внизу стола
-pub fn notice(ui: &mut Ui, s: &Stage, text: &str) {
+pub fn notice(ui: &mut Ui, s: &Stage, text: &str, a: f32) {
     let t = ui.t;
     let w = ui.w(PX, text) + 36;
-    let r = R::new(s.desk.x + (s.desk.w - w) / 2, s.desk.bottom() - 56, w, 36);
-    blob(ui, r, 18, t.bg.alpha(0.92));
-    ui.text_center(PX, r, text, t.text_hi);
+    let r = R::new(s.desk.x + (s.desk.w - w) / 2, s.desk.bottom() - 56 + ((1.0 - a) * 16.0) as i32, w, 36);
+    blob(ui, r, 18, t.bg.alpha(0.92 * a));
+    ui.text_center(PX, r, text, t.text_hi.fade(a));
 }
 
-/// шестерёнка в правом верхнем углу
-pub fn gear(ui: &mut Ui, r: R, act: Act) {
+/// шестерёнка в правом верхнем углу; a — насколько видна: на время переноса уходит
+pub fn gear(ui: &mut Ui, r: R, act: Act, a: f32) {
+    if a <= 0.02 {
+        return;
+    }
     let t = ui.t;
-    let d = if r.w.min(r.h) < 80 { 22 } else { 28 };
-    let b = R::new(r.right() - d + 6, r.y - 6, d, d);
-    let c = if ui.hover(b) { t.dim } else { t.bg };
-    blob(ui, R::new(b.x - 1, b.y - 1, d + 2, d + 2), d / 2 + 1, t.dim);
-    blob(ui, b, d / 2, c.alpha(1.0));
-    icon_mid(ui, b, "gear", d * 4 / 7, t.text_hi);
-    ui.zone(b, act, Cur::Pointer);
+    let full = if r.w.min(r.h) < 80 { 22 } else { 28 };
+    let b = R::new(r.right() - full + 6, r.y - 6, full, full);
+    let near = ui.hover(b);
+    let d = (full as f32 * (0.5 + 0.5 * a)).round() as i32;
+    let v = R::new(b.x + (full - d) / 2, b.y + (full - d) / 2, d, d);
+    blob(ui, R::new(v.x - 1, v.y - 1, d + 2, d + 2), d / 2 + 1, t.dim.fade(a));
+    blob(ui, v, d / 2, if near { t.dim } else { t.bg }.alpha(a));
+    icon_mid(ui, v, "gear", d * 4 / 7, t.text_hi.fade(a));
+    if a > 0.5 {
+        ui.zone(b, act, Cur::Pointer);
+    }
 }
 
-/// клетки вокруг виджета: чем дальше, тем бледнее; место посадки — рамкой
-pub fn near_grid(ui: &mut Ui, s: &Stage, g: &Grid, h: &Held, glow: f32) {
+/// клетки вокруг виджета: чем дальше, тем бледнее
+pub fn near_grid(ui: &mut Ui, s: &Stage, g: &Grid, at: R, glow: f32) {
     let ink = C(0xffffffff);
     let step = (g.cell + g.gap) as f32;
     for row in 0..g.rows {
         for col in 0..g.cols {
             let Some(c) = g.rect(col, row, Span::new(1, 1)) else { continue };
-            let k = (1.0 - away(c, h.at) / step / REACH) * glow;
+            let k = (1.0 - away(c, at) / step / REACH) * glow;
             if k > 0.0 {
-                ui.cv.smooth_rect(s.put(c), s.rad(26.0), ink.alpha(0.05 * k), ink.alpha(0.42 * k), 1.5);
+                ui.cv.smooth_rect(s.put(c), s.rad(26.0), ink.alpha(0.05 * k), ink.alpha(0.42 * k), 1.0);
             }
         }
     }
-    if let Some(r) = h.target {
-        let rad = s.rad(26.0).min(s.put(r).w as f32 / 2.0);
-        ui.cv.smooth_rect(s.put(r), rad, ink.alpha(0.20 * glow), ink.alpha(0.95 * glow), 2.5);
-    }
+}
+
+/// Куда встанет виджет. lit — светлая заливка: при растягивании рамка лежит поверх самого виджета
+pub fn landing(ui: &mut Ui, s: &Stage, [x, y, w, h]: [f32; 4], a: f32, lit: f32) {
+    let r = R::new(x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32);
+    let ink = C(0xffffffff);
+    let rad = s.rad(26.0).min(r.w.min(r.h) as f32 / 2.0);
+    // тёмный кант держит рамку видимой и на светлом виджете
+    ui.cv.smooth_rect(R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), rad + 1.0, CLEAR, C(0xff000000).alpha(0.35 * a), 1.0);
+    ui.cv.smooth_rect(r, rad, ink.alpha(lit * a), ink.alpha(0.95 * a), 2.0);
+}
+
+/// размер на рамке: «3×2»
+pub fn chip(ui: &mut Ui, [x, y, w, h]: [f32; 4], text: &str, a: f32) {
+    let t = ui.t;
+    let cw = ui.w(PX, text) + 28;
+    let r = R::new((x + w / 2.0) as i32 - cw / 2, (y + h / 2.0) as i32 - 17, cw, 34);
+    blob(ui, r, 17, t.bg.alpha(0.92 * a));
+    ui.text_center(PX, r, text, t.text_hi.fade(a));
+}
+
+/// откуда начали растягивать
+pub fn origin(ui: &mut Ui, s: &Stage, r: R, a: f32) {
+    let r = s.put(r);
+    let rad = s.rad(26.0).min(r.w.min(r.h) as f32 / 2.0);
+    ui.cv.smooth_rect(r, rad, C(0xff000000).alpha(0.10 * a), C(0xffffffff).alpha(0.60 * a), 1.0);
 }
 
 /// расстояние между рамками, 0 — касаются или пересекаются
@@ -340,13 +375,34 @@ fn away(a: R, b: R) -> f32 {
     gap(a.x, a.right(), b.x, b.right()).hypot(gap(a.y, a.bottom(), b.y, b.bottom()))
 }
 
-/// поднятый виджет — поверх всего, чуть крупнее; над списком — маленький, чтобы не закрыть корзину
-pub fn lifted(ui: &mut Ui, r: R, img: &Img, over: bool) {
-    let (iw, ih) = (img.w as f32, img.h as f32);
-    let k = if over { (PIC.0 as f32 / iw).min(PIC.1 as f32 / ih).min(1.0) } else { 1.04 };
-    let (w, h) = (iw * k, ih * k);
-    let (x, y) = (r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + (r.h as f32 - h) / 2.0);
-    ui.cv.image_smooth_at(img, x, y, w, h, if over { 0.9 } else { 0.96 });
+/// Виджет в рамке at, увеличенный в grow раз от середины. edge — поле под тень в самой картинке
+pub fn paint(ui: &mut Ui, img: &Img, [x, y, w, h]: [f32; 4], edge: f32, grow: f32, a: f32) {
+    let (kx, ky) = (w / (img.w as f32 - edge).max(1.0) * grow, h / (img.h as f32 - edge).max(1.0) * grow);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    // разница меньше пикселя — от округления: рисовать один в один, чтобы текст в покое не мылился
+    let near = |to: f32, own: i32| if (to - own as f32).abs() < 1.01 { own as f32 } else { to };
+    let (iw, ih) = (near(img.w as f32 * kx, img.w), near(img.h as f32 * ky, img.h));
+    ui.cv.image_quick(img, cx - w * grow / 2.0, cy - h * grow / 2.0, iw, ih, a);
+}
+
+/// мягкая тень под поднятым
+pub fn shade(ui: &mut Ui, [x, y, w, h]: [f32; 4], grow: f32, a: f32) {
+    let (gw, gh) = (w * grow, h * grow);
+    let (x, y) = (x + (w - gw) / 2.0, y + (h - gh) / 2.0);
+    for d in [14, 9, 4] {
+        let r = R::new(x as i32 - d, y as i32 - d + 8, gw as i32 + 2 * d, gh as i32 + 2 * d);
+        ui.cv.smooth_rect(r, 24.0 + d as f32, C(0xff000000).alpha(0.07 * a), CLEAR, 0.0);
+    }
+}
+
+/// во сколько раз сжать виджет над списком, чтобы он не закрыл корзину
+pub fn tiny(w: f32, h: f32) -> f32 {
+    (PIC.0 as f32 / w).min(PIC.1 as f32 / h).min(1.0)
+}
+
+/// середина корзины на списке
+pub fn bin(s: &Stage) -> (f32, f32) {
+    ((s.side.x + s.side.w / 2) as f32, (s.side.cy() - 18) as f32)
 }
 
 /// вид виджета в списке
@@ -371,8 +427,22 @@ pub enum Page<'a> {
     /// plugins: None — таких виджетов нет, вкладки не видны; Some(true) — открыта вкладка плагинов
     Kinds { cards: &'a [Card<'a>], find: &'a Field, plugins: Option<bool> },
     Looks { name: &'a str, looks: &'a [Look<'a>] },
-    /// со стола держат виджет: отпустить над списком — удалить; true — уже над ним
-    Drop(bool),
+}
+
+/// что сейчас показывает список и чем он занят
+pub struct Pane<'a> {
+    pub kinds: Page<'a>,
+    pub looks: Page<'a>,
+    /// 0 — виды, 1 — стили; между ними страницы проезжают друг мимо друга
+    pub turn: f32,
+    pub on_looks: bool,
+    /// сколько секунд странице: карточки появляются по очереди
+    pub secs: f32,
+    pub scroll: [f32; 2],
+    /// со стола держат виджет: насколько список стал корзиной и насколько виджет над ней
+    pub bin: f32,
+    pub over: f32,
+    pub preset: Preset,
 }
 
 /// видимая часть списка; tabs — есть ли вкладки «виджеты» и «плагины»
@@ -382,22 +452,58 @@ pub fn room(s: &Stage, tabs: bool) -> R {
     R::new(b.x + EDGE, top, b.w - 2 * EDGE, b.bottom() - FOOT - top)
 }
 
-/// Список слева. Возвращает полную высоту содержимого — для прокрутки
-pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset: Preset) -> i32 {
+/// Список слева. Возвращает полную высоту обеих страниц — для прокрутки
+pub fn side(ui: &mut Ui, st: &State, s: &Stage, p: &Pane) -> [i32; 2] {
     let t = ui.t;
     let b = s.side;
     blob(ui, b, 38, t.bg.alpha(0.94));
     ui.zone(b, Act::Block, Cur::Default);
-    if let Page::Drop(over) = page {
-        let ink = if *over { t.alert } else { t.text_dim };
-        if *over {
-            ui.cv.smooth_rect(b, 38.0, t.alert.alpha(0.16), t.alert, 2.0);
+    let mut full = [0; 2];
+    let was = ui.cv.opacity;
+    if p.bin < 0.99 {
+        ui.cv.opacity = was * (1.0 - p.bin);
+        foot(ui, st, b, p.preset);
+        for (i, page) in [&p.kinds, &p.looks].into_iter().enumerate() {
+            let here = if i == 0 { 1.0 - p.turn } else { p.turn };
+            let active = (i == 1) == p.on_looks;
+            // прежняя страница гаснет раньше, чем проявится новая: вместе они превращаются в кашу
+            let seen = if active { (here - 0.3) / 0.7 } else { (here - 0.55) / 0.45 }.clamp(0.0, 1.0);
+            if seen <= 0.01 {
+                continue;
+            }
+            let zones = ui.zones.len();
+            let ox = ui.cv.ox;
+            ui.cv.push_clip(R::new(b.x + 2, b.y, b.w - 4, b.h));
+            ui.cv.ox += ((1.0 - here) * if i == 0 { -72.0 } else { 72.0 }).round() as i32;
+            ui.cv.opacity = was * (1.0 - p.bin) * seen;
+            full[i] = content(ui, st, s, page, p.scroll[i].round() as i32, if active { p.secs } else { 9.0 });
+            ui.cv.ox = ox;
+            ui.cv.pop_clip();
+            // нажимают ту страницу, к которой едем
+            if !active {
+                ui.zones.truncate(zones);
+            }
         }
-        icon_mid(ui, R::new(b.x, b.cy() - 40, b.w, 44), "trash", 32, ink);
-        ui.text_center(px(17), R::new(b.x, b.cy() + 10, b.w, 26), "удалить", ink);
-        return 0;
     }
-    foot(ui, st, b, preset);
+    ui.cv.opacity = was;
+    if p.bin > 0.01 {
+        ui.cv.opacity = was * p.bin;
+        let ink = t.text_dim.lerp(t.alert, p.over);
+        if p.over > 0.01 {
+            ui.cv.smooth_rect(b, 38.0, t.alert.alpha(0.16 * p.over), t.alert.alpha(p.over), 2.0);
+        }
+        let size = 32 + (10.0 * p.over).round() as i32;
+        let (cx, cy) = bin(s);
+        icon_mid(ui, R::new(cx as i32 - 30, cy as i32 - 30, 60, 60), "trash", size, ink);
+        ui.text_center(px(17), R::new(b.x, b.cy() + 14, b.w, 26), "удалить", ink);
+        ui.cv.opacity = was;
+    }
+    full
+}
+
+fn content(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, secs: f32) -> i32 {
+    let t = ui.t;
+    let b = s.side;
     let x = b.x + EDGE;
     let w = b.w - 2 * EDGE;
     let head = R::new(b.x, b.y + 10, b.w, HEAD - 14);
@@ -425,7 +531,7 @@ pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset
                 top += 44 + 12;
             }
         }
-        _ => {
+        Page::Looks { .. } => {
             let r = R::new(b.x + 14, b.y + 14, 40, 40);
             let c = if ui.hover(r) { t.dim } else { t.surface_hi.alpha(1.0) };
             blob(ui, r, 20, c);
@@ -434,11 +540,11 @@ pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset
         }
     }
     let room = R::new(x, top, w, b.bottom() - FOOT - top);
+    let m = &st.scene.motion;
     ui.cv.push_clip(room);
     let full = match page {
-        Page::Kinds { cards, .. } => kinds(ui, cards, room, scroll),
-        Page::Looks { looks, .. } => looks_list(ui, looks, room, scroll),
-        Page::Drop(_) => 0,
+        Page::Kinds { cards, .. } => kinds(ui, st, m, cards, room, scroll, secs),
+        Page::Looks { looks, .. } => looks_list(ui, st, m, looks, room, scroll, secs),
     };
     ui.cv.pop_clip();
     // под низом список тает, а не обрывается
@@ -449,6 +555,19 @@ pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset
     }
     full
 }
+
+/// карточка появляется снизу вверх, каждая следующая чуть позже; вернуть прежнюю прозрачность
+fn arrive(ui: &mut Ui, r: R, secs: f32, i: usize) -> (R, f32) {
+    let a = motion::turn(secs, i);
+    let was = ui.cv.opacity;
+    ui.cv.opacity *= a;
+    ui.anim |= a < 1.0;
+    (R::new(r.x, r.y + ((1.0 - a) * 26.0).round() as i32, r.w, r.h), was)
+}
+
+/// части списка, которые отзываются на мышь
+const CARDS: u32 = 20;
+const LOOKS: u32 = 21;
 
 /// поиск: капсула со значком; пустой — подсказка посередине
 fn search(ui: &mut Ui, r: R, f: &Field, on: bool) {
@@ -497,7 +616,7 @@ fn foot(ui: &mut Ui, st: &State, b: R, preset: Preset) {
 }
 
 /// карточки в два столбца: значок в углу, сам виджет выглядывает справа снизу
-fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
+fn kinds(ui: &mut Ui, st: &State, m: &Motion, cards: &[Card], room: R, scroll: i32, secs: f32) -> i32 {
     let t = ui.t;
     let w = (room.w - 12) / 2;
     let step = CARD + 42;
@@ -511,18 +630,23 @@ fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
         if seen.empty() {
             continue;
         }
-        let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
-        blob(ui, r, 26, plate.alpha(1.0));
+        let on = ui.hover(seen);
+        let near = m.one(ui, st, key(CARDS, i as u32), 0.0, if on { 1.0 } else { 0.0 }, motion::QUICK);
+        let (r, was) = arrive(ui, r, secs, i as usize);
+        blob(ui, r, 26, t.surface_hi.alpha(1.0).lerp(t.dim.alpha(1.0), near));
         ui.cv.icon_px(card.icon, r.x + 16, r.y + 16, 22, t.text_hi);
         // окошко у всех одно, прижато к правому нижнему углу; что не влезло, уходит за край
         let win = R::new(r.x + 50, r.y + 50, r.w - 54, r.h - 54);
         let under = ui.cv.snap(win);
         ui.cv.push_clip(win);
-        big(ui, card, R::new(win.x, win.y, BIG, BIG));
+        // под мышью виджет чуть выглядывает из окошка
+        let peek = (near * 7.0).round() as i32;
+        big(ui, card, R::new(win.x - peek, win.y - peek, BIG, BIG));
         ui.cv.pop_clip();
         // срезать только угол карточки: остальные углы рамки лежат в стороне от окошка
         ui.cv.unsnap_corners(&under, R::new(win.x - 40, win.y - 40, win.w + 40, win.h + 40), 22);
         ui.text_center(PX, R::new(r.x, r.bottom() + 6, r.w, 24), card.name, t.text);
+        ui.cv.opacity = was;
         let cur = if card.kind == "plugin" { Cur::Grab } else { Cur::Pointer };
         ui.zone(seen, card.act.clone(), cur);
     }
@@ -530,22 +654,25 @@ fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
 }
 
 /// стили одного вида столбцом: сам виджет, под ним название и размер
-fn looks_list(ui: &mut Ui, looks: &[Look], room: R, scroll: i32) -> i32 {
+fn looks_list(ui: &mut Ui, st: &State, m: &Motion, looks: &[Look], room: R, scroll: i32, secs: f32) -> i32 {
     let t = ui.t;
     let mut y = room.y - scroll;
-    for l in looks {
+    for (i, l) in looks.iter().enumerate() {
         let r = R::new(room.x, y, room.w, LOOK);
         y += r.h + 12;
         let seen = r.inter(&room);
         if seen.empty() {
             continue;
         }
-        let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
-        blob(ui, r, 26, plate.alpha(1.0));
-        fit(ui, l.img, R::new(r.x + 24, r.y + 20, r.w - 48, LOOK - 20 - 56));
+        let on = ui.hover(seen);
+        let near = m.one(ui, st, key(LOOKS, i as u32), 0.0, if on { 1.0 } else { 0.0 }, motion::QUICK);
+        let (r, was) = arrive(ui, r, secs, i);
+        blob(ui, r, 26, t.surface_hi.alpha(1.0).lerp(t.dim.alpha(1.0), near));
+        fit(ui, l.img, R::new(r.x + 24, r.y + 20, r.w - 48, LOOK - 20 - 56), 1.0 + 0.05 * near);
         let low = R::new(r.x + 18, r.bottom() - 36, r.w - 36, 24);
         ui.text_in(PX, low, l.name, t.text);
         ui.text_right(px(14), low, l.size, t.text_dim);
+        ui.cv.opacity = was;
         ui.zone(seen, l.act.clone(), Cur::Grab);
     }
     y + scroll - room.y - 12

@@ -454,6 +454,8 @@ pub struct State {
     /// раскрытая папка; папка под перетаскиваемым
     pub folder: Option<crate::widget_folder::Open>,
     pub folder_over: Option<u32>,
+    /// пружины закрытых папок
+    pub folder_motion: crate::motion::Motion,
     /// из лаунчера тянут приложение: он невидим, но жив — без него niri отменил бы бросок
     pub launch_ghost: bool,
     /// пустой стол держат нажатым с этого мгновения
@@ -973,6 +975,7 @@ impl State {
             scene: Default::default(),
             folder: None,
             folder_over: None,
+            folder_motion: Default::default(),
             launch_ghost: false,
             desk_hold: None,
             cal_pick: None,

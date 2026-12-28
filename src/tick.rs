@@ -14,6 +14,14 @@ impl App {
     pub(crate) fn desk_hold(&mut self) {
         let at = Instant::now();
         self.st.desk_hold = Some(at);
+        // похоже на зажатие: полные обои читаются заранее, чтобы вход их не ждал
+        let early = calloop::timer::Timer::from_duration(HOLD / 3);
+        let _ = self.handle.insert_source(early, move |_, _, app: &mut App| {
+            if app.st.desk_hold == Some(at) {
+                app.wall_need();
+            }
+            calloop::timer::TimeoutAction::Drop
+        });
         let timer = calloop::timer::Timer::from_duration(HOLD);
         let _ = self.handle.insert_source(timer, move |_, _, app: &mut App| {
             // за это время могли отпустить и нажать снова: это уже другое зажатие

@@ -574,15 +574,35 @@ impl<'a> Canvas<'a> {
                 self.fill(R::new(r.x, r.y + c, s, r.h - 2 * c), outline);
                 self.fill(R::new(r.right() - s, r.y + c, s, r.h - 2 * c), outline);
             }
+            // четыре угла одинаковы, а радиусов в интерфейсе немного: доли покрытия помнятся
+            let mask = corner(c, rad, stroke);
+            let whole = self.opacity;
+            let part = |cl: C, k: f32| if k > 0.0 && cl.a() > 0 { cl.fade(k * whole).premul() } else { 0 };
+            // 17 долей заливки на 17 долей обводки: цвет каждой пары считается один раз
+            let mut ink = [[None; 17]; 17];
+            for y in 0..c {
+                for x in 0..c {
+                    let (cov, ring) = mask[(y * c + x) as usize];
+                    if cov == 0 {
+                        continue;
+                    }
+                    let v = *ink[cov as usize][ring as usize].get_or_insert_with(|| match (cov, ring) {
+                        (16, 0) => solid,
+                        (16, 16) => border,
+                        _ => add_premul(part(fill, (cov - ring) as f32 / 16.0), part(outline, ring as f32 / 16.0)),
+                    });
+                    if v >> 24 > 0 {
+                        let (far, low) = (r.right() - 1 - x, r.bottom() - 1 - y);
+                        for (px, py) in [(r.x + x, r.y + y), (far, r.y + y), (r.x + x, low), (far, low)] {
+                            self.put(px, py, v);
+                        }
+                    }
+                }
+            }
+            return;
         }
         for y in r.y..r.bottom() {
-            if bands && y >= r.y + c && y < r.bottom() - c {
-                continue;
-            }
             for x in r.x..r.right() {
-                if bands && x >= r.x + c && x < r.right() - c {
-                    continue;
-                }
                 let d = sd(x as f32 + 0.5, y as f32 + 0.5);
                 if d > REACH {
                     continue;
@@ -768,6 +788,129 @@ impl<'a> Canvas<'a> {
                     self.blend_at(to + i, if k >= 1.0 { p } else { scale_premul(p, k) });
                 }
             }
+        }
+    }
+
+    /// Картинка в дробном прямоугольнике для движущихся кадров: переход между двумя соседними
+    /// пикселями, в целых числах. В разы быстрее image_smooth_at; сжимать ею больше чем вдвое не стоит
+    pub fn image_quick(&mut self, img: &Img, x: f32, y: f32, w: f32, h: f32, k: f32) {
+        let k = (k * self.opacity).min(1.0);
+        if !img.valid() || k <= 0.0 || w < 0.5 || h < 0.5 {
+            return;
+        }
+        let (x, y) = (x + self.ox as f32, y + self.oy as f32);
+        let box_ = R::new(x.floor() as i32, y.floor() as i32, (x + w).ceil() as i32 - x.floor() as i32, (y + h).ceil() as i32 - y.floor() as i32);
+        let d = self.clip.inter(&box_);
+        if d.empty() {
+            return;
+        }
+        // левый из двух соседей (со сдвигом на 1: слева и справа от картинки — пусто) и доля правого
+        let axis = |from: i32, n: i32, start: f32, len: f32, size: i32| -> Vec<(usize, u32)> {
+            (from..from + n)
+                .map(|v| {
+                    let u = ((v as f32 + 0.5 - start) * size as f32 / len - 0.5).clamp(-1.0, size as f32);
+                    let i = u.floor();
+                    ((i as i32 + 1) as usize, ((u - i) * 256.0) as u32)
+                })
+                .collect()
+        };
+        let xs = axis(d.x, d.w, x, w, img.w);
+        let ys = axis(d.y, d.h, y, h, img.h);
+        let (iw, a) = (img.w as usize, (k * 256.0) as u32);
+        let empty = vec![0u32; iw];
+        // строка исходника, растянутая по ширине; соседним строкам холста она нужна снова
+        let across = |i: usize, out: &mut Vec<u32>| {
+            let r: &[u32] = if i == 0 || i > img.h as usize { &empty } else { &img.px[(i - 1) * iw..i * iw] };
+            let at = |i: usize| if i == 0 || i > iw { 0 } else { r[i - 1] };
+            out.clear();
+            out.extend(xs.iter().map(|&(i, k)| mix_premul(at(i), at(i + 1), k)));
+        };
+        let mut rows = Rows::default();
+        for (j, &(yi, yk)) in ys.iter().enumerate() {
+            let (top, low) = rows.get(yi, yi + 1, &across);
+            let row = (d.y as usize + j) * self.w as usize + d.x as usize;
+            for ((p, &t), &l) in self.buf[row..row + d.w as usize].iter_mut().zip(top).zip(low) {
+                let v = mix_premul(t, l, yk);
+                let v = if a < 256 { mix_premul(0, v, a) } else { v };
+                match v >> 24 {
+                    0 => {}
+                    255 => *p = v,
+                    va => *p = v.wrapping_add(mix_premul(0, *p, 256 - va - (va >> 7))),
+                }
+            }
+        }
+    }
+
+    /// Непрозрачная картинка на всю r для движущихся кадров: без смешивания с фоном
+    pub fn image_cover(&mut self, img: &Img, x: f32, y: f32, w: f32, h: f32) {
+        let r = R::new(x.round() as i32 + self.ox, y.round() as i32 + self.oy, w.round() as i32, h.round() as i32);
+        let d = self.clip.inter(&r);
+        if !img.valid() || d.empty() {
+            return;
+        }
+        let axis = |from: i32, n: i32, start: f32, len: f32, size: i32| -> Vec<(usize, usize, u32)> {
+            (from..from + n)
+                .map(|v| {
+                    let u = ((v as f32 + 0.5 - start) * size as f32 / len - 0.5).clamp(0.0, (size - 1) as f32);
+                    let i = u as usize;
+                    (i, (i + 1).min(size as usize - 1), ((u - i as f32) * 256.0) as u32)
+                })
+                .collect()
+        };
+        let xs = axis(d.x, d.w, x + self.ox as f32, w, img.w);
+        let ys = axis(d.y, d.h, y + self.oy as f32, h, img.h);
+        let iw = img.w as usize;
+        let (width, x0) = (self.w as usize, d.x as usize);
+        let paint = |rows_: &mut [u32], ys: &[(usize, usize, u32)]| {
+            let across = |i: usize, out: &mut Vec<u32>| {
+                let r = &img.px[i * iw..(i + 1) * iw];
+                out.clear();
+                out.extend(xs.iter().map(|&(l, n, k)| mix_premul(r[l], r[n], k)));
+            };
+            let mut rows = Rows::default();
+            for (line, &(a, b, yk)) in rows_.chunks_mut(width).zip(ys) {
+                let (top, low) = rows.get(a, b, &across);
+                for ((p, &t), &l) in line[x0..x0 + xs.len()].iter_mut().zip(top).zip(low) {
+                    *p = mix_premul(t, l, yk);
+                }
+            }
+        };
+        let area = &mut self.buf[d.y as usize * width..d.bottom() as usize * width];
+        // во весь экран одной нити не хватает на 60 кадров
+        let parts = if d.w * d.h > 400_000 { 4 } else { 1 };
+        let each = ys.len().div_ceil(parts);
+        std::thread::scope(|sc| {
+            let mut all = area.chunks_mut(each * width).zip(ys.chunks(each));
+            let first = all.next();
+            let paint = &paint;
+            for (rows, ys) in all {
+                sc.spawn(move || paint(rows, ys));
+            }
+            if let Some((rows, ys)) = first {
+                paint(rows, ys);
+            }
+        });
+    }
+
+    /// весь холст бледнеет до k
+    pub fn fade_all(&mut self, k: f32) {
+        let k = (k.clamp(0.0, 1.0) * 256.0) as u32;
+        for p in self.buf.iter_mut() {
+            *p = mix_premul(0, *p, k);
+        }
+    }
+
+    /// Нарисовать body и срезать углы r. Как snap и unsnap_corners, но помнит только сами углы:
+    /// на большой картинке это заметно дешевле
+    pub fn rounded(&mut self, r: R, rad: i32, body: impl FnOnce(&mut Self)) {
+        let rad = rad.min(r.w / 2).min(r.h / 2).max(0);
+        let (far, low) = (r.right() - rad, r.bottom() - rad);
+        let corners = [(r.x, r.y), (far, r.y), (r.x, low), (far, low)].map(|(x, y)| self.snap(R::new(x, y, rad, rad)));
+        self.push_clip(r);
+        body(self);
+        self.pop_clip();
+        for c in &corners {
+            self.unsnap_corners(c, r, rad);
         }
     }
 
@@ -1086,6 +1229,61 @@ impl<'a> Canvas<'a> {
     }
 }
 
+type Corner = std::rc::Rc<Vec<(u8, u8)>>;
+
+/// Угол скруглённого прямоугольника c×c: сколько из 16 проб пикселя внутри и сколько на обводке
+fn corner(c: i32, rad: f32, stroke: f32) -> Corner {
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<(i32, u32, u32), Corner>> = Default::default();
+    }
+    SEEN.with_borrow_mut(|seen| {
+        if seen.len() > 256 {
+            seen.clear();
+        }
+        let made = seen.entry((c, rad.to_bits(), stroke.to_bits())).or_insert_with(|| {
+            // расстояние до края со знаком: у угла прямой край сверху и слева
+            let sd = |x: f32, y: f32| {
+                let (qx, qy) = (rad - x, rad - y);
+                qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad
+            };
+            let probe = |i: i32, k: i32| i as f32 + (k as f32 + 0.5) / 4.0;
+            let one = |x: i32, y: i32| {
+                let (mut n, mut m) = (0, 0);
+                for k in 0..16 {
+                    let d = sd(probe(x, k % 4), probe(y, k / 4));
+                    n += (d <= 0.0) as u8;
+                    m += (d <= 0.0 && d > -stroke) as u8;
+                }
+                (n, m)
+            };
+            std::rc::Rc::new((0..c * c).map(|i| one(i % c, i / c)).collect())
+        });
+        made.clone()
+    })
+}
+
+/// две последние растянутые строки картинки (image_quick, image_cover)
+#[derive(Default)]
+struct Rows {
+    all: [(Option<usize>, Vec<u32>); 2],
+}
+
+impl Rows {
+    fn get(&mut self, a: usize, b: usize, make: &impl Fn(usize, &mut Vec<u32>)) -> (&[u32], &[u32]) {
+        // нижняя строка прошлого раза обычно верхняя в этом
+        if self.all[0].0 != Some(a) {
+            self.all.swap(0, 1);
+        }
+        for (slot, i) in self.all.iter_mut().zip([a, b]) {
+            if slot.0 != Some(i) {
+                make(i, &mut slot.1);
+                slot.0 = Some(i);
+            }
+        }
+        (&self.all[0].1, &self.all[1].1)
+    }
+}
+
 /// между a и b (предумножены), t — 0..256
 #[inline]
 pub fn mix_premul(a: u32, b: u32, t: u32) -> u32 {
@@ -1367,5 +1565,62 @@ mod rounded_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod quick_tests {
+    use super::*;
+
+    fn picture() -> Img {
+        let px = (0..40 * 30).map(|i| 0xff00_0000 | (i * 40) as u32 & 0xff_ffff).collect();
+        Img { w: 40, h: 30, px }
+    }
+
+    #[test]
+    fn quick_image_in_place_is_an_exact_copy_and_stays_inside() {
+        let img = picture();
+        for cover in [false, true] {
+            let mut buf = vec![0u32; 60 * 50];
+            let mut cv = Canvas::new(&mut buf, 60, 50);
+            if cover { cv.image_cover(&img, 5.0, 7.0, 40.0, 30.0) } else { cv.image_quick(&img, 5.0, 7.0, 40.0, 30.0, 1.0) }
+            for y in 0..50 {
+                for x in 0..60 {
+                    let inside = (5..45).contains(&x) && (7..37).contains(&y);
+                    let want = if inside { img.px[(y - 7) * 40 + x - 5] } else { 0 };
+                    assert_eq!(buf[y * 60 + x], want, "{cover} {x} {y}");
+                }
+            }
+        }
+    }
+
+    /// запомненные углы дают тот же рисунок, что и прямой счёт
+    #[test]
+    fn remembered_corners_match_the_plain_ones() {
+        for (rad, stroke) in [(26.0, 0.0), (12.5, 1.0), (38.0, 2.0), (0.0, 1.0), (7.0, 3.0)] {
+            let draw = |stroke: f32| {
+                let mut buf = vec![0xff10_2030u32; 120 * 110];
+                let mut cv = Canvas::new(&mut buf, 120, 110);
+                let line = if stroke < 0.5 { CLEAR_C } else { C::hex(0xffcc00) };
+                cv.smooth_rect(R::new(5, 6, 101, 93), rad, C::hex(0x3366ff).alpha(0.8), line, stroke);
+                buf
+            };
+            // чуть дробная обводка идёт прямым счётом по всем пикселям
+            let (fast, plain) = (draw(stroke), draw(stroke + 0.002));
+            let far = fast.iter().zip(&plain).filter(|(a, b)| (0..4).any(|i| (**a >> (i * 8) & 255).abs_diff(**b >> (i * 8) & 255) > 14)).count();
+            assert!(far < 12, "радиус {rad}, обводка {stroke}: разошлось {far}");
+        }
+    }
+
+    #[test]
+    fn half_pixel_shift_softens_the_edge_and_fading_never_overflows() {
+        let img = Img { w: 10, h: 10, px: vec![0xffff_ffff; 100] };
+        let mut buf = vec![0xff40_8020u32; 20 * 20];
+        let mut cv = Canvas::new(&mut buf, 20, 20);
+        cv.image_quick(&img, 4.5, 4.0, 10.0, 10.0, 1.0);
+        cv.image_quick(&img, 2.0, 2.0, 16.0, 16.0, 0.37);
+        assert!(buf.iter().all(|p| p >> 24 >= 250), "фон остаётся непрозрачным");
+        let red = |x: usize| buf[8 * 20 + x] >> 16 & 255;
+        assert!(red(4) > red(3) && red(4) < red(7));
     }
 }

@@ -1,11 +1,11 @@
 //! Живой экран редактора: картинки виджетов, список слева, прокрутка, вход и выход.
 //! Рисунок деталей — stage.rs, расчёт места и история — mod.rs.
-use super::stage::{self, Card, Held, Look, Page, Stage, GROUPS};
+use super::stage::{self, Card, Look, Page, Pane, Stage, GROUPS};
 use super::Motion;
 use crate::app::{App, SKind, State};
 use crate::config::Widget;
-use crate::ctlpanel::follow;
 use crate::gfx::{Canvas, Img, R};
+use crate::motion::{self, key, Feel, Motion as Springs, CALM, LIVELY, QUICK};
 use crate::ui::{Act, Cur, Field, Ui};
 use crate::widget_layout::Span;
 use std::cell::{Cell, RefCell};
@@ -33,26 +33,52 @@ pub struct Scene {
     key: String,
     back: Option<Rc<Img>>,
     base: Option<Rc<Img>>,
+    /// виджеты в масштабе стола и в настоящую величину: вторые — для входа и выхода
     pics: HashMap<u32, Rc<Img>>,
+    raws: HashMap<u32, Rc<Img>>,
     pics_at: Option<Instant>,
+    /// под какой размер перерисован растягиваемый виджет
+    sized: (i32, i32),
     pub stale: bool,
     thumbs: Vec<Option<Img>>,
-    /// открытый вид; None — список видов
+    /// открытый вид; None — список видов. page — какой вид на второй странице, пока она уезжает
     group: Option<usize>,
+    page: usize,
     plugins: bool,
     items: Vec<Item>,
     items_key: String,
     pub find: Field,
-    scroll: i32,
-    shown: Cell<(f32, Option<Instant>)>,
-    full: Cell<i32>,
-    /// где виджеты на экране сейчас: к своему месту они доезжают
-    at: RefCell<HashMap<u32, (f32, f32)>>,
-    drawn: Cell<Option<Instant>>,
-    /// сетка вокруг переносимого проявляется и гаснет
-    glow: Cell<f32>,
-    last: RefCell<Option<Held>>,
+    /// прокрутка каждой страницы своя
+    scroll: [i32; 2],
+    full: Cell<[i32; 2]>,
+    opened: Option<Instant>,
+    /// когда страница сменилась
+    turned: Cell<Option<Instant>>,
+    pub motion: Springs,
+    /// последняя картинка каждого виджета: удалённый ещё уменьшается и гаснет
+    faces: RefCell<HashMap<u32, Rc<Img>>>,
+    /// уже был спокойный кадр: виджет, которого в нём не было, появляется, а не стоит сразу
+    ready: Cell<bool>,
+    /// где вели виджет в последний раз: сетка гаснет там же
+    last: Cell<Option<R>>,
+    noticed: Cell<Option<Instant>>,
 }
+
+/// части экрана, у которых своя пружина
+const TILE: u32 = 1;
+const GROW: u32 = 2;
+const ALPHA: u32 = 3;
+const HANDLES: u32 = 4;
+/// по одной на экран
+const GLOW: u64 = key(5, 0);
+const TARGET: u64 = key(6, 0);
+const CHROME: u64 = key(7, 0);
+const TURN: u64 = key(8, 0);
+const BIN: u64 = key(9, 0);
+const OVER: u64 = key(10, 0);
+const NOTICE: u64 = key(11, 0);
+const STRETCH: u64 = key(12, 0);
+const SCROLL: u32 = 13;
 
 fn blank(st: &State, w: i32, h: i32, f: &mut crate::font::Fonts, ic: &mut crate::icons::Icons, body: impl FnOnce(&mut Ui)) -> Img {
     let mut px = vec![0u32; (w.max(1) * h.max(1)) as usize];
@@ -170,7 +196,8 @@ fn found(st: &State, find: &str) -> Vec<usize> {
 
 impl App {
     pub(crate) fn scene_open(&mut self) {
-        self.st.scene = Scene { stale: true, ..Default::default() };
+        let now = Some(Instant::now());
+        self.st.scene = Scene { stale: true, opened: now, turned: Cell::new(now), ..Default::default() };
         self.wall_need();
         let out = self.st.widget_edit_out.clone();
         self.wall_extra_need(&out);
@@ -187,7 +214,9 @@ impl App {
         let wall = crate::wall::image_on(&self.st, &out);
         let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
         let key = format!("{out}|{w}×{h}|{seen}|{}|{:?}", self.st.set.light, self.st.t.bg.0);
-        if key != self.st.scene.key {
+        // обои дочитались посреди входа: подменить их после него, чтобы не споткнуться
+        let entering = self.st.scene.opened.is_some_and(|t| t.elapsed().as_millis() < 700);
+        if key != self.st.scene.key && !(entering && self.st.scene.base.is_some()) {
             let flat = Img { w: 1, h: 1, px: vec![self.st.t.bg.alpha(1.0).premul()] };
             let soft = stage::backdrop(wall.unwrap_or(&flat), w, h);
             let (f, ic) = (&mut self.res.fonts, &mut self.res.icons);
@@ -206,14 +235,17 @@ impl App {
         if !moving && (old || self.st.scene.stale) {
             let ids: Vec<(u32, R)> =
                 self.st.widget_frames.iter().filter(|(_, (o, _))| *o == out).map(|(id, (_, r))| (*id, *r)).collect();
-            let mut pics = HashMap::new();
+            let (mut pics, mut raws) = (HashMap::new(), HashMap::new());
             for (id, r) in ids {
                 let Some(w) = self.st.set.widgets.iter().find(|w| w.id == id).cloned() else { continue };
-                pics.insert(id, Rc::new(shrink(&self.scene_picture(&w, (r.w, r.h)), s.k)));
+                let raw = self.scene_picture(&w, (r.w, r.h));
+                pics.insert(id, Rc::new(shrink(&raw, s.k)));
+                raws.insert(id, Rc::new(raw));
             }
             let sc = &mut self.st.scene;
-            (sc.pics, sc.pics_at, sc.stale) = (pics, Some(Instant::now()), false);
+            (sc.pics, sc.raws, sc.pics_at, sc.stale, sc.sized) = (pics, raws, Some(Instant::now()), false, (0, 0));
         }
+        self.scene_stretch(&s);
         if self.st.scene.thumbs.is_empty() {
             let mut all = vec![];
             for g in GROUPS {
@@ -228,6 +260,20 @@ impl App {
         self.scene_items(&s);
     }
 
+    /// Растягиваемый виджет перерисовывается под каждый новый размер: видно, каким он станет
+    fn scene_stretch(&mut self, s: &Stage) {
+        let ed = &self.st.widget_editor;
+        let Some(id) = ed.gesture.as_ref().filter(|g| matches!(g.motion, Motion::Edge(_))).map(|g| g.id) else { return };
+        let Some(r) = ed.view.as_ref().and_then(|v| v.target) else { return };
+        if self.st.scene.sized == (r.w, r.h) {
+            return;
+        }
+        let Some(w) = self.st.set.widgets.iter().find(|w| w.id == id).cloned() else { return };
+        let img = shrink(&self.scene_picture(&w, (r.w, r.h)), s.k);
+        self.st.scene.pics.insert(id, Rc::new(img));
+        self.st.scene.sized = (r.w, r.h);
+    }
+
     /// открытый вид или вкладка плагинов: их картинки
     fn scene_items(&mut self, s: &Stage) {
         let sc = &self.st.scene;
@@ -235,7 +281,8 @@ impl App {
         let key = match (sc.group, sc.plugins) {
             (Some(g), _) => format!("{g}|{preset:?}|{}", if g == LOST { super::missing(&self.st, &self.st.widget_edit_out).count() } else { 0 }),
             (_, true) => format!("plugins|{preset:?}"),
-            _ => String::new(),
+            // стили ещё уезжают: пусть остаются
+            _ => return,
         };
         if key == sc.items_key {
             return;
@@ -254,7 +301,11 @@ impl App {
             let Some(size) = size else { continue };
             let img = self.scene_picture(&widget, size);
             let tile = Rc::new(shrink(&img, s.k));
+            // сразу в размере карточки: в кадре её только переставляют
             let img = stage::trim(img);
+            let (bw, bh) = stage::look_box(s);
+            let k = (bw as f32 / img.w as f32).min(bh as f32 / img.h as f32).min(1.0);
+            let img = if k < 1.0 { shrink(&img, k) } else { img };
             let size = if mini { "¼".to_string() } else { format!("{}×{}", span.w, span.h) };
             items.push(Item { name, size, widget, span, img, tile });
         }
@@ -280,9 +331,12 @@ impl App {
         if !s.side.contains(x, y) {
             return;
         }
+        let i = self.st.scene.page() as usize;
         let room = stage::room(&s, self.st.scene.tabs(&self.st));
+        // у стилей нет поиска: места больше
+        let h = if i == 1 { room.h + 56 } else { room.h };
         let sc = &mut self.st.scene;
-        sc.scroll = (sc.scroll + (d * 90.0).round() as i32).clamp(0, (sc.full.get() - room.h).max(0));
+        sc.scroll[i] = (sc.scroll[i] + (d * 90.0).round() as i32).clamp(0, (sc.full.get()[i] - h).max(0));
         self.dirty(&SKind::EditStage);
     }
 
@@ -290,14 +344,21 @@ impl App {
     pub(crate) fn scene_click(&mut self, a: &Act, button: u32) -> bool {
         match a {
             Act::EditGroup(i) => {
-                self.st.scene.group = *i;
-                self.st.scene.scroll = 0;
-                self.st.scene.shown.set((0.0, None));
+                let sc = &mut self.st.scene;
+                sc.group = *i;
+                if let Some(i) = *i {
+                    sc.page = i;
+                    sc.scroll[1] = 0;
+                    sc.motion.put(key(SCROLL, 1), [0.0; 4]);
+                    sc.turned.set(Some(Instant::now()));
+                }
                 self.st.field_focus = None;
             }
             Act::EditPlugins(on) => {
-                self.st.scene.plugins = *on;
-                self.st.scene.scroll = 0;
+                let sc = &mut self.st.scene;
+                sc.plugins = *on;
+                sc.scroll[0] = 0;
+                sc.turned.set(Some(Instant::now()));
             }
             // щелчок без переноса: на первое свободное место
             Act::EditNew(i) if button == 0x110 => {
@@ -344,7 +405,7 @@ impl App {
 
 impl Scene {
     fn tabs(&self, st: &State) -> bool {
-        self.group.is_none() && st.plug.list.iter().any(|p| !p.man.widget.is_empty())
+        st.plug.list.iter().any(|p| !p.man.widget.is_empty())
     }
 
     fn page(&self) -> bool {
@@ -352,132 +413,195 @@ impl Scene {
     }
 }
 
-fn lerp(a: R, b: R, k: f32) -> R {
-    let l = |a: i32, b: i32| (a as f32 + (b - a) as f32 * k).round() as i32;
-    R::new(l(a.x, b.x), l(a.y, b.y), l(a.w, b.w), l(a.h, b.h))
+fn quad(r: R) -> [f32; 4] {
+    [r.x, r.y, r.w, r.h].map(|v| v as f32)
 }
 
-/// k — 0 обычный стол, 1 открытый редактор
-pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, k: f32) {
-    let sc = &st.scene;
-    let s = Stage::new(w, h);
-    let e = 1.0 - (1.0 - k).powi(3);
-    let dt = sc.drawn.replace(Some(Instant::now())).map_or(0.0, |t| t.elapsed().as_secs_f32().min(0.05));
-    let still = k >= 1.0;
-    let ed = &st.widget_editor;
-    if still {
-        if let Some(b) = &sc.base {
-            ui.cv.blit(b, 0, 0);
-        }
-        ui.zone(R::new(0, 0, w, h), Act::EditDone, Cur::Default);
-        ui.zone(s.desk, Act::EditDesk, Cur::Default);
-    } else {
-        if let Some(b) = &sc.back {
-            ui.cv.blit(b, 0, 0);
-        }
-        // стол уменьшается от полного экрана
-        let d = lerp(R::new(0, 0, w, h), s.desk, e);
-        crate::barpop::picture(ui, d, (32.0 * e) as i32, |ui| match crate::wall::image_on(st, out) {
-            Some(img) => ui.cv.image_fast(img, d),
-            None => ui.cv.fill(d, ui.t.bg.alpha(1.0)),
-        });
-    }
-    let gesture = ed.gesture.as_ref();
-    let target = ed.view.as_ref().and_then(|v| v.target);
-    let held = gesture.filter(|g| !g.over).map(|g| Held {
-        at: if g.motion == Motion::Move { R::new(g.from.x + g.dx, g.from.y + g.dy, g.from.w, g.from.h) } else { target.unwrap_or(g.from) },
-        target,
-    });
-    if still {
-        // сетка вокруг переносимого: проявляется, следует и гаснет на месте посадки
-        let to = if held.is_some() { 1.0 } else { 0.0 };
-        let g = sc.glow.get();
-        let g = if !st.animations() || (g - to).abs() < 0.02 { to } else { g + (to - g) * (1.0 - (-dt / 0.07).exp()) };
-        sc.glow.set(g);
-        ui.anim |= g != to;
-        if let Some(h) = held {
-            *sc.last.borrow_mut() = Some(h);
-        }
-        if let (Some(h), Some(grid)) = (sc.last.borrow().as_ref(), st.widget_grids.get(out)) {
-            if g > 0.0 {
-                stage::near_grid(ui, &s, grid, h, g);
-            }
-        }
-    }
-    let mut tiles: Vec<(bool, u64, u32, R)> = st
+fn lerp(a: R, b: R, k: f32) -> [f32; 4] {
+    let (a, b) = (quad(a), quad(b));
+    [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * k)
+}
+
+fn whole([x, y, w, h]: [f32; 4]) -> R {
+    R::new(x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32)
+}
+
+/// Виджеты на столе редактора снизу вверх: номер, рамка, показан ли
+fn stack(st: &State, out: &str) -> Vec<(u32, R, bool)> {
+    let mut all: Vec<_> = st
         .widget_frames
         .iter()
         .filter(|(_, (o, _))| o == out)
         .filter_map(|(id, (_, r))| {
             let w = st.set.widgets.iter().find(|w| w.id == *id)?;
             let z = st.set.widget_grid.as_ref().and_then(|l| l.entries.get(id)).map_or(0, |e| e.z);
-            Some((crate::widget_layout::floats(&w.kind), z, *id, *r))
+            Some(((crate::widget_layout::floats(&w.kind), z, *id), (*id, *r, w.on)))
         })
         .collect();
-    tiles.sort_by_key(|t| (t.0, t.1, t.2));
-    let mut at = sc.at.borrow_mut();
-    at.retain(|id, _| tiles.iter().any(|t| t.2 == *id) || gesture.is_some_and(|g| g.id == *id));
+    all.sort_by_key(|t| t.0);
+    all.into_iter().map(|t| t.1).collect()
+}
+
+/// k — 0 обычный стол, 1 открытый редактор
+pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, k: f32, closing: bool) {
+    let s = Stage::new(w, h);
+    if k < 1.0 || closing {
+        travel(ui, st, out, &s, (w, h), k, closing);
+    } else {
+        rest(ui, st, out, &s, (w, h));
+    }
+}
+
+/// доля входа, за которую экран редактора проступает поверх стола, ещё не двигаясь
+pub const FADE: f32 = 0.07;
+
+/// Вход и выход: стол уменьшается от полного экрана и обратно, список выезжает сбоку
+fn travel(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), k: f32, closing: bool) {
+    let sc = &st.scene;
+    // и туда, и обратно: сразу быстро, в конце мягко
+    let e = if closing { k.powi(4) } else { motion::out((k - FADE) / (1.0 - FADE)) };
+    if let Some(b) = &sc.back {
+        ui.cv.blit(b, 0, 0);
+    }
+    let d = lerp(R::new(0, 0, w, h), s.desk, e);
+    let flat = ui.t.bg.alpha(1.0);
+    ui.cv.rounded(whole(d), (32.0 * e) as i32, |cv| match crate::wall::image_on(st, out) {
+        Some(img) => cv.image_cover(img, d[0], d[1], d[2], d[3]),
+        None => cv.fill(whole(d), flat),
+    });
+    for (id, r, on) in stack(st, out) {
+        let Some(img) = sc.raws.get(&id) else { continue };
+        // спрятанного на обычном столе нет: он проступает вместе с редактором
+        stage::paint(ui, img, lerp(r, s.put(r), e), 4.0, 1.0, if on { 1.0 } else { 0.35 * e });
+    }
+    let ox = ui.cv.ox;
+    ui.cv.ox -= ((1.0 - e) * (s.side.right() + 8) as f32).round() as i32;
+    pane(ui, st, s, None);
+    ui.zones.clear();
+    ui.cv.ox = ox;
+}
+
+fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
+    let (sc, ed) = (&st.scene, &st.widget_editor);
+    let m = &sc.motion;
+    if let Some(b) = &sc.base {
+        ui.cv.blit(b, 0, 0);
+    }
+    ui.zone(R::new(0, 0, w, h), Act::EditDone, Cur::Default);
+    ui.zone(s.desk, Act::EditDesk, Cur::Default);
+    let edge = 4.0 * s.k;
+    let gesture = ed.gesture.as_ref();
     let moving = gesture.filter(|g| g.motion == Motion::Move);
-    for (_, _, id, r) in &tiles {
-        if moving.is_some_and(|g| g.id == *id) {
+    let sizing = gesture.filter(|g| matches!(g.motion, Motion::Edge(_)));
+    let target = ed.view.as_ref().and_then(|v| v.target);
+    let shown = |on: bool| if on { 1.0 } else { 0.0 };
+
+    // сетка вокруг переносимого: проявляется, следует и гаснет на месте посадки
+    let near = gesture.filter(|g| !g.over);
+    if let Some(g) = near {
+        let at = if sizing.is_some() { target.unwrap_or(g.from) } else { R::new(g.from.x + g.dx, g.from.y + g.dy, g.from.w, g.from.h) };
+        sc.last.set(Some(at));
+    }
+    let glow = m.one(ui, st, GLOW, 0.0, shown(near.is_some()), QUICK);
+    if let (true, Some(at), Some(grid)) = (glow > 0.01, sc.last.get(), st.widget_grids.get(out)) {
+        stage::near_grid(ui, s, grid, at, glow);
+    }
+    // рамка посадки перетекает из клетки в клетку
+    if glow == 0.0 {
+        m.forget(TARGET);
+    }
+    let landing = match target.filter(|_| near.is_some()) {
+        Some(r) => Some(m.rect(ui, st, TARGET, quad(s.put(r)), quad(s.put(r)), Feel(34.0, 1.0))),
+        None => m.get(TARGET),
+    };
+    if let Some(at) = landing.filter(|_| sizing.is_none()) {
+        stage::landing(ui, s, at, glow, 0.20);
+    }
+
+    let chrome = m.one(ui, st, CHROME, 0.0, shown(gesture.is_none()), QUICK);
+    let tiles = stack(st, out);
+    // удалённые: уменьшаются и гаснут; утащенный на список — в корзину
+    let gone: Vec<(u32, Rc<Img>)> = {
+        let held = |id: u32| moving.is_some_and(|g| g.id == id);
+        sc.faces.borrow().iter().filter(|(id, _)| !held(**id) && !tiles.iter().any(|t| t.0 == **id)).map(|(id, i)| (*id, i.clone())).collect()
+    };
+    let mut fading = vec![];
+    for (id, img) in gone {
+        let at = m.get(key(TILE, id)).unwrap_or_default();
+        let (cx, cy) = (at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
+        let binned = s.side.contains(f64::from(cx), f64::from(cy));
+        let to = if binned { stage::bin(s) } else { (cx, cy) };
+        let at = m.rect(ui, st, key(TILE, id), at, [to.0 - at[2] / 2.0, to.1 - at[3] / 2.0, at[2], at[3]], CALM);
+        let grow = m.one(ui, st, key(GROW, id), 1.0, if binned { 0.05 } else { 0.6 }, CALM);
+        let a = m.one(ui, st, key(ALPHA, id), 1.0, 0.0, CALM);
+        if a <= 0.01 {
+            sc.faces.borrow_mut().remove(&id);
+            [TILE, GROW, ALPHA, HANDLES].iter().for_each(|p| m.forget(key(*p, id)));
+        } else {
+            fading.push((img, at, grow, a));
+        }
+    }
+    for (img, at, grow, a) in &fading {
+        stage::paint(ui, img, *at, edge, *grow, *a);
+    }
+    let mut busy = None;
+    for (id, r, on) in tiles {
+        if moving.is_some_and(|g| g.id == id) {
             continue;
         }
-        let Some(img) = sc.pics.get(id) else { continue };
-        let on = st.set.widgets.iter().any(|w| w.id == *id && w.on);
-        let alpha = if on { 1.0 } else { 0.35 };
-        let to = s.put(*r);
-        if !still {
-            // спрятанного на обычном столе нет: он проступает вместе с редактором
-            let from = R::new(r.x, r.y, r.w, r.h);
-            let c = lerp(from, to, e);
-            let (iw, ih) = (img.w as f32 * c.w as f32 / to.w.max(1) as f32, img.h as f32 * c.h as f32 / to.h.max(1) as f32);
-            ui.cv.image_smooth_at(img, c.x as f32, c.y as f32, iw, ih, if on { 1.0 } else { 0.35 * e });
-            continue;
+        let Some(img) = sc.pics.get(&id) else { continue };
+        let stretched = sizing.filter(|g| g.id == id);
+        let to = quad(s.put(if stretched.is_some() { target.unwrap_or(r) } else { r }));
+        let base = if on { 1.0 } else { 0.35 };
+        let new = sc.ready.get() && !m.has(key(TILE, id));
+        let at = m.rect(ui, st, key(TILE, id), to, to, CALM);
+        let grow = m.one(ui, st, key(GROW, id), if new { 0.6 } else { 1.0 }, 1.0, LIVELY);
+        let a = m.one(ui, st, key(ALPHA, id), if new { 0.0 } else { base }, base, QUICK);
+        if let Some(g) = stretched {
+            stage::origin(ui, s, g.from, 1.0);
         }
-        let was = at.get(id).copied().unwrap_or((to.x as f32, to.y as f32));
-        let go = |a: f32, b: f32| if !st.animations() || (a - b).abs() < 0.6 { b } else { a + (b - a) * (1.0 - (-dt / 0.055).exp()) };
-        let now = (go(was.0, to.x as f32), go(was.1, to.y as f32));
-        ui.anim |= now != (to.x as f32, to.y as f32);
-        at.insert(*id, now);
-        let r = R::new(now.0.round() as i32, now.1.round() as i32, to.w, to.h);
-        ui.cv.image(img, r.x, r.y, alpha);
-        ui.zone(r, Act::WDrag(*id), Cur::Grab);
+        // только что поставленный ещё опускается: тень гаснет вместе с ним
+        let lift = ((grow - 1.0) / 0.06).clamp(0.0, 1.0);
+        if lift > 0.02 {
+            stage::shade(ui, at, grow, lift);
+        }
+        stage::paint(ui, img, at, edge, grow, a);
+        sc.faces.borrow_mut().insert(id, img.clone());
+        let r = whole(at);
+        ui.zone(r, Act::WDrag(id), Cur::Grab);
         if !on {
             let ink = ui.t.text_hi;
             crate::ctlpanel::icon_mid(ui, r, "eye_off", 24, ink);
         }
         // один размер — тянуть не за что
-        let grows = st.set.widgets.iter().find(|w| w.id == *id).is_some_and(|w| crate::widget_runtime::span_spec(st, w).allowed.len() > 1);
-        if grows && st.sel_widget == *id && gesture.is_none() && ui.ptr.is_some_and(|p| r.contains(p.0, p.1) || r.inset(-14).contains(p.0, p.1)) {
-            stage::handles(ui, r, *id);
+        let grows = st.set.widgets.iter().find(|w| w.id == id).is_some_and(|w| crate::widget_runtime::span_spec(st, w).allowed.len() > 1);
+        let under = ui.ptr.is_some_and(|p| r.inset(-14).contains(p.0, p.1));
+        let hold = grows && (stretched.is_some() || st.sel_widget == id && gesture.is_none() && under);
+        let h = m.one(ui, st, key(HANDLES, id), 0.0, shown(hold), QUICK);
+        if stretched.is_some() {
+            busy = Some((r, id, h));
+        } else {
+            if h > 0.01 {
+                stage::handles(ui, r, id, h);
+            }
+            stage::gear(ui, r, Act::WMenu(id), chrome);
         }
-        stage::gear(ui, r, Act::WMenu(*id));
     }
-    // список
-    let slide = ((1.0 - e) * -(s.side.right() + 8) as f32).round() as i32;
-    let ox = ui.cv.ox;
-    ui.cv.ox += slide;
-    let zones = ui.zones.len();
-    let (mut pos, seen) = sc.shown.get();
-    pos = match seen {
-        Some(t) if st.animations() => follow(pos, sc.scroll as f32, t, 0.06),
-        _ => sc.scroll as f32,
-    };
-    if (pos - sc.scroll as f32).abs() < 0.6 {
-        pos = sc.scroll as f32;
+    sc.ready.set(true);
+    // новый размер — поверх самого виджета: видно и на сколько он ужался, и сколько это клеток
+    let stretch = m.one(ui, st, STRETCH, 0.0, shown(sizing.is_some()), QUICK);
+    if let Some(at) = landing.filter(|_| stretch > 0.01) {
+        stage::landing(ui, s, at, stretch, 0.10);
+        if let Some((r, id, h)) = busy {
+            stage::handles(ui, r, id, h);
+        }
+        if let Some(text) = ed.view.as_ref().map(|v| v.label.as_str()).filter(|t| !t.is_empty()) {
+            stage::chip(ui, at, text, stretch);
+        }
     }
-    ui.anim |= pos != sc.scroll as f32;
-    sc.shown.set((pos, Some(Instant::now())));
-    let preset = st.set.widget_grid.as_ref().map(|l| l.preset).unwrap_or_default();
-    let drop = moving.filter(|g| g.fresh.is_none()).map(|g| g.over);
-    let full = side(ui, st, &s, pos.round() as i32, preset, drop);
-    if drop.is_none() {
-        sc.full.set(full);
-    }
-    if !still {
-        ui.zones.truncate(zones);
-    }
-    ui.cv.ox = ox;
+
+    pane(ui, st, s, moving.filter(|g| g.fresh.is_none()).map(|g| g.over));
+
     // поднятый — поверх всего
     if let Some(g) = moving {
         let img = match &g.fresh {
@@ -485,32 +609,45 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, k: f32) {
             None => sc.pics.get(&g.id),
         };
         if let Some(img) = img {
-            let r = R::new(g.from.x + g.dx, g.from.y + g.dy, g.from.w, g.from.h);
-            let c = s.put(r);
-            at.insert(g.id, (c.x as f32, c.y as f32));
-            stage::lifted(ui, c, img, g.over && g.fresh.is_none());
+            let mut to = quad(s.put(R::new(g.from.x + g.dx, g.from.y + g.dy, g.from.w, g.from.h)));
+            let binned = g.over && g.fresh.is_none();
+            if let (true, Some(p)) = (binned, ui.ptr) {
+                (to[0], to[1]) = (p.0 as f32 - to[2] / 2.0, p.1 as f32 - to[3] / 2.0);
+            }
+            let new = !m.has(key(TILE, g.id));
+            let at = m.rect(ui, st, key(TILE, g.id), to, to, Feel(75.0, 1.0));
+            let size = if binned { stage::tiny(to[2], to[3]) } else { 1.06 };
+            let grow = m.one(ui, st, key(GROW, g.id), if new { 0.6 } else { 1.0 }, size, LIVELY);
+            let a = m.one(ui, st, key(ALPHA, g.id), if new { 0.0 } else { 1.0 }, 0.96, QUICK);
+            stage::shade(ui, at, grow, a);
+            stage::paint(ui, img, at, edge, grow, a);
+            sc.faces.borrow_mut().insert(g.id, img.clone());
         }
     }
-    if ed.notice && still {
-        stage::notice(ui, &s, "нет места");
+
+    // «нет места» само уходит через пару секунд
+    if ed.notice != sc.noticed.get().is_some() {
+        sc.noticed.set(ed.notice.then(Instant::now));
+    }
+    let fresh = sc.noticed.get().is_some_and(|t| t.elapsed().as_millis() < 2500);
+    let a = m.one(ui, st, NOTICE, 0.0, shown(fresh), QUICK);
+    if a > 0.01 {
+        stage::notice(ui, s, "нет места", a);
     }
 }
 
-fn side(ui: &mut Ui, st: &State, s: &Stage, scroll: i32, preset: crate::widget_layout::Preset, drop: Option<bool>) -> i32 {
+/// drop — со стола несут виджет; true — он уже над списком
+fn pane(ui: &mut Ui, st: &State, s: &Stage, drop: Option<bool>) {
     let sc = &st.scene;
-    if let Some(over) = drop {
-        return stage::side(ui, st, s, &Page::Drop(over), scroll, preset);
-    }
-    if sc.page() {
-        let name = sc.group.and_then(|g| GROUPS.get(g)).map_or("не на столе", |g| g.0);
-        let looks: Vec<Look> = sc
-            .items
-            .iter()
-            .enumerate()
-            .map(|(i, it)| Look { name: &it.name, size: &it.size, img: &it.img, act: Act::EditNew(i) })
-            .collect();
-        return stage::side(ui, st, s, &Page::Looks { name, looks: &looks }, scroll, preset);
-    }
+    let m = &sc.motion;
+    let shown = |on: bool| if on { 1.0 } else { 0.0 };
+    let name = GROUPS.get(sc.page).map_or("не на столе", |g| g.0);
+    let looks: Vec<Look> = sc
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| Look { name: &it.name, size: &it.size, img: &it.img, act: Act::EditNew(i) })
+        .collect();
     let tabs = sc.tabs(st);
     let cards: Vec<Card> = if tabs && sc.plugins {
         let q = sc.find.text.trim().to_lowercase();
@@ -535,8 +672,25 @@ fn side(ui: &mut Ui, st: &State, s: &Stage, scroll: i32, preset: crate::widget_l
             })
             .collect()
     };
-    let page = Page::Kinds { cards: &cards, find: &sc.find, plugins: tabs.then_some(sc.plugins) };
-    stage::side(ui, st, s, &page, scroll, preset)
+    let scroll = [0, 1].map(|i| {
+        let to = [sc.scroll[i] as f32; 4];
+        m.rect(ui, st, key(SCROLL, i as u32), to, to, Feel(26.0, 1.0))[0]
+    });
+    let view = Pane {
+        kinds: Page::Kinds { cards: &cards, find: &sc.find, plugins: tabs.then_some(sc.plugins) },
+        looks: Page::Looks { name, looks: &looks },
+        turn: m.one(ui, st, TURN, shown(sc.page()), shown(sc.page()), Feel(20.0, 1.0)),
+        on_looks: sc.page(),
+        secs: sc.turned.get().map_or(9.0, |t| t.elapsed().as_secs_f32() / st.set.anim_speed.max(0.1) / crate::debug::slow()).max(if st.animations() { 0.0 } else { 9.0 }),
+        scroll,
+        bin: m.one(ui, st, BIN, 0.0, shown(drop.is_some()), QUICK),
+        over: m.one(ui, st, OVER, 0.0, shown(drop == Some(true)), QUICK),
+        preset: st.set.widget_grid.as_ref().map(|l| l.preset).unwrap_or_default(),
+    };
+    let full = stage::side(ui, st, s, &view);
+    // страницу, которой сейчас не видно, не меряли: её высота прежняя
+    let was = sc.full.get();
+    sc.full.set([0, 1].map(|i| if full[i] > 0 { full[i] } else { was[i] }));
 }
 
 #[cfg(test)]
@@ -611,12 +765,14 @@ mod tests {
             ui.cv.blit(&back, 0, 0);
             stage::board(ui, &s, Some(&wall));
         });
-        let mut pics = HashMap::new();
+        let (mut pics, mut raws) = (HashMap::new(), HashMap::new());
         for w in &st.set.widgets {
             let r = st.widget_frames[&w.id].1;
             let mut img = None;
             blank(st, 1, 1, f, ic, |ui| img = Some(stage::picture(ui, st, w, (r.w, r.h))));
-            pics.insert(w.id, Rc::new(shrink(&img.unwrap(), s.k)));
+            let raw = img.unwrap();
+            pics.insert(w.id, Rc::new(shrink(&raw, s.k)));
+            raws.insert(w.id, Rc::new(raw));
         }
         let mut thumbs = vec![];
         for g in GROUPS {
@@ -636,7 +792,8 @@ mod tests {
             items.push(Item { name, size: format!("{}×{}", span.w, span.h), widget, span, img: stage::trim(img), tile });
         }
         let sc = &mut st.scene;
-        (sc.back, sc.base, sc.pics, sc.thumbs, sc.items) = (Some(Rc::new(back)), Some(Rc::new(base)), pics, thumbs, items);
+        sc.page = sc.group.unwrap_or(0);
+        (sc.back, sc.base, sc.pics, sc.raws, sc.thumbs, sc.items) = (Some(Rc::new(back)), Some(Rc::new(base)), pics, raws, thumbs, items);
     }
 
     /// живой экран: вход, покой, перенос, новый из списка, удаление, стили; действия на своих местах
@@ -646,7 +803,7 @@ mod tests {
         let mut f = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("Adwaita");
         for light in [false, true] {
-            for shot in ["enter", "still", "drag", "new", "drop", "looks", "folders", "graphs"] {
+            for shot in ["enter", "still", "drag", "resize", "new", "drop", "looks", "folders", "graphs"] {
                 let (mut st, grid) = state(light, size);
                 st.scene.group = match shot {
                     "looks" | "new" => Some(1),
@@ -660,7 +817,18 @@ mod tests {
                 if ["drag", "drop"].contains(&shot) {
                     let mut g = super::super::Gesture::new(2, "A".into(), from, Motion::Move);
                     (g.dx, g.dy, g.over) = if shot == "drag" { (400, 330, false) } else { (-900, 300, true) };
-                    st.widget_editor.view = super::super::calculate(&st, &g, false).map(|(_, p)| super::super::View { target: p.target.map(|t| t.1) });
+                    st.widget_editor.view = super::super::calculate(&st, &g, false).map(|(_, p)| super::super::View { target: p.target.map(|t| t.1), ..Default::default() });
+                    st.widget_editor.gesture = Some(g);
+                }
+                if shot == "resize" {
+                    // музыка 3×1 ужата: рамка и подпись нового размера лежат поверх виджета
+                    let from = st.widget_frames[&10].1;
+                    let mut g = super::super::Gesture::new(10, "A".into(), from, Motion::Edge(2));
+                    g.dx = -grid.cell;
+                    let (span, p) = super::super::calculate(&st, &g, false).unwrap();
+                    let target = p.target.unwrap().1;
+                    assert!(target.w < from.w && target.x == from.x);
+                    st.widget_editor.view = Some(super::super::View { target: Some(target), label: format!("{}×{}", span.w, span.h) });
                     st.widget_editor.gesture = Some(g);
                 }
                 if shot == "new" {
@@ -668,10 +836,11 @@ mod tests {
                     let (sw, sh) = grid.size(it.span).unwrap();
                     let mut g = super::super::Gesture::new(99, "A".into(), R::new(700, 690, sw, sh), Motion::Move);
                     (g.fresh, g.span, g.tile) = (Some(it.widget.clone()), Some(it.span), Some(it.tile.clone()));
-                    st.widget_editor.view = super::super::calculate(&st, &g, false).map(|(_, p)| super::super::View { target: p.target.map(|t| t.1) });
+                    st.widget_editor.view = super::super::calculate(&st, &g, false).map(|(_, p)| super::super::View { target: p.target.map(|t| t.1), ..Default::default() });
                     st.widget_editor.gesture = Some(g);
                 }
-                st.scene.glow.set(1.0);
+                st.scene.motion.put(GLOW, [1.0; 4]);
+                st.set.animations = false;
                 st.sel_widget = 2;
                 let mut buf = vec![0u32; (size.0 * size.1) as usize];
                 let at = s.put(from);
@@ -679,7 +848,7 @@ mod tests {
                     cv: Canvas::new(&mut buf, size.0, size.1), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
                     ptr: Some(((at.x + 40) as f64, (at.y + 80) as f64)), down: false, anim: false, blink: false, tr: crate::i18n::tr,
                 };
-                draw(&mut ui, &st, "A", size.0, size.1, if shot == "enter" { 0.25 } else { 1.0 });
+                draw(&mut ui, &st, "A", size.0, size.1, if shot == "enter" { 0.25 } else { 1.0 }, false);
                 let hit = |x: i32, y: i32| ui.zones.iter().rev().find(|z| z.r.contains(x as f64, y as f64)).map(|z| z.act.clone());
                 match shot {
                     "enter" => assert!(ui.zones.is_empty(), "пока едет, нажимать нечего"),
@@ -719,10 +888,71 @@ mod tests {
             ui.cv.image_smooth(st.wall.as_ref().unwrap(), R::new(0, 0, w, h), 1.0);
             let f = Folder { name: "Папка", style: "", cover: "", apps: &apps };
             for (col, row, k) in [(1, 1, 0.0), (3, 1, 0.4), (6, 1, 1.0), (9, 4, 1.0)] {
-                draw_open(ui, &f, grid.rect(col, row, Span::new(1, 1)).unwrap(), (w, h), k, None);
+                draw_open(ui, &f, grid.rect(col, row, Span::new(1, 1)).unwrap(), (w, h), k, false, None);
             }
         });
         save(&img.px, (w, h), "folder");
+    }
+
+    /// замер кадра: `cargo test frame_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "замер времени"]
+    fn frame_cost() {
+        let size = (1920, 1080);
+        let (mut st, _) = state(false, size);
+        let mut f = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        prepare(&mut st, size, &mut f, &mut icons);
+        st.folder = Some(crate::widget_folder::opened(5, st.widget_frames[&5].1));
+        let mut buf = vec![0u32; (size.0 * size.1) as usize];
+        {
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, size.0, size.1), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            let s = Stage::new(size.0, size.1);
+            st.set.animations = false;
+            let wall = st.wall.clone().unwrap();
+            let d = quad(s.desk);
+            let base = st.scene.base.clone().unwrap();
+            let grid = st.widget_grids["A"];
+            let mut time = |name: &str, body: &mut dyn FnMut(&mut Ui)| {
+                body(&mut ui);
+                let t = Instant::now();
+                (0..10).for_each(|_| body(&mut ui));
+                println!("  {name}: {:.2} мс", t.elapsed().as_secs_f32() * 100.0);
+            };
+            time("фон", &mut |ui| ui.cv.blit(&base, 0, 0));
+            time("обои на ходу", &mut |ui| ui.cv.image_cover(&wall, d[0], d[1], d[2], d[3]));
+            time("угасание", &mut |ui| ui.cv.fade_all(0.9));
+            time("список", &mut |ui| pane(ui, &st, &s, None));
+            time("подложка списка", &mut |ui| { let c = ui.t.bg.alpha(0.94); crate::ctlpanel::blob(ui, s.side, 38, c) });
+            time("подложка сплошная", &mut |ui| { let c = ui.t.bg.alpha(1.0); crate::ctlpanel::blob(ui, s.side, 38, c) });
+            time("сетка", &mut |ui| stage::near_grid(ui, &s, &grid, R::new(700, 300, 300, 300), 1.0));
+            time("тень", &mut |ui| stage::shade(ui, [700.0, 300.0, 300.0, 300.0], 1.0, 1.0));
+            time("виджеты", &mut |ui| st.scene.pics.values().for_each(|i| stage::paint(ui, i, [500.5, 300.0, i.w as f32, i.h as f32], 0.0, 1.0, 1.0)));
+            st.set.animations = true;
+        }
+        for (name, what) in [("вход", 0), ("покой", 1), ("папка", 2)] {
+            let mut all = vec![];
+            for i in 0..24 {
+                let k = (i as f32 + 0.5) / 24.0;
+                let t = Instant::now();
+                let mut ui = Ui {
+                    cv: Canvas::new(&mut buf, size.0, size.1), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                    ptr: Some((900.0 + i as f64, 500.0)), down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                ui.cv.clear(crate::theme::CLEAR);
+                match what {
+                    0 => draw(&mut ui, &st, "A", size.0, size.1, k, false),
+                    1 => draw(&mut ui, &st, "A", size.0, size.1, 1.0, false),
+                    _ => crate::widget_folder::draw_screen(&mut ui, &st, size.0, size.1, k, false),
+                }
+                all.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            let max = all.iter().copied().fold(0.0, f32::max);
+            println!("{name}: в среднем {:.1} мс, худший {max:.1} мс", all.iter().sum::<f32>() / all.len() as f32);
+        }
     }
 
     #[test]

@@ -98,6 +98,7 @@ mod leds;
 mod lock;
 mod media;
 mod menu;
+mod motion;
 mod msgs;
 mod news;
 mod update;

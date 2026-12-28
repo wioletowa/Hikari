@@ -384,8 +384,8 @@ impl App {
                     let (k, fin) = reveal_of(st, &s, dur);
                     (k, fin)
                 }
-                SKind::EditStage => reveal_of(st, &s, 300.0),
-                SKind::Folder => reveal_of(st, &s, 240.0),
+                SKind::EditStage => reveal_of(st, &s, 460.0),
+                SKind::Folder => reveal_of(st, &s, 420.0),
                 _ => (1.0, true),
             };
             // лаунчер с выключенными анимациями (launcher.view.animations): сразу целиком
@@ -506,18 +506,16 @@ impl App {
                     s.input = Some(widget_input_regions(st, widget, frame, &ui.zones));
                 }
                 SKind::EditStage => {
-                    crate::widget_editor::scene::draw(&mut ui, st, &s.output, w, h, k);
+                    crate::widget_editor::scene::draw(&mut ui, st, &s.output, w, h, k, s.closing);
                     // бар и значки не исчезают рывком: в начале слой проступает
-                    let a = (k / 0.3).min(1.0);
+                    let a = (k / if s.closing { 0.22 } else { crate::widget_editor::scene::FADE }).min(1.0);
                     if a < 1.0 {
-                        for p in ui.cv.buf.iter_mut() {
-                            *p = crate::gfx::scale_premul(*p, a);
-                        }
+                        ui.cv.fade_all(a);
                     }
                 }
                 // холст 1×1 растянут на экран: ui.zone обрезал бы зону по нему
                 SKind::DeskPad => ui.zones.push(crate::ui::Zone { r: R::new(0, 0, w, h), act: Act::DeskHold, cur: crate::ui::Cur::Default }),
-                SKind::Folder => crate::widget_folder::draw_screen(&mut ui, st, w, h, k),
+                SKind::Folder => crate::widget_folder::draw_screen(&mut ui, st, w, h, k, s.closing),
                 // уходящий док (смена размера, скрытие) рисуется без курсора: состояние наведения ведёт
                 // только живой, иначе они по очереди сбрасывали бы увеличение
                 // область ввода — в координатах поверхности: холст дока сдвинут на всплытие (oy),

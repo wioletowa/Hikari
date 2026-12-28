@@ -40,8 +40,11 @@ impl Gesture {
     }
 }
 
+#[derive(Default)]
 struct View {
     target: Option<R>,
+    /// новый размер словами: «3×2» или в пикселях
+    label: String,
 }
 
 #[derive(Default)]
@@ -529,7 +532,11 @@ impl App {
                     }
                 }
             }
-            View { target: p.target.map(|(_, r)| r) }
+            let label = match px_preview {
+                Some((_, r)) => format!("{}×{}", r.w, r.h),
+                None => format!("{}×{}", span.w, span.h),
+            };
+            View { target: p.target.map(|(_, r)| r), label }
         });
         self.st.widget_editor.px_preview = px_preview;
         self.st.widget_editor.notice = view.as_ref().is_none_or(|v| v.target.is_none());
@@ -1127,7 +1134,7 @@ mod tests {
         st.widget_frames.insert(2, (g.output.clone(), neighbour));
         let (_, exact) = calculate(&st, &g, true).unwrap();
         assert_eq!(exact.intersections, vec![neighbour]);
-        st.widget_editor.view = Some(View { target: exact.target.map(|(_, r)| r) });
+        st.widget_editor.view = Some(View { target: exact.target.map(|(_, r)| r), ..Default::default() });
         // Shift отпустили: даже если кадр предпросмотра свободного ещё не сменился, drop защёлкивается.
         assert!(commit_gesture(&mut st, &g, false));
         let (p, r) = result(&st, &grid);
@@ -1246,7 +1253,7 @@ mod tests {
         assert_eq!(prior, st.set.widget_grid.as_ref().unwrap().entries[&2]);
         // Вычисленная обычная цель не может переиграть Shift, нажатый перед release.
         let (_, snap) = calculate(&st, &drop, false).unwrap();
-        st.widget_editor.view = Some(View { target: snap.target.map(|(_, r)| r) });
+        st.widget_editor.view = Some(View { target: snap.target.map(|(_, r)| r), ..Default::default() });
         assert!(commit_gesture(&mut st, &drop, true));
         let current = st.set.widget_grid.as_ref().unwrap().entries[&1].position;
         assert!(matches!(current, Position::Free { .. }));
