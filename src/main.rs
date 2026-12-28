@@ -161,6 +161,7 @@ mod snapniri;
 mod snow;
 mod sound;
 mod soundfx;
+mod soundnew;
 mod soundtab;
 mod sys;
 mod tick;

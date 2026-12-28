@@ -11,7 +11,7 @@ use crate::soundfx::{self, eq_key, BANDS, FREQS, LEVEL_CELLS, MAX_DB, PRESETS};
 use crate::ui::{Act, Cur, Tone, Ui};
 
 pub const DROP: &str = "sound_pick";
-const PAGES: &[(&str, &str)] =
+pub(crate) const PAGES: &[(&str, &str)] =
     &[("apps", "программы"), ("devs", "устройства"), ("mic", "микрофон"), ("eq", "эквалайзер")];
 
 /// какой список открыт: программа, устройство или карта — по имени
@@ -50,27 +50,27 @@ pub enum SndAct {
 
 #[derive(Default)]
 pub struct Tab {
-    page: &'static str,
+    pub page: &'static str,
     pick: Option<Pick>,
     /// чей эквалайзер на экране; пусто — выхода по умолчанию
     eq_dev: String,
     /// уровень микрофона, клеток
     pub level: i32,
-    hear: bool,
+    pub hear: bool,
     /// запрет менять громкость микрофона: включён ли и переспросили ли (рвёт звук на секунду)
-    lock: bool,
-    lock_armed: bool,
+    pub lock: bool,
+    pub lock_armed: bool,
     pub fail: Option<&'static str>,
     /// перезапуск: о каком переспросили и какой идёт
-    armed: Option<bool>,
-    busy: Option<bool>,
+    pub armed: Option<bool>,
+    pub busy: Option<bool>,
 }
 
-fn act(a: SndAct) -> Act {
+pub(crate) fn act(a: SndAct) -> Act {
     Act::Sound(a)
 }
 
-fn page(st: &State) -> &'static str {
+pub(crate) fn page(st: &State) -> &'static str {
     if st.sound.page.is_empty() { "apps" } else { st.sound.page }
 }
 
@@ -78,11 +78,11 @@ fn shown(st: &State, p: &str) -> bool {
     st.settings_shown && st.stab == "sound" && page(st) == p
 }
 
-fn dev_label(st: &State, l: &[Dev], name: &str) -> Option<String> {
+pub(crate) fn dev_label(st: &State, l: &[Dev], name: &str) -> Option<String> {
     l.iter().find(|d| d.name == name).map(|d| audio::label(&st.set, d))
 }
 
-fn eq_dev(st: &State) -> Option<&Dev> {
+pub(crate) fn eq_dev(st: &State) -> Option<&Dev> {
     let l = &st.audio.sinks;
     l.iter()
         .find(|d| d.name == st.sound.eq_dev)
@@ -90,12 +90,12 @@ fn eq_dev(st: &State) -> Option<&Dev> {
         .or(l.first())
 }
 
-fn eq_of(st: &State) -> soundfx::Eq {
+pub(crate) fn eq_of(st: &State) -> soundfx::Eq {
     eq_dev(st).and_then(|d| st.set.audio_eq.get(&eq_key(d))).cloned().unwrap_or_default()
 }
 
 /// готовый или свой пресет с такими же полосами: (ключ для списка, имя)
-fn preset_of(st: &State, g: &soundfx::Gains) -> Option<(String, String)> {
+pub(crate) fn preset_of(st: &State, g: &soundfx::Gains) -> Option<(String, String)> {
     if let Some(i) = PRESETS.iter().position(|p| p.1 == *g) {
         return Some((format!("p:{i}"), PRESETS[i].0.into()));
     }
@@ -143,7 +143,7 @@ pub fn drop_spec(st: &State) -> Option<(Vec<(String, String)>, String)> {
 }
 
 /// имя узла без служебной приставки: описания у отключённого устройства не спросить
-fn short(name: &str) -> &str {
+pub(crate) fn short(name: &str) -> &str {
     let s = name.split_once('.').map_or(name, |x| x.1);
     match s.char_indices().nth(24) {
         Some((i, _)) => &s[..i],
@@ -199,7 +199,7 @@ fn stream_label(s: &Stream) -> String {
     }
 }
 
-fn percent(v: f64, muted: bool) -> String {
+pub(crate) fn percent(v: f64, muted: bool) -> String {
     if muted {
         crate::i18n::tr("тихо").into()
     } else {
@@ -247,7 +247,7 @@ fn at_slider(frac: f64) -> f64 {
 }
 
 /// почему программа там, где она есть; true — не там, где просили
-fn whence(st: &State, l: &[Dev], saved: Option<&String>, at: &str, main: &str) -> (String, bool) {
+pub(crate) fn whence(st: &State, l: &[Dev], saved: Option<&String>, at: &str, main: &str) -> (String, bool) {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
     match saved {
         Some(s) if s == at => (tr("запомнено"), false),
@@ -406,7 +406,7 @@ fn devices(ui: &mut Ui, st: &State, b: R) {
 
 /// микрофон, чей уровень можно показать. Запись с bluetooth включила бы наушникам режим
 /// гарнитуры с плохим звуком — ради полоски не стоит
-fn level_source(st: &State) -> Option<&Dev> {
+pub(crate) fn level_source(st: &State) -> Option<&Dev> {
     let a = &st.audio;
     a.sources.iter().find(|d| d.name == a.source).filter(|d| !d.bluetooth())
 }
@@ -454,7 +454,7 @@ fn mic(ui: &mut Ui, st: &State, b: R) {
 }
 
 /// 250 → «250», 4000 → «4k»
-fn freq(f: f32) -> String {
+pub(crate) fn freq(f: f32) -> String {
     if f < 1000.0 { format!("{f:.0}") } else { format!("{:.0}k", f / 1000.0) }
 }
 
@@ -733,7 +733,7 @@ fn remember(l: &mut std::collections::BTreeMap<String, String>, key: String, dev
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -770,10 +770,8 @@ mod tests {
         assert!(l.is_empty());
     }
 
-    /// Настоящее окно настроек на всех подвкладках: нужные кнопки на месте. С HIKARI_SOUND_QA=папка
-    /// кладёт туда снимки.
-    #[test]
-    fn every_page_draws_its_controls() {
+    /// компьютер с колонками, наушниками, микрофоном и тремя играющими программами
+    pub(crate) fn sample() -> State {
         let dev = |idx, name: &str, desc: &str, vol| Dev {
             idx,
             name: name.into(),
@@ -818,6 +816,14 @@ mod tests {
         st.set.audio_eq = [("card#spk".into(), soundfx::Eq { on: true, gains: PRESETS[2].1 })].into();
         st.stab = "sound";
         (st.settings_shown, st.sound.level) = (true, 19);
+        st
+    }
+
+    /// Настоящее окно настроек на всех подвкладках: нужные кнопки на месте. С HIKARI_SOUND_QA=папка
+    /// кладёт туда снимки.
+    #[test]
+    fn every_page_draws_its_controls() {
+        let mut st = sample();
         let want = [
             ("apps", vec![SndAct::Pick(Pick::Out("Discord".into())), SndAct::Pick(Pick::Mic("Discord".into())), SndAct::AppVol(true, 21), SndAct::AppMute(true, 21), SndAct::Forget(false, "mpv".into())]),
             ("devs", vec![SndAct::Default(false, "bluez_output.1".into()), SndAct::Pick(Pick::Port("card".into())), SndAct::Pick(Pick::Card("c".into())), SndAct::Restart(false), SndAct::Restart(true)]),

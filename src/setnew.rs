@@ -26,6 +26,7 @@ pub const TABS: &[Tab] = &[
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
+    tab("sound", "звук", "faders", crate::soundnew::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth"),
 ];
 
 /// «О шелле» внизу списка: сама страница и всё о шелле вкладками сверху неё
@@ -38,7 +39,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 5];
+const GROUPS: &[usize] = &[4, 6];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -355,10 +356,13 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
         let tw = line.right() - tx - match o.kind {
             Kind::Tmpl(_) => 190,
             Kind::Pills(_) => need + 12,
+            // длинное имя не заезжает на выбранное
+            Kind::Pick(ref v, _) => ui.w(PX, v).min(line.w * 3 / 5) + 37,
             _ => 56,
         };
         if o.sub.is_empty() {
-            ui.text_in(PX, R::new(tx, line.y, line.right() - tx, line.h), o.name, t.text);
+            let w = if matches!(o.kind, Kind::Pick(..)) { tw } else { line.right() - tx };
+            ui.text_in(PX, R::new(tx, line.y, w, line.h), o.name, t.text);
         } else {
             ui.text_in(PX, R::new(tx, line.y + 7, tw, 20), o.name, t.text);
             ui.text_in(PX, R::new(tx, line.y + 27, tw, 20), o.sub, t.text_dim);
@@ -418,15 +422,7 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
                 ui.zone(b, act, Cur::Pointer);
             }
             Kind::Pick(v, act) => {
-                let vw = ui.w(PX, &v);
-                ui.cv
-                    .icon_px("down", line.right() - 18, r.cy() - 9, 18, t.text_dim);
-                ui.text_in(
-                    PX,
-                    R::new(line.right() - 25 - vw, r.y, vw + 2, r.h),
-                    &v,
-                    t.text_dim,
-                );
+                pick(ui, line, line.w * 3 / 5, &v, act.clone());
                 ui.zone(r, act, Cur::Pointer);
             }
             Kind::Tones => {
@@ -555,6 +551,18 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
         y += h + 2;
     }
     y + 10
+}
+
+/// выбранное у правого края строки r и стрелка вниз; не шире max. Возвращает, сколько места заняли
+pub(crate) fn pick(ui: &mut Ui, r: R, max: i32, v: &str, act: Act) -> i32 {
+    let t = ui.t;
+    let vw = ui.w(PX, v).min(max);
+    ui.cv.icon_px("down", r.right() - 18, r.cy() - 9, 18, t.text_dim);
+    let b = R::new(r.right() - 25 - vw, r.y, vw + 2, r.h);
+    let own = R::new(b.x, r.y, r.right() - b.x, r.h);
+    ui.text_in(PX, b, v, if ui.hover(own) { t.text } else { t.text_dim });
+    ui.zone(own, act, Cur::Pointer);
+    own.w
 }
 
 /// переключатель 40×24
@@ -1322,7 +1330,7 @@ mod tests {
                 assert!(ABOUT.iter().any(|x| z.contains(&Act::STab(x.id))));
                 assert!(z.contains(&Act::Settings));
                 // вкладок прежнего окна здесь нет
-                assert!(!z.contains(&Act::STab("sound")));
+                assert!(!z.contains(&Act::STab("launcher")));
             }
         }
         st.set.light = true;
@@ -1330,7 +1338,7 @@ mod tests {
         st.stab = "color";
         assert!(zones(&st, 1240, 848).contains(&Act::SCycle("theme_dark")));
         // открытая раньше старая вкладка не оставляет окно пустым
-        st.stab = "sound";
+        st.stab = "launcher";
         assert!(zones(&st, 800, 600).contains(&Act::SPreset(0)));
     }
 
@@ -1593,6 +1601,47 @@ mod tests {
     }
 
     #[test]
+    fn sound_tab_keeps_every_control() {
+        use crate::soundtab::{Pick, SndAct as A};
+        let (phones, card) = (|| "bluez_output.1".to_string(), || "card".to_string());
+        let want: [(&str, Vec<A>); 4] = [
+            ("apps", vec![A::Pick(Pick::Out("Discord".into())), A::Pick(Pick::Mic("Discord".into())), A::AppVol(false, 11), A::AppMute(false, 13),
+                A::AppVol(true, 21), A::AppMute(true, 21), A::Forget(false, "mpv".into())]),
+            ("devs", vec![A::Default(false, phones()), A::Vol(false, card()), A::Mute(false, card()), A::Pick(Pick::Port(card())),
+                A::Pick(Pick::Card("c".into())), A::Restart(false), A::Restart(true)]),
+            ("mic", vec![A::Vol(true, "mic".into()), A::Mute(true, "mic".into()), A::Hear, A::LockMic]),
+            ("eq", vec![A::EqOn, A::EqBand(0), A::EqBand(9), A::Pick(Pick::EqPreset), A::Pick(Pick::EqDev)]),
+        ];
+        let mut st = crate::soundtab::tests::sample();
+        (st.set_new, st.stab) = (true, "sound");
+        let has = |z: &[Act], a: &A| z.contains(&Act::Sound(a.clone()));
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for (i, (page, acts)) in want.iter().enumerate() {
+                for w in [900, 650] {
+                    // страницу открывают её же вкладкой
+                    st.sound.page = page;
+                    let z = zones(&st, w + i as i32, 1000);
+                    assert!(["apps", "devs", "mic", "eq"].iter().all(|p| has(&z, &A::Page(p))));
+                    for a in acts {
+                        assert!(has(&z, a), "{page} {w}: {a:?}");
+                    }
+                }
+            }
+        }
+        // свой набор полос можно сохранить, сохранённый — удалить
+        st.set.audio_eq.get_mut("card#spk").unwrap().gains[3] = 5.0;
+        let gains = st.set.audio_eq["card#spk"].gains;
+        assert!(has(&zones(&st, 910, 900), &A::EqSave));
+        st.set.audio_eq_presets.insert("свой 1".into(), gains);
+        assert!(has(&zones(&st, 910, 900), &A::EqDel));
+        // сервер молчит: остаётся перезапуск
+        st.audio.ready = false;
+        assert!(has(&zones(&st, 911, 700), &A::Restart(false)));
+    }
+
+    #[test]
     fn notif_tab_keeps_every_control() {
         use crate::notif::{Mode, POSITIONS};
         let mut st = State::new(Settings::default(), Wm::default());
@@ -1748,12 +1797,13 @@ mod tests {
         st.set_new = true;
         st.set_search.set("громкость");
         let ids: Vec<_> = crate::settings::visible(&st).iter().map(|t| t.id).collect();
-        assert_eq!(ids, ["osd"]);
+        assert_eq!(ids, ["osd", "sound"]);
         // найденное в «О шелле» открывает его строка внизу
         st.set_search.set("бэкап");
         assert!(zones(&st, 800, 600).contains(&Act::STab("config")));
         st.set_search.set("громкость");
         st.set_new = false;
-        assert!(crate::settings::visible(&st).iter().any(|t| t.id == "sound"));
+        st.set_search.set("лаунчер");
+        assert!(crate::settings::visible(&st).iter().any(|t| t.id == "launcher"));
     }
 }
