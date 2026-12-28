@@ -271,7 +271,6 @@ pub enum Act {
     /// добавленный шаблон ждёт: включить или убрать (tmpltab.rs)
     STmplEnable(usize),
     STmplDrop(usize),
-    SWidgetAdd(&'static str),
     SEdit,
     SField(&'static str),
     // меню
@@ -372,9 +371,20 @@ pub enum Act {
     WDel(u32),
     WMenu(u32),
     EditDone,
-    EditCancel,
-    /// редактор виджетов: «＋» — список видов
-    EditAdd,
+    /// редактор виджетов: пустое место стола
+    EditDesk,
+    /// вид в списке (None — назад к списку), вкладка плагинов, виджет из списка: его тащат на стол
+    EditGroup(Option<usize>),
+    EditPlugins(bool),
+    EditNew(usize),
+    /// прозрачный слой стола без значков (зажатие открывает редактор)
+    DeskHold,
+    /// папка приложений: раскрыть, запустить из закрытой, закрыть, приложение внутри, название
+    FolderOpen(u32),
+    FolderRun(u32, usize),
+    FolderClose,
+    FolderApp(usize),
+    FolderName,
     /// ручка панели редактора: тащить её по экрану
     EditBarDrag,
     DockItem(usize),
@@ -399,6 +409,8 @@ impl Act {
                 | Act::MediaSeek
                 | Act::MDrag
                 | Act::WDrag(_)
+                | Act::EditNew(_)
+                | Act::FolderApp(_)
                 | Act::WResize(..)
                 | Act::SModDrag(..)
                 | Act::SModNew(_)

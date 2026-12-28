@@ -49,6 +49,11 @@ pub fn floats(kind: &str) -> bool {
     kind == crate::widget_viz::KIND
 }
 
+/// Мини-виджет занимает четверть клетки
+pub fn mini(w: &crate::config::Widget) -> bool {
+    w.kind == crate::widget_folder::KIND && w.folder.mini
+}
+
 /// Размер произвольной рамки в логических пикселях и исходная рабочая область.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +98,10 @@ pub struct Entry {
     /// Не хватило места при добавлении; пробовать только после старых мест.
     #[serde(default, skip_serializing_if = "is_false")]
     deferred: bool,
+    /// Мини-виджет: четверть своей клетки (0 слева сверху, 1 справа сверху, 2, 3 — снизу).
+    /// Отдельным полем, чтобы прежний hikari с теми же настройками прочитал файл.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarter: Option<u8>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -150,8 +159,15 @@ impl Layout {
                 position,
                 z,
                 deferred: false,
+                quarter: None,
             },
         );
+    }
+
+    pub fn set_quarter(&mut self, id: u32, quarter: Option<u8>) {
+        if let Some(e) = self.entries.get_mut(&id) {
+            e.quarter = quarter;
+        }
     }
 
     fn next_z(&mut self) -> u64 {

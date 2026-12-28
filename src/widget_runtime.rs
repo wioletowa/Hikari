@@ -105,26 +105,6 @@ fn frame_change(
 }
 
 impl App {
-    pub(crate) fn widget_editor_painted_rect(&self, id: u32, output: &str) -> Option<R> {
-        if self.st.widget_frames.get(&id).is_none_or(|(o, _)| o != output) {
-            return None;
-        }
-        let wall_clock = crate::wallclock::widget(&self.st).is_some_and(|w| w.id == id);
-        self.surfs.iter()
-            .filter(|(_, s)| !s.closing && s.output == output)
-            .filter_map(|(&sid, s)| {
-                let r = s.widget_painted_rect(id)?;
-                let expected_kind = if wall_clock {
-                    s.kind == crate::app::SKind::WallClock
-                } else {
-                    s.kind == crate::app::SKind::Widget(id)
-                };
-                Some(((expected_kind, sid), r))
-            })
-            .max_by_key(|(k, _)| *k)
-            .map(|(_, r)| r)
-    }
-
     /// Один и тот же якорь используется при предпросмотре и публикации кадра.
     pub(crate) fn widget_auto_object_frame(
         &mut self, w: &Widget, out: &str, grid: &Grid, span: layout::Span,

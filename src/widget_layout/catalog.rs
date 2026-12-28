@@ -7,7 +7,6 @@ pub struct SpanSpec {
     pub default: Span,
     min_size: (i32, i32),
     square_min: Option<i32>,
-    one_cell_min: Option<(i32, i32)>,
 }
 impl SpanSpec {
     fn new(default: (u8, u8), list: &[(u8, u8)], min_size: (i32, i32)) -> Self {
@@ -16,17 +15,11 @@ impl SpanSpec {
             default: Span::new(default.0, default.1),
             min_size,
             square_min: None,
-            one_cell_min: None,
-        }
+                }
     }
 
     fn with_square_min(mut self, side: i32) -> Self {
         self.square_min = Some(side);
-        self
-    }
-
-    fn with_one_cell_min(mut self, width: i32, height: i32) -> Self {
-        self.one_cell_min = Some((width, height));
         self
     }
 
@@ -68,10 +61,7 @@ impl SpanSpec {
 
     fn fit_size(&self, grid: &Grid, span: Span) -> Option<(i32, i32)> {
         let (w, h) = grid.size(span)?;
-        let fits = self.one_cell_min
-            .filter(|_| span == Span::new(1, 1))
-            .map_or_else(|| self.content_fits(w, h), |(mw, mh)| w >= mw && h >= mh);
-        fits.then_some((w, h))
+        self.content_fits(w, h).then_some((w, h))
     }
 
     /// Форма из каталога, в которую влезает содержимое на данном выходе.
@@ -82,13 +72,6 @@ impl SpanSpec {
     /// Форма ближе всего к видимой рамке; при равенстве — порядок каталога.
     pub fn closest(&self, grid: &Grid, width: i32, height: i32) -> Option<Span> {
         self.closest_where(grid, width, height, |_| true)
-    }
-
-    /// Старые размеры в пикселях обозначали обычный виджет, не компактный новый режим.
-    pub(crate) fn closest_legacy(&self, grid: &Grid, width: i32, height: i32) -> Option<Span> {
-        self.closest_where(grid, width, height, |s| {
-            self.one_cell_min.is_none() || s != Span::new(1, 1)
-        })
     }
 
     fn closest_where(
@@ -147,12 +130,11 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
             (156, 82),
         )
         .with_square_min(148),
-        // Одна клетка — плитка дня; покрупнее — прежний месячный вид.
+        (crate::widget_folder::KIND, _) => S::new((1, 1), &[(1, 1)], (24, 24)),
         (crate::widget_viz::KIND, "ring") => S::new((2, 2), &[(1, 1), (2, 2), (3, 3)], (48, 48)),
         (crate::widget_viz::KIND, _) =>
             S::new((4, 1), &[(2, 1), (3, 1), (4, 1), (6, 1), (2, 2), (4, 2), (6, 2)], (100, 40)),
-        ("cal", _) => S::new((2, 2), &[(1, 1), (2, 2), (3, 2), (3, 3)], (152, 168))
-            .with_one_cell_min(60, 60),
+        ("cal", _) => S::new((1, 1), &[(1, 1)], (36, 32)),
         ("notes", _) => S::new((3, 2), &[(2, 2), (3, 2), (3, 3), (4, 3)], (125, 110)),
         ("plugin", _) => S::plugin(&[], None),
         _ => S::new((1, 1), &[(1, 1)], (1, 1)),
@@ -214,18 +196,12 @@ mod tests {
     }
 
     #[test]
-    fn calendar_one_cell_fits_720p_without_lowering_month_minimum() {
+    fn calendar_is_a_single_day_tile_even_if_it_was_a_month() {
         let grid = Grid::new(Preset::Dense, (1280, 720), R::new(0, 32, 1280, 648)).unwrap();
         let spec = catalog(&Widget::new(1, "cal"));
         let one = Span::new(1, 1);
-        let full = Span::new(2, 2);
-        let (w, h) = grid.size(one).unwrap();
-        assert_eq!(spec.default, full);
-        assert!(spec.fits(&grid, one) && spec.fits(&grid, full));
-        assert_eq!(spec.closest(&grid, w, h), Some(one));
-        assert_eq!(spec.closest_legacy(&grid, w, h), Some(full));
-        assert!(!spec.content_fits(w, h));
-        assert!(spec.content_fits(152, 168));
+        assert_eq!((spec.default, spec.allowed.len()), (one, 1));
+        assert_eq!(super::super::effective_span(&grid, &spec, Span::new(3, 3)), Some(one));
     }
 
     #[test]

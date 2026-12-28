@@ -47,10 +47,14 @@ pub struct Dnd {
     offer: Option<DragOffer>,
     /// Отдельно от предложения столу: позднее завершение копии на стол не должно забрать фото.
     photo_offer: Option<DragOffer>,
+    /// ярлыки держат над папкой приложений
+    folder_offer: Option<DragOffer>,
     /// файл держат над полкой или баром
     shelf_offer: Option<DragOffer>,
     /// тянут из полки: примут — уберём оттуда
     from_shelf: Option<PathBuf>,
+    /// тянут приложение из лаунчера
+    app: bool,
     /// наш буфер: источник и что в нём
     clip: Option<(CopyPasteSource, Clip)>,
 }
@@ -270,6 +274,49 @@ impl App {
         self.press = None;
     }
 
+    /// приложение из лаунчера: на папку, на стол ярлыком, в чужое окно файлом
+    pub(crate) fn launcher_dnd_start(&mut self, id: &str, sid: u32) {
+        let Some(path) = hikari_launch::apps::desktop_file(id) else { return };
+        let n = 56;
+        let stem = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = self.st.apps.iter().find(|a| a.id == stem).map_or(stem.clone(), |a| a.icon.clone());
+        let mut px = vec![0u32; (n * n) as usize];
+        if let Some(img) = self.res.icons.app_color(&name, n) {
+            Canvas::new(&mut px, n, n).image_smooth(&img, R::new(0, 0, n, n), 1.0);
+        }
+        let icon = SlotPool::new((n * n * 4) as usize, &self.shm).ok().and_then(|mut pool| {
+            let fmt = wayland_client::protocol::wl_shm::Format::Argb8888;
+            let (buf, mem) = pool.create_buffer(n, n, n * 4, fmt).ok()?;
+            for (dst, s) in mem.chunks_exact_mut(4).zip(&px) {
+                dst.copy_from_slice(&s.to_le_bytes());
+            }
+            Some((self.compositor.create_surface(&self.qh), pool, buf))
+        });
+        let (Some(origin), Some(mgr), Some(dev)) = (self.surfs.get(&sid), self.dd_mgr.as_ref(), self.data_dev.as_ref()) else {
+            return;
+        };
+        let src = mgr.create_drag_and_drop_source(&self.qh, [URIS, GNOME, TEXT], DndAction::Copy);
+        src.start_drag(dev, origin.layer.wl_surface(), icon.as_ref().map(|i| &i.0), self.press_serial);
+        if let Some((surf, _, buf)) = &icon {
+            let _ = buf.attach_to(surf);
+            surf.damage_buffer(0, 0, n, n);
+            surf.commit();
+        }
+        self.dnd.paths = vec![path];
+        // как из полки: столу и окнам это чужой файл, а не перестановка значков
+        (self.dnd.src, self.dnd.icon, self.dnd.from_shelf) = (Some(src), icon, None);
+        self.dnd.app = true;
+        self.press = None;
+        // лаунчер прячется, чтобы было видно, куда бросать
+        self.st.launch_ghost = true;
+        for s in self.surfs.values_mut().filter(|s| matches!(s.kind, SKind::Modal | SKind::Catcher | SKind::Dim)) {
+            s.pass_through(&self.compositor);
+            s.layer.commit();
+            s.last = None;
+            s.dirty = true;
+        }
+    }
+
     fn dnd_over_shelf(&self, s: &WlSurface) -> bool {
         self.surfs.values().any(|x| {
             x.kind == SKind::Bar && !x.closing && x.layer.wl_surface() == s
@@ -288,6 +335,15 @@ impl App {
         self.dnd.icon = None;
         self.dnd.paths.clear();
         self.dnd.from_shelf = None;
+        self.dnd.app = false;
+        if std::mem::take(&mut self.st.launch_ghost) {
+            for k in [SKind::Modal, SKind::Dim] {
+                for id in self.find(&k) {
+                    self.destroy(id);
+                }
+            }
+            self.close_modal();
+        }
         self.st.desk.drag = None;
         self.dirty(&SKind::Desk);
     }
@@ -454,6 +510,16 @@ impl DataDeviceHandler for App {
             }
             return;
         }
+        self.dnd.folder_offer = None;
+        if let Some(id) = self.folder_surface(s) {
+            offer.accept_mime_type(offer.serial, files.then(|| URIS.into()));
+            if files {
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                self.dnd.folder_offer = Some(offer);
+                self.folder_hover(Some(id));
+            }
+            return;
+        }
         // бар спрятан: файл у края поднимает его, как и курсор
         let edge = |x: &crate::app::Surf| x.kind == SKind::PeekEdge && x.layer.wl_surface() == s;
         if wanted.is_some() && self.surfs.values().any(edge) {
@@ -481,7 +547,7 @@ impl DataDeviceHandler for App {
             return;
         }
         offer.accept_mime_type(offer.serial, Some(URIS.into()));
-        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() {
+        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() && !self.dnd.app {
             offer.set_actions(DndAction::Move | DndAction::Copy, DndAction::Move);
         } else {
             // чужие — копией, с Shift (композитор) — переносом
@@ -494,6 +560,10 @@ impl DataDeviceHandler for App {
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
         self.dnd.photo_offer=None;
+        if self.dnd.folder_offer.as_ref().is_some_and(|o| !o.dropped) {
+            self.dnd.folder_offer = None;
+        }
+        self.folder_hover(None);
         if self.dnd.shelf_offer.take().is_some() {
             self.shelf_drag_over(None, 0.0);
         }
@@ -540,6 +610,33 @@ impl DataDeviceHandler for App {
             } else { offer.destroy(); }
             return;
         }
+        if self.dnd.folder_offer.take().as_ref() == Some(&offer) {
+            self.folder_hover(None);
+            let id = self.folder_surface(&offer.surface);
+            // без выбранного действия finish() — ошибка протокола
+            let (Some(id), true) = (id, offer.inner().version() < 3 || offer.selected_action == DndAction::Copy) else {
+                offer.destroy();
+                return;
+            };
+            if self.dnd.src.is_some() {
+                let paths = self.dnd.paths.clone();
+                offer.finish();
+                offer.destroy();
+                self.folder_add(id, &paths);
+            } else if let Ok(pipe) = offer.receive(URIS.into()) {
+                let (tx, conn) = (self.tx.clone(), self.conn.clone());
+                std::thread::spawn(move || {
+                    let paths = crate::fileops::parse_uri_list(&read_all(pipe));
+                    offer.finish();
+                    offer.destroy();
+                    let _ = conn.flush();
+                    let _ = tx.send(Msg::FolderDrop(id, paths));
+                });
+            } else {
+                offer.destroy();
+            }
+            return;
+        }
         if self.dnd.shelf_offer.as_ref() == Some(&offer) {
             self.dnd.shelf_offer = None;
             // не взялось — закроется сама; взялось — срок продлит shelf_add
@@ -579,7 +676,7 @@ impl DataDeviceHandler for App {
             offer.destroy(); self.dnd.offer = None; return;
         }
         // свои значки: перестановка, перенос в папку, открыть ярлыком
-        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() {
+        if self.dnd.src.is_some() && self.dnd.from_shelf.is_none() && !self.dnd.app {
             self.desk_drag_end();
             offer.finish();
             offer.destroy();

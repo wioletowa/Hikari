@@ -342,6 +342,7 @@ impl App {
             Msg::PhotoImported(id, tag, names, skipped) => self.photo_imported(id, tag, names, skipped),
             Msg::PhotoPreview(id,key,img) => self.photo_loaded(id,key,img),
             Msg::Shelf(m) => self.shelf_msg(m),
+            Msg::FolderDrop(id, paths) => self.folder_add(id, &paths),
             Msg::DeskDropped(paths, at, mv) => self.desk_dropped(paths, at, mv),
             Msg::DeskRenamed(dir, pairs) => self.desk_renamed(dir, pairs),
             Msg::DeskPlaced(names, at, err) => self.desk_placed(names, at, err),

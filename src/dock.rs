@@ -1935,6 +1935,16 @@ impl App {
         for id in self.find(&SKind::DockDrag) {
             self.destroy(id);
         }
+        // отпустили над папкой на столе: приложение — в неё, в доке всё как было
+        let (x, y) = (f64::from(d.org.0 as f32 + d.at.0), f64::from(d.org.1 as f32 + d.at.1));
+        let out = self.focus_out();
+        if let Some(id) = self.folder_at(&out, x, y) {
+            if self.st.apps.iter().any(|a| a.id == d.id) {
+                self.folder_put(id, vec![crate::widget_folder::Entry { id: d.id.clone(), ..Default::default() }]);
+            }
+            self.sync_dock();
+            return;
+        }
         let list = &self.st.dock_items;
         let pins = &self.st.set.dock_pins;
         let mut next = pins.clone();

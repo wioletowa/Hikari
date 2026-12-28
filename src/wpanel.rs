@@ -12,6 +12,8 @@ use crate::widgets::{
 const PAD: i32 = 18;
 /// ширина содержимого
 const LW: i32 = 394;
+/// ширина окошка настроек виджета
+pub(crate) const WIDTH: i32 = LW + 2 * PAD + 4;
 /// ширина управления справа от подписи
 const CW: i32 = 244;
 const ROW: i32 = 40;
@@ -105,6 +107,20 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
             v.push(Row::Foot);
             return v;
         }
+        "cal" => {
+            v.push(Row::Switch("подложка", "plain_plate", w.frame));
+            v.push(Row::Foot);
+            return v;
+        }
+        crate::widget_folder::KIND => {
+            v.push(Row::Seg("вид", "style", crate::widget_folder::STYLES));
+            if w.style == "cover" {
+                v.push(Row::Seg("обложка", "folder_cover", crate::widget_folder::COVERS));
+            }
+            v.push(Row::Switch("мини", "folder_mini", w.folder.mini));
+            v.push(Row::Foot);
+            return v;
+        }
         crate::widget_viz::KIND => {
             use crate::widget_viz::{BARS, GAINS, PACES, STYLES};
             v.push(Row::Seg("вид", "style", STYLES));
@@ -114,7 +130,7 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
             if crate::widget_viz::style(w) != "ring" {
                 v.push(Row::Switch("басы в середине", "viz_mirror", w.visual.mirror));
             }
-            v.push(Row::Switch("подложка", "viz_plate", w.frame));
+            v.push(Row::Switch("подложка", "plain_plate", w.frame));
             v.extend([Row::Colors, Row::Size, Row::Foot]);
             return v;
         }
@@ -382,6 +398,7 @@ fn cur<'a>(w: &'a Widget, key: &str) -> &'a str {
         "source" => &w.source,
         "style" if w.kind == crate::widget_viz::KIND => crate::widget_viz::style(w),
         "style" => &w.style,
+        "folder_cover" => or(&w.folder.cover, "leaf"),
         "viz_bars" | "viz_gain" | "viz_pace" => w.visual.get(key),
         "anim" => &w.anim,
         "size" => &w.size,

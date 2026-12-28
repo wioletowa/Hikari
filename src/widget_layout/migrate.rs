@@ -86,10 +86,10 @@ pub fn seed_widgets_with_specs(
         let spec = spec(w, specs);
         let frame = frames.get(&w.id).copied();
         let wanted = if w.w > 0 && w.h > 0 {
-            spec.closest_legacy(grid, w.w, w.h).unwrap_or(spec.default)
+            spec.closest(grid, w.w, w.h).unwrap_or(spec.default)
         } else if w.size != "m" && w.size != "sq" {
             frame
-                .and_then(|r| spec.closest_legacy(grid, r.w, r.h))
+                .and_then(|r| spec.closest(grid, r.w, r.h))
                 .unwrap_or(spec.default)
         } else {
             spec.default
@@ -208,12 +208,14 @@ pub fn resolve_widgets_with_specs(
             }
             Position::Grid { cols, rows, .. } => {
                 if let Some(r) = grid.project(e.position, span) {
+                    let mini = super::mini(w);
+                    let r = if mini { grid.quarter(r, e.quarter.unwrap_or(0)) } else { r };
                     regular.push((
                         !w.on,
                         e.deferred,
                         cols != grid.cols || rows != grid.rows,
                         w.id,
-                        span,
+                        (span, mini),
                         r,
                     ));
                 }
@@ -247,8 +249,9 @@ pub fn resolve_widgets_with_specs(
         }
         let mut occupied = reserved.clone();
         occupied.extend_from_slice(&free_in_view);
-        for (id, span, r) in pending {
-            if let Some((_, alt)) = grid.propose(span, r.x, r.y, false, &occupied).target {
+        for (id, (span, mini), r) in pending {
+            let next = if mini { grid.propose_mini(r.x, r.y, &occupied) } else { grid.propose(span, r.x, r.y, false, &occupied) };
+            if let Some((_, alt)) = next.target {
                 result.insert(id, alt);
                 reserved.push(alt);
                 occupied.push(alt);

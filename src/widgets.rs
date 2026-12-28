@@ -13,6 +13,7 @@ use crate::ui::{Act, Cur, Tone, Ui};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
 pub const KINDS: &[(&str, &str)] = &[
+    (crate::widget_folder::KIND, "папка"),
     ("clock", "часы"),
     ("tileclock", "плиточные часы"),
     ("btbattery", "заряд Bluetooth"),
@@ -517,7 +518,7 @@ pub fn min_size(kind: &str) -> (i32, i32) {
         "clock" => CLOCK_MIN,
         "graph" | "net" | "script" | "plugin" => (160, 72),
         "media" => (240, 96),
-        "cal" => (200, 190),
+        "cal" => (96, 96),
         "notes" => (160, 100),
         _ => (120, 72),
     }
@@ -598,7 +599,7 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
             "graph" | "net" => ((220, 96), (300, 124), (440, 180)),
             "media" => ((320, 112), (400, 136), (500, 170)),
             crate::widget_viz::KIND => ((320, 90), (440, 110), (640, 150)),
-            "cal" => ((236, 220), (280, 252), (350, 316)),
+            "cal" => ((96, 96), (96, 96), (96, 96)),
             "script" | "plugin" => ((220, 96), (300, 130), (400, 170)),
             _ => ((200, 100), (300, 140), (400, 200)),
         };
@@ -652,9 +653,11 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             crate::widget_fonts::sanitize(&mut w.font_family);
         }
         "frame" => w.frame = !w.frame,
-        // подложка у визуализатора своя, без углов и тени
-        "viz_plate" => w.frame = !w.frame,
+        // подложка визуализатора и календаря своя, без углов и тени
+        "plain_plate" => w.frame = !w.frame,
         k if k.starts_with("viz_") => w.visual.set(k, val),
+        "folder_mini" => w.folder.mini = !w.folder.mini,
+        "folder_cover" => w.folder.cover = val.into(),
         "bt_fixed_slots" if w.kind == "btbattery" => w.bt_fixed_slots = !w.bt_fixed_slots,
         // «сбросить»: вид по умолчанию, место и стиль циферблата остаются
         "reset" => {
@@ -1323,8 +1326,8 @@ fn widget_content_rect(sw: i32, sh: i32) -> R {
     R::new(0, 0, (sw - 4).max(0), (sh - 4).max(0))
 }
 
-pub(crate) fn widget_uses_shell_font(st: &State, w: &Widget, sw: i32, sh: i32) -> bool {
-    w.kind == "cal" && calendar_uses_day_tile(st, w, widget_content_rect(sw, sh))
+pub(crate) fn widget_uses_shell_font(w: &Widget) -> bool {
+    w.kind == "cal"
 }
 
 fn draw_widget(
@@ -1338,9 +1341,8 @@ fn draw_widget(
         return;
     }
     let c = widget_color(&t, st, w);
-    let compact_cal = w.kind == "cal" && calendar_uses_day_tile(st, w, r);
-    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || compact_cal || w.kind == "tileclock" || styled_media(w)
-        || w.kind == crate::widget_viz::KIND;
+    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || w.kind == "cal" || w.kind == "tileclock" || styled_media(w)
+        || w.kind == crate::widget_viz::KIND || w.kind == crate::widget_folder::KIND;
     if !custom_panel {
         panel(ui, w, r);
     }
@@ -1350,15 +1352,16 @@ fn draw_widget(
         "photo" => crate::widget_photo::draw(ui, st, w, r, c),
         crate::screen_time_ui::KIND => crate::screen_time_ui::widget(ui, st, r, c),
         crate::widget_viz::KIND => crate::widget_viz::draw(ui, st, w, r, c),
+        crate::widget_folder::KIND => crate::widget_folder::widget(ui, st, w, r),
         "tileclock" => crate::widget_clock_tiles::draw(ui, r, &w.tile_clock),
         "btbattery" => {
             if crate::widget_bt_battery::has_connected(&st.bt) {
                 crate::widget_bt_battery::draw(ui, &st.bt, r, w.bt_fixed_slots);
-            } else if editing_widget(st, id) && w.on {
+            } else if editing_widget(st, id) || id == 0 {
                 crate::widget_bt_battery::draw_editor_placeholder(ui, r);
             }
         }
-        "cal" if compact_cal => calendar_day_tile(ui, r, &local_now(), crate::i18n::en(), w.frame),
+        "cal" => calendar_day_tile(ui, r, &local_now(), crate::i18n::en(), w.frame),
         "media" if styled_media(w) => {
             let before = ui.zones.len();
             crate::widget_media_styles::draw(ui, st, r, media_look(w), c, id);
@@ -1368,24 +1371,6 @@ fn draw_widget(
         }
         _ if widget_is_compact(st, w, r) => compact_widget(ui, st, w, r, c),
         _ => draw_widget_content(ui, st, w, r, c, contrast),
-    }
-    // режим расстановки: рамка, весь виджет — ручка; выбранный — с боковыми ручками; ПКМ —
-    // настройки
-    if editing_widget(st, id) {
-        // спрятанный: на столе его нет, в редакторе — затемнён и закрытый глаз
-        if !w.on {
-            ui.cv.fill(r, t.bg.alpha(0.72));
-            ui.cv.icon("eye_off", r.x + r.w / 2 - 7, r.y + r.h / 2 - 7, 2, t.text_dim);
-        }
-        let sel = st.sel_widget == id;
-        if sel {
-            ui.cv.fill(r, t.red.fade(0.10));
-            ui.cv.outline(r, t.red, 2);
-        } else {
-            ui.cv.fill(r, t.red.fade(0.04));
-            ui.cv.ants(r, t.red.fade(0.7), 4, 0);
-        }
-        ui.zone(r, Act::WDrag(id), Cur::Grab);
     }
     ui.cv.pop_clip();
 }
@@ -1509,17 +1494,6 @@ fn draw_widget_content(
         }
         "plugin" => {
             crate::plugins::widget(ui, st, &w.source, r, c, w.frame);
-        }
-        "cal" => {
-            let pad = if w.frame { 12 } else { 2 };
-            calendar(
-                ui,
-                st,
-                R::new(pad, pad, r.w - 2 * pad, r.h - 2 * pad),
-                0,
-                c,
-                false,
-            );
         }
         "notes" => {
             let pad = if w.frame { 12 } else { 4 };
@@ -1807,25 +1781,6 @@ pub fn seek_bar(ui: &mut Ui, st: &State, r: R, c: C, big: bool) {
     ui.zone(r, Act::MediaSeek, Cur::Pointer);
 }
 
-fn calendar_uses_day_tile(st: &State, w: &Widget, r: R) -> bool {
-    use crate::widget_layout::{Position, Span};
-    let spec = crate::widget_layout::catalog(w);
-    if !spec.content_fits(r.w, r.h) {
-        return true;
-    }
-    let one = Span::new(1, 1);
-    st.set.widget_grid.as_ref().and_then(|l| l.entries.get(&w.id)).is_some_and(|e| {
-        // У свободного размера важна рамка, не запомненный до Shift span.
-        if matches!(e.position, Position::Free { size: Some(_), .. }) {
-            return false;
-        }
-        st.widget_frames.get(&w.id)
-            .and_then(|(out, _)| st.widget_grids.get(out))
-            .and_then(|g| g.size(one))
-            .map_or(e.span == one, |size| size == (r.w, r.h))
-    })
-}
-
 fn calendar_weekday(wday: u32, english: bool) -> &'static str {
     let labels = if english {
         ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]
@@ -2073,6 +2028,7 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "net" => "net",
         "media" => "music",
         crate::widget_viz::KIND => "speaker",
+        crate::widget_folder::KIND => "folder",
         "vinyl" => "vinyl",
         "plugin" => "grid",
         "cal" => "cal",
@@ -2081,8 +2037,6 @@ pub fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-/// ширина панели редактора (поверхность — на 4 px шире под тень)
-pub const EDITBAR_W: i32 = 556;
 
 impl State {
     /// доля секунды с последнего замера датчиков — для бегущих графиков
@@ -2166,16 +2120,8 @@ impl App {
         if self.st.sel_widget == id {
             return;
         }
-        let prev = self.st.sel_widget;
         self.st.sel_widget = id;
-        if prev != 0 {
-            self.dirty(&SKind::Widget(prev));
-        }
-        self.dirty(&SKind::Widget(id));
-        self.dirty(&SKind::WallClock);
-        self.dirty(&SKind::EditGrid);
-        self.dirty(&SKind::EditHandles);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
 
     pub fn sync_widgets(&mut self) {
@@ -2193,6 +2139,8 @@ impl App {
         let mut wanted:std::collections::BTreeMap<String,Vec<(u64,u32,R)>>=Default::default();
         for (&id,(out,r)) in &self.st.widget_frames {
             if wc_id==Some(id) || self.st.flow_hide_widget(id) {continue}
+            // спрятанные видны только в редакторе, на его экране
+            if self.st.editing && self.st.set.widgets.iter().any(|w| w.id==id && !w.on) {continue}
             let z=self.st.set.widget_grid.as_ref().and_then(|l|l.entries.get(&id)).map_or(0,|e|e.z);
             wanted.entry(out.clone()).or_default().push((z,id,*r));
         }
@@ -2218,7 +2166,6 @@ impl App {
                 } else { self.close(sid); }
             } else { existing.entry(out).or_default().push((sid,id)); }
         }
-        let mut added=false;
         for (out, ws) in wanted {
             let live = existing.get(&out).map_or(&[][..], Vec::as_slice);
             let plan = crate::widget_runtime::stack_plan(live, ws.iter().map(|&(_, id, _)| id));
@@ -2236,7 +2183,7 @@ impl App {
                         let entrance = replace.and_then(|sid| self.surfs.get(&sid))
                             .map(|s| (s.born, s.fresh));
                         if let Some(old) = replace { self.retire(old,SKind::Widget(id)); }
-                        let kb=if (self.st.editing && out==self.st.widget_edit_out) || self.st.set.widgets.iter().any(|w|w.id==id && w.kind=="notes") {
+                        let kb=if self.st.set.widgets.iter().any(|w|w.id==id && w.kind=="notes") {
                             KeyboardInteractivity::OnDemand
                         } else {KeyboardInteractivity::None};
                         let sid=self.mk(SKind::Widget(id),&out,Layer::Bottom,"hikari-widget",
@@ -2249,25 +2196,12 @@ impl App {
                                 s.fresh = fresh;
                             }
                         }
-                        added |= out == self.st.widget_edit_out;
                     }
                 }
             }
         }
-        // При входе в редактор часы из-под объекта тоже поднимаются на Bottom.
-        if self.st.editing && wc_id.and_then(|id|self.st.widget_frames.get(&id))
-            .is_some_and(|(o,_)|o==&self.st.widget_edit_out)
-            && !self.surfs.values().any(|s|s.kind==SKind::WallClock && !s.closing
-                && s.output==self.st.widget_edit_out && s.anchor_side=="edit") {
-            added=true;
-        }
         self.sync_wallclock_surface();
-        if added && self.st.editing {
-            for id in self.find(&SKind::EditHandles) {self.destroy(id);}
-            self.sync_edit_handles();
-        }
         if old_frames!=self.st.widget_frames {
-            self.dirty(&SKind::EditGrid);
             self.desk_relayout();
             // сквозь визуализатор кликают по тем, кто под ним: их рамки могли сдвинуться
             let over: Vec<u32> = self.st.set.widgets.iter()
@@ -2275,61 +2209,8 @@ impl App {
             self.dirty_where(|k| matches!(k, SKind::Widget(id) if over.contains(id)));
         }
         self.widget_contrast();
-    }
-
-    pub fn sync_edit_grid(&mut self) {
-        if !self.st.editing {
-            return;
-        }
-        self.sync_edit_handles();
-        if self
-            .find(&SKind::EditGrid)
-            .into_iter()
-            .any(|id| !self.st.stale_grids.contains(&id))
-        {
-            return;
-        }
-        let out = self.st.widget_edit_out.clone();
-        let id = self.mk(
-            SKind::EditGrid,
-            &out,
-            Layer::Background,
-            "hikari-grid",
-            Anchor::all(),
-            (0, 0),
-            (0, 0, 0, 0),
-            -1,
-            KeyboardInteractivity::None,
-        );
-        // мышь сквозь сетку — к виджетам и столу
-        if let Some(s) = self.surfs.get_mut(&id) {
-            s.input = Some(vec![]);
-        }
-    }
-
-    /// ручки выбранного виджета — своя поверхность во весь экран на слое виджетов (Bottom, под
-    /// окнами), созданная после них: соседний виджет их не заслоняет. Мышь ловят только ручки
-    fn sync_edit_handles(&mut self) {
-        if !self.find(&SKind::EditHandles).is_empty() {
-            return;
-        }
-        let out = self.st.widget_edit_out.clone();
-        let id = self.mk(
-            SKind::EditHandles,
-            &out,
-            Layer::Bottom,
-            "hikari-handles",
-            Anchor::all(),
-            (0, 0),
-            (0, 0, 0, 0),
-            -1,
-            KeyboardInteractivity::OnDemand,
-        );
-        if let Some(s) = self.surfs.get_mut(&id) {
-            // до первого кадра — сквозь: иначе пустой слой во весь экран заберёт все щелчки
-            s.pass_through(&self.compositor);
-            s.layer.commit();
-        }
+        self.st.scene.stale = true;
+        self.dirty(&SKind::EditStage);
     }
 
     pub fn set_editing(&mut self, on: bool) {
@@ -2359,40 +2240,27 @@ impl App {
                 self.close_settings();
             }
             let out = self.st.widget_edit_out.clone();
-            self.sync_edit_grid();
-            if self.find(&SKind::EditBar).is_empty() {
-                // по центру под баром; панель можно утащить за заголовок (Act::EditBarDrag)
-                let top = self.bar_bottom(&out) + 12;
-                let (ow, _) = self.output_size(&out);
-                let width = (EDITBAR_W + 4).min(ow.max(1));
-                let x = (ow - width) / 2;
-                // слой Top и клавиатура по требованию: панель не перекрывает скриншотилку и не
-                // забирает у неё клавиши; Esc и Enter — после щелчка по панели
-                let id = self.mk(
-                    SKind::EditBar,
+            self.folder_close();
+            self.scene_open();
+            if self.find(&SKind::EditStage).is_empty() {
+                // поверх всего, с клавиатурой: Escape и Ctrl+Z работают сразу, без щелчка
+                self.mk(
+                    SKind::EditStage,
                     &out,
-                    Layer::Top,
-                    "hikari-menu",
-                    Anchor::TOP | Anchor::LEFT,
-                    (width, 52),
-                    (top, 0, 0, x),
+                    Layer::Overlay,
+                    "hikari-edit",
+                    Anchor::all(),
+                    (0, 0),
+                    (0, 0, 0, 0),
                     -1,
-                    KeyboardInteractivity::OnDemand,
+                    KeyboardInteractivity::Exclusive,
                 );
-                if let Some(s) = self.surfs.get_mut(&id) {
-                    s.margin = (x, top);
-                    s.applied = (x, top);
-                }
             }
         } else {
-            self.close_kind(&SKind::EditBar);
-            self.close_kind(&SKind::EditGrid);
-            for id in self.find(&SKind::EditHandles) {
-                self.destroy(id);
+            if matches!(self.st.field_focus, Some("edit_search")) {
+                self.st.field_focus = None;
             }
-            for id in std::mem::take(&mut self.st.stale_grids) {
-                self.destroy(id);
-            }
+            self.close_kind(&SKind::EditStage);
             self.st.widget_edit_out.clear();
             if was && std::mem::take(&mut self.st.edit_reopen) {
                 self.open_settings();
@@ -2411,60 +2279,13 @@ impl App {
         }
         // плашка плеера на пустом столе прячется на время расстановки
         self.ovmedia_sync();
-        // при расстановке щелчок по виджету даёт шеллу клавиатуру: Shift (без магнитов) виден
-        let notes: Vec<u32> = self
-            .st
-            .set
-            .widgets
-            .iter()
-            .filter(|w| w.kind == "notes")
-            .map(|w| w.id)
-            .collect();
-        for s in self
-            .surfs
-            .values_mut()
-            .filter(|s| matches!(s.kind, SKind::Widget(_)) && !s.closing)
-        {
-            let keep = matches!(s.kind, SKind::Widget(id) if notes.contains(&id));
-            s.layer.set_keyboard_interactivity(if (on && s.output==self.st.widget_edit_out) || keep {
-                KeyboardInteractivity::OnDemand
-            } else {
-                KeyboardInteractivity::None
-            });
-            s.layer.commit();
-        }
         self.dirty_where(|k| matches!(k, SKind::Widget(_)));
-    }
-
-    /// левый верхний угол панели редактора (её можно утащить)
-    fn editbar_pos(&self) -> (i32, i32) {
-        self.surfs
-            .values()
-            .find(|s| s.kind == SKind::EditBar)
-            .map(|s| s.margin)
-            .unwrap_or((100, 60))
     }
 
     pub fn open_widget_menu(&mut self, id: u32) {
         let Some(w) = self.st.set.widgets.iter().find(|w| w.id == id).cloned() else {
             return;
         };
-        let (x, y, ww) = self
-            .surfs
-            .values()
-            .find(|s| {
-                !s.closing
-                    && (s.kind == SKind::Widget(id)
-                        || (w.kind == "wallclock" && s.kind == SKind::WallClock))
-            })
-            .map(|s| {
-                let r = visible_rect(s);
-                (r.x, r.y, r.w)
-            })
-            .unwrap_or_else(|| {
-                let (a, _) = size_of(&w, &mut self.res.wfonts);
-                (100, 100, a - 4)
-            });
         let out = if self.st.editing { self.st.widget_edit_out.clone() } else {
             self.st.widget_frames.get(&id).map(|(out,_)|out.clone()).unwrap_or_else(||self.focus_out())
         };
@@ -2473,13 +2294,13 @@ impl App {
             "widget: {}",
             crate::i18n::tr(name_of(KINDS, &w.kind))
         );
-        // в редакторе — под его панелью, у её левого края; иначе — у самого виджета
-        let (mx, my) = if self.st.editing {
-            let (bx, by) = self.editbar_pos();
-            (bx, by + 52)
-        } else {
-            (x + ww - 30, y + 30)
-        };
+        // рядом с виджетом: в редакторе — с уменьшенным. Справа не влезает — слева
+        let r = self.st.widget_frames.get(&id).map_or(R::new(100, 100, 10, 10), |f| f.1);
+        let (ow, oh) = self.output_size(&out);
+        let (r, gap) = if self.st.editing { (crate::widget_editor::on_stage((ow, oh), r), 14) } else { (r, 8) };
+        let side = crate::wpanel::WIDTH + 12;
+        let mx = if r.right() + gap + side <= ow { r.right() + gap } else { (r.x - gap - side).max(4) };
+        let my = r.y;
         let mut m = MenuState::new(&out, mx, my, &title, widget_menu(&w));
         m.widget = Some(id);
         m.panel = Some(w.clone());

@@ -22,7 +22,7 @@ pub const TABS: &[Tab] = &[
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
     tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
     tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
-    tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, плотность сетки, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
+    tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
 ];
@@ -1576,12 +1576,12 @@ mod tests {
         for w in [899, 640] {
             let z = zones(&st, w, 1700);
             assert!(st.sscroll_h.get() < 1600, "{}", st.sscroll_h.get());
-            for a in [Act::SEdit, Act::SBool("widgets_shown"), Act::WidgetGridPreset(Preset::Dense), Act::SFontOpen("font_widgets"),
+            for a in [Act::SEdit, Act::SBool("widgets_shown"), Act::SFontOpen("font_widgets"),
                 ] {
                 assert!(z.contains(&a), "{a:?}");
             }
             // добавляют и прячут виджеты в редакторе
-            assert!(!z.iter().any(|a| matches!(a, Act::SWidgetAdd(_) | Act::WSet(..))));
+            assert!(!z.iter().any(|a| matches!(a, Act::WidgetGridPreset(_) | Act::WSet(..))));
             for a in [Act::SBool("desk"), Act::SBool("desk_hidden"), Act::SBool("desk_thumbs"), Act::SPick("desk_size", "96"),
                 Act::SPick("desk_lines", "3"), Act::SCycle("desk_folder")] {
                 assert_eq!(z.contains(&a), crate::features::DESKTOP, "{a:?}");

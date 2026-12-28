@@ -1,10 +1,7 @@
 //! Расстановка виджетов. До отпускания кнопки меняется только предпросмотр.
 pub(crate) mod history;
-mod paint;
-// новый экран редактора: пока только в снимках
-#[cfg_attr(not(test), allow(dead_code))]
+pub mod scene;
 mod stage;
-pub use paint::{draw_grid, draw_handles, draw_miniature, draw_toolbar};
 
 use crate::app::{App, SKind, State};
 use crate::config::Widget;
@@ -15,7 +12,7 @@ use crate::widget_layout::{Grid, Position, Preset, Span, MIN_FREE_H, MIN_FREE_W}
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Motion {
+pub(crate) enum Motion {
     Move,
     Edge(u8),
     Choose(Span),
@@ -29,13 +26,22 @@ struct Gesture {
     motion: Motion,
     dx: i32,
     dy: i32,
+    /// указатель над списком: отпустить — удалить (нового — не ставить)
+    over: bool,
+    /// новый виджет из списка: в настройках его ещё нет
+    fresh: Option<Widget>,
+    span: Option<Span>,
+    tile: Option<std::rc::Rc<crate::gfx::Img>>,
+}
+
+impl Gesture {
+    fn new(id: u32, output: String, from: R, motion: Motion) -> Self {
+        Gesture { id, output, from, motion, dx: 0, dy: 0, over: false, fresh: None, span: None, tile: None }
+    }
 }
 
 struct View {
-    output: String,
-    requested: Option<R>,
     target: Option<R>,
-    intersections: Vec<R>,
 }
 
 #[derive(Default)]
@@ -49,9 +55,9 @@ pub struct Editor {
     last_id: u32,
 }
 
-// Часы за объектом остаются слоем обычных часов, а не отдельным пунктом добавления.
-fn addable_widget_kinds() -> impl Iterator<Item = (&'static str, &'static str)> {
-    crate::widgets::KINDS.iter().copied().filter(|(kind, _)| *kind != "wallclock")
+/// где виджет на уменьшенном столе
+pub(crate) fn on_stage(screen: (i32, i32), r: R) -> R {
+    stage::Stage::new(screen.0, screen.1).put(r)
 }
 
 fn span_px(grid: &Grid, span: Span) -> Option<(i32, i32)> {
@@ -248,12 +254,18 @@ fn calculate(
     g: &Gesture,
     shift: bool,
 ) -> Option<(Span, crate::widget_layout::Proposal)> {
-    let w = st.set.widgets.iter().find(|w| w.id == g.id)?;
+    let w = g.fresh.as_ref().or_else(|| st.set.widgets.iter().find(|w| w.id == g.id))?;
     let grid = st.widget_grids.get(&g.output)?;
-    let current = actual_span(st, w);
+    let current = g.span.unwrap_or_else(|| actual_span(st, w));
     let spec = crate::widget_runtime::span_spec(st, w);
     let custom = widget_custom(st, g.id);
     let others = obstacles(st, w, &g.output);
+    if crate::widget_layout::mini(w) {
+        // у мини один размер: тянуть его за край некуда
+        let (dx, dy) = if g.motion == Motion::Move { (g.dx, g.dy) } else { (0, 0) };
+        let (x, y) = (g.from.x.saturating_add(dx), g.from.y.saturating_add(dy));
+        return Some((Span::new(1, 1), grid.propose_mini(x, y, &others)));
+    }
     if shift {
         let exact = match g.motion {
             Motion::Edge(edge) => Some(free_edge(grid.bounds, g.from, edge, g.dx, g.dy)?),
@@ -301,6 +313,12 @@ fn calculate(
     Some((span, grid.propose(span, x, y, free, &others)))
 }
 
+/// какую четверть клетки занял мини-виджет
+fn target_quarter(st: &State, out: &str, pos: Position, r: R) -> Option<u8> {
+    let Position::Grid { col, row, .. } = pos else { return None };
+    st.widget_grids.get(out)?.quarter_of(col, row, r)
+}
+
 fn keeps_auto(w: &Widget, motion: Motion, pos: Position) -> bool {
     w.kind == "wallclock" && w.auto && motion != Motion::Move && !is_custom(pos)
 }
@@ -312,7 +330,7 @@ fn commit_gesture(st: &mut State, g: &Gesture, shift: bool) -> bool {
     let Some((span, p)) = calculate(st, g, shift) else {
         return false;
     };
-    let Some((pos, _)) = p.target else {
+    let Some((pos, r)) = p.target else {
         return false;
     };
     let Some(w) = st.set.widget_mut(g.id) else {
@@ -322,6 +340,8 @@ fn commit_gesture(st: &mut State, g: &Gesture, shift: bool) -> bool {
     if w.kind == "wallclock" {
         w.auto = auto;
     }
+    let mini = crate::widget_layout::mini(w);
+    let quarter = target_quarter(st, &g.output, pos, r).filter(|_| mini);
     let Some(l) = st.set.widget_grid.as_mut() else {
         return false;
     };
@@ -331,6 +351,7 @@ fn commit_gesture(st: &mut State, g: &Gesture, shift: bool) -> bool {
         span,
         if auto { Position::AutoObject } else { pos },
     );
+    l.set_quarter(g.id, quarter);
     true
 }
 impl Editor {
@@ -367,7 +388,7 @@ impl App {
     pub(crate) fn widget_history_note(&mut self) {
         let Some(h) = self.st.widget_editor.history.as_mut() else { return };
         if h.note(&self.st.set) {
-            self.dirty(&SKind::EditBar);
+            self.dirty(&SKind::EditStage);
         }
     }
 
@@ -406,7 +427,7 @@ impl App {
         }
         // During a gesture the visible proposal is not part of history.
         if self.st.widget_editor.gesture.is_some()
-            || self.press.as_ref().is_some_and(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..)))
+            || self.press.as_ref().is_some_and(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..) | Act::EditNew(_)))
         {
             return true;
         }
@@ -425,9 +446,7 @@ impl App {
             self.desk_relayout();
             self.menu_refresh();
             self.photo_tick();
-            self.dirty(&SKind::EditGrid);
-            self.dirty(&SKind::EditHandles);
-            self.dirty(&SKind::EditBar);
+            self.dirty(&SKind::EditStage);
             // Appearance-only changes have the same frame and may have no focus;
             // compositor surface reuse alone therefore won't redraw them.
             self.dirty_where(|k| matches!(k, SKind::Widget(_) | SKind::WallClock));
@@ -440,45 +459,49 @@ impl App {
         if self
             .press
             .as_ref()
-            .is_some_and(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..)))
+            .is_some_and(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..) | Act::EditNew(_)))
         {
             self.press = None;
         }
         let e = &mut self.st.widget_editor;
         e.gesture = None; e.view = None; e.px_preview = None; e.notice = false;
-        self.dirty(&SKind::EditHandles);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
 
     fn widget_space_warning(&mut self) {
         self.st.widget_editor.notice = true;
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
 
-    pub(crate) fn widget_editor_motion(&mut self, id: u32, edge: Option<u8>, dx: f64, dy: f64) {
+    pub(crate) fn widget_editor_motion(&mut self, id: u32, motion: Motion, over: bool, dx: f64, dy: f64) {
         if !self.st.editing {
             return;
         }
         if self.st.widget_editor.gesture.is_none() {
             let output = self.st.widget_edit_out.clone();
-            let Some(from) = self.widget_editor_painted_rect(id, &output) else {
+            let Some((_, from)) = self.st.widget_frames.get(&id).filter(|(o, _)| *o == output).cloned() else {
                 return;
             };
-            self.st.widget_editor.gesture = Some(Gesture {
-                id,
-                output,
-                from,
-                motion: edge.map(Motion::Edge).unwrap_or(Motion::Move),
-                dx: 0,
-                dy: 0,
-            });
+            self.st.widget_editor.gesture = Some(Gesture::new(id, output, from, motion));
         }
         let Some(g) = self.st.widget_editor.gesture.as_mut() else { return };
         if g.id != id {
             return;
         }
-        (g.dx, g.dy) = (dx.round() as i32, dy.round() as i32);
+        (g.dx, g.dy, g.over) = (dx.round() as i32, dy.round() as i32, over);
         self.widget_editor_modifiers_changed();
+    }
+
+    /// взяли новый виджет из списка: он под мышью серединой. at — указатель в координатах стола
+    fn widget_editor_fresh(&mut self, w: Widget, span: Span, at: (i32, i32), tile: std::rc::Rc<crate::gfx::Img>) {
+        let output = self.st.widget_edit_out.clone();
+        let Some(grid) = self.st.widget_grids.get(&output) else { return };
+        let size = if crate::widget_layout::mini(&w) { Some((grid.half(), grid.half())) } else { grid.size(span) };
+        let Some((sw, sh)) = size else { return };
+        let from = R::new(at.0 - sw / 2, at.1 - sh / 2, sw, sh);
+        let mut g = Gesture::new(w.id, output, from, Motion::Move);
+        (g.fresh, g.span, g.tile) = (Some(w), Some(span), Some(tile));
+        self.st.widget_editor.gesture = Some(g);
     }
 
     pub fn widget_editor_modifiers_changed(&mut self) {
@@ -488,6 +511,12 @@ impl App {
         let id = g.id;
         let output = g.output.clone();
         let mut px_preview = None;
+        if g.over {
+            self.st.widget_editor.view = None;
+            self.st.widget_editor.notice = false;
+            self.dirty(&SKind::EditStage);
+            return;
+        }
         let view = calculate(&self.st, &g, self.mods.shift).map(|(span, mut p)| {
             px_preview = p.target.filter(|(pos, _)| is_custom(*pos)).map(|(_, r)| (id, r));
             let auto = p.target.and_then(|(pos, _)| {
@@ -496,29 +525,16 @@ impl App {
             if let Some(w) = auto {
                 if let Some(grid) = self.st.widget_grids.get(&output).copied() {
                     if let Some(r) = self.widget_auto_object_frame(&w, &output, &grid, span) {
-                        // Точка обычной привязки не сохраняется в режиме «за объектом».
-                        p.requested = None;
                         p.target = Some((Position::AutoObject, r));
-                        p.intersections = self.st.widget_frames.iter()
-                            .filter(|(other, (out, _))| **other != id && out == &output)
-                            .map(|(_, (_, placed))| r.inter(placed))
-                            .filter(|r| !r.empty())
-                            .collect();
                     }
                 }
             }
-            View {
-                output,
-                requested: p.requested,
-                target: p.target.map(|(_, r)| r),
-                intersections: p.intersections,
-            }
+            View { target: p.target.map(|(_, r)| r) }
         });
         self.st.widget_editor.px_preview = px_preview;
         self.st.widget_editor.notice = view.as_ref().is_none_or(|v| v.target.is_none());
         self.st.widget_editor.view = view;
-        self.dirty(&SKind::EditHandles);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
 
     fn widget_apply_gesture(&mut self, g: &Gesture, shift: bool) -> bool {
@@ -528,42 +544,68 @@ impl App {
         // В отличие от settings_changed, движение не должно перекрашивать прочие программы.
         self.sync_widgets();
         self.desk_relayout();
-        self.dirty(&SKind::EditHandles);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
         self.dirty(&SKind::Menu);
         self.widget_history_note();
         true
     }
 
     pub(crate) fn widget_editor_drop(&mut self) {
-        let Some(g) = self.st.widget_editor.gesture.take() else {
+        let Some(mut g) = self.st.widget_editor.gesture.take() else {
             return;
         };
         self.st.widget_editor.view = None;
         self.st.widget_editor.px_preview = None;
-        self.st.widget_editor.notice = !self.widget_apply_gesture(&g, self.mods.shift);
-        self.dirty(&SKind::EditHandles);
-        self.dirty(&SKind::EditBar);
+        self.st.widget_editor.notice = false;
+        self.dirty(&SKind::EditStage);
+        if g.over {
+            // утащили на список: свой виджет удаляется, новый просто не ставится
+            if g.fresh.is_none() {
+                self.menu_act(crate::menu::MAct::WidgetDel(g.id));
+            }
+            return;
+        }
+        let shift = self.mods.shift;
+        if let Some(w) = g.fresh.take() {
+            let known = self.st.set.widgets.iter().any(|x| x.id == w.id);
+            let mut probe = g.clone();
+            probe.fresh = Some(w.clone());
+            if !calculate(&self.st, &probe, shift).is_some_and(|(_, p)| p.target.is_some()) {
+                self.widget_space_warning();
+                return;
+            }
+            self.st.widget_editor.last_id = self.st.widget_editor.last_id.max(w.id);
+            if !known {
+                self.st.set.widgets.push(w);
+            }
+            self.st.scene.stale = true;
+        }
+        self.st.widget_editor.notice = !self.widget_apply_gesture(&g, shift);
+        self.select_widget(g.id);
+        self.media_sync();
     }
     pub(crate) fn widget_editor_size(&mut self, id: u32, span: Span) {
         let Some((output, from)) = self.st.widget_frames.get(&id).cloned() else {
             return;
         };
         self.st.widget_editor.notice = !self.widget_apply_gesture(
-            &Gesture {
-                id,
-                output,
-                from,
-                motion: Motion::Choose(span),
-                dx: 0,
-                dy: 0,
-            },
+            &Gesture::new(id, output, from, Motion::Choose(span)),
             false,
         );
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
     pub(crate) fn widget_editor_key(&mut self, e: &KeyEvent) {
         if !self.st.editing {
+            return;
+        }
+        if self.st.field_focus == Some("edit_search") {
+            match e.keysym {
+                Keysym::Escape | Keysym::Return | Keysym::KP_Enter => self.st.field_focus = None,
+                _ => {
+                    App::edit_field(&mut self.st.scene.find, e, &self.mods);
+                }
+            }
+            self.dirty(&SKind::EditStage);
             return;
         }
         if self.widget_editor_history_key(e) { return }
@@ -571,8 +613,8 @@ impl App {
             Keysym::Escape if self.st.widget_editor.gesture.is_some() => {
                 self.widget_editor_cancel()
             }
-            Keysym::Escape => self.widget_editor_abandon(),
-            Keysym::Return | Keysym::KP_Enter => self.widget_editor_finish(),
+            // как на Android: выход сохраняет, отменяют правки Ctrl+Z
+            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => self.widget_editor_finish(),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
                 let mut ids: Vec<_> = self
                     .st
@@ -616,14 +658,7 @@ impl App {
                     _ => (0, step),
                 };
                 if !self.widget_apply_gesture(
-                    &Gesture {
-                        id,
-                        output,
-                        from,
-                        motion: Motion::Move,
-                        dx,
-                        dy,
-                    },
+                    &Gesture { dx, dy, ..Gesture::new(id, output, from, Motion::Move) },
                     false,
                 ) {
                     self.widget_space_warning();
@@ -714,7 +749,16 @@ impl App {
                     spec.default
                 };
                 reserved.push((output.clone(), r));
-                placements.push((w.id, output.clone(), fallback, pos));
+                placements.push((w.id, output.clone(), fallback, pos, None));
+                continue;
+            }
+            if crate::widget_layout::mini(w) {
+                let Some((pos, r)) = grid.propose_mini(from.x, from.y, &occupied).target else {
+                    self.widget_space_warning();
+                    return;
+                };
+                reserved.push((output.clone(), r));
+                placements.push((w.id, output.clone(), Span::new(1, 1), pos, target_quarter(&self.st, output, pos, r)));
                 continue;
             }
             let mut candidates: Vec<_> = spec
@@ -745,11 +789,12 @@ impl App {
             let pos = if auto { Position::AutoObject } else { pos };
             // Не поднимайте уже лежащий свободный виджет без фактического перемещения.
             reserved.push((output.clone(), r));
-            placements.push((w.id, output.clone(), s, pos));
+            placements.push((w.id, output.clone(), s, pos, None));
         }
         if let Some(l) = self.st.set.widget_grid.as_mut() {
-            for (id, o, s, p) in placements {
+            for (id, o, s, p, q) in placements {
                 l.apply(id, &o, s, p);
+                l.set_quarter(id, q);
             }
         }
         for w in changed {
@@ -763,7 +808,7 @@ impl App {
         self.dirty(&SKind::Widget(id));
         self.dirty(&SKind::WallClock);
         self.dirty(&SKind::Settings);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
     }
 
     pub(crate) fn widget_grid_preset(&mut self, preset: Preset) {
@@ -780,8 +825,7 @@ impl App {
         l.preset = preset;
         self.sync_widgets();
         self.desk_relayout();
-        self.dirty(&SKind::EditGrid);
-        self.dirty(&SKind::EditHandles);
+        self.dirty(&SKind::EditStage);
         self.dirty(&SKind::Settings);
         self.widget_history_note();
     }
@@ -810,14 +854,7 @@ impl App {
             item.enabled = frame.is_some_and(|(output, from)| {
                 calculate(
                     &self.st,
-                    &Gesture {
-                        id,
-                        output: output.clone(),
-                        from: *from,
-                        motion: Motion::Choose(span),
-                        dx: 0,
-                        dy: 0,
-                    },
+                    &Gesture::new(id, output.clone(), *from, Motion::Choose(span)),
                     false,
                 )
                 .is_some_and(|(_, p)| p.target.is_some())
@@ -833,94 +870,14 @@ impl App {
         );
         self.open_menu(m);
     }
-    pub(crate) fn widget_catalog(&mut self, sid: u32, zone: R) {
-        if !self.st.editing {
-            return;
-        }
-        let Some(s) = self.surfs.get(&sid) else {
-            return;
-        };
-        let mut items = vec![];
-        for (kind, name) in addable_widget_kinds() {
-            if kind == "plugin" {
-                let mut children = vec![];
-                for p in &self.st.plug.list {
-                    for part in &p.man.widget {
-                        let label = crate::plugins::lang(&part.name, &part.name_en);
-                        let name = if label.is_empty() {
-                            part.id.as_str()
-                        } else {
-                            label
-                        };
-                        children.push(MItem::new(
-                            &format!("{} · {}", p.man.title(&p.id), name),
-                            "grid",
-                            MAct::WidgetPlugin(format!("{}:{}", p.id, part.id)),
-                        ));
-                    }
-                }
-                items.push(submenu("плагин", "grid", children));
-            } else {
-                items.push(MItem::new(
-                    name,
-                    crate::widgets::kind_icon(kind),
-                    MAct::WidgetAdd(kind),
-                ));
-            }
-        }
-        let out = &self.st.widget_edit_out;
-        let mut parked = vec![];
-        let mut offline = vec![];
-        for (w, is_offline) in missing(&self.st, out) {
-            let name = crate::widgets::name_of(crate::widgets::KINDS, &w.kind);
-            let mut description = format!("{} #{}", crate::i18n::tr(name), w.id);
-            if is_offline {
-                if let Some(e) = self
-                    .st
-                    .set
-                    .widget_grid
-                    .as_ref()
-                    .and_then(|l| l.entries.get(&w.id))
-                {
-                    description.push_str(&format!(" · {}", e.output));
-                }
-            }
-            let item = MItem::new(
-                &description,
-                crate::widgets::kind_icon(&w.kind),
-                MAct::WidgetPlace(w.id),
-            );
-            if is_offline {
-                offline.push(item);
-            } else {
-                parked.push(item);
-            }
-        }
-        if !parked.is_empty() || !offline.is_empty() {
-            items.push(MItem::sep());
-        }
-        for (label, list) in [
-            ("не размещено", parked),
-            ("монитор отключён · перенести сюда", offline),
-        ] {
-            if !list.is_empty() {
-                let title = format!("{} ({})", crate::i18n::tr(label), list.len());
-                items.push(submenu(&title, "grid", list));
-            }
-        }
-        let m = MenuState::new(
-            &s.output,
-            s.margin.0 + zone.x,
-            s.margin.1 + zone.bottom(),
-            "добавить виджет",
-            items,
-        );
-        self.open_menu(m);
-    }
-    pub(crate) fn widget_place_new(&mut self, w: Widget) -> bool {
-        self.widget_place_by(w, None)
-    }
     pub(crate) fn widget_place_by(&mut self, w: Widget, source: Option<u32>) -> bool {
+        self.widget_place(w, source, None)
+    }
+    /// из списка: размер задан карточкой
+    pub(crate) fn widget_place_sized(&mut self, w: Widget, span: Option<Span>) -> bool {
+        self.widget_place(w, None, span)
+    }
+    fn widget_place(&mut self, w: Widget, source: Option<u32>, span: Option<Span>) -> bool {
         if w.id == 0 || w.id >= crate::timer::LAUNCH {
             self.widget_space_warning();
             return false;
@@ -940,7 +897,7 @@ impl App {
         };
         let id = source.unwrap_or(w.id);
         let entry = layout.entries.get(&id);
-        let desired = entry.map(|e| e.span).unwrap_or(spec.default);
+        let desired = span.or(entry.map(|e| e.span)).unwrap_or(spec.default);
         let span = if spec.fits(grid, desired) {
             desired
         } else {
@@ -965,13 +922,16 @@ impl App {
                     .map(|r| (r.x, r.y))
             })
             .unwrap_or(grid.origin);
+        let mini = crate::widget_layout::mini(&w);
         // новый визуализатор сначала ищет свободное место, а на полном столе ложится поверх
         let busy: Vec<R> = self.st.widget_frames.values().filter(|(o, _)| o == &output).map(|(_, r)| *r).collect();
         let clear = all.is_empty().then(|| grid.propose(span, x, y, false, &busy).target).flatten();
-        let Some((pos, _)) = clear.or_else(|| grid.propose(span, x, y, false, &all).target) else {
+        let place = || if mini { grid.propose_mini(x, y, &all).target } else { grid.propose(span, x, y, false, &all).target };
+        let Some((pos, r)) = clear.or_else(place) else {
             self.widget_space_warning();
             return false;
         };
+        let quarter = target_quarter(&self.st, &output, pos, r).filter(|_| mini);
         let Some(layout) = self.st.set.widget_grid.as_mut() else {
             return false;
         };
@@ -982,6 +942,7 @@ impl App {
             pos
         };
         layout.apply(id, &output, span, pos);
+        layout.set_quarter(id, quarter);
         let media = matches!(w.kind.as_str(), "media" | crate::widget_viz::KIND);
         if let Some(prev) = self.st.set.widget_mut(id) {
             *prev = w;
@@ -997,7 +958,7 @@ impl App {
         // часов синхронизирует sync_widgets, а раскладку иконок — при изменении кадров.
         self.sync_widgets();
         self.dirty(&SKind::Settings);
-        self.dirty(&SKind::EditBar);
+        self.dirty(&SKind::EditStage);
         if media {
             // Плеер может впервые сделать эквалайзер видимым уже во время трека.
             self.media_sync();
@@ -1006,40 +967,9 @@ impl App {
         true
     }
 }
-fn submenu(label: &str, icon: &str, mut children: Vec<MItem>) -> MItem {
-    if children.len() > 12 {
-        let mut node = vec![];
-        let mut i = 0;
-        while i < children.len() {
-            let end = (i + 10).min(children.len());
-            node.push(MItem::sub(
-                &format!("{}–{}", i + 1, end),
-                "",
-                children[i..end].to_vec(),
-            ));
-            i = end;
-        }
-        children = node;
-    }
-    let enabled = !children.is_empty();
-    let mut m = MItem::sub(label, icon, children);
-    m.enabled = enabled;
-    m
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn add_catalog_hides_only_behind_object_clock() {
-        let expected: Vec<_> = crate::widgets::KINDS
-            .iter().copied().filter(|(kind, _)| *kind != "wallclock").collect();
-        assert_eq!(addable_widget_kinds().collect::<Vec<_>>(), expected);
-        assert!(crate::widgets::KINDS.iter().any(|&(kind, _)| kind == "wallclock"));
-        assert!(addable_widget_kinds().any(|(kind, _)| kind == "clock"));
-        assert!(addable_widget_kinds().any(|(kind, _)| kind == "notes"));
-    }
 
     fn screen() -> Grid {
         Grid::new(Preset::Dense, (1280, 720), R::new(0, 32, 1280, 688)).unwrap()
@@ -1068,14 +998,7 @@ mod tests {
         (
             st,
             grid,
-            Gesture {
-                id: 1,
-                output: out.into(),
-                from: r,
-                motion: Motion::Edge(2),
-                dx: 0,
-                dy: 0,
-            },
+            Gesture { dx: 0, dy: 0, ..Gesture::new(1, out.into(), r, Motion::Edge(2)) },
         )
     }
 
@@ -1204,12 +1127,7 @@ mod tests {
         st.widget_frames.insert(2, (g.output.clone(), neighbour));
         let (_, exact) = calculate(&st, &g, true).unwrap();
         assert_eq!(exact.intersections, vec![neighbour]);
-        st.widget_editor.view = Some(View {
-            output: g.output.clone(),
-            requested: exact.requested,
-            target: exact.target.map(|(_, r)| r),
-            intersections: exact.intersections,
-        });
+        st.widget_editor.view = Some(View { target: exact.target.map(|(_, r)| r) });
         // Shift отпустили: даже если кадр предпросмотра свободного ещё не сменился, drop защёлкивается.
         assert!(commit_gesture(&mut st, &g, false));
         let (p, r) = result(&st, &grid);
@@ -1316,14 +1234,7 @@ mod tests {
         st.set.widget_grid = Some(layout);
         let start = st.widget_frames[&1].1;
         let other = st.widget_frames[&2].1;
-        let drop = Gesture {
-            id: 1,
-            output: out.into(),
-            from: start,
-            motion: Motion::Move,
-            dx: other.x - start.x + 3,
-            dy: 2,
-        };
+        let drop = Gesture { dx: other.x - start.x + 3, dy: 2, ..Gesture::new(1, out.into(), start, Motion::Move) };
         assert!(st.widget_editor.view.is_none());
         let prior = st.set.widget_grid.as_ref().unwrap().entries[&2].clone();
         assert!(commit_gesture(&mut st, &drop, false));
@@ -1335,12 +1246,7 @@ mod tests {
         assert_eq!(prior, st.set.widget_grid.as_ref().unwrap().entries[&2]);
         // Вычисленная обычная цель не может переиграть Shift, нажатый перед release.
         let (_, snap) = calculate(&st, &drop, false).unwrap();
-        st.widget_editor.view = Some(View {
-            output: out.into(),
-            requested: snap.requested,
-            target: snap.target.map(|(_, r)| r),
-            intersections: snap.intersections,
-        });
+        st.widget_editor.view = Some(View { target: snap.target.map(|(_, r)| r) });
         assert!(commit_gesture(&mut st, &drop, true));
         let current = st.set.widget_grid.as_ref().unwrap().entries[&1].position;
         assert!(matches!(current, Position::Free { .. }));
@@ -1357,10 +1263,7 @@ mod tests {
             }
         }
         let saved = st.set.widget_grid.clone();
-        let full = Gesture {
-            from: overlap,
-            ..drop
-        };
+        let full = Gesture { from: overlap, ..drop };
         assert!(!commit_gesture(&mut st, &full, false));
         assert_eq!(st.set.widget_grid, saved);
     }
@@ -1373,7 +1276,7 @@ mod tests {
         for (id, kind, span) in [
             (1, "photo", Span::new(1, 1)),
             (2, "media", Span::new(2, 1)),
-            (3, "cal", Span::new(2, 2)),
+            (3, "cal", Span::new(1, 1)),
         ] {
             let mut w = Widget::new(id, kind);
             if kind == "media" {
@@ -1393,14 +1296,7 @@ mod tests {
             ] {
                 let (s, p) = calculate(
                     &st,
-                    &Gesture {
-                        id,
-                        output: out.into(),
-                        from: r,
-                        motion,
-                        dx: 0,
-                        dy: 0,
-                    },
+                    &Gesture::new(id, out.into(), r, motion),
                     false,
                 )
                 .unwrap();
@@ -1422,14 +1318,7 @@ mod tests {
         st.set.widgets = vec![w.clone()];
         let former = g.rect(1, 1, Span::new(2, 1)).unwrap();
         st.widget_frames.insert(1, ("fixture".into(), former));
-        let gesture = Gesture {
-            id: 1,
-            output: "fixture".into(),
-            from: former,
-            motion: Motion::Choose(Span::new(2, 1)),
-            dx: 0,
-            dy: 0,
-        };
+        let gesture = Gesture::new(1, "fixture".into(), former, Motion::Choose(Span::new(2, 1)));
         assert!(calculate(&st, &gesture, false).is_none());
         let grip = Gesture {
             motion: Motion::Edge(3),
@@ -1472,20 +1361,5 @@ mod tests {
         assert_eq!(w, h);
         assert_eq!(x, r.x);
         assert!(((y * 2 + h) - (r.y * 2 + r.h)).abs() <= 1);
-    }
-    #[test]
-    fn empty_plugin_catalog_is_disabled_and_long_catalog_is_paged() {
-        assert!(!submenu("плагин", "grid", vec![]).enabled);
-        let children = (0..23)
-            .map(|i| MItem::new(&format!("#{}", i), "", MAct::WidgetPlace(i)))
-            .collect();
-        let m = submenu("плагин", "grid", children);
-        assert_eq!(
-            m.children
-                .iter()
-                .map(|n| n.children.len())
-                .collect::<Vec<_>>(),
-            [10, 10, 3]
-        );
     }
 }

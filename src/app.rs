@@ -89,12 +89,12 @@ pub enum SKind {
     Atmo,
     /// объект с обоев своим слоем над часами (wallobj.rs)
     WallObj,
-    EditBar,
-    /// сетка расстановки виджетов: на слое обоев, над ними — под виджетами и окнами
-    EditGrid,
-    /// рамка выбранного виджета и ручки углов: на верхнем слое, чтобы соседний виджет их не
-    /// заслонял и за них можно было схватить
-    EditHandles,
+    /// редактор виджетов во весь экран (widget_editor/scene.rs)
+    EditStage,
+    /// прозрачный слой под окнами: ловит зажатие пустого стола, когда значков файлов нет
+    DeskPad,
+    /// раскрытая папка приложений (widget_folder.rs)
+    Folder,
     /// подсказка у индикатора приватности (privacy.rs)
     Tip,
     /// рабочий стол: значки файлов на слое обоев (desk.rs)
@@ -141,8 +141,6 @@ pub struct Surf {
     /// высоты столбиков бара в последнем кадре: те же — рисовать нечего
     pub live_key: Vec<u8>,
     pub zones: Vec<Zone>,
-    /// Рамка зоны перетаскивания в последнем отданном буфере, в координатах поверхности.
-    pub widget_painted: Option<(u32, R)>,
     pub(crate) clock_ink: crate::widget_clock_contrast::Cache,
     pub closing: bool,
     pub born: Instant,
@@ -227,6 +225,8 @@ pub enum Msg {
     Ipc(String),
     Audio(audio::AudioState),
     Viz(Vec<f32>),
+    /// на папку бросили ярлыки
+    FolderDrop(u32, Vec<std::path::PathBuf>),
     /// обработка звука (soundfx.rs): что не запустилось; уровень микрофона, клеток
     SoundFail(Option<&'static str>),
     MicLevel(i32),
@@ -447,8 +447,15 @@ pub struct State {
     pub ctl_ed: crate::ctltab::CtlEd,
     pub sel_widget: u32,
     pub editing: bool,
-    /// старые сетки EditGrid, удерживающие затемнение до первого кадра новой после restack
-    pub stale_grids: Vec<u32>,
+    /// картинки и прокрутка экрана редактора
+    pub scene: crate::widget_editor::scene::Scene,
+    /// раскрытая папка; папка под перетаскиваемым
+    pub folder: Option<crate::widget_folder::Open>,
+    pub folder_over: Option<u32>,
+    /// из лаунчера тянут приложение: он невидим, но жив — без него niri отменил бы бросок
+    pub launch_ghost: bool,
+    /// пустой стол держат нажатым с этого мгновения
+    pub desk_hold: Option<Instant>,
     /// Рамки видимого содержимого в логических координатах именно своего выхода.
     pub widget_frames: HashMap<u32, (String, crate::gfx::R)>,
     pub widget_grids: HashMap<String, crate::widget_layout::Grid>,
@@ -961,7 +968,11 @@ impl State {
             widget_editor: Default::default(),
             widget_dock_stamp: None,
             editing: false,
-            stale_grids: vec![],
+            scene: Default::default(),
+            folder: None,
+            folder_over: None,
+            launch_ghost: false,
+            desk_hold: None,
             cal_pick: None,
             edit_reopen: false,
             settings_shown: false,
@@ -1703,7 +1714,6 @@ impl App {
                 live_key: vec![],
                 anim: false,
                 zones: vec![],
-                widget_painted: None,
                 clock_ink: Default::default(),
                 closing: false,
                 born: Instant::now(),
@@ -1744,10 +1754,8 @@ impl App {
             .map(|(i, _)| *i)
     }
     pub fn dirty(&mut self, k: &SKind) {
-        // сетка перерисовывается, когда сдвинулся или сменился выбранный виджет — ручки за ним
-        let handles = *k == SKind::EditGrid;
         for s in self.surfs.values_mut() {
-            if &s.kind == k || (handles && s.kind == SKind::EditHandles) {
+            if &s.kind == k {
                 s.dirty = true;
             }
         }

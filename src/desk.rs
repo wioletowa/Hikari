@@ -461,6 +461,13 @@ fn read_launcher(it: &mut Item) {
     }
 }
 
+/// ярлык с диска; не ярлык — None
+pub(crate) fn launcher_file(p: &Path) -> Option<Item> {
+    let mut it = Item { path: p.to_path_buf(), ..Default::default() };
+    read_launcher(&mut it);
+    it.launcher().then_some(it)
+}
+
 /// список папки: скрытые (с точки и «~» в конце) — по настройке
 fn list(dir: &Path, hidden: bool, mime: &crate::fileops::Mime) -> Vec<Item> {
     let mut out = vec![];
@@ -1045,6 +1052,7 @@ impl App {
             for id in have {
                 self.destroy(id);
             }
+            self.sync_desk_pad();
             GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             THUMB_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.st.desk = Desk::default();
@@ -1053,6 +1061,9 @@ impl App {
         let out = self.focus_out();
         if out.is_empty() {
             return;
+        }
+        for id in self.find(&SKind::DeskPad) {
+            self.destroy(id);
         }
         if have.is_empty() {
             use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
@@ -1073,6 +1084,24 @@ impl App {
         self.desk_relayout();
         // размер значка сменился или миниатюры включили: ключ у миниатюры с размером — новые
         self.desk_thumbs();
+    }
+
+    /// Значки файлов выключены: зажатие пустого стола ловит прозрачный слой под окнами. Клавиатуру он не
+    /// берёт никогда, поэтому фокус с окон на стол не уходит
+    fn sync_desk_pad(&mut self) {
+        use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+        let out = self.focus_out();
+        let have = self.find(&SKind::DeskPad);
+        if out.is_empty() || !self.st.set.widgets_shown {
+            for id in have {
+                self.destroy(id);
+            }
+            return;
+        }
+        if have.is_empty() {
+            self.mk(SKind::DeskPad, &out, Layer::Background, "hikari-desk", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
+            self.restack_above(&SKind::DeskPad);
+        }
     }
 
     /// смотреть папку заново (F5, «обновить», скрытые файлы)

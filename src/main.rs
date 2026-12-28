@@ -188,8 +188,6 @@ mod widget_bt_battery;
 mod widget_viz;
 mod widget_runtime;
 mod widget_editor;
-// подключается вместе с новым редактором, пока рисуется только в снимках
-#[cfg_attr(not(test), allow(dead_code))]
 mod widget_folder;
 mod widgets;
 mod winshot;

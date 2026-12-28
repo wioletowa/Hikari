@@ -16,7 +16,7 @@
 use crate::app::{App, SKind, State};
 use crate::config::{Settings, Widget};
 use crate::gfx::{C, R};
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::Ui;
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
 pub const SIZES: &[(&str, &str)] = &[("s", "небольшие"), ("m", "средние"), ("l", "крупные")];
@@ -268,21 +268,9 @@ pub(crate) fn draw_with_clock_contrast(
     }
     let compact = crate::widgets::widget_is_compact(st, w, frame);
     ui.cv.push_clip(frame);
-    let editing_here = st.editing && st.widget_frames.get(&w.id)
-        .is_some_and(|(o,_)|o==&st.widget_edit_out);
-    let saved = if editing_here {
-        // Контраст считается от настоящей подложки редактора, а не от обоев под ней.
-        let saved=ui.t; let s=&st.set;
-        ui.t=crate::theme::Theme::new(s.accent_rgb(),s.tint,s.glass_v(),s.lift,s.inner,false)
-            .with_accent2(s.accent2_rgb());
-        Some(saved)
-    } else { crate::widgets::apply_contrast(ui, st, w) };
+    let saved = crate::widgets::apply_contrast(ui, st, w);
     let t = ui.t;
     let c = crate::widgets::widget_color(&t, st, w);
-    if editing_here {
-        // Часы редактируются над объектом; весь прочий рабочий стол остаётся как был.
-        ui.cv.fill(R::new(0, 0, fw, fh), C::hex(0x10191b).alpha(0.92));
-    }
     // тот же рисунок, что у часов над обоями, — слой меняется, вид нет: подложку (panel) здесь не
     // рисуем, но отступ под неё (frame) тот же, чтобы цифры не сдвинулись и не выросли
     if compact {
@@ -306,26 +294,6 @@ pub(crate) fn draw_with_clock_contrast(
     if let Some(s) = saved {
         ui.t = s;
         ui.cv.text_shade = None;
-    }
-    let t = ui.t;
-    // расстановка: рамка как у обычных виджетов, ручки углов — на EditHandles
-    if editing_here {
-        // спрятанный: как у виджетов над обоями — затемнён и закрытый глаз
-        if !w.on {
-            let r = R::new(0, 0, fw, fh);
-            ui.cv.fill(r, t.bg.alpha(0.72));
-            ui.cv.icon("eye_off", fw / 2 - 7, fh / 2 - 7, 2, t.text_dim);
-        }
-        let r = R::new(0, 0, fw, fh);
-        let sel = st.sel_widget == w.id;
-        if sel {
-            ui.cv.fill(r, t.red.fade(0.10));
-            ui.cv.outline(r, t.red, 2);
-        } else {
-            ui.cv.fill(r, t.red.fade(0.04));
-            ui.cv.ants(r, t.red.fade(0.7), 4, 0);
-        }
-        ui.zone(r, Act::WDrag(w.id), Cur::Grab);
     }
     ui.cv.pop_clip();
 }
@@ -400,76 +368,35 @@ impl App {
         for id in have.iter().copied().filter(|id| Some(*id) != cur) {
             self.destroy(id);
         }
-        // при расстановке — на нижнем слое и ловит мышь; иначе на слое обоев, мышь сквозь
-        let edit = self.st.editing && self.st.widget_edit_out==out;
-        let side = if edit { "edit" } else { "wall" };
         match cur {
             Some(id) => {
                 // снова нужны: не засыпать
                 self.st.holds.retain(|h| h.sid != id || h.destroy);
-                let mut back = false;
-                let mut layer_changed = false;
-                if let Some(s) = self.surfs.get_mut(&id) {
-                    if s.anchor_side != side {
-                        s.anchor_side = side.into();
-                        s.layer.set_layer(if edit {
-                            Layer::Bottom
-                        } else {
-                            Layer::Background
-                        });
-                        s.layer.set_keyboard_interactivity(if edit {KeyboardInteractivity::OnDemand} else {KeyboardInteractivity::None});
-                        s.input = (!edit).then(Vec::new);
-                        s.apply_input(&self.compositor);
-                        // коммит до restack_above, чтобы новый слой вступил в силу раньше перестройки
-                        s.layer.commit();
-                        layer_changed = true;
-                        back = !edit;
-                    }
-                }
                 let waiting_configure = self.sync_widget_frame(id, r);
-                if layer_changed || (fresh && !waiting_configure) {
+                if fresh && !waiting_configure {
                     self.dirty(&SKind::WallClock);
-                }
-                if edit && (layer_changed || (fresh && !waiting_configure)) {
-                    self.dirty(&SKind::EditGrid);
-                }
-                if back {
-                    // вернулись на слой обоев — встали над объектом, атмосферой, снегом и столом
-                    self.restack_above(&SKind::WallClock);
                 }
             }
             None => {
-                let layer = if edit {
-                    Layer::Bottom
-                } else {
-                    Layer::Background
-                };
                 let id = self.mk(
                     SKind::WallClock,
                     &out,
-                    layer,
+                    Layer::Background,
                     crate::atmo::WALL_NS,
                     Anchor::TOP | Anchor::LEFT,
                     (r.w, r.h),
                     (r.y, 0, 0, r.x),
                     -1,
-                    if edit {KeyboardInteractivity::OnDemand} else {KeyboardInteractivity::None},
+                    KeyboardInteractivity::None,
                 );
                 if let Some(s) = self.surfs.get_mut(&id) {
                     s.margin = (r.x, r.y);
                     s.applied = (r.x, r.y);
-                    s.anchor_side = side.into();
-                    if !edit {
-                        // мышь — сквозь часы, к столу
-                        s.pass_through(&self.compositor);
-                    }
+                    // мышь — сквозь часы, к столу
+                    s.pass_through(&self.compositor);
                     s.layer.commit();
                 }
-                if !edit {
-                    self.restack_above(&SKind::WallClock);
-                } else {
-                    self.dirty(&SKind::EditGrid);
-                }
+                self.restack_above(&SKind::WallClock);
             }
         }
         // объект — своим слоем над часами

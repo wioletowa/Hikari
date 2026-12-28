@@ -6,7 +6,29 @@ use crate::clock::local_now;
 use crate::proc::reap_inherited;
 use std::time::{Duration, Instant};
 
+/// сколько держать пустой стол, чтобы открылся редактор виджетов
+const HOLD: Duration = Duration::from_millis(700);
+
 impl App {
+    /// нажали пустой стол: если через HOLD кнопку не отпустили и не повели — открыть редактор
+    pub(crate) fn desk_hold(&mut self) {
+        let at = Instant::now();
+        self.st.desk_hold = Some(at);
+        let timer = calloop::timer::Timer::from_duration(HOLD);
+        let _ = self.handle.insert_source(timer, move |_, _, app: &mut App| {
+            // за это время могли отпустить и нажать снова: это уже другое зажатие
+            if app.st.desk_hold == Some(at) {
+                app.st.desk_hold = None;
+                // кнопка ещё нажата: её отпускание к столу уже не относится
+                app.press = None;
+                app.st.desk.band = None;
+                app.close_all();
+                app.set_editing(true);
+            }
+            calloop::timer::TimeoutAction::Drop
+        });
+    }
+
     // ── тик: часы, датчики, файл настроек ───────────────────────────────────
     pub(crate) fn tick_interval(&self) -> Duration {
         let fast = self.st.notifs.has_test()
@@ -99,6 +121,10 @@ impl App {
 
     pub(crate) fn tick(&mut self) {
         self.config_tick();
+        // часы и графики в редакторе идут
+        if self.st.editing {
+            self.dirty(&SKind::EditStage);
+        }
         reap_inherited();
         self.screen_time_tick(Instant::now());
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]

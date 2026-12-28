@@ -108,7 +108,6 @@ entries! {
         "snow_fps" => "кадров в секунду эффекты обоев" ; "wallpaper effects FPS",
     }
     "desk"/"" {
-        "widget_grid" => "плотность сетки виджетов" ; "widget grid density",
         "desk" => "показывать значки на рабочем столе" ; "show desktop icons",
         "desk_hidden" => "скрытые файлы на столе" ; "hidden files on desktop",
         "desk_thumbs" => "миниатюры на рабочем столе" ; "desktop thumbnails",
@@ -233,7 +232,6 @@ impl Entry {
             }
             Act::SNotifMode(_) => self.key == "notif_mode",
             Act::SNotifPos(_) => self.key == "notif_pos",
-            Act::WidgetGridPreset(_) => self.key == "widget_grid",
             Act::SDockShape(_) => self.key == "dock_shape",
             Act::SDockMark(_) => self.key == "dock_dots",
             _ => false,

@@ -174,7 +174,6 @@ impl LayerShellHandler for App {
         c: LayerSurfaceConfigure,
         _: u32,
     ) {
-        let mut refresh_grid = false;
         if let Some(s) = self.surfs.values_mut().find(|s| s.layer.is_layer(layer)) {
             let (w, h) = c.new_size;
             if w > 0 {
@@ -188,17 +187,6 @@ impl LayerShellHandler for App {
             s.frame_pending = false;
             // после configure нужен коммит, даже если картинка та же
             s.drawn = 0;
-            if self.st.editing
-                && (s.kind == SKind::Widget(self.st.sel_widget)
-                    || (s.kind == SKind::WallClock
-                        && crate::wallclock::widget(&self.st)
-                            .is_some_and(|w| w.id == self.st.sel_widget)))
-            {
-                refresh_grid = true;
-            }
-        }
-        if refresh_grid {
-            self.dirty(&SKind::EditGrid);
         }
     }
 }

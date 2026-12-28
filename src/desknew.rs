@@ -8,14 +8,11 @@ use crate::font::PX;
 use crate::gfx::R;
 use crate::setnew::{caption, card, flag, plate, row, Kind, Row};
 use crate::ui::{Act, Cur, Ui};
-use crate::widget_layout::Preset;
 use crate::widgets::kind_icon;
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let y = map(ui, st, b);
-    let now = s.widget_grid.as_ref().map(|l| l.preset).unwrap_or_default();
-    let grids = [Preset::Large, Preset::Medium, Preset::Dense].map(|p| (p, format!("{}×{}", p.dims().0, p.dims().1)));
     let key = "font_widgets";
     let mut y = card(ui, st, b.x, y, b.w, vec![
         Row {
@@ -25,10 +22,6 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             icon: "",
         },
         flag("показывать виджеты", s.widgets_shown, "widgets_shown"),
-        row(
-            "плотность сетки",
-            Kind::Choice(grids.iter().map(|(p, n)| (n.as_str(), now == *p, Act::WidgetGridPreset(*p))).collect()),
-        ),
         row(
             "шрифт виджетов",
             Kind::Pick(crate::fonttab::shown(key, crate::fonttab::value(st, key)), Act::SFontOpen(key)),

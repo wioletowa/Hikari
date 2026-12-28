@@ -18,7 +18,10 @@ pub struct Grid {
 #[derive(Clone, Debug, Default)]
 pub struct Proposal {
     pub target: Option<(Position, R)>,
+    /// куда просили и с кем там столкнулись: для проверок
+    #[cfg_attr(not(test), allow(dead_code))]
     pub requested: Option<R>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub intersections: Vec<R>,
 }
 
@@ -106,6 +109,44 @@ impl Grid {
             h,
         ))
     }
+    /// сторона мини-виджета: четыре встают в клетку с тем же зазором, что между клетками
+    pub fn half(&self) -> i32 {
+        (self.cell - self.gap) / 2
+    }
+
+    pub fn quarter(&self, cell: R, q: u8) -> R {
+        let s = self.half();
+        let far = cell.w - s;
+        R::new(cell.x + if q & 1 == 1 { far } else { 0 }, cell.y + if q & 2 == 2 { far } else { 0 }, s, s)
+    }
+
+    pub fn quarter_of(&self, col: u8, row: u8, r: R) -> Option<u8> {
+        let cell = self.rect(col, row, Span::new(1, 1))?;
+        (0..4).find(|&q| self.quarter(cell, q) == r)
+    }
+
+    /// Ближайшая свободная четверть клетки
+    pub fn propose_mini(&self, x: i32, y: i32, occupied: &[R]) -> Proposal {
+        let mut all = vec![];
+        for row in 0..self.rows {
+            for col in 0..self.cols {
+                let cell = self.rect(col, row, Span::new(1, 1)).unwrap();
+                for q in 0..4 {
+                    let r = self.quarter(cell, q);
+                    let d = (i64::from(r.x) - i64::from(x)).pow(2) + (i64::from(r.y) - i64::from(y)).pow(2);
+                    all.push((d, self.grid_position(col, row), r));
+                }
+            }
+        }
+        all.sort_by_key(|a| a.0);
+        let free = |r: &R| !occupied.iter().any(|&b| overlap(*r, b).is_some());
+        Proposal {
+            target: all.iter().find(|a| free(&a.2)).map(|a| (a.1, a.2)),
+            requested: all.first().map(|a| a.2),
+            intersections: vec![],
+        }
+    }
+
     fn grid_position(&self, col: u8, row: u8) -> Position {
         Position::Grid {
             col,

@@ -235,8 +235,8 @@ impl App {
             SKind::WallClock,
             SKind::WallObj,
             SKind::Snow,
+            SKind::DeskPad,
             SKind::Desk,
-            SKind::EditGrid,
         ];
         let Some(i) = order.iter().position(|o| o == k) else {
             return;
@@ -251,13 +251,8 @@ impl App {
         }
         for (kind, id) in ids {
             match kind {
-                SKind::EditGrid => {
-                    if !self.st.stale_grids.contains(&id) {
-                        self.st.stale_grids.push(id);
-                    }
-                }
                 // снег и атмосфера рисуют себя сами — их заново сразу
-                SKind::Snow | SKind::Atmo => self.destroy(id),
+                SKind::Snow | SKind::Atmo | SKind::DeskPad => self.destroy(id),
                 // стол, часы, объект: прежняя поверхность показывает свой кадр, пока новая не
                 // нарисует первый — значки и часы не мигают
                 k => self.retire(id, k),
@@ -271,7 +266,6 @@ impl App {
                 SKind::WallObj => self.sync_wallobj(),
                 SKind::Atmo => self.sync_atmo(),
                 SKind::Snow => self.sync_snow(),
-                SKind::EditGrid => self.sync_edit_grid(),
                 _ => self.sync_desk(),
             }
         }

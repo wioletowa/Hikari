@@ -2,7 +2,6 @@
 // вкладкам со своими файлами — их обработчики (обои).
 
 use crate::app::{App, SKind};
-use crate::config::Widget;
 use crate::theme::{parse_hex, PRESETS};
 use crate::ui::Act;
 
@@ -567,26 +566,6 @@ impl App {
                 self.settings_changed();
             }
             Act::WidgetGridPreset(preset) => self.widget_grid_preset(*preset),
-            Act::SWidgetAdd(k) => {
-                // часы за объектом — одни: вторые не добавляются, выбираются первые (и включаются)
-                if *k == "wallclock" {
-                    if let Some(w) = s.widgets.iter_mut().find(|w| w.kind == "wallclock") {
-                        w.on = true;
-                        self.st.sel_widget = w.id;
-                        self.settings_changed();
-                        return true;
-                    }
-                }
-                let id = self.st.widget_editor.next_widget_id(s);
-                let mut w = Widget::new(id, k);
-                if *k == "net" {
-                    w.style = "line".into();
-                }
-                if *k == "media" {
-                    w.style = "bars".into();
-                }
-                self.widget_place_new(w);
-            }
             Act::SEdit => {
                 self.close_all();
                 self.set_editing(true);

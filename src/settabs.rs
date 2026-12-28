@@ -316,24 +316,6 @@ pub(crate) fn desk_widgets(ui: &mut Ui, st: &State, b: R) -> i32 {
         Act::SBool("widgets_shown"),
     );
     y += 50;
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), "плотность сетки", t.text_hi);
-    let active = s.widget_grid.as_ref().map(|l| l.preset).unwrap_or_default();
-    let bw = ((b.w - 12) / 3).clamp(35, 110);
-    use crate::widget_layout::Preset;
-    for (i, p) in [Preset::Large, Preset::Medium, Preset::Dense].into_iter().enumerate() {
-        let (cols, rows) = p.dims();
-        ui.button(
-            R::new(b.x + (bw + 6) * i as i32, y + 24, bw, 28),
-            &format!("{cols}×{rows}"), "",
-            if active == p { Tone::Primary } else { Tone::Plain },
-            false, true, Act::WidgetGridPreset(p),
-        );
-    }
-    let preview_x = b.x + 3 * (bw + 6) + 10;
-    if b.right() - preview_x >= 90 {
-        crate::widget_editor::draw_miniature(ui, st, R::new(preview_x, y, b.right() - preview_x, 54));
-    }
-    y += 66;
     row(ui, y, "редактор виджетов", "добавлять, двигать, растягивать и настраивать");
     ui.button(
         R::new(b.right() - 180, y + 6, 180, 28),

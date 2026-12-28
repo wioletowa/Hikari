@@ -231,6 +231,11 @@ impl App {
             PointerEventKind::Press { button, serial, .. } => {
                 self.ptr = Some((sid, x, y));
                 self.press_serial = serial;
+                // щелчок мимо настроек виджета закрывает их
+                if self.st.menu.is_some() && self.surf_kind(sid) == Some(SKind::EditStage) {
+                    self.close_menu();
+                    return;
+                }
                 let z = self.zone_at(sid, x, y);
                 // заголовок окна настроек: окно двигает niri, как за его рамку
                 if let (Some(Act::MDrag), Some(win), Some(seat)) = (
@@ -270,6 +275,9 @@ impl App {
                     if let Act::WDrag(id) | Act::WMenu(id) | Act::WResize(id, _) = z.act {
                         self.select_widget(id);
                     }
+                    if matches!(z.act, Act::DeskBg | Act::DeskHold) && button == 0x110 && self.st.set.widgets_shown {
+                        self.desk_hold();
+                    }
                     if matches!(z.act, Act::DeskItem(_) | Act::DeskBg) {
                         self.desk_press(&z.act, button, x as i32, y as i32);
                     }
@@ -305,12 +313,13 @@ impl App {
                 self.mark(sid);
             }
             PointerEventKind::Release { button, .. } => {
-                if let Some(p) = self.press.as_ref().filter(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..))) {
+                if let Some(p) = self.press.as_ref().filter(|p| matches!(p.act, Act::WDrag(_) | Act::WResize(..) | Act::EditNew(_))) {
                     if p.button != button { return; }
                     if sid == p.sid && p.button == 0x110 {
                         self.on_drag(x, y); // учитываем финальное положение до release
                     }
                 }
+                self.st.desk_hold = None;
                 let p = self.press.take();
                 self.mark(sid);
                 // выбор тащили мышью: берётся то, над чем отпустили
@@ -375,6 +384,17 @@ impl App {
                 }
             }
             PointerEventKind::Axis { vertical, horizontal, source, .. } => {
+                if self.surf_kind(sid) == Some(SKind::EditStage) {
+                    let d = if vertical.discrete != 0 {
+                        f64::from(vertical.discrete)
+                    } else if vertical.value120 != 0 {
+                        f64::from(vertical.value120) / 120.0
+                    } else {
+                        vertical.absolute / 60.0
+                    };
+                    self.scene_scroll(x, y, d);
+                    return;
+                }
                 let zone = self.zone_at(sid, x, y);
                 let dot_id = match zone.as_ref().map(|z| &z.act) {
                     Some(Act::WidgetMusicScroll(id) | Act::WidgetMusicPage(id, _)
@@ -488,6 +508,7 @@ impl App {
         };
         p.moved |= moved;
         if p.moved {
+            self.st.desk_hold = None;
             self.st.glide.drag();
         }
         let sid = p.sid;
@@ -658,9 +679,21 @@ impl App {
                 }
                 return;
             }
-            Act::WDrag(id) => {
+            Act::WDrag(_) | Act::WResize(..) | Act::EditNew(_) => {
                 if p.moved && button == 0x110 {
-                    self.widget_editor_motion(id, None, dx, dy);
+                    self.scene_drag(&act, press, x, y);
+                }
+                return;
+            }
+            Act::FolderApp(i) => {
+                if p.moved && button == 0x110 {
+                    self.folder_drag(i, x, y);
+                }
+                return;
+            }
+            Act::LaunchRow(id) => {
+                if p.moved && button == 0x110 {
+                    self.launcher_dnd_start(&id, sid);
                 }
                 return;
             }
@@ -682,12 +715,6 @@ impl App {
                 }
                 return;
             }
-            Act::WResize(id, edge) => {
-                if p.moved && button == 0x110 {
-                    self.widget_editor_motion(id, Some(edge), dx, dy);
-                }
-                return;
-            }
             _ => {}
         }
         self.mark(sid);
@@ -705,9 +732,6 @@ impl App {
         s.margin = (x, y);
         s.layer.commit();
         self.conn.display().sync(&self.qh, (sid, x, y));
-        if s.output == self.st.widget_edit_out && s.widget_painted_rect(self.st.sel_widget).is_some() {
-            self.dirty(&SKind::EditHandles);
-        }
     }
 
     pub(crate) fn on_drag_end(&mut self, p: &Press) {
@@ -780,8 +804,11 @@ impl App {
             // ползунок отпустили: теперь пересчитать обои (если это был их ползунок)
             self.sync_wall();
         }
-        if p.moved && p.button == 0x110 && matches!(p.act, Act::WDrag(_) | Act::WResize(..)) {
+        if p.moved && p.button == 0x110 && matches!(p.act, Act::WDrag(_) | Act::WResize(..) | Act::EditNew(_)) {
             self.widget_editor_drop();
+        }
+        if p.moved && matches!(p.act, Act::FolderApp(_)) {
+            self.folder_drop();
         }
     }
 
@@ -817,8 +844,13 @@ impl App {
             return;
         }
         let Some(sid) = self.kb_surf else { return };
-        if self.st.editing && matches!(self.surf_kind(sid), Some(SKind::Widget(_) | SKind::WallClock | SKind::EditHandles | SKind::EditBar)) {
-            self.widget_editor_key(e);
+        if self.st.editing && self.surf_kind(sid) == Some(SKind::EditStage) {
+            // экран редактора держит клавиатуру и за открытые поверх него настройки виджета
+            if self.st.menu.is_some() {
+                self.menu_key(e);
+            } else {
+                self.widget_editor_key(e);
+            }
             self.mark(sid);
             return;
         }
@@ -850,11 +882,7 @@ impl App {
                     self.desk_info_close();
                 }
             }
-            Some(SKind::EditBar) => {
-                if matches!(e.keysym, Keysym::Escape | Keysym::Return) {
-                    self.set_editing(false);
-                }
-            }
+            Some(SKind::Folder) => self.folder_key(e),
             _ => {}
         }
         self.mark(sid);

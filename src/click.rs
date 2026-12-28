@@ -204,6 +204,9 @@ impl App {
         if self.snapbar_click(&a, button) || self.plug_click(&a, button) {
             return;
         }
+        if self.scene_click(&a, button) || self.folder_click(&a, button) {
+            return;
+        }
         if crate::screen_time_ui::settings_action(&a) && button != LMB {
             return;
         }
@@ -656,8 +659,6 @@ impl App {
                 }
             }
             Act::EditDone => self.widget_editor_finish(),
-            Act::EditCancel => self.widget_editor_abandon(),
-            Act::EditAdd => self.widget_catalog(sid, zone),
             Act::GridSizeMenu(id) => self.widget_size_menu(id, sid, zone),
             Act::LockField => {}
             _ => {}

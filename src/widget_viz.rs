@@ -253,7 +253,7 @@ pub(crate) mod tests {
         let grid = Grid::new(Preset::Medium, (1920, 1080), R::new(0, 0, 1920, 1080)).unwrap();
         let mut s = crate::config::Settings::default();
         s.widgets_shown = true;
-        s.widgets = vec![Widget::new(1, KIND), Widget::new(2, "cal"), Widget::new(3, "cal")];
+        s.widgets = vec![Widget::new(1, KIND), Widget::new(2, "photo"), Widget::new(3, "photo")];
         let at = |col, row| Position::Grid { col, row, cols: grid.cols, rows: grid.rows };
         let mut l = Layout::default();
         l.apply(1, "A", Span::new(4, 1), at(1, 1));

@@ -15,11 +15,7 @@ pub enum MAct {
     Tray(String, String, i32),
     Widget(u32, &'static str, String),
     WidgetDel(u32),
-    WidgetPlugin(String),
     WidgetSpan(u32, crate::widget_layout::Span),
-    WidgetPlace(u32),
-    /// редактор виджетов: сразу добавить экземпляр из каталога
-    WidgetAdd(&'static str),
     MoveToWs(u64, u64),
     Dock(String, &'static str),
     /// смешанный трей: закрепить или открепить программу (ключ — popups::tray_key)
@@ -434,24 +430,14 @@ impl App {
     }
 
     pub fn menu_act(&mut self, a: MAct) {
-        let widget = matches!(a, MAct::WidgetAdd(_) | MAct::WidgetPlugin(_) | MAct::WidgetSpan(..)
-            | MAct::WidgetPlace(_) | MAct::Widget(..) | MAct::WidgetDel(_));
+        let widget = matches!(a, MAct::WidgetSpan(..) | MAct::Widget(..) | MAct::WidgetDel(_));
         self.run_menu_act(a);
         if widget { self.widget_history_note(); }
     }
 
     fn run_menu_act(&mut self, a: MAct) {
         match a {
-            MAct::WidgetAdd(k) => { self.settings_click(&Act::SWidgetAdd(k)); }
-            MAct::WidgetPlugin(src) => {
-                let mut w=crate::config::Widget::new(self.st.widget_editor.next_widget_id(&self.st.set),"plugin");
-                w.source=src;
-                self.widget_place_new(w);
-            }
             MAct::WidgetSpan(id,span) => self.widget_editor_size(id,span),
-            MAct::WidgetPlace(id) => {
-                if let Some(w)=self.st.set.widgets.iter().find(|w|w.id==id).cloned(){self.widget_place_new(w);}
-            }
             MAct::MoveToWs(id, target) => {
                 let wm = &self.st.wm;
                 if let Some(ws) = wm.ws.iter().find(|x| x.id == target) {
@@ -467,7 +453,7 @@ impl App {
                 }
             }
             MAct::Widget(id, key @ ("layer" | "look" | "style" | "auto" | "clock_type"
-                | "tile_direction" | "tile_seconds"), val) => {
+                | "tile_direction" | "tile_seconds" | "folder_mini"), val) => {
                 self.widget_change_kind_or_style(id,key,&val);
             }
             MAct::Widget(id, "reset", val) if self.st.set.widgets.iter().any(|w| w.id == id && w.kind == "tileclock") => {

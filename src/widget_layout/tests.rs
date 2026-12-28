@@ -154,7 +154,7 @@ fn nine_catalogs_and_plugin_metadata_are_discrete_and_valid() {
         "net",
         "media",
         "plugin",
-        "cal",
+        "photo",
         "notes",
         "wallclock",
     ] {
@@ -230,7 +230,7 @@ fn shift_overlay_does_not_move_underlying_neighbors_after_reload() {
 }
 #[test]
 fn no_space_does_not_delete_intent_and_hotplug_recovers() {
-    let mut s = settings((1..=15).map(|i| Widget::new(i, "cal")).collect());
+    let mut s = settings((1..=15).map(|i| Widget::new(i, "photo")).collect());
     let g = grid(Preset::Dense, 1920, 1080);
     seed_widgets(&mut s, "A", &g, &[]);
     let normal = resolve_widgets(&s, "A", &g, &[], false);
@@ -302,7 +302,7 @@ fn dense_720_with_bar_and_dock_still_supports_compact_variants() {
         ("media", "", "eq", (2, 1)),
         ("media", "", "eq", (2, 2)),
         ("media", "", "card", (3, 1)),
-        ("cal", "", "", (2, 2)),
+        ("cal", "", "", (1, 1)),
         ("notes", "", "", (2, 2)),
     ] {
         let mut w = Widget::new(1, kind);
@@ -328,21 +328,22 @@ fn content_fit_falls_back_then_restores_the_original_span() {
     assert_eq!(small.closest(&tiny, 1, 1), Some(Span::new(2, 1)));
     assert_eq!(effective_span(&wide, &small, wanted), Some(wanted));
 
-    let mut cal = Widget::new(1, "cal");
-    cal.x = 100;
-    cal.y = 70;
-    assert!(tiny.size(catalog(&cal).default).is_some());
-    assert_eq!(catalog(&cal).closest(&tiny, 500, 500), None);
+    let mut tall = Widget::new(1, "clock");
+    tall.style = "tonal".into();
+    tall.x = 100;
+    tall.y = 70;
+    assert!(tiny.size(catalog(&tall).default).is_some());
+    assert_eq!(catalog(&tall).closest(&tiny, 500, 500), None);
     let mut graph = Widget::new(3, "graph");
-    graph.x = cal.x;
-    graph.y = cal.y;
+    graph.x = tall.x;
+    graph.y = tall.y;
     let slot = tiny
         .propose(catalog(&graph).default, graph.x, graph.y, false, &[])
         .target
         .unwrap()
         .1;
-    let mut s = settings(vec![cal, Widget::new(2, kind), graph]);
-    // Календарь не влезает, но не занимает место читаемого графика.
+    let mut s = settings(vec![tall, Widget::new(2, kind), graph]);
+    // Часы не влезают, но не занимают место читаемого графика.
     assert!(seed_widgets(&mut s, "A", &tiny, &[]));
     let rooms = resolve_widgets(&s, "A", &tiny, &[], false);
     assert!(!rooms.contains_key(&1));

@@ -43,7 +43,7 @@ fn wanted(st: &State, out: &str) -> bool {
 }
 
 /// на активном столе монитора нет окон в ленте: пусто или только плавающие
-fn desk_empty(st: &State, out: &str) -> bool {
+pub(crate) fn desk_empty(st: &State, out: &str) -> bool {
     st.wm
         .active_ws(out)
         .is_none_or(|ws| st.wm.windows_on(ws.id).iter().all(|w| w.floating))

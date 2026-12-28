@@ -116,6 +116,8 @@ pub struct Widget {
     pub pixel_art: bool,
     #[serde(default, skip_serializing_if = "tile_clock_default")]
     pub tile_clock: crate::widget_clock_tiles::TileClock,
+    #[serde(default, skip_serializing_if = "folder_default")]
+    pub folder: crate::widget_folder::Set,
     #[serde(default, skip_serializing_if = "visual_default")]
     pub visual: crate::widget_viz::Visual,
     #[serde(default, deserialize_with = "crate::widget_photo::read_album", skip_serializing_if = "crate::widget_photo::Album::empty")]
@@ -128,6 +130,8 @@ pub struct Widget {
 }
 
 fn is_false(value: &bool) -> bool { !*value }
+
+fn folder_default(v: &crate::widget_folder::Set) -> bool { *v == Default::default() }
 
 fn visual_default(v: &crate::widget_viz::Visual) -> bool { *v == Default::default() }
 
@@ -167,6 +171,7 @@ impl Default for Widget {
             pixel_art: false,
             tile_clock: Default::default(),
             visual: Default::default(),
+            folder: Default::default(),
             photo: Default::default(),
             bt_fixed_slots: false,
             w: 0,
