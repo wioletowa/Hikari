@@ -1237,6 +1237,16 @@ pub(crate) fn draw_with_clock_contrast(
     }
 }
 
+/// виджет, которого может не быть на столе: картинка для редактора
+pub(crate) fn draw_alone(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
+    let saved = apply_contrast(ui, st, w);
+    draw_widget(ui, st, w, sw, sh, None);
+    if let Some(s) = saved {
+        ui.t = s;
+        ui.cv.text_shade = None;
+    }
+}
+
 // Перед штатным лейаутом проверяем фактический размер, а не сохранённый span:
 // Shift намеренно снимает ограничения каталога. Сетки в обычном режиме
 // гарантируют min; отдельная проверка также защищает первые кадры configure.

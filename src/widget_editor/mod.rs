@@ -1,6 +1,9 @@
 //! Расстановка виджетов. До отпускания кнопки меняется только предпросмотр.
 pub(crate) mod history;
 mod paint;
+// новый экран редактора: пока только в снимках
+#[cfg_attr(not(test), allow(dead_code))]
+mod stage;
 pub use paint::{draw_grid, draw_handles, draw_miniature, draw_toolbar};
 
 use crate::app::{App, SKind, State};
