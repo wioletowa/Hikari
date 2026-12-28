@@ -12,7 +12,7 @@ pub(crate) fn supports(w: &Widget) -> bool {
         "clock" | "wallclock" => {
             !crate::widgets::modern_clock_face(w)
         }
-        "notes" | "media" | "graph" | "net" => true,
+        "cal" | "notes" | "media" | "graph" | "net" => true,
         _ => false,
     }
 }

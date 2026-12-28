@@ -107,11 +107,6 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
             v.push(Row::Foot);
             return v;
         }
-        "cal" => {
-            v.push(Row::Switch("подложка", "plain_plate", w.frame));
-            v.push(Row::Foot);
-            return v;
-        }
         crate::widget_folder::KIND => {
             v.push(Row::Seg("вид", "style", crate::widget_folder::STYLES));
             if w.style == "cover" {

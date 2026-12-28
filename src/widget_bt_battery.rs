@@ -641,7 +641,7 @@ mod tests {
             ("square", "glass", "hard")
         );
         // заготовки открыты и остальным виджетам; вид по умолчанию у них — стекло
-        let mut cal = Widget::new(2, "cal");
+        let mut cal = Widget::new(2, "notes");
         assert_eq!(plate_preset(&cal), Some("glass"));
         crate::widgets::set_opt(&mut cal, "plate", "tile");
         assert_eq!((plate_preset(&cal), cal.frame), (Some("tile"), true));

@@ -1036,19 +1036,24 @@ fn or<'a>(v: &'a str, d: &'a str) -> &'a str {
     }
 }
 
+/// у плитки дня и заряда Bluetooth свой корпус по умолчанию: гладкий, без рамки и тени
+fn tile_plate(w: &Widget) -> bool {
+    matches!(w.kind.as_str(), "btbattery" | "cal")
+}
+
 pub(crate) fn plate_shape(w: &Widget) -> &str {
-    or(&w.plate_shape, if w.kind == "btbattery" { "round" } else { "square" })
+    or(&w.plate_shape, if tile_plate(w) { "round" } else { "square" })
 }
 pub(crate) fn plate_tone(w: &Widget) -> &str {
-    or(&w.plate_tone, if w.kind == "btbattery" { "calendar" } else { "glass" })
+    or(&w.plate_tone, if tile_plate(w) { "calendar" } else { "glass" })
 }
 pub(crate) fn plate_shadow(w: &Widget) -> &str {
-    or(&w.plate_shadow, if w.kind == "btbattery" { "none" } else { "hard" })
+    or(&w.plate_shadow, if tile_plate(w) { "none" } else { "hard" })
 }
 
 /// гладкие углы, как у календаря 1×1, а не пиксельная лесенка
 pub(crate) fn plate_smooth(w: &Widget) -> bool {
-    plate_shape(w) == "round" && (w.kind == "btbattery" || plate_tone(w) == "calendar")
+    plate_shape(w) == "round" && (tile_plate(w) || plate_tone(w) == "calendar")
 }
 
 /// углы подложки: радиус в клетках и сторона клетки
@@ -1341,7 +1346,7 @@ fn draw_widget(
         return;
     }
     let c = widget_color(&t, st, w);
-    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || w.kind == "cal" || w.kind == "tileclock" || styled_media(w)
+    let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || w.kind == "tileclock" || styled_media(w)
         || w.kind == crate::widget_viz::KIND || w.kind == crate::widget_folder::KIND;
     if !custom_panel {
         panel(ui, w, r);
@@ -1361,7 +1366,7 @@ fn draw_widget(
                 crate::widget_bt_battery::draw_editor_placeholder(ui, r);
             }
         }
-        "cal" => calendar_day_tile(ui, r, &local_now(), crate::i18n::en(), w.frame),
+        "cal" => calendar_day_tile(ui, r, &local_now(), crate::i18n::en(), w.frame, c),
         "media" if styled_media(w) => {
             let before = ui.zones.len();
             crate::widget_media_styles::draw(ui, st, r, media_look(w), c, id);
@@ -1825,19 +1830,15 @@ fn compact_tile_body(ui: &mut Ui, r: R) {
 }
 
 /// Одна клетка: только число и день недели, как печатная плитка.
-fn calendar_day_tile(ui: &mut Ui, r: R, now: &hikari_px::time::Tm, english: bool, frame: bool) {
+fn calendar_day_tile(ui: &mut Ui, r: R, now: &hikari_px::time::Tm, english: bool, frame: bool, fg: C) {
     let side = r.w.min(r.h);
     if side < 12 {
         return;
-    }
-    if frame {
-        compact_tile_body(ui, r);
     }
     let saved_shade = ui.cv.text_shade;
     if frame {
         ui.cv.text_shade = None;
     }
-    let fg = ui.t.text_hi;
     let accent = calendar_accent(ui.t.alert, ui.t.bg);
     let inset = compact_tile_inset(r);
     let wd = calendar_weekday(now.wday, english);
@@ -2455,7 +2456,8 @@ mod tests {
             f, ic: &mut ic, t, zones: Vec::new(), ptr: None,
             down: false, anim: false, blink: false, tr: crate::i18n::tr };
         let now = hikari_px::time::Tm { day, year: 2026, mon: 12, hour: 12, min: 0, sec: 0, wday: 6 };
-        calendar_day_tile(&mut ui, r, &now, english, true);
+        compact_tile_body(&mut ui, r);
+        calendar_day_tile(&mut ui, r, &now, english, true, t.text_hi);
         assert!(ui.zones.is_empty());
         drop(ui);
         // сглаженные тонкие буквы редко дают чистый цвет: день недели узнаём по красноте,
@@ -2477,6 +2479,50 @@ mod tests {
         assert_eq!(px[(r.y * ww + r.x) as usize], 0);
         assert_eq!(px[(r.cy() * ww + r.x + 1) as usize], t.bg.premul());
         px
+    }
+
+    /// каждая настройка календаря 1×1 меняет плитку; по умолчанию она прежняя
+    #[test]
+    fn every_calendar_setting_changes_the_tile() {
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        st.t = Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, false);
+        let ww = 174;
+        let mut ic = crate::icons::Icons::new("");
+        let mut paint = |set: &[(&str, &str)], font: &str| {
+            let mut w = Widget::new(1, "cal");
+            set.iter().for_each(|(k, v)| set_opt(&mut w, k, v));
+            let mut f = font::Fonts::with(font);
+            let mut px = vec![0u32; (ww * ww) as usize];
+            let mut ui = Ui { cv: crate::gfx::Canvas::new(&mut px, ww, ww), f: &mut f, ic: &mut ic, t: st.t,
+                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr };
+            draw_alone(&mut ui, &st, &w, ww, ww);
+            drop(ui);
+            px
+        };
+        let all = [
+            paint(&[], "Geist"), paint(&[("color", "blue")], "Geist"), paint(&[], "DejaVu Serif"),
+            paint(&[("plate_shape", "square")], "Geist"), paint(&[("plate_tone", "accent")], "Geist"),
+            paint(&[("plate_tone", "clear")], "Geist"), paint(&[("plate_shadow", "hard")], "Geist"), paint(&[("frame", "")], "Geist"),
+        ];
+        for (i, a) in all.iter().enumerate() {
+            let same: Vec<usize> = (i + 1..all.len()).filter(|&j| all[j] == *a).collect();
+            // второго шрифта может не быть в системе
+            let same: Vec<usize> = same.into_iter().filter(|j| *j != 2 || font::Fonts::for_widget("DejaVu Serif").is_some()).collect();
+            assert!(same.is_empty(), "варианты {i} и {same:?} одинаковы");
+        }
+        if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+            let mut img = image::RgbImage::from_pixel(8 * 190 + 20, 214, image::Rgb([96, 110, 150]));
+            for (i, px) in all.iter().enumerate() {
+                for (j, v) in px.iter().enumerate() {
+                    let (x, y) = (20 + i as u32 * 190 + j as u32 % ww as u32, 20 + j as u32 / ww as u32);
+                    let a = v >> 24;
+                    for (c, s) in img.get_pixel_mut(x, y).0.iter_mut().zip([16, 8, 0]) {
+                        *c = ((v >> s & 255) + *c as u32 * (255 - a) / 255).min(255) as u8;
+                    }
+                }
+            }
+            img.save(format!("{dir}/calendar-options.png")).unwrap();
+        }
     }
 
     #[test]
