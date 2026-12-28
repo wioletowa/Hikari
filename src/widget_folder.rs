@@ -1,7 +1,7 @@
 //! Папка приложений на рабочем столе: закрытая (клетка или мини) и раскрытая.
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::px;
-use crate::gfx::R;
+use crate::gfx::{Canvas, Img, R};
 use crate::ui::{Act, Cur, Ui};
 
 pub struct Folder<'a> {
@@ -74,6 +74,20 @@ fn slots(f: &Folder, r: R) -> Vec<Slot> {
         // четыре значка помещаются в круг квадратом
         _ => cells(f.apps.len(), (x + s * 0.20, y + s * 0.20, s * 0.60), 2, s * 0.06),
     }
+}
+
+/// четыре значка квадратом для карточки в списке виджетов
+pub fn thumb(ui: &mut Ui, apps: &[String]) -> Img {
+    let mut px = vec![0u32; 200 * 200];
+    let mut own = Ui {
+        cv: Canvas::new(&mut px, 200, 200), f: ui.f, ic: ui.ic, t: ui.t, zones: vec![],
+        ptr: None, down: false, anim: false, blink: false, tr: ui.tr,
+    };
+    for (a, (x, y, side)) in apps.iter().zip(cells(apps.len().min(4), (0.0, 0.0, 200.0), 2, 24.0)) {
+        icon(&mut own, a, x, y, side, 1.0);
+    }
+    drop(own);
+    Img { w: 200, h: 200, px }
 }
 
 pub fn draw(ui: &mut Ui, f: &Folder, r: R) {

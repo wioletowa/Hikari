@@ -13,7 +13,9 @@ use crate::widget_layout::{Grid, Preset, Span};
 const SIDE: i32 = 420;
 const EDGE: i32 = 16;
 /// высота карточки вида, шапки и низа списка
-const CARD: i32 = 156;
+const CARD: i32 = 168;
+/// высота карточки стиля: у всех одна
+const LOOK: i32 = 196;
 const HEAD: i32 = 60;
 const FOOT: i32 = 76;
 /// виджет, поднесённый к списку, уменьшается до такого размера
@@ -104,6 +106,44 @@ pub fn picture(ui: &mut Ui, st: &State, w: &Widget, size: (i32, i32)) -> Img {
     crate::widgets::draw_alone(&mut own, st, w, pw, ph);
     drop(own);
     Img { w: pw, h: ph, px: buf }
+}
+
+/// Картинка без пустых краёв: по середине встаёт то, что видно, а не невидимая рамка
+pub fn trim(img: Img) -> Img {
+    let (mut x0, mut y0, mut x1, mut y1) = (img.w, img.h, 0, 0);
+    for (i, p) in img.px.iter().enumerate() {
+        // бледная тень краем не считается
+        if p >> 24 > 60 {
+            let (x, y) = (i as i32 % img.w, i as i32 / img.w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    if x0 >= x1 || (x0, y0, x1, y1) == (0, 0, img.w, img.h) {
+        return img;
+    }
+    let row = |y: i32| ((y * img.w + x0) as usize)..((y * img.w + x1) as usize);
+    Img { w: x1 - x0, h: y1 - y0, px: (y0..y1).flat_map(|y| img.px[row(y)].iter().copied()).collect() }
+}
+
+/// целиком и по середине места
+fn fit(ui: &mut Ui, img: &Img, r: R) {
+    let k = (r.w as f32 / img.w as f32).min(r.h as f32 / img.h as f32).min(1.0);
+    let (w, h) = (img.w as f32 * k, img.h as f32 * k);
+    ui.cv.image_smooth_at(img, r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + (r.h as f32 - h) / 2.0, w, h, 1.0);
+}
+
+/// Содержимое карточки вида: виджет без подложки и подписей. None — рисовать нечего, будет значок
+pub fn thumb(ui: &mut Ui, st: &State, kind: &str) -> Option<Img> {
+    let mut w = Widget::new(0, kind);
+    (w.frame, w.label, w.seconds, w.date, w.contrast) = (false, false, false, Some(false), Some(false));
+    let size = match kind {
+        "clock" => (170, 352),
+        "tileclock" => (352, 170),
+        "cal" => (170, 170),
+        "graph" | "net" => (110, 92),
+        _ => return None,
+    };
+    Some(trim(picture(ui, st, &w, size)))
 }
 
 /// виджет, который ведут мышью: рамка на столе и место, куда он встанет
@@ -263,8 +303,8 @@ pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset
     match page {
         Page::Kinds { find, plugins, .. } => {
             let on = st.field_focus == Some("edit_search");
-            ui.field(R::new(x, top, w, 36), find, "поиск виджетов", on, false, Act::SField("edit_search"));
-            top += 36 + 12;
+            search(ui, R::new(x, top, w, 44), find, on);
+            top += 44 + 12;
             if let Some(now) = plugins {
                 let all = R::new(x, top, w, 44);
                 blob(ui, all, 22, t.surface);
@@ -295,7 +335,36 @@ pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset
         Page::Drop(_) => 0,
     };
     ui.cv.pop_clip();
+    // под низом список тает, а не обрывается
+    if full - scroll > room.h {
+        for i in 0..28 {
+            ui.cv.fill(R::new(b.x, room.bottom() - 28 + i, b.w, 1), t.bg.alpha(0.94 * i as f32 / 28.0));
+        }
+    }
     full
+}
+
+/// поиск: капсула со значком; пустой — подсказка посередине
+fn search(ui: &mut Ui, r: R, f: &Field, on: bool) {
+    let t = ui.t;
+    blob(ui, r, 22, t.surface_hi.alpha(1.0));
+    ui.cv.icon_px("search", r.x + 14, r.cy() - 11, 22, t.text_hi);
+    let b = R::new(r.x + 46, r.y, r.w - 92, r.h);
+    if f.text.is_empty() && !on {
+        ui.text_center(PX, b, "поиск виджетов", t.text_dim);
+    } else {
+        let before: String = f.text.chars().take(f.cur).collect();
+        let bw = ui.f.width(PX, &before);
+        let shift = (bw - (b.w - 10)).max(0);
+        let line = ui.f.line(PX);
+        ui.cv.push_clip(b);
+        ui.cv.text(ui.f, PX, b.x - shift, r.cy() - line / 2, &f.text, t.text_hi);
+        if on && ui.blink {
+            ui.cv.fill(R::new(b.x - shift + bw + 1, r.cy() - line / 2, 2, line), t.text_hi);
+        }
+        ui.cv.pop_clip();
+    }
+    ui.zone(r, Act::SField("edit_search"), Cur::Text);
 }
 
 /// низ списка: плотность сетки и галочка
@@ -338,19 +407,16 @@ fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
         }
         let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
         blob(ui, r, 26, plate.alpha(1.0));
-        ui.cv.icon_px(card.icon, r.x + 16, r.y + 14, 22, t.text_hi);
-        let inner = R::new(r.x + 48, r.y + 46, r.w - 51, r.h - 49);
-        blob(ui, inner, 23, t.bg.alpha(1.0));
+        ui.cv.icon_px(card.icon, r.x + 16, r.y + 16, 22, t.text_hi);
+        // окошко у всех одно: прижато к правому нижнему углу, скруглено слева сверху и по углу карточки
+        let win = R::new(r.x + 50, r.y + 50, r.w - 54, r.h - 54);
+        let dark = t.bg.alpha(1.0);
+        blob(ui, win, 22, dark);
+        ui.cv.fill(R::new(win.right() - 24, win.y, 24, 24), dark);
+        ui.cv.fill(R::new(win.x, win.bottom() - 24, 24, 24), dark);
         match card.img {
-            Some(img) => {
-                // мелкое целиком, крупное обрезает край карточки
-                let k = (inner.h as f32 * 1.25 / img.h as f32).clamp(0.45, 1.0);
-                let (iw, ih) = (img.w as f32 * k, img.h as f32 * k);
-                crate::barpop::picture(ui, inner, 23, |ui| {
-                    ui.cv.image_smooth_at(img, inner.x as f32, inner.y as f32, iw, ih, 1.0);
-                });
-            }
-            None => icon_mid(ui, inner, card.icon, 40, t.text_dim),
+            Some(img) => fit(ui, img, win.inset(16)),
+            None => icon_mid(ui, win, card.icon, 44, t.text),
         }
         ui.text_center(PX, R::new(r.x, r.bottom() + 6, r.w, 24), card.name, t.text);
         ui.zone(seen, card.act.clone(), Cur::Pointer);
@@ -363,9 +429,7 @@ fn looks_list(ui: &mut Ui, looks: &[Look], room: R, scroll: i32) -> i32 {
     let t = ui.t;
     let mut y = room.y - scroll;
     for l in looks {
-        let k = ((room.w - 40) as f32 / l.img.w as f32).min(190.0 / l.img.h as f32).min(1.0);
-        let (iw, ih) = (l.img.w as f32 * k, l.img.h as f32 * k);
-        let r = R::new(room.x, y, room.w, ih as i32 + 32 + 40);
+        let r = R::new(room.x, y, room.w, LOOK);
         y += r.h + 12;
         let seen = r.inter(&room);
         if seen.empty() {
@@ -373,7 +437,7 @@ fn looks_list(ui: &mut Ui, looks: &[Look], room: R, scroll: i32) -> i32 {
         }
         let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
         blob(ui, r, 26, plate.alpha(1.0));
-        ui.cv.image_smooth_at(l.img, r.x as f32 + (r.w as f32 - iw) / 2.0, (r.y + 18) as f32, iw, ih, 1.0);
+        fit(ui, l.img, R::new(r.x + 24, r.y + 20, r.w - 48, LOOK - 20 - 56));
         let low = R::new(r.x + 18, r.bottom() - 36, r.w - 36, 24);
         ui.text_in(PX, low, l.name, t.text);
         ui.text_right(px(14), low, l.size, t.text_dim);
@@ -427,6 +491,7 @@ mod tests {
         st.seek = Some(0.4);
         for i in 0..90 {
             st.sys.h_cpu.push(0.4 + 0.3 * (i as f32 * 0.4).sin());
+            st.sys.h_rx.push(3e6 + 2e6 * (i as f32 * 0.23).sin());
         }
         let wall = wall();
         let blurred = backdrop(&wall, w, h);
@@ -497,19 +562,24 @@ mod tests {
                     desk(&mut ui, &s, Some(&wall), &grid, &tiles, (shot == "drag").then_some(&held));
                     let shown = |ui: &mut Ui, x: &Widget| {
                         let span = crate::widget_layout::catalog(x).default;
-                        let img = picture(ui, &st, x, grid.size(span).unwrap());
+                        let img = trim(picture(ui, &st, x, grid.size(span).unwrap()));
                         (img, format!("{}×{}", span.w, span.h))
                     };
-                    let list: Vec<(&str, &str, Img)> = crate::widgets::KINDS
+                    let pic = folder::thumb(&mut ui, &apps[..4]);
+                    let list: Vec<(&str, &str, Option<Img>)> = crate::widgets::KINDS
                         .iter()
                         .filter(|k| !["wallclock", "plugin"].contains(&k.0))
-                        .map(|(kind, name)| (*kind, *name, shown(&mut ui, &Widget::new(0, kind)).0))
+                        .map(|(kind, name)| (*kind, *name, thumb(&mut ui, &st, kind)))
                         .collect();
-                    let mut cards = vec![Card { name: "папка", img: Some(&made[5].1), icon: "folder", act: Act::EditAdd }];
+                    let mut cards = vec![Card { name: "папка", img: Some(&pic), icon: "folder", act: Act::EditAdd }];
                     cards.extend(list.iter().map(|(kind, name, img)| Card {
                         name,
-                        img: (!["btbattery", "notes"].contains(kind)).then_some(img),
-                        icon: crate::widgets::kind_icon(kind),
+                        img: img.as_ref(),
+                        icon: match *kind {
+                            "tileclock" => "tile",
+                            crate::screen_time_ui::KIND => "screen",
+                            k => crate::widgets::kind_icon(k),
+                        },
                         act: Act::EditAdd,
                     }));
                     let clocks: Vec<(&str, Img, String)> = crate::widgets::CLOCK_STYLES
@@ -517,6 +587,8 @@ mod tests {
                         .map(|(style, name)| {
                             let mut x = Widget::new(0, "clock");
                             x.style = style.to_string();
+                            // белые точки рассчитаны на тёмную подложку, на светлой карточке нужны чёрные
+                            x.terminal_black = light;
                             let (img, size) = shown(&mut ui, &x);
                             (*name, img, size)
                         })
