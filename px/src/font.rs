@@ -121,8 +121,11 @@ fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
 }
 
 fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
+    // веб-шрифты (woff) не читаем, а чужое правило fontconfig может поставить такой первым на любое имя:
+    // тогда выбранный пользователем шрифт молча не применялся
+    let plain = if pattern.contains("fontwrapper") { pattern.to_string() } else { format!("{pattern}:fontwrapper=SFNT") };
     let out = Command::new("fc-match")
-        .args(["-f", "%{family}|%{file}|%{index}", pattern])
+        .args(["-f", "%{family}|%{file}|%{index}", &plain])
         .output()
         .ok()?;
     let s = String::from_utf8_lossy(&out.stdout).to_string();

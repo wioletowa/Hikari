@@ -2499,15 +2499,16 @@ mod tests {
             drop(ui);
             px
         };
+        let other = ["DejaVu Serif", "DejaVu Sans Mono", "Adwaita Mono", "Noto Serif", "FreeMono"].into_iter().find(|f| font::Fonts::for_widget(f).is_some());
         let all = [
-            paint(&[], "Geist"), paint(&[("color", "blue")], "Geist"), paint(&[], "DejaVu Serif"),
+            paint(&[], "Geist"), paint(&[("color", "blue")], "Geist"), paint(&[], other.unwrap_or("Geist")),
             paint(&[("plate_shape", "square")], "Geist"), paint(&[("plate_tone", "accent")], "Geist"),
             paint(&[("plate_tone", "clear")], "Geist"), paint(&[("plate_shadow", "hard")], "Geist"), paint(&[("frame", "")], "Geist"),
         ];
         for (i, a) in all.iter().enumerate() {
             let same: Vec<usize> = (i + 1..all.len()).filter(|&j| all[j] == *a).collect();
             // второго шрифта может не быть в системе
-            let same: Vec<usize> = same.into_iter().filter(|j| *j != 2 || font::Fonts::for_widget("DejaVu Serif").is_some()).collect();
+            let same: Vec<usize> = same.into_iter().filter(|j| *j != 2 || other.is_some()).collect();
             assert!(same.is_empty(), "варианты {i} и {same:?} одинаковы");
         }
         if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
