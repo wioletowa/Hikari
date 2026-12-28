@@ -394,8 +394,8 @@ impl App {
             self.destroy(old);
         }
         self.st.folder = Some(Open { id, from, drag: None, name: Field::default() });
-        // клавиатуру не берёт: фокус остаётся у окна
-        self.mk(SKind::Folder, &out, Layer::Top, "hikari-folder", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
+        // часть стола: на слое виджетов, под окнами; клавиатуру не берёт
+        self.mk(SKind::Folder, &out, Layer::Bottom, "hikari-folder", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
     }
 
     pub(crate) fn folder_close(&mut self) {
@@ -423,12 +423,30 @@ impl App {
         self.dirty(&SKind::Folder);
     }
 
-    /// клавиатура нужна, только пока печатают название
+    /// Клавиатура нужна, только пока печатают название. Слою под окнами niri её не даёт, поэтому берёт
+    /// невидимая точка сверху; щёлкнули в другое окно — она её теряет, и название записано
     fn folder_keys(&mut self, on: bool) {
-        use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
-        for s in self.surfs.values_mut().filter(|s| s.kind == SKind::Folder && !s.closing) {
-            s.layer.set_keyboard_interactivity(if on { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None });
-            s.layer.commit();
+        use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+        for id in self.find(&SKind::FolderKeys) {
+            self.destroy(id);
+        }
+        let out = self.st.folder.as_ref().and_then(|o| self.st.widget_frames.get(&o.id)).map(|f| f.0.clone());
+        if let (true, Some(out)) = (on, out) {
+            let id = self.mk(
+                SKind::FolderKeys, &out, Layer::Top, "hikari-folder", Anchor::TOP | Anchor::LEFT,
+                (1, 1), (0, 0, 0, 0), -1, KeyboardInteractivity::OnDemand,
+            );
+            if let Some(s) = self.surfs.get_mut(&id) {
+                s.pass_through(&self.compositor);
+                s.layer.commit();
+            }
+        }
+    }
+
+    /// клавиатура ушла от папки
+    pub(crate) fn folder_blur(&mut self, sid: u32) {
+        if self.surf_kind(sid) == Some(SKind::FolderKeys) {
+            self.folder_rename();
         }
     }
 

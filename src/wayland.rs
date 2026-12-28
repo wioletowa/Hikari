@@ -362,6 +362,7 @@ impl KeyboardHandler for App {
             if was_shift && self.st.editing { self.widget_editor_modifiers_changed(); }
         }
         if let Some(sid) = sid {
+            self.folder_blur(sid);
             if let Some(SKind::Widget(_)) = self.surf_kind(sid) {
                 // фокус ушёл с виджета — правка заметки кончилась
                 self.notes_leave();

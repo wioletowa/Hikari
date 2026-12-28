@@ -533,6 +533,7 @@ impl App {
                     });
                 }
                 SKind::DockEdge | SKind::PeekEdge | SKind::ShelfEdge => {}
+                SKind::FolderKeys => s.input = Some(vec![]),
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
                 SKind::OvMedia => crate::ovmedia::draw(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)

@@ -882,7 +882,7 @@ impl App {
                     self.desk_info_close();
                 }
             }
-            Some(SKind::Folder) => self.folder_key(e),
+            Some(SKind::FolderKeys) => self.folder_key(e),
             _ => {}
         }
         self.mark(sid);
