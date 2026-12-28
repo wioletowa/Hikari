@@ -215,6 +215,8 @@ struct PopupLayout {
 
 #[derive(Default)]
 pub struct Notifs {
+    /// окно в фокусе и с какого времени; его уведомления ещё не убраны
+    watch: Option<(u64, Instant)>,
     /// По одному представительному ID в каждом фиксированном слоте.
     pub popups: Vec<u32>,
     // Скрытые карточки той же плашки, от новых к старым. У каждой свой ID и таймер.
@@ -1403,6 +1405,7 @@ impl App {
     /// таймер: жизнь карточек; true — что-то истекло
     pub fn notif_tick(&mut self) -> bool {
         self.tick_notif_test(Instant::now());
+        self.notif_seen();
         // распавшиеся — из ленты
         if !self.st.notifs.leaving.is_empty() {
             self.sync_notifs();
@@ -1698,6 +1701,35 @@ impl App {
 
     /// Нажали на уведомление, как на телефоне: программа открывает своё (нужный чат — её дело,
     /// действие «default»), её окно выходит вперёд, а прочитанный чат уходит из списка
+    /// фокус перешёл к другому окну: его уведомления скоро станут прочитанными
+    pub fn notif_focus(&mut self, before: Option<u64>) {
+        let now = self.st.wm.focused_win().map(|w| w.id);
+        if now != before {
+            self.st.notifs.watch = now.map(|id| (id, Instant::now()));
+        }
+    }
+
+    /// Как в GNOME: задержался в окне программы — всё, что она прислала до этого, просмотрено
+    fn notif_seen(&mut self) {
+        let Some((win, since)) = self.st.notifs.watch.filter(|_| !self.st.locked) else { return };
+        if since.elapsed() < SEEN {
+            return;
+        }
+        self.st.notifs.watch = None;
+        let Some(w) = self.st.wm.win(win).filter(|w| w.focused) else { return };
+        let ids = seen_ids(&self.st.apps, w, &self.st.notifs.history, since);
+        if ids.is_empty() {
+            return;
+        }
+        self.st.notifs.remove_many(&ids, true, true);
+        for id in ids {
+            crate::dbus::notif_closed(id, 2);
+        }
+        self.sync_notifs();
+        self.dirty(&SKind::Bar);
+        self.dirty(&SKind::Popup);
+    }
+
     pub fn notif_click(&mut self, id: u32, default: bool) {
         let full = Mode::get(&self.st.set).full();
         let note = self.st.notifs.get(id).filter(|_| default && full).cloned();
@@ -1748,6 +1780,19 @@ impl App {
             App::spawn(&argv);
         }
     }
+}
+
+/// сколько пробыть в окне: проскочить мимо по Alt+Tab — ещё не прочитать
+const SEEN: Duration = Duration::from_millis(1200);
+
+/// уведомления программы окна w, пришедшие до since; важные остаются
+fn seen_ids(apps: &[crate::icons::App], w: &crate::wm::Win, all: &[Note], since: Instant) -> Vec<u32> {
+    let one = std::slice::from_ref(w);
+    all.iter()
+        .filter(|n| !n.critical && n.born <= since && !n.app_key.starts_with("internal:"))
+        .filter(|n| window_of(apps, one, n).is_some())
+        .map(|n| n.id)
+        .collect()
 }
 
 /// чем программа могла назваться: id её .desktop, имя, значок
@@ -2023,6 +2068,25 @@ mod mode_tests {
         assert_eq!(hit(&n), Some(3));
         (n.app_key, n.app, n.icon) = ("session::1.7".into(), "нечто".into(), String::new());
         assert_eq!(hit(&n), None);
+    }
+
+    #[test]
+    fn notes_of_the_opened_app_are_read() {
+        let w = crate::wm::Win { id: 1, app_id: "org.telegram.desktop".into(), ..Default::default() };
+        let since = Instant::now();
+        let note = |id, key: &str, late: bool, critical| Note {
+            id, app_key: key.into(), app: String::new(), icon: String::new(), critical,
+            born: if late { since + Duration::from_secs(1) } else { since }, ..sample()
+        };
+        let tg = "desktop:org.telegram.desktop";
+        let all = [
+            note(1, tg, false, false),
+            note(2, tg, true, false), // пришло, когда окно уже было открыто: могло быть из другого чата
+            note(3, tg, false, true),
+            note(4, "name:Firefox", false, false),
+            note(5, "internal:hikari-screenshot", false, false),
+        ];
+        assert_eq!(seen_ids(&[], &w, &all, since), [1]);
     }
 
     #[test]

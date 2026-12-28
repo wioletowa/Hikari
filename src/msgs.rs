@@ -55,7 +55,9 @@ impl App {
                 let before = if changed {
                     self.st.wm.focused_win().map(|w| (w.id, w.app_id.clone()))
                 } else { None };
+                let focus_was = self.st.wm.focused_win().map(|w| w.id);
                 let evs = self.st.wm.handle(v);
+                self.notif_focus(focus_was);
                 if matches!(focus_update, Some(wm::FocusUpdate::Disconnected | wm::FocusUpdate::Snapshot)) {
                     self.st.screen_time.stop_segment();
                 }
@@ -202,8 +204,11 @@ impl App {
             }
             Msg::Notif(n) => self.on_notif(n),
             Msg::NotifClose(id) => {
-                self.st.notifs.remove(id, false);
+                // программа отозвала своё (прочитано в ней или на телефоне) — и из списка тоже
+                self.st.notifs.remove(id, true);
                 self.sync_notifs();
+                self.dirty(&SKind::Bar);
+                self.dirty(&SKind::Popup);
                 // по спецификации: закрыто вызовом CloseNotification
                 dbus::notif_closed(id, 3);
             }
