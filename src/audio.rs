@@ -856,7 +856,7 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// последние удары баса: когда и насколько сильный (0.5..1) — от них прыгает пиксельная волна
+/// последние удары баса: когда и насколько сильный (0.5..1) — от них подпрыгивает змейка
 /// карточки музыки (vinyl.rs)
 static BEATS: std::sync::Mutex<std::collections::VecDeque<(std::time::Instant, f32)>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());

@@ -720,7 +720,7 @@ fn gear_body(ui: &mut Ui, st: &State, d: R, m: &str) -> i32 {
                 &[
                     ("dots", "точки"),
                     ("line", "черта"),
-                    ("blocks", "клетки"),
+                    ("blocks", "матрица"),
                     ("gap", "пусто"),
                 ],
                 &s.bar_sep,

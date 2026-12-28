@@ -8,7 +8,7 @@ use crate::config::Widget;
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, RoundBox, C, R};
 use crate::menu::{MAct, MItem, MenuState};
-use crate::theme::{Theme, WHITE};
+use crate::theme::Theme;
 use crate::ui::{Act, Cur, Tone, Ui};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 
@@ -36,7 +36,7 @@ pub const SOURCES: &[(&str, &str)] = &[
 pub const STYLES: &[(&str, &str)] = &[
     ("bars", "столбики"),
     ("line", "линия"),
-    ("blocks", "клетки"),
+    ("blocks", "матрица"),
     ("wave", "волна"),
     ("dots", "точки"),
 ];
@@ -508,23 +508,17 @@ pub(crate) fn clock_fit_with_contrast(
             let d = inner.w.min(inner.h);
             let (ccx, ccy) = (cx, inner.y + inner.h / 2);
             if style == "arc" {
-                let rad = d as f32 / 2.0 - 4.0;
-                // 60 клеток по дуге 270° (снизу открыта): секунды или минуты часа
+                // дуга 270°, снизу открыта: секунды или минуты часа
                 let frac = if w.seconds {
                     tm.sec as f32 / 60.0
                 } else {
                     tm.min as f32 / 60.0
                 };
-                let sz = (d / 40).clamp(2, 8);
-                for i in 0..60 {
-                    let a = (135.0 + 270.0 * i as f32 / 59.0).to_radians();
-                    let (x, y) = (ccx as f32 + rad * a.cos(), ccy as f32 + rad * a.sin());
-                    let on = (i as f32) < frac * 60.0 + 0.5;
-                    ui.cv.fill(
-                        R::new(x as i32 - sz / 2, y as i32 - sz / 2, sz, sz),
-                        if on { c } else { t.border.fade(0.6) },
-                    );
-                }
+                let lw = (d as f32 / 26.0).clamp(4.0, 12.0);
+                let rad = (d as f32 - lw) / 2.0 - 2.0;
+                let mid = (ccx as f32, ccy as f32);
+                crate::smooth::arc(ui, mid, rad, lw, 225.0, 270.0, t.border);
+                crate::smooth::arc(ui, mid, rad, lw, 225.0, (270.0 * frac).max(0.5), c);
                 let face = fit_face(ui.f, &hm, d * 3 / 5, d / 4);
                 let th = ink(ui.f, face, &hm).1;
                 let ty = ccy - th / 2 - if w.clock_date() { 8 } else { 0 };
@@ -540,51 +534,18 @@ pub(crate) fn clock_fit_with_contrast(
             } else {
                 let base = d as f32 / 2.0 - 6.0;
                 let amp = (d as f32 / 40.0).clamp(2.0, 8.0);
-                let rr = |a: f32| base + amp * (a * 12.0).cos();
-                // заливка под волной: построчно по 2 px
-                let mut y = ccy - d / 2;
-                while y < ccy + d / 2 {
-                    let dy = (y - ccy) as f32;
-                    let mut half = 0.0f32;
-                    for j in 0..360 {
-                        let a = (j as f32).to_radians();
-                        let rad = rr(a);
-                        if (rad * a.sin() - dy).abs() < 1.5 {
-                            half = half.max((rad * a.cos()).abs());
-                        }
-                    }
-                    if half > 0.0 {
-                        ui.cv.fill(
-                            R::new(ccx - half as i32, y, (half * 2.0) as i32, 2),
-                            c.fade(0.12),
-                        );
-                    }
-                    y += 2;
-                }
-                let dotsz = (d / 80).clamp(2, 4);
                 // с секундами линия заполняется от верха по часовой: пройденное — акцентом
-                let filled = if w.seconds {
-                    tm.sec as f32 / 60.0 * 720.0
-                } else {
-                    720.0
-                };
-                for j in 0..720 {
-                    let a = (j as f32 / 2.0 - 90.0).to_radians();
-                    let rad = rr(a);
-                    ui.cv.fill(
-                        R::new(
-                            (ccx as f32 + rad * a.cos()) as i32 - 1,
-                            (ccy as f32 + rad * a.sin()) as i32 - 1,
-                            dotsz,
-                            dotsz,
-                        ),
-                        if (j as f32) < filled {
-                            c
-                        } else {
-                            t.border.fade(0.6)
-                        },
-                    );
-                }
+                let filled = if w.seconds { tm.sec as f32 / 60.0 } else { 1.0 };
+                let rest = t.border;
+                crate::smooth::outline(
+                    ui,
+                    (ccx as f32, ccy as f32),
+                    base + amp,
+                    &|a| base + amp * (a * 12.0).cos(),
+                    c.fade(0.12),
+                    (d as f32 / 50.0).clamp(2.5, 6.0),
+                    &|a| if a / std::f32::consts::TAU < filled { c } else { rest },
+                );
                 let face = fit_face(ui.f, "00", d / 2, d / 4);
                 let h1 = ink(ui.f, face, &hh).1;
                 let total = h1 * 2 + 6;
@@ -634,7 +595,7 @@ pub(crate) fn clock_fit_with_contrast(
             draw_date(ui, ly + 16 - GAP + 4);
         }
         _ => {
-            // цифры: «чч:мм», под ними — 12 клеток секунд по 5 с
+            // цифры: «чч:мм», под ними — полоса секунд
             let sec_h = if w.seconds { GAP + 4 } else { 0 };
             let face = fit_face(ui.f, &hm, inner.w, avail_h - sec_h);
             let i = ink(ui.f, face, &hm);
@@ -646,16 +607,7 @@ pub(crate) fn clock_fit_with_contrast(
             ui.text(face, x, ty, &mm, t.text);
             let mut bottom = y + i.1;
             if w.seconds {
-                let full = i.3;
-                let cw = (full + 2) / 12 - 2;
-                let off = cx - i.3 / 2 + (full - (12 * (cw + 2) - 2)) / 2;
-                for k in 0..12 {
-                    let on = k < (tm.sec / 5) as i32 + 1;
-                    ui.cv.fill(
-                        R::new(off + k * (cw + 2), bottom + GAP, cw, 4),
-                        if on { c } else { t.border.fade(0.7) },
-                    );
-                }
+                ui.cv.gauge(R::new(cx - i.3 / 2, bottom + GAP, i.3, 4), 1, (tm.sec + 1) as f32 / 60.0, c, t.border, 0);
                 bottom += sec_h;
             }
             draw_date(ui, bottom);
@@ -727,59 +679,40 @@ fn tonal(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, inner: R, c: C, hm: &st
     }
 }
 
-/// пиксельный аналог: метки часов клетками по кругу, стрелки — линии из клеток
+/// стрелки: чёрточки часов по кругу, четверти длиннее, стрелки с круглыми концами
 fn analog(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, inner: R, c: C) {
+    use crate::smooth::line;
     let t = ui.t;
-    let d = inner.w.min(inner.h);
-    let (cx, cy) = (inner.x + inner.w / 2, inner.y + inner.h / 2);
-    let rad = d as f32 / 2.0 - 4.0;
-    let cell = (d / 40).clamp(2, 8);
-    let dot = |ui: &mut Ui, x: f32, y: f32, sz: i32, col: C| {
-        // по сетке клетки — ровные пиксельные ступеньки, а не мыло
-        let gx = (x as i32 - cx).div_euclid(cell) * cell + cx;
-        let gy = (y as i32 - cy).div_euclid(cell) * cell + cy;
-        ui.cv.fill(R::new(gx - sz / 2, gy - sz / 2, sz, sz), col);
+    let d = inner.w.min(inner.h) as f32;
+    let (cx, cy) = (inner.x as f32 + inner.w as f32 / 2.0, inner.y as f32 + inner.h as f32 / 2.0);
+    let rad = d / 2.0 - 2.0;
+    let thin = (d / 55.0).clamp(1.5, 6.0);
+    let at = |deg: f32, r: f32| {
+        let a = (deg - 90.0).to_radians();
+        (cx + r * a.cos(), cy + r * a.sin())
     };
-    // метки: 12 часов, четверти крупнее и акцентом
     for h in 0..12 {
-        let a = (h as f32 * 30.0 - 90.0).to_radians();
-        let big = h % 3 == 0;
-        let r = rad - cell as f32;
-        dot(
-            ui,
-            cx as f32 + r * a.cos(),
-            cy as f32 + r * a.sin(),
-            if big { cell * 2 } else { cell },
-            if big { c } else { t.text_dim },
-        );
+        let (big, deg) = (h % 3 == 0, h as f32 * 30.0);
+        let len = rad * if big { 0.16 } else { 0.08 };
+        let out = rad - thin / 2.0;
+        line(ui, at(deg, out - len), at(deg, out), thin, if big { c } else { t.text_faint });
     }
     if w.clock_date() {
         let sd = format!("{}", tm.day);
         let i = ink(ui.f, PX, &sd);
-        ui.text(
-            PX,
-            cx + (rad * 0.45) as i32 - i.3 / 2 - i.2,
-            cy - i.1 / 2 - i.0,
-            &sd,
-            t.text_faint,
-        );
+        ui.text(PX, (cx + rad * 0.55) as i32 - i.3 / 2 - i.2, cy as i32 - i.1 / 2 - i.0, &sd, t.text_dim);
     }
-    let hand = |ui: &mut Ui, deg: f32, len: f32, sz: i32, col: C| {
-        let a = (deg - 90.0).to_radians();
-        let n = (len / cell as f32).ceil() as i32;
-        for k in 0..=n {
-            let r = k as f32 * cell as f32;
-            dot(ui, cx as f32 + r * a.cos(), cy as f32 + r * a.sin(), sz, col);
-        }
-    };
     let m = tm.min as f32 + tm.sec as f32 / 60.0;
     let h = (tm.hour % 12) as f32 + m / 60.0;
-    hand(ui, h * 30.0, rad * 0.5, cell * 2, t.text);
-    hand(ui, m * 6.0, rad * 0.75, cell, t.text);
+    let mid = (cx, cy);
+    line(ui, mid, at(h * 30.0, rad * 0.5), thin * 2.4, t.text);
+    line(ui, mid, at(m * 6.0, rad * 0.74), thin * 1.6, t.text);
     if w.seconds {
-        hand(ui, tm.sec as f32 * 6.0, rad * 0.85, (cell / 2).max(2), c);
+        let deg = tm.sec as f32 * 6.0;
+        line(ui, at(deg + 180.0, rad * 0.14), at(deg, rad * 0.82), (thin * 0.7).max(1.2), c);
     }
-    ui.cv.fill(R::new(cx - cell, cy - cell, cell * 2, cell * 2), c);
+    let hub = thin * 4.0;
+    ui.cv.smooth_dot(cx - hub / 2.0, cy - hub / 2.0, hub, c);
 }
 
 /// виджет всплывает при появлении на столько px (render.rs): подложка — ниже этого поля
@@ -1184,172 +1117,118 @@ pub fn graph(
     mirror_c: Option<(&[f32], C)>,
 ) {
     let t = ui.t;
-    let col = match style {
-        "line" | "dots" => 3,
-        "blocks" => 6,
-        _ => 4,
-    };
-    let n = (r.w / col) as usize + 2;
-    let pts: Vec<f32> = data.iter().rev().take(n).rev().copied().collect();
-    // бегущий график: сдвиг на долю столбца, по 2 px
-    let shift = if anim == "scroll" {
-        ((phase * col as f32 / 2.0).floor() as i32) * 2
-    } else {
-        0
-    };
-    // рост: свежая точка вырастает ступенями
-    let grow = if anim == "rise" {
-        ((phase * 3.0).ceil() / 3.0).min(1.0)
-    } else {
-        1.0
-    };
+    if r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    const COL: i32 = 6;
+    let n = (r.w / COL) as usize + 3;
+    let tail = |d: &[f32]| -> Vec<f32> { d.iter().rev().take(n).rev().copied().collect() };
+    let phase = phase.clamp(0.0, 1.0);
+    let mut pts = tail(data);
+    // рост: свежая точка поднимается от соседней на своё место
+    if let ("rise", [.., a, b]) = (anim, pts.as_mut_slice()) {
+        *b = *a + (*b - *a) * phase;
+    }
     let cnt = pts.len();
+    // бегущий: новая точка въезжает из-за правого края; у остальных она уже на месте
+    let shift = if anim == "scroll" { phase * COL as f32 } else { COL as f32 };
+    let left = |cnt: usize, i: usize| r.right() as f32 - (cnt - 1 - i) as f32 * COL as f32 - shift;
+    // мерцание: старое тлеет
+    let ink = |back: f32| if anim == "flicker" { c.lerp(t.bg, (back / n as f32).clamp(0.0, 1.0) * 0.6) } else { c };
     let base = r.bottom();
     ui.cv.push_clip(r);
-    // сетка: редкие точки
-    for gy in (r.y..r.bottom()).step_by(8) {
-        for gx in (r.x..r.right()).step_by(8) {
-            ui.cv.fill(R::new(gx, gy, 1, 1), t.border.fade(0.5));
-        }
-    }
-    let x_of = |i: usize| r.right() - ((cnt - i) as i32) * col - shift + col;
-    let val = |i: usize| -> f32 {
-        let v = pts[i].clamp(0.0, 1.0);
-        if i + 1 == cnt && grow < 1.0 && i > 0 {
-            pts[i - 1] + (v - pts[i - 1]) * grow
-        } else {
-            v
-        }
-    };
-    let mut prev_y: Option<i32> = None;
-    for i in 0..cnt {
-        let x = x_of(i);
-        let v = val(i);
-        let newest = i + 1 == cnt;
-        let mut cc = c;
-        if anim == "flicker" {
-            // CRT: свежий столбец вспыхивает, старые тлеют
-            let age = (cnt - i) as f32 / cnt as f32;
-            cc = c.lerp(t.bg, age * 0.55);
-            if newest && (phase * 6.0) as i32 % 2 == 0 {
-                cc = t.ember;
-            }
-        } else if newest {
-            cc = c.lerp(WHITE, 0.25);
-        }
-        let h = (v * r.h as f32).round() as i32;
-        match style {
-            "line" => {
-                let y = base - h.max(1);
-                ui.cv.fill(R::new(x, y - 1, col, 2), cc);
-                if let Some(py) = prev_y {
-                    let (a, b) = (py.min(y), py.max(y));
-                    ui.cv.fill(R::new(x, a - 1, 2, b - a + 2), cc);
+    let run = |ui: &mut Ui, v: &[f32], ink: &dyn Fn(f32) -> C| {
+        let cnt = v.len();
+        crate::barpop::curve(
+            ui,
+            r,
+            &|x| {
+                // место между точками
+                let p = (x + r.x as f32 - left(cnt, 0) - COL as f32 / 2.0) / COL as f32;
+                if cnt == 0 || p < 0.0 {
+                    return None;
                 }
-                // заливка под линией — шахматкой
-                for yy in (y + 2..base).step_by(2) {
-                    let off = if (yy / 2) % 2 == 0 { 0 } else { 1 };
-                    for xx in (x + off..x + col).step_by(2) {
-                        ui.cv.fill(R::new(xx, yy, 1, 1), cc.fade(0.35));
+                let (i, k) = ((p as usize).min(cnt - 1), p.fract());
+                let q = |j: usize| v[j.min(cnt - 1)];
+                let (z, a, b, d) = (q(i.saturating_sub(1)), q(i), q(i + 1), q(i + 2));
+                // кривая через точки с наклоном по соседям: без ступенек и изломов
+                let y = a + 0.5 * k * (b - z + k * (2.0 * z - 5.0 * a + 4.0 * b - d + k * (3.0 * (a - b) + d - z)));
+                Some(base as f32 - 2.0 - y.clamp(0.0, 1.0) * (r.h - 4) as f32)
+            },
+            &|x| ink((r.w as f32 - x) / COL as f32),
+        );
+    };
+    if style == "line" {
+        run(ui, &pts, &ink);
+    } else {
+        for (i, v) in pts.iter().enumerate() {
+            let x = left(cnt, i);
+            let xi = x.round() as i32 + 1;
+            let c = ink((cnt - 1 - i) as f32);
+            let v = v.clamp(0.0, 1.0);
+            let h = (v * r.h as f32).round() as i32;
+            match style {
+                "dots" => ui.cv.smooth_dot(x + 1.0, base as f32 - 4.0 - v * (r.h - 4) as f32, 4.0, c),
+                "blocks" => {
+                    let rows = r.h / COL;
+                    for k in 0..((v * rows as f32).round() as i32).max(1) {
+                        ui.cv.smooth_dot(x + 1.0, (base - (k + 1) * COL) as f32 + 1.0, 4.0, c);
                     }
                 }
-                prev_y = Some(y);
-            }
-            "dots" => {
-                let y = base - h.max(2);
-                ui.cv.fill(R::new(x, y, 2, 2), cc);
-            }
-            "blocks" => {
-                let cells = (h / 5).max(if v > 0.01 { 1 } else { 0 });
-                for k in 0..cells {
-                    let cy = base - (k + 1) * 5;
-                    let top = k + 1 == cells;
-                    ui.cv.fill(
-                        R::new(x, cy + 1, col - 1, 4),
-                        if top {
-                            cc.lerp(WHITE, 0.2)
-                        } else {
-                            cc.fade(0.85)
-                        },
-                    );
-                }
-            }
-            "wave" => {
-                let mid = r.y + r.h / 2;
-                let hh = (h / 2).max(1);
-                ui.cv
-                    .fill(R::new(x, mid - hh, col - 1, hh * 2), cc.fade(0.85));
-                ui.cv
-                    .fill(R::new(x, mid - hh, col - 1, 1), cc.lerp(WHITE, 0.3));
-            }
-            _ => {
-                if h > 0 {
-                    ui.cv.fill(R::new(x, base - h, col - 1, h), cc.fade(0.8));
-                    ui.cv
-                        .fill(R::new(x, base - h, col - 1, 2.min(h)), cc.lerp(WHITE, 0.3));
-                }
+                "wave" => crate::ctlpanel::blob(ui, R::new(xi, r.cy() - h.max(4) / 2, 4, h.max(4)), 2, c),
+                _ => crate::ctlpanel::blob(ui, R::new(xi, base - h.max(4), 4, h.max(4)), 2, c),
             }
         }
     }
-    // вторая серия (сеть: отдача) — контуром поверх
-    if let Some((d2, c2)) = mirror_c {
-        let p2: Vec<f32> = d2.iter().rev().take(n).rev().copied().collect();
-        let cnt2 = p2.len();
-        let mut py: Option<i32> = None;
-        for i in 0..cnt2 {
-            let x = r.right() - ((cnt2 - i) as i32) * col - shift + col;
-            let y = base - (p2[i].clamp(0.0, 1.0) * r.h as f32).round().max(1.0) as i32;
-            ui.cv.fill(R::new(x, y - 1, col, 2), c2);
-            if let Some(p) = py {
-                let (a, b) = (p.min(y), p.max(y));
-                ui.cv.fill(R::new(x, a - 1, 2, b - a + 2), c2);
-            }
-            py = Some(y);
-        }
+    // вторая серия (сеть: отдача) — линией поверх
+    if let Some((d, c)) = mirror_c {
+        run(ui, &tail(d), &|_| c);
     }
     ui.cv.pop_clip();
-    ui.cv.fill(R::new(r.x, r.bottom(), r.w, 1), t.border);
 }
 
 /// эквалайзер: полосы 0..1
 pub fn viz(ui: &mut Ui, r: R, bands: &[f32], style: &str, c: C, idle: bool) {
-    let t = ui.t;
-    let n = bands.len().max(1) as i32;
-    let bw = (r.w / n).max(2);
-    for i in 0..n {
-        let v = if idle {
-            0.04
-        } else {
-            bands.get(i as usize).copied().unwrap_or(0.0)
-        };
-        let x = r.x + i * bw;
-        let h = ((v * r.h as f32).round() as i32).max(2);
+    if r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    let n = bands.len().max(1);
+    // полосы не уже 3 px и не чаще, чем помещается; тишина — ряд точек
+    let cols = if idle || bands.is_empty() { r.w / 6 } else { (n as i32).min(r.w / 4) }.max(1);
+    let step = r.w as f32 / cols as f32;
+    let val = |i: i32| {
+        if idle || bands.is_empty() { 0.0 } else { bands[(i as usize * n / cols as usize).min(n - 1)].clamp(0.0, 1.0) }
+    };
+    if style == "line" {
+        crate::barpop::curve(
+            ui,
+            r,
+            &|x| {
+                let p = (x / step - 0.5).clamp(0.0, (cols - 1) as f32);
+                let k = p.fract();
+                let k = k * k * (3.0 - 2.0 * k);
+                let (a, b) = (val(p as i32), val((p as i32 + 1).min(cols - 1)));
+                Some(r.bottom() as f32 - 2.0 - (a + (b - a) * k) * (r.h - 4).max(0) as f32)
+            },
+            &|_| c,
+        );
+        return;
+    }
+    let w = (step * 0.6).clamp(2.0, 12.0).round() as i32;
+    for i in 0..cols {
+        let x = r.x as f32 + (i as f32 + 0.5) * step - w as f32 / 2.0;
+        let h = ((val(i) * r.h as f32).round() as i32).max(w).min(r.h);
+        let col = |y: i32, h: i32| R::new(x.round() as i32, y, w, h);
         match style {
-            "wave" => {
-                let mid = r.y + r.h / 2;
-                ui.cv.fill(R::new(x, mid - h / 2, bw - 1, h.max(2)), c);
-            }
-            "dots" => {
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, 2), c);
-            }
+            "wave" => crate::ctlpanel::blob(ui, col(r.cy() - h / 2, h), w / 2, c),
+            "dots" => ui.cv.smooth_dot(x, (r.bottom() - h) as f32, w as f32, c),
             "blocks" => {
-                let cells = (h / 4).max(1);
-                for k in 0..cells {
-                    let top = k + 1 == cells;
-                    ui.cv.fill(
-                        R::new(x, r.bottom() - (k + 1) * 4 + 1, bw - 1, 3),
-                        if top { t.ember } else { c },
-                    );
+                let pitch = w + 2;
+                for k in 0..(h / pitch).max(1) {
+                    ui.cv.smooth_dot(x, (r.bottom() - k * pitch - w) as f32, w as f32, c);
                 }
             }
-            "line" => {
-                let y = r.bottom() - h;
-                ui.cv.fill(R::new(x, y, bw, 2), c);
-            }
-            _ => {
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, h), c);
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, 2), t.ember);
-            }
+            _ => crate::ctlpanel::blob(ui, col(r.bottom() - h, h), w / 2, c),
         }
     }
 }
@@ -1956,8 +1835,7 @@ pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool,
         let a = R::new(r.x, r.y, side, side);
         match &art {
             Some(img) => {
-                ui.cv.image_scaled(img, a, 1.0);
-                ui.cv.outline(a, t.border, 1);
+                crate::barpop::picture(ui, a, 12, |ui| ui.cv.image_scaled(img, a, 1.0));
             }
             None => {
                 ui.cv.pxbox(a, &BoxStyle::new(t.surface, t.border));
@@ -2041,9 +1919,9 @@ pub(crate) fn compact_media(ui:&mut Ui, st:&State,w:&Widget,r:R,c:C) {
     let side=(r.h-8).clamp(24,64).min((r.w/3).max(1));
     let art=R::new(r.x,r.cy()-side/2,side,side);
     if media_look(w)=="card" && crate::vinyl::has_disc(w) {
-        crate::vinyl::compact_disc(ui,st,w,art,c);
+        crate::vinyl::compact_disc(ui,st,art,c);
     } else if let Some(img)=st.art.get(&st.media.art).cloned().flatten() {
-        ui.cv.image_scaled(&img,art,1.0);
+        crate::barpop::picture(ui,art,12,|ui|ui.cv.image_scaled(&img,art,1.0));
     } else { ui.cv.icon_in("music",art,2,t.dim); }
     let col=R::new(art.right()+6,r.y,(r.right()-art.right()-6).max(1),r.h);
     ui.text_in(PX,R::new(col.x,col.y,col.w,18),if live {&st.media.title}else{"тишина"},t.text_hi);
@@ -2094,8 +1972,7 @@ fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
     let a = R::new(r.x + (r.w - side) / 2, r.y, side, side);
     match st.art.get(&m.art).cloned().flatten() {
         Some(img) => {
-            ui.cv.image_scaled(&img, a, 1.0);
-            ui.cv.outline(a, t.border, 1);
+            crate::barpop::picture(ui, a, 16, |ui| ui.cv.image_scaled(&img, a, 1.0));
         }
         None => {
             ui.cv.pxbox(a, &BoxStyle::new(t.surface, t.border));
@@ -2166,7 +2043,7 @@ fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
 /// прямой эфир — вместо полосы позиции: точка, «эфир» и черта до правого края; перематывать нечего
 pub(crate) fn live_mark(ui: &mut Ui, r: R, dot: C, text: C, line: C) {
     let mid = r.y + r.h / 2;
-    ui.cv.fill(R::new(r.x, mid - 3, 6, 6), dot);
+    ui.cv.smooth_dot(r.x as f32, mid as f32 - 3.0, 6.0, dot);
     let w = ui.text_in(PX, R::new(r.x + 12, mid - 9, (r.w - 12).max(0), 18), "эфир", text);
     let x = r.x + 12 + w + 8;
     if r.right() - x > 6 {
@@ -2184,34 +2061,16 @@ pub fn seek_bar(ui: &mut Ui, st: &State, r: R, c: C, big: bool) {
         .unwrap_or((m.now_pos() / m.length.max(0.001)) as f32)
         .clamp(0.0, 1.0);
     let hov = ui.hover(r) || st.seek.is_some();
-    let th = if big { 4 } else { 2 };
-    let ty = r.y + (r.h - th) / 2;
-    let kx = r.x + (r.w as f32 * k) as i32;
-    let track = if big {
-        t.code_bg.lerp(t.border, 0.6)
-    } else if hov {
-        t.text_faint
-    } else {
-        t.border
-    };
-    ui.cv.fill(R::new(r.x, ty, r.w, th), track);
-    ui.cv.fill(R::new(r.x, ty, kx - r.x, th), c);
-    if big {
-        ui.cv.fill(
-            R::new(kx - 4, ty - 4, 8, th + 8),
-            if hov { t.ember } else { t.text_hi },
-        );
-    } else {
-        ui.cv.fill(
-            R::new(
-                kx - 2,
-                ty - if hov { 3 } else { 2 },
-                4,
-                if hov { 8 } else { 6 },
-            ),
-            t.ember,
-        );
-    }
+    let th = if big { 6 } else { 4 };
+    let track = if hov { t.text_faint } else { t.border };
+    let line = R::new(r.x, r.y + (r.h - th) / 2, r.w, th);
+    crate::ctlpanel::blob(ui, line, th / 2, track);
+    let kx = r.x as f32 + r.w as f32 * k;
+    crate::ctlpanel::blob(ui, R::new(line.x, line.y, (kx as i32 - r.x).max(th), th), th / 2, c);
+    // бегунок не выезжает за дорожку
+    let d = (if big { 14.0 } else { 10.0 } + if hov { 2.0 } else { 0.0f32 }).min(r.h as f32);
+    let x = (kx - d / 2.0).clamp(r.x as f32, (r.right() as f32 - d).max(r.x as f32));
+    ui.cv.smooth_dot(x, r.y as f32 + (r.h as f32 - d) / 2.0, d, t.text_hi);
     ui.zone(r, Act::MediaSeek, Cur::Pointer);
 }
 
@@ -2916,6 +2775,9 @@ mod tests {
         for (look, _) in MEDIA_LOOKS {
             add("media", &|w| w.look = look.to_string());
         }
+        for disc in ["big", "corner"] {
+            add("media", &|w| (w.look, w.disc) = ("card".into(), disc.into()));
+        }
         for (style, _) in STYLES {
             add("graph", &|w| w.style = style.to_string());
         }
@@ -2925,16 +2787,21 @@ mod tests {
         let grid = crate::widget_layout::Grid::new(crate::widget_layout::Preset::Medium, (1920, 1080), R::new(0, 0, 1920, 1080)).unwrap();
         let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
         (st.media.title, st.media.artist, st.media.length) = ("Resonance".into(), "HOME".into(), 212.0);
+        st.seek = Some(0.4);
         for i in 0..90 {
             st.sys.h_cpu.push(0.4 + 0.3 * (i as f32 * 0.4).sin());
         }
+        if let Some(w) = list.iter().find(|w| w.kind == "timer") {
+            st.timers.insert(w.id, crate::timer::Timer { set: 900, left: 560, ..Default::default() });
+        }
+        st.viz = (0..32).map(|i| 0.5 + 0.4 * (i as f32 * 0.7).sin()).collect();
         st.set.widgets = list;
         let mut f = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("Adwaita");
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
-            let mut img = image::RgbImage::from_fn(1500, 2700, |x, y| image::Rgb([70 + (x / 24) as u8, 84 + (y / 40) as u8, 104]));
+            let mut img = image::RgbImage::from_fn(1500, 3000, |x, y| image::Rgb([70 + (x / 24) as u8, 84 + (y / 40) as u8, 104]));
             let (mut x, mut y, mut low) = (12, 12, 0);
             for w in &st.set.widgets {
                 let span = crate::widget_layout::catalog(w).default;
@@ -2951,7 +2818,7 @@ mod tests {
                 draw(&mut ui, &st, w.id, ww, hh);
                 for (i, v) in buf.iter().enumerate() {
                     let (px, py) = (x + i as i32 % ww, y + i as i32 / ww);
-                    if px < 1500 && py < 2700 {
+                    if px < 1500 && py < 3000 {
                         let q = img.get_pixel_mut(px as u32, py as u32);
                         let a = v >> 24;
                         for (c, s) in q.0.iter_mut().zip([16, 8, 0]) {

@@ -145,6 +145,7 @@ mod settings;
 mod shellsurf;
 mod sleep;
 mod smartpause;
+mod smooth;
 mod annotate;
 mod snap;
 mod snapbar;

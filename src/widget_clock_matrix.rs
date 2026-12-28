@@ -84,9 +84,13 @@ impl Look {
     }
 }
 
+/// на сколько строка y отступает слева и справа у круглых углов радиусом cut
 fn bevel_span(y: i32, h: i32, cut: i32, [tl, tr, bl, br]: [bool; 4]) -> (i32, i32) {
-    let a = (cut - y).max(0);
-    let b = (cut - (h - 1 - y)).max(0);
+    let side = |y: i32| {
+        let d = cut as f32 - y as f32 - 0.5;
+        if d <= 0.0 { 0 } else { (cut as f32 - ((cut * cut) as f32 - d * d).max(0.0).sqrt()).ceil() as i32 }
+    };
+    let (a, b) = (side(y), side(h - 1 - y));
     (
         (i32::from(tl) * a).max(i32::from(bl) * b),
         (i32::from(tr) * a).max(i32::from(br) * b),
@@ -101,16 +105,28 @@ fn bevel(cv: &mut Canvas, r: R, cut: i32, corners: [bool; 4], ink: C) {
     for y in 0..r.h {
         let (l, rr) = bevel_span(y, r.h, cut, corners);
         cv.fill(R::new(r.x + l, r.y + y, r.w - l - rr, 1), ink);
+        // край угла — долей покрытия
+        let near = if y < cut { y } else { r.h - 1 - y };
+        let d = cut as f32 - near as f32 - 0.5;
+        for (n, x0, dir) in [(l, r.x, 1), (rr, r.right() - 1, -1)] {
+            for i in 0..n {
+                let k = cut as f32 - (cut as f32 - i as f32 - 0.5).hypot(d) + 0.5;
+                if k > 0.0 {
+                    cv.fill(R::new(x0 + dir * i, r.y + y, 1, 1), ink.fade(k.min(1.0)));
+                }
+            }
+        }
     }
 }
 
 fn octagon(cv: &mut Canvas, x: i32, y: i32, side: i32, ink: C) {
-    let cut = if side >= 4 {
-        ((side + 2) / 5).min((side - 1) / 2)
-    } else {
-        0
-    };
+    let cut = if side >= 4 { side / 2 } else { 0 };
     bevel(cv, R::new(x, y, side, side), cut, [true; 4], ink);
+}
+
+/// радиус выпуклых углов «Моноблока»
+fn corner(step: i32) -> i32 {
+    (step * 2 / 5).min((step - 1) / 2)
 }
 
 fn on(rows: &[u8; 5], x: i32, y: i32) -> bool {
@@ -128,7 +144,7 @@ fn monoblock_corners(rows: &[u8; 5], x: i32, y: i32) -> [bool; 4] {
 fn glyph(cv: &mut Canvas, look: Look, x: i32, y: i32, step: i32, value: u32, ink: C) {
     let rows = &ROWS[(value % 10) as usize];
     let side = dot_side(step);
-    let cut = ((step + 2) / 5).min((step - 1) / 2);
+    let cut = corner(step);
     for row in 0..5 {
         for col in 0..3 {
             if !on(rows, col, row) {
@@ -168,7 +184,7 @@ fn monoblock_points(r: R, step: i32, hm: [u32; 2]) -> Vec<(usize, i32, i32)> {
             for x in 0..3 {
                 if on(rows, x, y) {
                     let corners = monoblock_corners(rows, x, y);
-                    let cut = ((step + 2) / 5).min((step - 1) / 2);
+                    let cut = corner(step);
                     let points = if step < 3 {
                         &offsets[1..2]
                     } else {
@@ -216,7 +232,7 @@ fn face(cv: &mut Canvas, look: Look, r: R, step: i32, content: Content<'_>, ink:
             Look::Terminal => octagon(cv, x, y, met.colon_size, ink),
             Look::Monoblock => {
                 let side = met.colon_size;
-                let chamfer = (side / 8).min((side - 1) / 2);
+                let chamfer = (side * 2 / 5).min((side - 1) / 2);
                 bevel(
                     cv,
                     R::new(x, y + (step - side) / 2, side, side),
@@ -353,7 +369,8 @@ mod tests {
         assert_eq!(pixel(11, 6), 0);
         assert_eq!(pixel(16, 22), 0);
         assert_eq!(pixel(50, 22), white.0);
-        assert!(b.into_iter().all(|p| p == 0 || p == white.0));
+        // между точками пусто, края сглажены
+        assert!(b.into_iter().any(|p| p == 0));
     }
 
     #[test]
@@ -401,12 +418,9 @@ mod tests {
                     let seconds = sample(None, Some(56));
                     assert_ne!(bare, seconds);
                     assert_ne!(dated, seconds);
-                    assert!(seconds.iter().all(|&p| p == 0 || p == 0xff000000));
                     let full = sample(Some(("18.12", date_face(h))), Some(56));
                     assert_ne!(full, seconds);
                 }
-                // Без даты/секунд цифры заполняют центр, без полупрозрачного разделителя.
-                assert!(bare.into_iter().all(|p| p == 0 || p == 0xff000000));
             }
         }
     }

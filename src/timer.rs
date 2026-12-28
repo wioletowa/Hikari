@@ -274,6 +274,16 @@ pub fn size(size: &str) -> (i32, i32) {
 }
 
 /// кольцо и время, кнопки под ним
+/// кольцо таймера: заполнено от верха по часовой; время вышло — всё мигает
+#[allow(clippy::too_many_arguments)]
+fn dial(ui: &mut Ui, mid: (f32, f32), rad: f32, w: f32, frac: f32, done: bool, blink: bool, c: C) {
+    let rest = ui.t.border;
+    crate::smooth::arc(ui, mid, rad, w, 0.0, 360.0, if done && blink { c } else { rest });
+    if !done && frac > 0.0 {
+        crate::smooth::arc(ui, mid, rad, w, 0.0, 360.0 * frac.min(1.0), c);
+    }
+}
+
 pub fn draw(ui: &mut Ui, st: &State, id: u32, size: &str, r: R, c: C) {
     let t = ui.t;
     let tm = st.timers.get(&id).cloned().unwrap_or_default();
@@ -287,14 +297,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, size: &str, r: R, c: C) {
         if ui.w(face,&s)>ring.w-4 || ring.h<34 {face=PX;}
         let frac=if tm.running()||tm.left>0 {shown as f32/tm.set.max(1) as f32}
             else {shown.min(3600) as f32/3600.0};
-        let rad=((ring.w.min(ring.h)-4).max(2) as f32)/2.0;
-        for i in 0..36 {
-            let a=(i as f32*10.0-90.0).to_radians();
-            let x=(ring.x+ring.w/2) as f32+rad*a.cos();
-            let y=ring.cy() as f32+rad*a.sin();
-            ui.cv.fill(R::new(x as i32-1,y as i32-1,2,2),if tm.done && st.blink{t.ember}
-                else if (i as f32)<frac*36.0{c}else{t.border});
-        }
+        let mid=((ring.x+ring.w/2) as f32,ring.cy() as f32);
+        let lw=(ring.w.min(ring.h) as f32/18.0).clamp(2.0,5.0);
+        dial(ui,mid,(ring.w.min(ring.h) as f32-lw)/2.0-1.0,lw,frac,tm.done,st.blink,c);
         ui.text_center(face,ring,&s,t.text_hi);
         ui.zone(ring,Act::TimerWheel(id),Cur::Default);
         let bw=((r.w-4)/2).max(1);
@@ -320,30 +325,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, size: &str, r: R, c: C) {
     } else {
         (shown.min(3600)) as f32 / 3600.0
     };
-    let lit = (frac * 60.0).ceil() as i32;
     // вышло время: кольцо мигает раз в полсекунды
     let blink = tm.done && st.blink;
-    for i in 0..60 {
-        let a = (i as f32 * 6.0 - 90.0).to_radians();
-        let (x, y) = (cx as f32 + a.cos() * rad, cy as f32 + a.sin() * rad);
-        let big = i % 5 == 0;
-        let d = if big { dot + 1 } else { dot - 1 };
-        let col = if tm.done {
-            if blink {
-                t.ember
-            } else {
-                t.border
-            }
-        } else if i < lit {
-            c
-        } else {
-            t.border.fade(0.8)
-        };
-        ui.cv.fill(
-            R::new(x.round() as i32 - d / 2, y.round() as i32 - d / 2, d, d),
-            col,
-        );
-    }
+    dial(ui, (cx as f32, cy as f32), rad, dot as f32 + 2.0, frac, tm.done, st.blink, c);
     let face = font::px(match size {
         "s" => 24,
         "l" => 48,

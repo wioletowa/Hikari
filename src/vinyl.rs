@@ -10,7 +10,6 @@ use crate::gfx::{C, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 
 /// сторона одного «пикселя» пластинки
-const CELL: i32 = 3;
 /// 6 оборотов в минуту: медленно, обложку видно
 const RPS: f64 = 6.0 / 60.0;
 /// доля радиуса под обложку
@@ -58,148 +57,72 @@ pub fn frames(st: &State) -> Option<(u64, Vec<u32>)> {
     (!ids.is_empty()).then_some((step, ids))
 }
 
-/// пиксельный винил в квадрате disc (сторона кратна CELL), только клетки внутри clip; в центре —
-/// обложка трека, крутится по позиции; shadow — тень под диском (без подложки)
-fn paint_disc(ui: &mut Ui, st: &State, disc: R, clip: R, c: C, shadow: bool, pixel: bool) {
+/// пластинка в квадрате disc, видна только внутри clip; в центре — обложка трека, крутится по
+/// позиции; shadow — тень под диском (без подложки)
+fn paint_disc(ui: &mut Ui, st: &State, disc: R, clip: R, c: C, shadow: bool) {
     let t = ui.t;
     let m = &st.media;
-    let d = disc.w;
-    let inside = |q: R| q.x >= clip.x && q.y >= clip.y && q.right() <= clip.right() && q.bottom() <= clip.bottom();
     let live = !m.title.is_empty();
-    let art = if live {
-        cover(st, pixel)
-    } else {
-        None
-    };
-    let smooth = !pixel && art.as_ref().is_some_and(|i| i.w > 0 && i.h > 0);
-    let ang = if live {
-        (m.now_pos() * RPS * std::f64::consts::TAU) as f32
-    } else {
-        0.0
-    };
+    let art = if live { cover(st) } else { None }.filter(|i| i.w > 0 && i.h > 0);
+    let ang = if live { (m.now_pos() * RPS * std::f64::consts::TAU) as f32 } else { 0.0 };
     let (sa, ca) = ang.sin_cos();
-
-    let n = d / CELL;
-    let half = n as f32 / 2.0;
-    let vinyl = C::hex(0x131313);
-    let groove = C::hex(0x1c1c1c);
-    let rim = C::hex(0x2a2a2a);
-    let lead = C::hex(0x0c0c0c);
+    let rad = disc.w as f32 / 2.0;
+    let (cx, cy) = (disc.x as f32 + rad, disc.y as f32 + rad);
+    let (vinyl, groove, rim) = (C::hex(0x131313), C::hex(0x1f1f1f), C::hex(0x2e2e2e));
     let shine = C::hex(0xd8d8d8);
-    // тень под диском: без подложки он висит прямо над обоями
+    // блик: две полосы света крест-накрест, неподвижные — диск крутится под ними
+    let (st2, ct2) = 1.5f32.sin_cos();
+    ui.cv.push_clip(clip);
     if shadow {
-        for j in 0..n {
-            for i in 0..n {
-                let (dx, dy) = (i as f32 + 0.5 - half, j as f32 + 0.5 - half);
-                let q = R::new(disc.x + i * CELL + CELL, disc.y + j * CELL + CELL, CELL, CELL);
-                if (dx * dx + dy * dy).sqrt() / half <= 1.0 && inside(q) {
-                    ui.cv.fill(q, C(0xff000000).alpha(0.3));
-                }
-            }
-        }
+        ui.cv.smooth_dot(disc.x as f32 + 3.0, disc.y as f32 + 3.0, disc.w as f32, C(0xff000000).alpha(0.3));
     }
-    for j in 0..n {
-        for i in 0..n {
-            let (dx, dy) = (i as f32 + 0.5 - half, j as f32 + 0.5 - half);
-            let rr = (dx * dx + dy * dy).sqrt() / half;
-            if rr > 1.0 {
+    let see = disc.inter(&clip);
+    for y in see.y..see.bottom() {
+        for x in see.x..see.right() {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let d2 = dx * dx + dy * dy;
+            let dist = d2.sqrt();
+            let cov = (rad + 0.5 - dist).clamp(0.0, 1.0);
+            if cov <= 0.0 {
                 continue;
             }
-            let cell = R::new(disc.x + i * CELL, disc.y + j * CELL, CELL, CELL);
-            if !inside(cell) {
-                continue;
-            }
-            // гладкая обложка рисуется отдельно, попиксельно (ниже)
-            if smooth && rr < LABEL {
-                continue;
-            }
-            let col = if rr < 0.06 {
+            let rr = dist / rad;
+            let col = if rr < 0.05 {
                 // ось проигрывателя
                 t.text_dim
             } else if rr < LABEL {
-                // обложка, повёрнутая вместе с диском
-                let u = (dx * ca + dy * sa) / (half * LABEL);
-                let v = (-dx * sa + dy * ca) / (half * LABEL);
+                // повёрнуто вместе с диском
+                let u = (dx * ca + dy * sa) / (rad * LABEL);
+                let v = (-dx * sa + dy * ca) / (rad * LABEL);
                 match &art {
-                    Some(img) if img.w > 0 && img.h > 0 => {
+                    Some(img) => {
                         // вписанный в круг квадрат обложки растянут до круга: углы срезаны
                         let k = std::f32::consts::FRAC_1_SQRT_2;
                         let sx = (((u * k + 1.0) / 2.0) * img.w as f32) as i32;
                         let sy = (((v * k + 1.0) / 2.0) * img.h as f32) as i32;
-                        let px = img.px[(sy.clamp(0, img.h - 1) * img.w + sx.clamp(0, img.w - 1))
-                            as usize];
-                        C(0xff000000 | (px & 0xffffff))
+                        C(0xff000000 | (img.px[(sy.clamp(0, img.h - 1) * img.w + sx.clamp(0, img.w - 1)) as usize] & 0xffffff))
                     }
-                    // без обложки — бумажная наклейка цветом виджета с кольцом и меткой
-                    _ => {
+                    // без обложки — наклейка цветом виджета с кольцом и меткой
+                    None => {
                         let base = if live { c } else { c.lerp(vinyl, 0.75) };
-                        if (0.78..0.86).contains(&(rr / LABEL)) || (u > 0.5 && v.abs() < 0.12) {
+                        let q = rr / LABEL;
+                        if (0.80..0.83).contains(&q) || (u > 0.5 && u < 0.8 && v.abs() < 0.04) {
                             base.lerp(C::hex(0x000000), 0.35)
                         } else {
                             base
                         }
                     }
                 }
-            } else if rr > 0.965 {
-                rim
-            } else if rr < LABEL + 0.05 || rr > 0.92 {
-                // гладкие дорожки у наклейки и у края
-                lead
-            } else if (i + j) % 2 == 0 && ((rr * half) as i32) % 2 == 0 {
-                groove
-            } else if ((rr * half) as i32) % 2 == 0 {
-                groove.lerp(vinyl, 0.5)
             } else {
-                vinyl
+                let line = 0.5 + 0.5 * (dist * 1.6).cos();
+                let col = if rr > 0.975 { rim } else { vinyl.lerp(groove, line) };
+                let s = ((dx * dx - dy * dy) / d2 * ct2 - 2.0 * dx * dy / d2 * st2).max(0.0).powi(10);
+                col.lerp(shine, s * 0.2)
             };
-            // блик: две полосы света крест-накрест, неподвижные — диск крутится под ними
-            let col = if rr >= LABEL + 0.05 && rr <= 0.965 {
-                let th = dy.atan2(dx) + 0.75;
-                let s = (2.0 * th).cos().max(0.0).powi(10);
-                if s > 0.05 {
-                    col.lerp(shine, s * 0.22)
-                } else {
-                    col
-                }
-            } else {
-                col
-            };
-            ui.cv.fill(cell, col);
+            ui.cv.fill(R::new(x, y, 1, 1), if cov < 1.0 { col.fade(cov) } else { col });
         }
     }
-    // без пикселизации: обложка в середине — по пикселю, повёрнутая, с ровным краем круга
-    if let (true, Some(img)) = (smooth, &art) {
-        let lr = d as f32 / 2.0 * LABEL;
-        let (cx, cy) = (disc.x as f32 + d as f32 / 2.0, disc.y as f32 + d as f32 / 2.0);
-        let k = std::f32::consts::FRAC_1_SQRT_2;
-        let n = lr.ceil() as i32;
-        for py in -n..n {
-            for px in -n..n {
-                let (dx, dy) = (px as f32 + 0.5, py as f32 + 0.5);
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist > lr + 0.5 {
-                    continue;
-                }
-                let q = R::new(cx as i32 + px, cy as i32 + py, 1, 1);
-                if !inside(q) {
-                    continue;
-                }
-                let col = if dist < lr * 0.06 / LABEL {
-                    t.text_dim
-                } else {
-                    let u = (dx * ca + dy * sa) / lr;
-                    let v = (-dx * sa + dy * ca) / lr;
-                    let sx = (((u * k + 1.0) / 2.0) * img.w as f32) as i32;
-                    let sy = (((v * k + 1.0) / 2.0) * img.h as f32) as i32;
-                    let p = img.px[(sy.clamp(0, img.h - 1) * img.w + sx.clamp(0, img.w - 1)) as usize];
-                    C(0xff000000 | (p & 0xffffff))
-                };
-                // край круга сглажен
-                let cov = (lr + 0.5 - dist).clamp(0.0, 1.0);
-                ui.cv.fill(q, if cov < 1.0 { col.alpha(cov) } else { col });
-            }
-        }
-    }
+    ui.cv.pop_clip();
     // колесо и щелчок — по видимой части диска
     let vis = R::new(
         disc.x.max(clip.x),
@@ -351,81 +274,41 @@ fn amp(playing: bool) -> f32 {
     })
 }
 
-/// круг из клеток cell: «пиксельный кружок»
-fn px_disc(ui: &mut Ui, cx: i32, cy: i32, rad: i32, cell: i32, col: C) {
-    let n = (rad / cell).max(1);
-    let half = n as f32;
-    for j in -n..n {
-        for i in -n..n {
-            let (dx, dy) = (i as f32 + 0.5, j as f32 + 0.5);
-            if (dx * dx + dy * dy).sqrt() <= half {
-                ui.cv.fill(R::new(cx + i * cell, cy + j * cell, cell, cell), col);
-            }
-        }
-    }
-}
-
-/// заглушка без обложки: пиксельная кассета цветом виджета, катушки крутятся, пока играет
+/// заглушка без обложки: кассета цветом виджета, катушки крутятся, пока играет
 fn cassette(ui: &mut Ui, a: R, c: C, t: &crate::theme::Theme, turn: f32) {
-    let cell = (a.w / 32).max(2);
+    use crate::ctlpanel::blob;
     let dark = C::hex(0x101010);
-    // фон: сверху вниз от приглушённого цвета виджета к тёмному, полосами по клетке
-    let rows = (a.h + cell - 1) / cell;
-    for j in 0..rows {
-        let k = j as f32 / rows.max(1) as f32;
-        let y = a.y + j * cell;
-        ui.cv.fill(
-            R::new(a.x, y, a.w, cell.min(a.bottom() - y)),
-            c.lerp(dark, 0.55 + 0.3 * k),
-        );
+    // фон: сверху вниз от приглушённого цвета виджета к тёмному
+    for j in 0..a.h {
+        ui.cv.fill(R::new(a.x, a.y + j, a.w, 1), c.lerp(dark, 0.62 + 0.26 * j as f32 / a.h as f32));
     }
-    let n = a.w / cell;
-    let g = |i: i32| i * cell;
-    // корпус
-    let (bx, by, bw, bh) = (n * 3 / 20, n * 3 / 10, n * 14 / 20, n * 9 / 20);
-    let body = R::new(a.x + g(bx), a.y + g(by), g(bw), g(bh));
-    ui.cv.fill(body.inset(-cell), dark.alpha(0.5));
-    ui.cv.fill(body, c);
-    // наклейка и окошко
-    let lab = R::new(body.x + g(1), body.y + g(1), body.w - g(2), g(bh * 2 / 3));
-    ui.cv.fill(lab, c.lerp(WHITE_ISH, 0.55));
-    ui.cv.fill(R::new(lab.x, lab.y + g(1), lab.w, cell), c.lerp(dark, 0.2));
-    let win = R::new(lab.x + g(bw / 5), lab.y + g(2), lab.w - g(bw * 2 / 5), lab.h - g(3));
-    ui.cv.fill(win, dark);
-    // две катушки со спицами
-    let rr = (win.h / 2 - cell).max(cell);
-    for cx in [win.x + win.h / 2, win.right() - win.h / 2] {
-        let cy = win.y + win.h / 2;
-        px_disc(ui, cx, cy, rr, cell, c.lerp(t.text_hi, 0.3));
+    let u = a.w as f32 / 100.0;
+    let q = |x: f32, y: f32, w: f32, h: f32| {
+        R::new(a.x + (x * u) as i32, a.y + (a.h - a.w) / 2 + (y * u) as i32, (w * u) as i32, (h * u) as i32)
+    };
+    let round = |k: f32| ((k * u) as i32).max(1);
+    blob(ui, q(14.0, 27.0, 72.0, 48.0), round(6.0), c);
+    blob(ui, q(19.0, 32.0, 62.0, 30.0), round(4.0), c.lerp(WHITE_ISH, 0.55));
+    blob(ui, q(25.0, 36.0, 50.0, 2.5), round(1.2), c.lerp(dark, 0.2));
+    let win = q(29.0, 42.0, 42.0, 15.0);
+    blob(ui, win, win.h / 2, dark);
+    let (d, y) = (win.h as f32 * 0.76, win.y as f32 + win.h as f32 / 2.0);
+    for x in [win.x as f32 + win.h as f32 / 2.0, win.right() as f32 - win.h as f32 / 2.0] {
+        ui.cv.smooth_dot(x - d / 2.0, y - d / 2.0, d, c.lerp(t.text_hi, 0.3));
         for s in 0..3 {
-            let th = turn + s as f32 * std::f32::consts::TAU / 3.0;
-            let (sx, sy) = (th.cos(), th.sin());
-            let d = (rr - cell) as f32;
-            ui.cv.fill(
-                R::new(
-                    cx + (sx * d) as i32 / cell * cell - cell / 2,
-                    cy + (sy * d) as i32 / cell * cell - cell / 2,
-                    cell,
-                    cell,
-                ),
-                dark,
-            );
+            let (sn, cs) = (turn + s as f32 * std::f32::consts::TAU / 3.0).sin_cos();
+            crate::smooth::line(ui, (x, y), (x + cs * d * 0.34, y + sn * d * 0.34), (d / 9.0).max(1.5), dark);
         }
-        ui.cv.fill(R::new(cx - cell / 2, cy - cell / 2, cell, cell), dark);
     }
-    // нижняя трапеция с отверстиями
-    let fy = body.bottom() - g(2);
-    ui.cv.fill(R::new(body.x + g(3), fy, body.w - g(6), g(2)), c.lerp(dark, 0.35));
-    for hx in [body.x + g(5), body.right() - g(6)] {
-        ui.cv.fill(R::new(hx, fy + cell / 2, cell, cell), dark);
+    blob(ui, q(30.0, 67.0, 40.0, 8.0), round(3.0), c.lerp(dark, 0.35));
+    for x in [36.0, 61.0] {
+        let h = q(x, 69.5, 3.0, 3.0);
+        ui.cv.smooth_dot(h.x as f32, h.y as f32, 3.0 * u, dark);
     }
 }
 const WHITE_ISH: C = C(0xfff4f0ea);
 
-/// клетка пиксельной волны
-const PIX: i32 = 2;
-
-/// пройденная часть полосы: змейка, плоская или пиксельная волна; дальше — тонкая линия.
+/// пройденная часть полосы: змейка или плоская; дальше — тонкая линия.
 /// id — чей подъём под мышью; zone — где ловить мышь (None — перемотать нельзя)
 #[allow(clippy::too_many_arguments)]
 fn progress(ui: &mut Ui, st: &State, id: u32, r: R, zone: Option<R>, c: C, look: &str, amp: f32, phase: f32) {
@@ -464,20 +347,10 @@ fn progress(ui: &mut Ui, st: &State, id: u32, r: R, zone: Option<R>, c: C, look:
         ui.anim = true;
     }
     let kx = r.x + (r.w as f32 * reel.head.x).round() as i32;
-    // остаток: тонкая линия, у пиксельной волны — точки по её же сетке
-    if look == "pixel" {
-        let mut x = kx + 5;
-        x += (r.x - x).rem_euclid(PIX * 4);
-        while x + PIX <= r.right() {
-            let col = if hov { t.text_dim } else { t.text_faint };
-            ui.cv.fill(R::new(x, mid - PIX / 2, PIX, PIX), col);
-            x += PIX * 4;
-        }
-    } else if r.right() - kx > 6 {
-        ui.cv.fill(
-            R::new(kx + 6, mid - 1, r.right() - kx - 6, 2),
-            if hov { t.text_faint } else { t.border },
-        );
+    // остаток: тонкая линия
+    if r.right() - kx > 6 {
+        let rest = R::new(kx + 6, mid - 1, r.right() - kx - 6, 2);
+        crate::ctlpanel::blob(ui, rest, 1, if hov { t.text_faint } else { t.border });
     }
     let len = (r.h as f32 * 1.6).max(16.0);
     let end = kx - 4;
@@ -507,107 +380,51 @@ fn progress(ui: &mut Ui, st: &State, id: u32, r: R, zone: Option<R>, c: C, look:
         let edge = edge * edge * (3.0 - 2.0 * edge);
         k * edge * coil(x)
     };
-    let wave = |x: i32| ((x - r.x) as f32 / len * std::f32::consts::TAU - phase).sin() * a * env(x);
+    // удар баса бежит от бегунка назад по волне и гаснет
+    let hits = if amp > 0.0 { crate::audio::beats() } else { vec![] };
+    let hit = |x: i32| {
+        hits.iter()
+            .map(|&(age, v)| {
+                let d = ((end - x) as f32 - age * 190.0) / 22.0;
+                v * (-d * d).exp() * (1.0 - age / 1.1).max(0.0)
+            })
+            .fold(0.0, f32::max)
+    };
+    let wave = |x: i32| {
+        let up = (a * (1.0 + 0.6 * hit(x))).min(r.h as f32 / 2.0 - 2.0);
+        ((x - r.x) as f32 / len * std::f32::consts::TAU - phase).sin() * up * env(x)
+    };
     match look {
         "flat" => {
             if end > r.x {
-                ui.cv.fill(R::new(r.x, mid - 2, end - r.x, 4), c);
-            }
-        }
-        "pixel" => {
-            // узор сдвигается ровно на клетку: ступеньки едут как спрайт, а не дрожат от округления
-            const PERIOD: i32 = 14;
-            let shift = (phase / std::f32::consts::TAU * PERIOD as f32) as i32 % PERIOD;
-            // в покое гребень — 2 клетки (в низкой полосе меньше), на ударе — вдвое выше
-            let unit = r.h as f32 / 18.0;
-            // удар бежит от бегунка назад по волне и гаснет
-            let hits = if amp > 0.0 { crate::audio::beats() } else { vec![] };
-            let hit = |x: i32| {
-                hits.iter()
-                    .map(|&(age, v)| {
-                        let d = ((end - x) as f32 - age * 190.0) / 22.0;
-                        v * (-d * d).exp() * (1.0 - age / 1.1).max(0.0)
-                    })
-                    .fold(0.0, f32::max)
-            };
-            let (light, dark) = (C(0xffffffff), C(0xff000000));
-            let mut prev: Option<i32> = None;
-            for i in 0..(end - r.x).max(0) / PIX {
-                let x = r.x + i * PIX;
-                let (e, b) = (env(x) * grown * unit, hit(x));
-                let s = ((i - shift) as f32 / PERIOD as f32 * std::f32::consts::TAU).sin();
-                let up = (s * (2.0 * swing / 0.8 + 1.3 * b) + 0.7 * b) * e;
-                let y = mid - PIX - up.round() as i32 * PIX;
-                // крутой склон: закрыть просвет до прошлого столбика
-                let (y0, y1) = match prev {
-                    Some(p) if p < y => (p + PIX, y),
-                    Some(p) if p > y => (y, p - PIX),
-                    _ => (y, y),
-                };
-                // верхняя клетка светлее, нижняя темнее — лента с объёмом; удар подсвечивает
-                let c = c.lerp(light, 0.4 * b * e.min(1.0));
-                ui.cv.fill(R::new(x, y0, PIX, y1 - y0 + PIX * 2), c.lerp(dark, 0.28));
-                ui.cv.fill(R::new(x, y0, PIX, y1 - y0 + PIX), c.lerp(light, 0.14));
-                prev = Some(y);
+                crate::ctlpanel::blob(ui, R::new(r.x, mid - 2, end - r.x, 4), 2, c);
             }
         }
         _ => {
-            let th = 4;
-            let mut prev: Option<i32> = None;
+            // линия в 4 px поперёк, края сглажены
             for x in r.x..end.max(r.x) {
-                let y = mid + wave(x).round() as i32;
-                let (y0, y1) = match prev {
-                    Some(p) => (p.min(y), p.max(y)),
-                    None => (y, y),
-                };
-                ui.cv.fill(R::new(x, y0 - th / 2, 1, y1 - y0 + th), c);
-                prev = Some(y);
+                let (a, b) = (wave(x), wave(x + 1));
+                let half = 2.0 * (1.0 + (b - a) * (b - a)).sqrt();
+                let y = mid as f32 + (a + b) / 2.0;
+                let (lo, hi) = (y - half, y + half);
+                for y in lo.floor() as i32..hi.ceil() as i32 {
+                    let k = hi.min(y as f32 + 1.0) - lo.max(y as f32);
+                    ui.cv.fill(R::new(x, y, 1, 1), c.fade(k.clamp(0.0, 1.0)));
+                }
             }
         }
     }
     // бегунок — вертикальная черта
     let kh = r.h - 4 + (((lift - 1.0) * 10.0).round() as i32).clamp(0, 2) * 2;
-    ui.cv.fill(R::new(kx - 2, mid - kh / 2, 4, kh), t.text_hi);
+    crate::ctlpanel::blob(ui, R::new(kx - 2, mid - kh / 2, 4, kh), 2, t.text_hi);
     if let Some(z) = zone {
         ui.zone(z, Act::MediaSeek, Cur::Pointer);
     }
 }
 
-/// стереть левые углы обложки снаружи скругления подложки (widgets::plate_corner)
-fn cut_corners(ui: &mut Ui, w: &Widget, a: R) {
-    if crate::widgets::plate_smooth(w) {
-        crate::widget_media_styles::fade_left_corners(
-            &mut ui.cv, a, crate::widgets::compact_tile_radius(a),
-        );
-        return;
-    }
-    let (rad, cell) = crate::widgets::plate_corner(w);
-    if rad == 0 {
-        return;
-    }
-    let rf = rad as f32;
-    for j in 0..rad {
-        for i in 0..rad {
-            // центр клетки от центра скругления
-            let dx = rf - i as f32 - 0.5;
-            let dy = rf - j as f32 - 0.5;
-            if dx * dx + dy * dy > rf * rf {
-                let x = a.x + i * cell;
-                ui.cv.set(R::new(x, a.y + j * cell, cell, cell), C(0));
-                ui.cv.set(R::new(x, a.bottom() - (j + 1) * cell, cell, cell), C(0));
-            }
-        }
-    }
-}
-
-/// обложка играющего трека: пиксельная или гладкая крупная
-fn cover(st: &State, pixel: bool) -> Option<std::rc::Rc<crate::gfx::Img>> {
-    let url = &st.media.art;
-    if pixel {
-        st.art.get(url).cloned().flatten()
-    } else {
-        st.art_big.get(url).cloned()
-    }
+/// крупная обложка играющего трека
+fn cover(st: &State) -> Option<std::rc::Rc<crate::gfx::Img>> {
+    st.art_big.get(&st.media.art).cloned()
 }
 
 /// слева у карточки пластинка, а не обложка
@@ -646,7 +463,7 @@ fn card_disc(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
         let rad = (r.h - p - 4) as f32 / 1.12 * 0.92;
         (rad, r.x as f32 + rad * 0.12, r.y as f32 + rad * 0.12)
     };
-    let d = ((rad * 2.0) as i32 / CELL * CELL).max(CELL * 8);
+    let d = ((rad * 2.0) as i32).max(24);
     let disc = R::new(cx as i32 - d / 2, cy as i32 - d / 2, d, d);
     let (rad, cx, cy) = (
         d as f32 / 2.0,
@@ -680,9 +497,16 @@ fn card_disc(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     } else if !m.live {
         ui.cv.fill(R::new(pr.x, py + ph / 2 - 1, pr.w, 2), t.border);
     }
-    paint_disc(ui, st, disc, r, c, !w.frame, w.pixel_art);
+    // углы подложки остаются поверх диска
+    let under = ui.cv.snap(r);
+    paint_disc(ui, st, disc, r, c, !w.frame);
     if w.frame {
-        cut_corners(ui, w, r);
+        let rad = if crate::widgets::plate_smooth(w) {
+            crate::widgets::compact_tile_radius(r) as i32
+        } else {
+            crate::gfx::auto_radius(r, 0)
+        };
+        ui.cv.unsnap_corners(&under, r, rad);
     }
 
     let tx = after(ty, ty + th);
@@ -745,8 +569,8 @@ fn buttons(ui: &mut Ui, st: &State, r: R, c: C) {
     ui.t = saved;
 }
 
-pub(crate) fn compact_disc(ui:&mut Ui,st:&State,w:&Widget,r:R,c:C) {
-    paint_disc(ui,st,r,r,c,false,w.pixel_art);
+pub(crate) fn compact_disc(ui:&mut Ui,st:&State,r:R,c:C) {
+    paint_disc(ui,st,r,r,c,false);
 }
 
 pub(crate) fn compact_progress(ui:&mut Ui,st:&State,w:&Widget,r:R,c:C) {
@@ -782,15 +606,8 @@ pub fn card(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     let live = !m.title.is_empty();
     let p = if w.frame { 14 } else { 4 };
     let inner = r.inset(p);
-    // с подложкой обложка встаёт вплотную к её краям (слева, сверху, снизу); без неё —
-    // квадрат во всю высоту с отступом. Колонке справа остаётся не меньше 180
-    let flush = w.frame;
-    let side = if flush {
-        r.h.min(r.w - p - 16 - 180)
-    } else {
-        inner.h.min(inner.w - 16 - 180)
-    }
-    .max(32);
+    // обложка — картинкой внутри подложки; колонке справа остаётся не меньше 180
+    let side = inner.h.min(inner.w - 16 - 180).max(32);
     let gap = (side / 8).clamp(10, 28);
     // кегль и кнопки — по высоте колонки, а не обложки (с подложкой та во всю высоту)
     let hh = side.min(inner.h);
@@ -807,38 +624,24 @@ pub fn card(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
     let col_h = th + 2 + 18 + 10 + ph + 8 + bs;
     // обложка с колонкой — по центру рамки
     let colw_max = (side as f32 * 2.6) as i32;
-    let (art_r, colw) = if flush {
-        let a = R::new(r.x, r.y + (r.h - side) / 2, side, side);
-        (a, (inner.right() - a.right() - gap).max(60))
-    } else {
-        let colw = (inner.w - side - gap).min(colw_max).max(60);
-        let left = inner.x + (inner.w - (side + gap + colw)).max(0) / 2;
-        (R::new(left, inner.y + (inner.h - side) / 2, side, side), colw)
-    };
+    let colw = (inner.w - side - gap).min(colw_max).max(60);
+    let left = if w.frame { inner.x } else { inner.x + (inner.w - (side + gap + colw)).max(0) / 2 };
+    let art_r = R::new(left, inner.y + (inner.h - side) / 2, side, side);
     let art = if live {
-        cover(st, w.pixel_art)
+        cover(st)
     } else {
         None
     };
     let playing = m.playing() && live;
     let now = T0.with(|t0| t0.elapsed().as_secs_f32());
-    match &art {
-        Some(img) => {
-            ui.cv.image_scaled(img, art_r, 1.0);
-            if !flush {
-                ui.cv.outline(art_r, t.border, 1);
-            }
-        }
+    crate::barpop::picture(ui, art_r, 16, |ui| match &art {
+        Some(img) => ui.cv.image_scaled(img, art_r, 1.0),
         None => {
             // катушки крутятся по позиции трека: на паузе стоят
             let turn = if live { (m.now_pos() as f32) * 2.0 } else { 0.0 };
             cassette(ui, art_r, if live { c } else { c.lerp(t.bg, 0.6) }, &t, turn);
         }
-    }
-    // вплотную к подложке: левые углы обложки — по форме её углов
-    if flush && art_r.x == r.x {
-        cut_corners(ui, w, art_r);
-    }
+    });
     ui.zone(art_r, Act::Vinyl, Cur::Pointer);
 
     let x = art_r.right() + gap;
