@@ -1,19 +1,22 @@
-//! Экран нового редактора виджетов: размытые обои, уменьшенный стол, полоса со всеми виджетами.
+//! Экран нового редактора виджетов: размытые обои, уменьшенный стол справа, список виджетов слева.
 //! Здесь только геометрия и рисунок; жесты и сохранение — в mod.rs.
 use crate::app::State;
 use crate::config::Widget;
 use crate::ctlpanel::{blob, icon_mid};
-use crate::font::px;
+use crate::font::{px, PX};
 use crate::gfx::{Canvas, Img, C, R};
 use crate::theme::CLEAR;
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::{Act, Cur, Field, Ui};
 use crate::widget_layout::{Grid, Preset, Span};
 
-/// высота полосы и её отступ от краёв экрана
-const STRIP: i32 = 148;
+/// ширина списка слева и его отступ от краёв экрана
+const SIDE: i32 = 420;
 const EDGE: i32 = 16;
-/// карточка виджета на полосе и место под его картинку
-const CARD_W: i32 = 136;
+/// высота карточки вида, шапки и низа списка
+const CARD: i32 = 156;
+const HEAD: i32 = 60;
+const FOOT: i32 = 76;
+/// виджет, поднесённый к списку, уменьшается до такого размера
 const PIC: (i32, i32) = (116, 88);
 /// на сколько клеток вокруг виджета видна сетка
 const REACH: f32 = 3.0;
@@ -22,17 +25,19 @@ const REACH: f32 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stage {
     pub desk: R,
-    pub strip: R,
+    pub side: R,
     pub k: f32,
 }
 
 impl Stage {
     pub fn new(w: i32, h: i32) -> Stage {
-        let strip = R::new(EDGE, h - EDGE - STRIP, w - 2 * EDGE, STRIP);
-        let room = (strip.y - 2 * EDGE - 12).max(1);
-        let k = room as f32 / h as f32;
-        let dw = (w as f32 * k).round() as i32;
-        Stage { desk: R::new((w - dw) / 2, EDGE + 12, dw, room), strip, k }
+        let side = R::new(EDGE, EDGE, SIDE.min(w * 2 / 5), h - 2 * EDGE);
+        let left = side.right() + 24;
+        let room = (w - left - 24, h - 56);
+        let k = (room.0 as f32 / w as f32).min(room.1 as f32 / h as f32);
+        let l = |v: i32| (v as f32 * k).round() as i32;
+        let desk = R::new(left + (room.0 - l(w)) / 2, (h - l(h)) / 2, l(w), l(h));
+        Stage { desk, side, k }
     }
 
     /// с настоящего стола на уменьшенный
@@ -191,7 +196,7 @@ fn away(a: R, b: R) -> f32 {
     gap(a.x, a.right(), b.x, b.right()).hypot(gap(a.y, a.bottom(), b.y, b.bottom()))
 }
 
-/// поднятый виджет — поверх всего, чуть крупнее; над полосой — маленький, чтобы не закрыть корзину
+/// поднятый виджет — поверх всего, чуть крупнее; над списком — маленький, чтобы не закрыть корзину
 pub fn lifted(ui: &mut Ui, s: &Stage, at: R, img: &Img, over: bool) {
     if over {
         let c = s.put(at);
@@ -205,72 +210,176 @@ pub fn lifted(ui: &mut Ui, s: &Stage, at: R, img: &Img, over: bool) {
     ui.cv.image_smooth(img, R::new(r.x - gx, r.y - gy, r.w + 2 * gx, r.h + 2 * gy), 0.96);
 }
 
+/// вид виджета в списке
 pub struct Card<'a> {
     pub name: &'a str,
+    pub icon: &'static str,
     /// None — показать нечего (нет устройств, заметок): вместо картинки значок
     pub img: Option<&'a Img>,
-    pub icon: &'static str,
     pub act: Act,
 }
 
-/// Полоса со всеми виджетами. drop — над ней держат виджет со стола: отпустить значит удалить
-pub fn strip(ui: &mut Ui, st: &State, s: &Stage, cards: &[Card], scroll: i32, preset: Preset, drop: Option<bool>) {
+/// один стиль внутри вида: его и тащат на стол
+pub struct Look<'a> {
+    pub name: &'a str,
+    pub size: &'a str,
+    pub img: &'a Img,
+    pub act: Act,
+}
+
+pub enum Page<'a> {
+    /// plugins: None — таких виджетов нет, вкладки не видны; Some(true) — открыта вкладка плагинов
+    Kinds { cards: &'a [Card<'a>], find: &'a Field, plugins: Option<bool> },
+    Looks { name: &'a str, looks: &'a [Look<'a>] },
+    /// со стола держат виджет: отпустить над списком — удалить; true — уже над ним
+    Drop(bool),
+}
+
+/// Список слева. Возвращает полную высоту содержимого — для прокрутки
+pub fn side(ui: &mut Ui, st: &State, s: &Stage, page: &Page, scroll: i32, preset: Preset) -> i32 {
     let t = ui.t;
-    let b = s.strip;
-    blob(ui, b, 38, t.bg.alpha(0.90));
+    let b = s.side;
+    blob(ui, b, 38, t.bg.alpha(0.94));
     ui.zone(b, Act::Block, Cur::Default);
-    if let Some(over) = drop {
-        let ink = if over { t.alert } else { t.text_dim };
-        if over {
+    if let Page::Drop(over) = page {
+        let ink = if *over { t.alert } else { t.text_dim };
+        if *over {
             ui.cv.smooth_rect(b, 38.0, t.alert.alpha(0.16), t.alert, 2.0);
         }
-        icon_mid(ui, R::new(b.x, b.y + 34, b.w, 44), "trash", 32, ink);
-        ui.text_center(px(17), R::new(b.x, b.y + 84, b.w, 26), "удалить", ink);
-        return;
+        icon_mid(ui, R::new(b.x, b.cy() - 40, b.w, 44), "trash", 32, ink);
+        ui.text_center(px(17), R::new(b.x, b.cy() + 10, b.w, 26), "удалить", ink);
+        return 0;
     }
-    // справа — плотность сетки и галочка
-    let ok = R::new(b.right() - 20 - 48, b.cy() - 24, 48, 48);
+    foot(ui, st, b, preset);
+    let x = b.x + EDGE;
+    let w = b.w - 2 * EDGE;
+    let head = R::new(b.x, b.y + 10, b.w, HEAD - 14);
+    let mut top = b.y + HEAD;
+    let title = match page {
+        Page::Looks { name, .. } => name,
+        _ => "виджеты",
+    };
+    ui.text_center(px(19), head, title, t.text_hi);
+    match page {
+        Page::Kinds { find, plugins, .. } => {
+            let on = st.field_focus == Some("edit_search");
+            ui.field(R::new(x, top, w, 36), find, "поиск виджетов", on, false, Act::SField("edit_search"));
+            top += 36 + 12;
+            if let Some(now) = plugins {
+                let all = R::new(x, top, w, 44);
+                blob(ui, all, 22, t.surface);
+                let half = (w - 8) / 2;
+                let cells = ["own", "plugins"].iter().enumerate();
+                let cells: Vec<_> = cells
+                    .map(|(i, v)| (R::new(x + 4 + i as i32 * half, top + 4, half, 36), Act::SPick("edit_tab", v)))
+                    .collect();
+                crate::glide::track(ui, st, "edit-tab", &cells, Some(*now as usize), t.text, &|ui, i, r, c| {
+                    ui.text_center(PX, r, ["виджеты", "плагины"][i], c);
+                });
+                top += 44 + 12;
+            }
+        }
+        _ => {
+            let r = R::new(b.x + 14, b.y + 14, 40, 40);
+            let c = if ui.hover(r) { t.dim } else { t.surface_hi.alpha(1.0) };
+            blob(ui, r, 20, c);
+            icon_mid(ui, r, "left", 20, t.text_hi);
+            ui.zone(r, Act::SPick("edit_kind", ""), Cur::Pointer);
+        }
+    }
+    let room = R::new(x, top, w, b.bottom() - FOOT - top);
+    ui.cv.push_clip(room);
+    let full = match page {
+        Page::Kinds { cards, .. } => kinds(ui, cards, room, scroll),
+        Page::Looks { looks, .. } => looks_list(ui, looks, room, scroll),
+        Page::Drop(_) => 0,
+    };
+    ui.cv.pop_clip();
+    full
+}
+
+/// низ списка: плотность сетки и галочка
+fn foot(ui: &mut Ui, st: &State, b: R, preset: Preset) {
+    let t = ui.t;
+    let ok = R::new(b.right() - EDGE - 44, b.bottom() - EDGE - 44, 44, 44);
     let c = if ui.hover(ok) { t.text } else { t.red };
-    blob(ui, ok, 24, c);
+    blob(ui, ok, 22, c);
     icon_mid(ui, ok, "check", 24, t.on_accent);
     ui.zone(ok, Act::EditDone, Cur::Pointer);
     let all = [(Preset::Large, "8×4"), (Preset::Medium, "10×5"), (Preset::Dense, "12×6")];
-    let tr = R::new(ok.x - 16 - 200, b.cy() - 22, 200, 44);
-    blob(ui, tr, 22, t.surface_hi.alpha(1.0));
+    let tr = R::new(b.x + EDGE, ok.y, ok.x - 12 - b.x - EDGE, 44);
+    blob(ui, tr, 22, t.surface);
+    let one = (tr.w - 8) / 3;
     let cells: Vec<_> = all
         .iter()
         .enumerate()
-        .map(|(i, p)| (R::new(tr.x + 4 + i as i32 * 64, tr.y + 4, 64, 36), Act::WidgetGridPreset(p.0)))
+        .map(|(i, p)| (R::new(tr.x + 4 + i as i32 * one, tr.y + 4, one, 36), Act::WidgetGridPreset(p.0)))
         .collect();
     let now = all.iter().position(|p| p.0 == preset);
     crate::glide::track(ui, st, "edit-grid", &cells, now, t.text, &|ui, i, r, c| {
-        ui.text_center(px(16), r, all[i].1, c);
+        ui.text_center(PX, r, all[i].1, c);
     });
-    let room = R::new(b.x + 16, b.y, tr.x - 16 - b.x - 16, b.h);
-    ui.cv.push_clip(room);
+}
+
+/// карточки в два столбца: значок в углу, сам виджет выглядывает справа снизу
+fn kinds(ui: &mut Ui, cards: &[Card], room: R, scroll: i32) -> i32 {
+    let t = ui.t;
+    let w = (room.w - 12) / 2;
+    let step = CARD + 42;
+    if cards.is_empty() {
+        ui.text_center(PX, R::new(room.x, room.y + 20, room.w, 30), "ничего не нашлось", t.text_dim);
+    }
     for (i, card) in cards.iter().enumerate() {
-        let r = R::new(room.x + i as i32 * CARD_W - scroll, b.y + 10, CARD_W, b.h - 20);
+        let i = i as i32;
+        let r = R::new(room.x + i % 2 * (w + 12), room.y + i / 2 * step - scroll, w, CARD);
+        let seen = R::new(r.x, r.y, r.w, step - 8).inter(&room);
+        if seen.empty() {
+            continue;
+        }
+        let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
+        blob(ui, r, 26, plate.alpha(1.0));
+        ui.cv.icon_px(card.icon, r.x + 16, r.y + 14, 22, t.text_hi);
+        let inner = R::new(r.x + 48, r.y + 46, r.w - 51, r.h - 49);
+        blob(ui, inner, 23, t.bg.alpha(1.0));
+        match card.img {
+            Some(img) => {
+                // мелкое целиком, крупное обрезает край карточки
+                let k = (inner.h as f32 * 1.25 / img.h as f32).clamp(0.45, 1.0);
+                let (iw, ih) = (img.w as f32 * k, img.h as f32 * k);
+                crate::barpop::picture(ui, inner, 23, |ui| {
+                    ui.cv.image_smooth_at(img, inner.x as f32, inner.y as f32, iw, ih, 1.0);
+                });
+            }
+            None => icon_mid(ui, inner, card.icon, 40, t.text_dim),
+        }
+        ui.text_center(PX, R::new(r.x, r.bottom() + 6, r.w, 24), card.name, t.text);
+        ui.zone(seen, card.act.clone(), Cur::Pointer);
+    }
+    (cards.len() as i32 + 1) / 2 * step
+}
+
+/// стили одного вида столбцом: сам виджет, под ним название и размер
+fn looks_list(ui: &mut Ui, looks: &[Look], room: R, scroll: i32) -> i32 {
+    let t = ui.t;
+    let mut y = room.y - scroll;
+    for l in looks {
+        let k = ((room.w - 40) as f32 / l.img.w as f32).min(190.0 / l.img.h as f32).min(1.0);
+        let (iw, ih) = (l.img.w as f32 * k, l.img.h as f32 * k);
+        let r = R::new(room.x, y, room.w, ih as i32 + 32 + 40);
+        y += r.h + 12;
         let seen = r.inter(&room);
         if seen.empty() {
             continue;
         }
-        if ui.hover(seen) {
-            blob(ui, R::new(r.x + 2, r.y, r.w - 4, r.h), 22, t.surface_hi);
-        }
-        if let Some(img) = card.img {
-            let k = (PIC.0 as f32 / img.w as f32).min(PIC.1 as f32 / img.h as f32).min(1.0);
-            let (w, h) = (img.w as f32 * k, img.h as f32 * k);
-            let (x, y) = (r.x as f32 + (r.w as f32 - w) / 2.0, r.y as f32 + 8.0 + (PIC.1 as f32 - h) / 2.0);
-            ui.cv.image_smooth_at(img, x, y, w, h, 1.0);
-        } else {
-            let p = R::new(r.x + (r.w - PIC.1) / 2, r.y + 8, PIC.1, PIC.1);
-            blob(ui, p, 22, t.surface.alpha(1.0));
-            icon_mid(ui, p, card.icon, 32, t.text_dim);
-        }
-        ui.text_center(px(14), R::new(r.x + 4, r.bottom() - 26, r.w - 8, 20), card.name, t.text);
-        ui.zone(seen, card.act.clone(), Cur::Grab);
+        let plate = if ui.hover(seen) { t.dim } else { t.surface_hi };
+        blob(ui, r, 26, plate.alpha(1.0));
+        ui.cv.image_smooth_at(l.img, r.x as f32 + (r.w as f32 - iw) / 2.0, (r.y + 18) as f32, iw, ih, 1.0);
+        let low = R::new(r.x + 18, r.bottom() - 36, r.w - 36, 24);
+        ui.text_in(PX, low, l.name, t.text);
+        ui.text_right(px(14), low, l.size, t.text_dim);
+        ui.zone(seen, l.act.clone(), Cur::Grab);
     }
-    ui.cv.pop_clip();
+    y + scroll - room.y - 12
 }
 
 #[cfg(test)]
@@ -279,10 +388,10 @@ mod tests {
     use crate::widget_folder::{self as folder, Folder};
 
     #[test]
-    fn stage_keeps_the_screen_shape_and_leaves_room_for_the_strip() {
+    fn stage_keeps_the_screen_shape_and_leaves_room_for_the_list() {
         for (w, h) in [(1920, 1080), (1280, 720), (2560, 1440), (1080, 1920)] {
             let s = Stage::new(w, h);
-            assert!(s.desk.bottom() < s.strip.y && s.desk.x >= 0);
+            assert!(s.desk.x > s.side.right() && s.desk.right() < w && s.desk.y > 0);
             assert_eq!(s.put(R::new(0, 0, w, h)), s.desk);
         }
     }
@@ -333,7 +442,7 @@ mod tests {
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
-            for shot in ["still", "drag", "drop", "folder"] {
+            for shot in ["still", "plugins", "looks", "drag", "drop", "folder"] {
                 let mut buf = vec![0u32; (w * h) as usize];
                 let mut ui = Ui {
                     cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
@@ -376,7 +485,7 @@ mod tests {
                         let r = R::new(c.x + i % 2 * (mini + grid.gap), c.y + i / 2 * (mini + grid.gap), mini, mini);
                         put(&mut ui, r, style, icon, n);
                     }
-                    let skip = if shot == "still" { usize::MAX } else { 1 };
+                    let skip = if ["drag", "drop"].contains(&shot) { 1 } else { usize::MAX };
                     let tiles: Vec<Tile> = made
                         .iter()
                         .enumerate()
@@ -386,34 +495,46 @@ mod tests {
                     let to = grid.rect(5, 1, Span::new(2, 2)).unwrap();
                     let held = Held { at: R::new(to.x + 46, to.y - 38, to.w, to.h), target: Some(to) };
                     desk(&mut ui, &s, Some(&wall), &grid, &tiles, (shot == "drag").then_some(&held));
-                    let list: Vec<(&str, Img)> = crate::widgets::KINDS
+                    let shown = |ui: &mut Ui, x: &Widget| {
+                        let span = crate::widget_layout::catalog(x).default;
+                        let img = picture(ui, &st, x, grid.size(span).unwrap());
+                        (img, format!("{}×{}", span.w, span.h))
+                    };
+                    let list: Vec<(&str, &str, Img)> = crate::widgets::KINDS
                         .iter()
                         .filter(|k| !["wallclock", "plugin"].contains(&k.0))
-                        .map(|(kind, name)| {
-                            let x = Widget::new(0, kind);
-                            let size = grid.size(crate::widget_layout::catalog(&x).default).unwrap();
-                            (*name, picture(&mut ui, &st, &x, size))
+                        .map(|(kind, name)| (*kind, *name, shown(&mut ui, &Widget::new(0, kind)).0))
+                        .collect();
+                    let mut cards = vec![Card { name: "папка", img: Some(&made[5].1), icon: "folder", act: Act::EditAdd }];
+                    cards.extend(list.iter().map(|(kind, name, img)| Card {
+                        name,
+                        img: (!["btbattery", "notes"].contains(kind)).then_some(img),
+                        icon: crate::widgets::kind_icon(kind),
+                        act: Act::EditAdd,
+                    }));
+                    let clocks: Vec<(&str, Img, String)> = crate::widgets::CLOCK_STYLES
+                        .iter()
+                        .map(|(style, name)| {
+                            let mut x = Widget::new(0, "clock");
+                            x.style = style.to_string();
+                            let (img, size) = shown(&mut ui, &x);
+                            (*name, img, size)
                         })
                         .collect();
-                    let side = grid.cell;
-                    let mut px = vec![0u32; (side * side) as usize];
-                    let mut own = Ui {
-                        cv: Canvas::new(&mut px, side, side), f: ui.f, ic: ui.ic, t: st.t, zones: vec![],
-                        ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                    let looks: Vec<Look> =
+                        clocks.iter().map(|(name, img, size)| Look { name, size, img, act: Act::EditAdd }).collect();
+                    let page = match shot {
+                        "looks" => Page::Looks { name: "часы", looks: &looks },
+                        "drop" => Page::Drop(true),
+                        "drag" => Page::Drop(false),
+                        // виджеты плагинов здесь изображает музыка
+                        "plugins" => Page::Kinds { cards: &cards[6..7], find: &st.set_search, plugins: Some(true) },
+                        _ => Page::Kinds { cards: &cards, find: &st.set_search, plugins: None },
                     };
-                    folder::draw(&mut own, &Folder { name: "", style: "", cover: "", apps: &apps }, R::new(0, 0, side, side));
-                    drop(own);
-                    let pic = Img { w: side, h: side, px };
-                    let mut cards = vec![Card { name: "папка", img: Some(&pic), icon: "folder", act: Act::EditAdd }];
-                    cards.extend(list.iter().map(|(name, img)| {
-                        let kind = crate::widgets::KINDS.iter().find(|k| k.1 == *name).unwrap().0;
-                        let img = (!["btbattery", "notes"].contains(&kind)).then_some(img);
-                        Card { name, img, icon: crate::widgets::kind_icon(kind), act: Act::EditAdd }
-                    }));
-                    strip(&mut ui, &st, &s, &cards, 0, Preset::Medium, (shot == "drop").then_some(true));
+                    side(&mut ui, &st, &s, &page, 0, Preset::Medium);
                     match shot {
                         "drag" => lifted(&mut ui, &s, held.at, &made[1].1, false),
-                        "drop" => lifted(&mut ui, &s, R::new(1100, 1040, to.w, to.h), &made[1].1, true),
+                        "drop" => lifted(&mut ui, &s, R::new(-540, 560, to.w, to.h), &made[1].1, true),
                         _ => {}
                     }
                 }
