@@ -494,6 +494,8 @@ pub struct State {
     /// какой ползунок сейчас трогают и какую яркость вернёт повторное нажатие на солнце
     pub ctl_touch: Option<crate::ctlpanel::Touch>,
     pub ctl_dim: Option<f32>,
+    /// волны динамика громкости: доля шага и когда нарисованы
+    pub ctl_waves: std::cell::Cell<Option<(f32, std::time::Instant)>>,
     /// заливки ползунков на экране: громкость, яркость
     pub ctl_fill: std::cell::Cell<[Option<crate::ctlpanel::Fill>; 2]>,
     pub ctl_anim: crate::ctlpanel::Anim,
@@ -1002,6 +1004,7 @@ impl State {
             ctl_touch: None,
             ctl_dim: None,
             ctl_fill: Default::default(),
+            ctl_waves: Default::default(),
             ctl_bt: Default::default(),
             ctl_quick: Default::default(),
             pop: Default::default(),

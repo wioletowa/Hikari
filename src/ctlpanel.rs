@@ -982,14 +982,14 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
     match k.key {
         "vol" => {
             let a = &st.audio;
-            let swap = digits(ui, st);
+            let mark = Mark::Sound(waves(ui, st));
             let f = flow(ui, st, false, a.volume as f32, a.muted);
-            return level(ui, r, ["music", "note_off"], f, swap, Act::CtlVol);
+            return level(ui, r, mark, f, Act::CtlVol);
         }
         "bright" => {
             let v = st.leds.bright.unwrap_or(0.0);
             let f = flow(ui, st, true, v, false);
-            return level(ui, r, ["sun", "sun"], f, 0.0, Act::CtlBright);
+            return level(ui, r, Mark::Sun, f, Act::CtlBright);
         }
         "profile" if k.w == 2 => return profile(ui, st, r, "profile", p.tile),
         _ => {}
@@ -1115,31 +1115,12 @@ impl Face {
     }
 }
 
-/// Ползунок трогают: у громкости на месте значка — число. Держится, пока ведут, и ещё секунду после
+/// Ползунок трогают: когда сдвинули в последний раз и держат ли ещё
 #[derive(Clone, Copy, Debug)]
 pub struct Touch {
     bright: bool,
-    since: Instant,
     last: Instant,
     held: bool,
-}
-
-const SWAP_IN: f32 = 0.16;
-const SWAP_OUT: f32 = 0.24;
-const SHOW: f32 = 1.0;
-
-impl Touch {
-    /// доля числа (0 — значок, 1 — число) и кончилось ли всё
-    fn mix(&self, now: Instant) -> (f32, bool) {
-        let secs = |a: Instant| now.saturating_duration_since(a).as_secs_f32();
-        let smooth = |k: f32| k * k * (3.0 - 2.0 * k);
-        let come = smooth((secs(self.since) / SWAP_IN).min(1.0));
-        if self.held {
-            return (come, false);
-        }
-        let gone = ((secs(self.last) - SHOW) / SWAP_OUT).clamp(0.0, 1.0);
-        (come.min(1.0 - smooth(gone)), gone >= 1.0)
-    }
 }
 
 /// нижняя часть ползунка, где значок: нажатие здесь без движения — выключить или вернуть
@@ -1147,22 +1128,31 @@ pub fn on_icon(r: R, y: f64) -> bool {
     y >= (r.bottom() - r.w * 2 / 5 - 32) as f64
 }
 
-/// доля числа вместо значка громкости сейчас; пока меняется, просит кадры
-fn digits(ui: &mut Ui, st: &State) -> f32 {
-    let Some(c) = st.ctl_touch.filter(|c| !c.bright) else {
-        return 0.0;
-    };
-    let (k, done) = c.mix(Instant::now());
-    if done {
+/// волн от динамика при полной громкости
+const WAVES: f32 = 3.0;
+/// столько волн в секунду уходит, пока громкость меняют
+const WAVE_PACE: f32 = 2.2;
+/// столько секунд после последнего сдвига волны ещё идут
+const WAVE_TAIL: f32 = 0.35;
+
+/// На какую долю шага волны отошли от динамика. Громкость меняют — идут, перестали — доходят до
+/// следующего места и встают
+fn waves(ui: &mut Ui, st: &State) -> f32 {
+    let now = Instant::now();
+    if !st.animations() {
         return 0.0;
     }
-    // держат неподвижно — рисовать нечего; отпустили — нужен кадр, когда выйдет секунда
-    ui.anim |= !(c.held && k >= 1.0);
-    if st.animations() {
-        k
-    } else {
-        1.0
+    let live = st.ctl_touch.is_some_and(|c| !c.bright && now.saturating_duration_since(c.last).as_secs_f32() < WAVE_TAIL);
+    let (at, seen) = st.ctl_waves.get().unwrap_or((0.0, now));
+    if !live && at == 0.0 {
+        st.ctl_waves.set(None);
+        return 0.0;
     }
+    let to = at + now.saturating_duration_since(seen).as_secs_f32().min(0.05) * WAVE_PACE;
+    let to = if live { to.fract() } else if to >= 1.0 { 0.0 } else { to };
+    st.ctl_waves.set(Some((to, now)));
+    ui.anim = true;
+    to
 }
 
 /// заливка ползунка на экране: догоняет настоящую, поэтому и ведётся, и падает плавно
@@ -1231,9 +1221,47 @@ fn sun(ui: &mut Ui, r: R, rad: f32, v: f32, ink: C) {
     }
 }
 
-/// стоячий ползунок: заливка снизу, внизу значок, который на время уступает место числу (swap).
-/// Значок и число двухцветные: на заливке — цвет для неё, выше края заливки — для плитки
-fn level(ui: &mut Ui, r: R, icons: [&str; 2], (v, off): (f32, f32), swap: f32, act: Act) {
+/// насколько видна волна на месте p (0 — ближняя), когда их всего n: рождается у динамика, гаснет за последней
+fn wave_seen(p: f32, n: f32) -> f32 {
+    (1.0 + p.min(0.0)).powi(2) * ((n - p) * 1.5).clamp(0.0, 1.0)
+}
+
+/// Динамик громкости: чем громче, тем больше волн; step — на сколько они отошли, off — доля
+/// «выключено» (крестик вместо волн). u — единица рисунка, сам он 24×24
+fn speaker(ui: &mut Ui, r: R, u: f32, (v, off): (f32, f32), step: f32, ink: C) {
+    let n = v * WAVES;
+    // рисунок по середине вместе с волнами: громче — динамик отъезжает влево
+    let right = 12.8 + (10.0 * v).max(8.0 * off);
+    let x0 = r.x as f32 + r.w as f32 / 2.0 - (2.2 + right) / 2.0 * u;
+    let y0 = r.y as f32 + r.h as f32 / 2.0 - 12.0 * u;
+    let at = |x: f32, y: f32| (x0 + x * u, y0 + y * u);
+    let body = [(3.0, 9.8), (7.2, 9.8), (11.2, 5.8), (11.2, 18.2), (7.2, 14.2), (3.0, 14.2)].map(|p| at(p.0, p.1));
+    crate::smooth::poly(ui, &body, 0.9 * u, ink);
+    for i in 0..=WAVES as i32 {
+        let p = i as f32 - 1.0 + step;
+        let k = wave_seen(p, n);
+        if k > 0.0 {
+            crate::smooth::arc(ui, at(11.0, 12.0), (4.6 + 3.2 * p) * u, 1.7 * u, 48.0, 84.0, ink.fade(k));
+        }
+    }
+    if off > 0.0 {
+        for (a, b) in [((15.0, 9.6), (19.8, 14.4)), ((15.0, 14.4), (19.8, 9.6))] {
+            crate::smooth::line(ui, at(a.0, a.1), at(b.0, b.1), 1.7 * u, ink.fade(off));
+        }
+    }
+}
+
+/// что нарисовано внизу ползунка
+#[derive(Clone, Copy)]
+enum Mark {
+    /// динамик; число — на сколько отошли волны (waves)
+    Sound(f32),
+    Sun,
+}
+
+/// стоячий ползунок: заливка снизу, внизу живой значок.
+/// Он двухцветный: на заливке — цвет для неё, выше края заливки — для плитки
+fn level(ui: &mut Ui, r: R, mark: Mark, (v, off): (f32, f32), act: Act) {
     let t = ui.t;
     let p = pal(ui);
     let rad = r.w / 2;
@@ -1255,28 +1283,15 @@ fn level(ui: &mut Ui, r: R, icons: [&str; 2], (v, off): (f32, f32), swap: f32, a
         (R::new(r.x, r.y, r.w, cut - r.y), t.text),
         (R::new(r.x, cut, r.w, r.bottom() - cut), p.knob_ink),
     ];
-    // значок, уходя, чуть уменьшается
-    let s = is - (is as f32 * 0.25 * swap) as i32;
     let ir = R::new(r.x, iy, r.w, is);
-    let num = format!("{:.0}", v * 100.0);
-    let face = px((r.w * 3 / 10).max(14) as u16);
     for (half, ink) in halves {
         if half.h <= 0 {
             continue;
         }
         ui.cv.push_clip(half);
-        if icons[0] == "sun" {
-            sun(ui, ir, is as f32 * 0.55, v, ink);
-            ui.cv.pop_clip();
-            continue;
-        }
-        for (icon, k) in [(icons[0], 1.0 - off), (icons[1], off)] {
-            if k * (1.0 - swap) > 0.0 {
-                icon_mid(ui, ir, icon, s, ink.fade(k * (1.0 - swap)));
-            }
-        }
-        if swap > 0.0 {
-            ui.text_center(face, ir, &num, ink.fade(swap));
+        match mark {
+            Mark::Sound(step) => speaker(ui, ir, is as f32 * 0.055, (v, off), step, ink),
+            Mark::Sun => sun(ui, ir, is as f32 * 0.55, v, ink),
         }
         ui.cv.pop_clip();
     }
@@ -1290,7 +1305,7 @@ pub(crate) fn sample(ui: &mut Ui, r: R, on: bool, v: f32) {
     let from = ui.zones.len();
     // ряды панели: клетка 80 и зазор
     let at = |x: i32, y: i32, w: i32| R::new(r.x + x * (CELL + GAP), r.y + y * (CELL + GAP), w * (CELL + GAP) - GAP, CELL);
-    level(ui, R::new(r.x, r.y, CELL, 2 * CELL + GAP), ["music", "note_off"], (v, 0.0), 0.0, Act::Block);
+    level(ui, R::new(r.x, r.y, CELL, 2 * CELL + GAP), Mark::Sound(0.0), (v, 0.0), Act::Block);
     for (y, on) in [(0, on), (1, !on)] {
         let w = at(1, y, 2);
         blob(ui, w, CELL / 2, if on || !t.light { p.tile } else { p.off });
@@ -1398,20 +1413,14 @@ fn dim(now: f32, saved: Option<f32>) -> (f32, Option<f32>) {
 const LOWEST: f32 = 0.01;
 
 impl App {
-    /// ползунок сдвинули (мышью или колесом): показать число
+    /// ползунок сдвинули (мышью или колесом): оживить значок
     pub(crate) fn ctl_touched(&mut self, bright: bool) {
         let now = Instant::now();
         let held = self
             .press
             .as_ref()
             .is_some_and(|p| matches!(p.act, Act::CtlVol | Act::CtlBright));
-        // число ещё видно — не проявлять его заново
-        let since = self
-            .st
-            .ctl_touch
-            .filter(|c| c.bright == bright && c.mix(now).0 > 0.5)
-            .map_or(now, |c| c.since);
-        self.st.ctl_touch = Some(Touch { bright, since, last: now, held });
+        self.st.ctl_touch = Some(Touch { bright, last: now, held });
     }
 
     /// отпустили ползунок
@@ -1686,21 +1695,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn number_replaces_the_icon_and_leaves_a_second_after_release() {
-        use std::time::Duration;
-        let t0 = Instant::now();
-        let ms = |n| t0 + Duration::from_millis(n);
-        let held = Touch { bright: false, since: t0, last: t0, held: true };
-        assert_eq!(held.mix(t0).0, 0.0);
-        let half = held.mix(ms(80)).0;
-        assert!(0.2 < half && half < 0.8);
-        // пока держат — число не уходит
-        assert_eq!(held.mix(ms(9000)), (1.0, false));
-        let free = Touch { last: ms(3000), held: false, ..held };
-        assert_eq!(free.mix(ms(3900)), (1.0, false));
-        let out = free.mix(ms(4120)).0;
-        assert!(0.1 < out && out < 0.9);
-        assert_eq!(free.mix(ms(4300)), (0.0, true));
+    fn louder_means_more_waves_and_they_are_born_at_the_speaker() {
+        let count = |v: f32| (0..3).filter(|i| wave_seen(*i as f32, v * WAVES) > 0.9).count();
+        assert_eq!([0.0, 0.3, 0.6, 1.0].map(count), [0, 1, 2, 3]);
+        assert_eq!(wave_seen(-1.0, 3.0), 0.0);
+        assert_eq!(wave_seen(3.0, 3.0), 0.0);
+        // шаг кончился — вид тот же, с какого начался: волны идут без скачка
+        for p in [0.0, 1.0, 2.0] {
+            assert!((wave_seen(p - 0.001, 3.0) - wave_seen(p, 3.0)).abs() < 0.01);
+        }
     }
 
     #[test]
@@ -1855,10 +1858,18 @@ pub(crate) mod tests {
         }
         let mut st = state();
         let now = Instant::now();
-        let since = now - std::time::Duration::from_secs(1);
-        st.ctl_touch = Some(Touch { bright: false, since, last: now, held: true });
-        paint(&st, "touch");
-        // на половине край заливки проходит через число: верх светлый, низ тёмный
+        for (v, step) in [(0.0, 0.0), (0.25, 0.0), (0.6, 0.0), (1.0, 0.0), (1.0, 0.3), (1.0, 0.7)] {
+            st.audio.volume = v;
+            st.ctl_fill.set([None; 2]);
+            st.ctl_touch = (step > 0.0).then_some(Touch { bright: false, last: now, held: true });
+            st.ctl_waves.set(Some((step, now)));
+            paint(&st, &format!("wave-{:.0}-{:.0}", v * 100.0, step * 10.0));
+        }
+        (st.audio.volume, st.audio.muted, st.ctl_touch) = (0.6, true, None);
+        st.ctl_fill.set([None; 2]);
+        paint(&st, "wave-off");
+        st.audio.muted = false;
+        // на половине край заливки проходит через значок: верх светлый, низ тёмный
         st.audio.volume = 0.2;
         st.ctl_fill.set([None; 2]);
         paint(&st, "cut");
@@ -1866,7 +1877,7 @@ pub(crate) mod tests {
         for (v, held) in [(0.0, false), (0.22, true), (0.5, true), (0.55, true), (0.6, true), (1.0, true)] {
             st.leds.bright = Some(v);
             st.ctl_fill.set([None; 2]);
-            st.ctl_touch = Some(Touch { bright: true, since, last: now, held });
+            st.ctl_touch = Some(Touch { bright: true, last: now, held });
             paint(&st, &format!("sun-{:.0}", v * 100.0));
         }
         crate::btsheet::tests::fill(&mut st);

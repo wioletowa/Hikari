@@ -26,6 +26,31 @@ pub fn line(ui: &mut Ui, (x0, y0): (f32, f32), (x1, y1): (f32, f32), w: f32, c: 
     }
 }
 
+/// многоугольник, углы скруглены наружу на round
+pub fn poly(ui: &mut Ui, pts: &[(f32, f32)], round: f32, c: C) {
+    let pad = round + 1.0;
+    let fold = |f: fn(f32, f32) -> f32, from: f32, y: bool| pts.iter().map(|p| if y { p.1 } else { p.0 }).fold(from, f);
+    let (x0, x1) = (fold(f32::min, f32::MAX, false) - pad, fold(f32::max, f32::MIN, false) + pad);
+    let (y0, y1) = (fold(f32::min, f32::MAX, true) - pad, fold(f32::max, f32::MIN, true) + pad);
+    for y in y0.floor() as i32..=y1.ceil() as i32 {
+        for x in x0.floor() as i32..=x1.ceil() as i32 {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (mut near, mut inside) = (f32::MAX, false);
+            for (i, a) in pts.iter().enumerate() {
+                let b = pts[(i + 1) % pts.len()];
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let k = (((px - a.0) * dx + (py - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                near = near.min((px - a.0 - k * dx).hypot(py - a.1 - k * dy));
+                if (a.1 > py) != (b.1 > py) && px < a.0 + (py - a.1) / dy * dx {
+                    inside = !inside;
+                }
+            }
+            let d = if inside { -near } else { near };
+            plot(ui, x, y, (round - d + 0.5).clamp(0.0, 1.0), c);
+        }
+    }
+}
+
 /// дуга радиусом rad (по середине линии) толщиной w: от from на span градусов по часовой, 0 — вверх
 #[allow(clippy::too_many_arguments)]
 pub fn arc(ui: &mut Ui, (cx, cy): (f32, f32), rad: f32, w: f32, from: f32, span: f32, c: C) {
