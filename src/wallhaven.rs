@@ -47,6 +47,8 @@ pub const RATIOS: &[(&str, &str)] = &[
 pub struct Item {
     pub id: String,
     pub thumb: String,
+    /// превью с пропорциями самой картинки: для большого просмотра
+    pub big: String,
     pub full: String,
     pub res: String,
     /// sfw | sketchy | nsfw: рамка у миниатюры
@@ -150,10 +152,12 @@ fn search(params: &[(&'static str, String)], key: &str) -> Result<(Vec<Item>, u3
                         .as_str()
                         .filter(|u| u.starts_with("https://th.wallhaven.cc/"))?
                         .to_string();
+                    let big = x["thumbs"]["original"].as_str().filter(|u| u.starts_with("https://th.wallhaven.cc/")).unwrap_or(&thumb).to_string();
                     let id = s("id").filter(|i| i.chars().all(|c| c.is_ascii_alphanumeric()))?;
                     Some(Item {
                         id,
                         thumb,
+                        big,
                         full,
                         res: s("resolution").unwrap_or_default(),
                         purity: s("purity").unwrap_or_default(),
@@ -168,24 +172,7 @@ fn search(params: &[(&'static str, String)], key: &str) -> Result<(Vec<Item>, u3
 
 /// миниатюра: из кеша или скачать, потом вырезать под клетку
 fn thumb(it: &Item, w: u32, h: u32) -> Option<Img> {
-    let dir = thumbs_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let p = dir.join(format!("{}.jpg", it.id));
-    if !p.is_file() {
-        let tmp = p.with_extension("part");
-        let ok = crate::proc::curl(20, 2 << 20)
-            .arg("-f")
-            .arg("-o")
-            .arg(&tmp)
-            .arg(&it.thumb)
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok || std::fs::rename(&tmp, &p).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-            return None;
-        }
-    }
-    let src = image::open(&p).ok()?.to_rgba8();
+    let src = fetched(&it.id, &it.thumb)?;
     let (x, y, cw, ch) = crate::wall::cover_rect(src.width(), src.height(), w, h);
     let crop = image::imageops::crop_imm(&src, x, y, cw, ch).to_image();
     Some(crate::icons::from_rgba(&image::imageops::resize(
@@ -194,6 +181,33 @@ fn thumb(it: &Item, w: u32, h: u32) -> Option<Img> {
         h,
         image::imageops::FilterType::Triangle,
     )))
+}
+
+/// превью целиком, без обрезки
+pub(crate) fn preview(it: &Item) -> Option<image::RgbaImage> {
+    fetched(&format!("{}-big", it.id), &it.big)
+}
+
+/// маленькая картинка с сайта: из кеша или скачать
+fn fetched(name: &str, url: &str) -> Option<image::RgbaImage> {
+    let dir = thumbs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join(format!("{name}.jpg"));
+    if !p.is_file() {
+        let tmp = p.with_extension("part");
+        let ok = crate::proc::curl(20, 2 << 20)
+            .arg("-f")
+            .arg("-o")
+            .arg(&tmp)
+            .arg(url)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok || std::fs::rename(&tmp, &p).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+    }
+    Some(image::open(&p).ok()?.to_rgba8())
 }
 
 /// клетка i на экране

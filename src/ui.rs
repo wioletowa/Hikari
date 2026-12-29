@@ -250,6 +250,8 @@ pub enum Act {
     WhExact,
     WhPage(i32),
     WhPick(String),
+    /// свернуть большой просмотр обоев
+    WallBigClose,
     /// раскрыть отбор Wallhaven
     WhTune,
     /// настройки → бар: плитка панели управления вкл/выкл
@@ -390,9 +392,9 @@ impl Act {
         matches!(
             self,
             Act::SSlider(..)
+                | Act::Roll(_)
                 | Act::Ctl(crate::ctlpanel::CtlAct::Move(_) | crate::ctlpanel::CtlAct::Slide(_) | crate::ctlpanel::CtlAct::OsdPlace)
                 | Act::CtlVol
-                | Act::Roll(_)
                 | Act::CtlBright
                 | Act::FanLevel
                 | Act::VolSlider

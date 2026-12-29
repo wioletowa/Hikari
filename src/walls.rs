@@ -3,8 +3,8 @@
 // папки (щелчок — войти, «вверх» в шапке — назад), потом картинки. В режиме «папка» шапка ещё
 // предлагает сделать открытую папку папкой обоев. Папку читает одна
 // нить, миниатюры — другая, через кеш миниатюр (hikari-px icons::thumb): сперва видимые
-// строки, потом по две соседних, в памяти — не больше нескольких десятков. Щелчок ставит обои и
-// возвращает в настройки, если выбор открыли оттуда; закрылся — миниатюры отпущены.
+// строки, потом по две соседних, в памяти — не больше нескольких десятков. Правая кнопка
+// разворачивает картинку на всё окно (wallbig.rs). Щелчок ставит обои и возвращает в настройки, если выбор открыли оттуда; закрылся — миниатюры отпущены.
 
 use crate::app::{App, Modal, Msg, SKind, State};
 use crate::config;
@@ -81,6 +81,8 @@ pub struct Walls {
     pub more: usize,
     /// вкладка Wallhaven вместо своих картинок
     pub web: bool,
+    /// картинка, развёрнутая на всё окно
+    pub big: Option<crate::wallbig::Big>,
     /// где строки на экране: догоняют top
     seen: std::cell::Cell<Option<(f32, std::time::Instant)>>,
     /// где окно между вкладками: 0 — свои, ширина окна — Wallhaven
@@ -324,6 +326,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         }
     }
     ui.cv.opacity = whole;
+    crate::wallbig::draw(ui, st, fr);
     crate::dropdown::draw(ui, st, &SKind::Modal, w, h);
 }
 
@@ -592,6 +595,7 @@ impl App {
         let mut thumbs = HashMap::new();
         thumbs.insert(0, Some(Rc::new(crate::icons::from_rgba(&small))));
         self.st.walls = Walls {
+            big: None,
             gen,
             dir,
             tiles,
@@ -688,15 +692,15 @@ impl App {
     }
 
     pub fn walls_scroll(&mut self, d: i32) {
-        let wl = &mut self.st.walls;
-        let max = wl.tiles.len().div_ceil(COLS).saturating_sub(ROWS);
-        let top = row.clamp(0, max as i32) as usize;
-        if top != wl.top {
         self.walls_to(self.st.walls.top as i32 + d);
     }
 
     /// верхний видимый ряд
     pub(crate) fn walls_to(&mut self, row: i32) {
+        let wl = &mut self.st.walls;
+        let max = wl.tiles.len().div_ceil(COLS).saturating_sub(ROWS);
+        let top = row.clamp(0, max as i32) as usize;
+        if top != wl.top {
             wl.top = top;
             self.walls_sync();
         }
@@ -800,6 +804,10 @@ impl App {
     }
 
     pub fn walls_key(&mut self, e: &KeyEvent) {
+        // большой просмотр закрывает любая клавиша, окно остаётся
+        if self.wall_big_close() {
+            return;
+        }
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
         }
@@ -998,7 +1006,7 @@ mod tests {
             for i in 0..16 {
                 let id = format!("a{i}");
                 st.wh.items.push(crate::wallhaven::Item {
-                    id: id.clone(), thumb: String::new(), full: String::new(), res: "3840x2160".into(),
+                    id: id.clone(), thumb: String::new(), big: String::new(), full: String::new(), res: "3840x2160".into(),
                     purity: if i == 3 { "sketchy" } else { "sfw" }.into(),
                 });
                 st.wh.thumbs.insert(id, pic(i));
@@ -1013,6 +1021,19 @@ mod tests {
             for a in [Act::WhSearch, Act::WhCat(2), Act::WhPurity(1), Act::WhOrder, Act::WhExact, Act::WhPage(1), Act::Drop("wh_sort"), Act::Drop("wh_ratio"), Act::SField("wh_w")] {
                 assert!(z.contains(&a), "{a:?}");
             }
+            // большой просмотр: поверх всего, нажать можно только «свернуть»
+            st.wh.tune = false;
+            let wide = |w: u32, h: u32| {
+                Rc::new(crate::icons::from_rgba(&image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 90, 255]))))
+            };
+            for (name, img) in [("wide", Some(wide(668, 376))), ("tall", Some(wide(268, 476))), ("wait", None)] {
+                st.pop.note.forget(crate::motion::key(4, 0));
+                st.walls.big = Some(crate::wallbig::demo(R::new(GX, GY, TW, TH), pic(7).unwrap(), img));
+                let z = paint(&st, &format!("big-{name}-{light}"));
+                assert_eq!(z.last(), Some(&Act::WallBigClose), "{name}");
+            }
+            assert!(crate::wallbig::is_open(&st));
+            st.walls.big = None;
             // переход: обе вкладки на экране, а нажимается только та, к которой едем
             st.walls.web = false;
             st.walls.tab_at.set(None);

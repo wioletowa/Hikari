@@ -266,6 +266,7 @@ impl App {
             Msg::Pam(ok) => self.on_pam(ok),
             Msg::WhResults(gen, r) => self.wh_results(gen, r),
             Msg::WhThumb(gen, id, img) => self.wh_thumb(gen, id, img),
+            Msg::WallBig(born, got) => self.wall_big_ready(born, got),
             Msg::WhApplied(r) => self.wh_applied(r),
             Msg::Jobs(l) => self.on_jobs(l),
             Msg::Camera(u) => {

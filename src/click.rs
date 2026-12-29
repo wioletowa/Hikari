@@ -207,6 +207,14 @@ impl App {
         if crate::screen_time_ui::settings_action(&a) && button != LMB {
             return;
         }
+        // правая кнопка по картинке в выборе обоев: посмотреть крупно, а не поставить
+        if button == RMB {
+            match &a {
+                Act::WallPick(i) => return self.walls_big(*i, zone),
+                Act::WhPick(id) => return self.wh_big(id, zone),
+                _ => {}
+            }
+        }
         if self.upd_click(&a) || self.settings_click(&a) || self.island_click(&a) || self.wh_click(&a) {
             return;
         }
@@ -220,6 +228,9 @@ impl App {
             Act::CloseModal => self.close_modal(),
             // ── выбор обоев ─────────────────────────────────────────────────
             Act::WallPick(i) => self.walls_pick(i),
+            Act::WallBigClose => {
+                self.wall_big_close();
+            }
             Act::WallsBack => self.walls_back(),
             Act::WallsUp => self.walls_up(),
             Act::WallsHere => self.walls_here(),

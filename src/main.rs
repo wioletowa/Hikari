@@ -180,6 +180,7 @@ mod wall;
 mod wall_worker;
 mod wallclock;
 mod wallfx;
+mod wallbig;
 mod wallhaven;
 mod wallobj;
 mod walls;

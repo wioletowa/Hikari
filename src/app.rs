@@ -267,6 +267,8 @@ pub enum Msg {
     /// Wallhaven: страница найденного (номер запроса), миниатюра, скачанная и поставленная картинка
     WhResults(u64, Result<(Vec<crate::wallhaven::Item>, u32), String>),
     WhThumb(u64, String, Option<crate::gfx::Img>),
+    /// большой просмотр обоев: чей, картинка и её настоящий размер
+    WallBig(Instant, Option<(crate::gfx::Img, String)>),
     WhApplied(Result<std::path::PathBuf, String>),
     /// обложка: пикселизованная и гладкая (для плашки в обзоре)
     /// обложка: пиксельная, гладкая маленькая (обзор), гладкая крупная (виджет)
@@ -507,10 +509,10 @@ pub struct State {
     pub ctl_quick: crate::quick::Quick,
     /// окошки модулей бара
     pub pop: crate::barpop::Pop,
-    /// «не беспокоить» в прошлом тике и его остаток в минутах
-    pub dnd_seen: Option<(bool, Option<u64>)>,
     /// полосы прокрутки: где бегунки и какой в руке
     pub bars: crate::bars::Bars,
+    /// «не беспокоить» в прошлом тике и его остаток в минутах
+    pub dnd_seen: Option<(bool, Option<u64>)>,
     /// где в поверхности панели сама панель: верх и высота (для шторки)
     pub ctl_shade: std::cell::Cell<(i32, i32)>,
     pub glide: crate::glide::Glide,
@@ -1022,9 +1024,9 @@ impl State {
             ctl_bt: Default::default(),
             ctl_quick: Default::default(),
             pop: Default::default(),
+            bars: Default::default(),
             dnd_seen: None,
             ctl_shade: Default::default(),
-            bars: Default::default(),
             glide: Default::default(),
             lights: vec![],
             ctl_anim: Default::default(),
