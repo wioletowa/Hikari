@@ -389,6 +389,8 @@ pub enum Act {
     DockLauncher,
     DockTrash,
     LockField,
+    /// кнопка в поле пароля: войти
+    LockGo,
 }
 
 impl Act {

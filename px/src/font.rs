@@ -146,12 +146,17 @@ fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
 static MAPPED: std::sync::Mutex<Vec<(String, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
 
 static GEIST: &[u8] = include_bytes!("../../fonts/Geist-Regular.otf");
+/// шрифт экрана блокировки: Inter полужирный, только нужные буквы
+static INTER: &[u8] = include_bytes!("../../fonts/Inter-Lock.ttf");
+/// имя, под которым его просят у Fonts::with
+pub const LOCK: &str = "hikari lock";
 /// высота прописной, под которую сделана вёрстка: к ней подгоняется кегль любого шрифта
 const CAP: f32 = 0.625;
 
 fn embedded(pat: &str) -> Option<FontRef<'static>> {
     match pat {
         "Geist" => FontRef::try_from_slice(GEIST).ok(),
+        LOCK => FontRef::try_from_slice(INTER).ok(),
         _ => None,
     }
 }

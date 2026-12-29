@@ -620,7 +620,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("выключить", "shut down"),
     // ── блокировка ──
     ("пароль", "password"),
-    ("enter — войти", "enter — unlock"),
+    ("введите пароль", "enter password"),
     ("проверяю…", "checking…"),
     // ── меню окна ──
     ("свернуть", "minimize"),

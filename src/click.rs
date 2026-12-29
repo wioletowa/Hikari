@@ -660,6 +660,7 @@ impl App {
             }
             Act::EditDone => self.widget_editor_finish(),
             Act::LockField => {}
+            Act::LockGo => self.lock_go(),
             _ => {}
         }
         self.dirty_all();

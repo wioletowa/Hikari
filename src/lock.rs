@@ -1,13 +1,13 @@
-// Экран блокировки (ext-session-lock): лицо экрана входа (hikari_px::face: обои под вуалью, часы,
-// дата), поле пароля. Ошибка — поле вздрагивает ступенями. Остальные
-// мониторы — только часы.
+// Экран блокировки (ext-session-lock) в духе macOS: чистые обои, сверху дата и крупное время, снизу
+// аватар, имя и капсула пароля. Ошибка — капсула качает головой. Остальные мониторы — только время.
 
 use crate::app::*;
 use crate::app::{App, State};
-use crate::font::PX;
-use crate::gfx::BoxStyle;
-use crate::gfx::{Canvas, R};
+use crate::ctlpanel::{blob, icon_mid};
+use crate::font::{px, Face};
+use crate::gfx::{Canvas, Img, C, R};
 use crate::ui::{Act, Cur, Ui};
+use std::rc::Rc;
 use std::time::Instant;
 
 use smithay_client_toolkit::{
@@ -16,189 +16,425 @@ use smithay_client_toolkit::{
 };
 use wayland_client::protocol::wl_shm;
 
-pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
-    let t = ui.t;
-    // то же лицо, что у экрана входа (hikari-greet): обои под вуалью, часы, дата
-    hikari_px::face::backdrop(ui, crate::wall::image_on(st, out), w, h);
-    let dy = hikari_px::face::clock(ui, w, h) - 30;
-    if !main {
+const CHECKING: &str = "проверяю…";
+/// капсула пароля
+const FIELD: (i32, i32) = (224, 36);
+/// карточки справа: плеер и уведомления
+const SIDE: i32 = 340;
+/// больше точек в капсулу не влезает
+const DOTS: usize = 13;
+
+fn white(a: f32) -> C {
+    C(0xffffffff).alpha(a)
+}
+
+/// Матовая подложка: обои под ней расплываются, поэтому на пёстрых она не грязная
+fn plate(ui: &mut Ui, r: R, rad: i32) {
+    let under = ui.cv.snap(r);
+    blur(ui, r, 14);
+    ui.cv.unsnap_corners(&under, r, rad);
+    blob(ui, r, rad, C(0xff000000).alpha(0.16));
+    blob(ui, r, rad, white(0.15));
+}
+
+/// размыть холст в r
+fn blur(ui: &mut Ui, r: R, rad: i32) {
+    let w = ui.cv.w as usize;
+    let r = r.inter(&R::new(0, 0, ui.cv.w, ui.cv.h));
+    let a = blurred(ui, r, rad);
+    for (y, row) in a.chunks_exact(r.w.max(1) as usize).enumerate() {
+        let at = (r.y as usize + y) * w + r.x as usize;
+        ui.cv.buf[at..at + row.len()].copy_from_slice(row);
+    }
+}
+
+/// размытый кусок холста: три прохода средним по строкам и столбцам, край повторяется
+fn blurred(ui: &Ui, r: R, rad: i32) -> Vec<u32> {
+    let w = ui.cv.w;
+    if r.empty() {
+        return vec![];
+    }
+    let (rw, rh) = (r.w as usize, r.h as usize);
+    let mut a: Vec<u32> = (0..rh).flat_map(|y| {
+        let at = (r.y as usize + y) * w as usize + r.x as usize;
+        ui.cv.buf[at..at + rw].to_vec()
+    }).collect();
+    let pass = |src: &[u32], w: usize, h: usize| -> Vec<u32> {
+        let mut out = vec![0; src.len()];
+        for y in 0..h {
+            let row = &src[y * w..(y + 1) * w];
+            let get = |i: i32| row[i.clamp(0, w as i32 - 1) as usize];
+            let mut sum = [0i32; 3];
+            let add = |p: u32, k: i32, sum: &mut [i32; 3]| {
+                for (s, b) in sum.iter_mut().zip([16, 8, 0]) {
+                    *s += k * (p >> b & 255) as i32;
+                }
+            };
+            (-rad..=rad).for_each(|i| add(get(i), 1, &mut sum));
+            for x in 0..w {
+                // на выходе картинка повёрнута: второй проход идёт по столбцам
+                let n = 2 * rad + 1;
+                out[x * h + y] = 0xff000000 | ((sum[0] / n) << 16 | (sum[1] / n) << 8 | sum[2] / n) as u32;
+                add(get(x as i32 + rad + 1), 1, &mut sum);
+                add(get(x as i32 - rad), -1, &mut sum);
+            }
+        }
+        out
+    };
+    for _ in 0..3 {
+        a = pass(&pass(&a, rw, rh), rh, rw);
+    }
+    a
+}
+
+/// Надпись из самих обоев, как в macOS: под буквами они расплываются и светлеют, оттенок остаётся.
+/// Прибавка света одна на все цвета, на тёмных обоях больше — иначе буквы не прочесть
+fn vibrant(ui: &mut Ui, r: R, paint: impl FnOnce(&mut Ui)) {
+    let r = r.inter(&R::new(0, 0, ui.cv.w, ui.cv.h));
+    if r.empty() {
         return;
     }
-    // поле пароля
-    let fw = 380;
-    let mut fx = (w - fw) / 2;
-    if let Some(s) = st.lock_shake {
-        let e = s.elapsed().as_millis() as i32;
-        if e < 420 {
-            fx += [8, -8, 6, -6, 4, -4, 0][(e / 60) as usize % 7];
-            ui.anim = true;
+    let mut mask = vec![0u32; (r.w * r.h) as usize];
+    let mut own = Ui {
+        cv: Canvas::new(&mut mask, r.w, r.h), f: ui.f, ic: ui.ic, t: ui.t, zones: vec![],
+        ptr: None, down: false, anim: false, blink: false, tr: ui.tr,
+    };
+    (own.cv.ox, own.cv.oy) = (-r.x, -r.y);
+    paint(&mut own);
+    drop(own);
+    let soft = blurred(ui, r, 22);
+    let seen = ui.cv.opacity;
+    for (y, (m, b)) in mask.chunks_exact(r.w as usize).zip(soft.chunks_exact(r.w as usize)).enumerate() {
+        let at = ((r.y as usize + y) * ui.cv.w as usize) + r.x as usize;
+        for ((m, b), p) in m.iter().zip(b).zip(&mut ui.cv.buf[at..]) {
+            let k = (m >> 24) as f32 / 255.0 * seen;
+            if k <= 0.0 {
+                continue;
+            }
+            let c = [16, 8, 0].map(|s| (b >> s & 255) as f32);
+            let add = (LIT - (c[0] * 0.30 + c[1] * 0.59 + c[2] * 0.11)).max(GLOW);
+            *p = [16, 8, 0].iter().zip(c).fold(0xff000000, |o, (s, c)| {
+                let was = (*p >> s & 255) as f32;
+                o | ((was + ((c + add).min(255.0) - was) * k).round() as u32) << s
+            });
         }
     }
-    let fy = dy + 70;
-    let user = std::env::var("USER").unwrap_or_default();
-    ui.cv.icon("lock", fx, fy - 26, 2, t.red);
-    ui.text_in(PX, R::new(fx + 22, fy - 30, fw - 22, 20), &user, t.text);
-    let fr = R::new(fx, fy, fw, 36);
-    ui.cv.pxbox(
-        R::new(fr.x - 6, fr.y - 6, fr.w + 12, fr.h + 12),
-        &BoxStyle::new(t.glass_panel(), t.border).shadow(4),
-    );
-    ui.field(fr, &st.lock_field, "пароль", true, true, Act::LockField);
-    let status = if !st.lock_status.is_empty() {
-        st.lock_status.clone()
-    } else if st.lock_fails > 0 {
-        crate::tf!("неверно ×{}", "wrong ×{}", st.lock_fails)
-    } else {
-        "enter — войти".to_string()
+}
+
+/// на столько надпись светлее обоев под собой
+const GLOW: f32 = 98.0;
+/// и до такой яркости — самое меньшее
+const LIT: f32 = 196.0;
+
+/// размеры экрана, под которые свёрстано, — 1080 по высоте
+fn scale(h: i32) -> f32 {
+    (h as f32 / 1080.0).clamp(0.6, 1.8)
+}
+
+/// Яркость полосы обоев от a до b по высоте: чем светлее, тем плотнее тень под белыми буквами
+fn light(img: &Img, a: f32, b: f32) -> f32 {
+    let (mut sum, mut n) = (0u32, 0u32);
+    for i in 0..12 {
+        let y = ((a + (b - a) * i as f32 / 12.0) * img.h as f32) as i32;
+        for k in 0..32 {
+            let x = img.w * (k + 32) / 96;
+            let Some(p) = img.px.get((y * img.w + x) as usize) else { continue };
+            sum += ((p >> 16 & 255) * 30 + (p >> 8 & 255) * 59 + (p & 255) * 11) / 100;
+            n += 1;
+        }
+    }
+    sum as f32 / n.max(1) as f32 / 255.0
+}
+
+/// тень сходит на нет к середине экрана: сверху под временем, снизу под именем
+fn shades(ui: &mut Ui, img: Option<&Img>, w: i32, h: i32) {
+    let (top, low) = img.map_or((0.0, 0.0), |i| (light(i, 0.03, 0.27), light(i, 0.74, 0.97)));
+    let deep = h * 36 / 100;
+    // Затемняем сами: заливка строк прозрачным цветом на гладком небе даёт видимые полосы. Порог из
+    // сетки 4×4 размывает ступени между соседними оттенками
+    const GRID: [u32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    for y in 0..deep {
+        let k = 1.0 - y as f32 / deep as f32;
+        let k = k * k * (3.0 - 2.0 * k);
+        for (row, a) in [(y, 0.10 + 0.45 * top), (h - 1 - y, 0.14 + 0.45 * low)] {
+            let keep = ((1.0 - k * a) * 65536.0) as u32;
+            let at = (row * w) as usize;
+            for (x, p) in ui.cv.buf[at..at + w as usize].iter_mut().enumerate() {
+                let add = GRID[(row as usize % 4) * 4 + x % 4] * 4096 + 2048;
+                let dim = |b: u32| ((*p >> b & 255) * keep + add) >> 16;
+                *p = 0xff000000 | dim(16) << 16 | dim(8) << 8 | dim(0);
+            }
+        }
+    }
+}
+
+fn date(tm: &crate::clock::Tm) -> String {
+    let day = crate::i18n::tr(crate::clock::RU_DAY_FULL[tm.wday as usize % 7]);
+    let mon = crate::i18n::tr(crate::clock::RU_MON[(tm.mon as usize).clamp(1, 12) - 1]);
+    let mut s = format!("{day}, {} {mon}", tm.day);
+    // в начале строки — с большой буквы
+    if let Some(c) = s.chars().next() {
+        s.replace_range(..c.len_utf8(), &c.to_uppercase().to_string());
+    }
+    s
+}
+
+/// Крупное время: просвет между цифрами один и тот же, как бы широк ни был их шаг в шрифте
+fn clock(ui: &mut Ui, w: i32, cy: i32, size: i32, s: &str, c: C) {
+    let face = px(size as u16);
+    let gap = size * 7 / 100;
+    let marks: Vec<(String, i32, i32)> = s
+        .chars()
+        .map(|c| {
+            // своя ширина знака, а не общая рамка цифр: иначе «1» отстаёт от соседей
+            let (lo, iw) = ui.f.glyph(face, c).map_or((0, 0), |g| (g.left, g.w));
+            (c.to_string(), lo, iw)
+        })
+        .collect();
+    let full = marks.iter().map(|m| m.2 + gap).sum::<i32>() - gap;
+    let mut x = (w - full) / 2;
+    let y = cy - ui.f.line(face) / 2;
+    for (m, lo, iw) in marks {
+        // двоеточие у прописных стоит по их середине, а не у строчных
+        let up = if m == ":" { size * 6 / 100 } else { 0 };
+        ui.text(face, x - lo, y - up, &m, c);
+        x += iw + gap;
+    }
+}
+
+/// строка по середине нарисованного
+fn middle(ui: &mut Ui, face: Face, w: i32, cy: i32, s: &str, c: C) {
+    let (lo, iw) = ui.f.ink(face, s).unwrap_or((0, ui.w(face, s)));
+    ui.text(face, (w - iw) / 2 - lo, cy - ui.f.line(face) / 2, s, c);
+}
+
+pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
+    let wall = crate::wall::image_on(st, out);
+    match wall {
+        Some(img) => hikari_px::face::cover(ui, img, w, h),
+        None => ui.cv.clear(ui.t.bg.alpha(1.0)),
+    }
+    shades(ui, wall, w, h);
+    // надписи проступают, обои стоят сразу
+    let come = match st.lock_at {
+        Some(at) if st.animations() => (at.elapsed().as_secs_f32() / 0.45).min(1.0),
+        _ => 1.0,
     };
-    let sc = if st.lock_fails > 0 && st.lock_status.is_empty() {
-        t.ember
+    ui.anim |= come < 1.0;
+    let was = ui.cv.opacity;
+    ui.cv.opacity = was * come * come * (3.0 - 2.0 * come);
+    let k = scale(h);
+    let l = |v: i32| (v as f32 * k).round() as i32;
+    let tm = crate::clock::local_now();
+    let day = date(&tm);
+    vibrant(ui, R::new(w / 2 - l(260), l(86), l(520), l(44)), |ui| middle(ui, px(l(27) as u16), w, l(108), &day, white(1.0)));
+    let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
+    vibrant(ui, R::new(w / 2 - l(330), l(124), l(660), l(156)), |ui| clock(ui, w, l(200), l(158), &time, white(1.0)));
+    if main {
+        enter(ui, st, w, h, k);
+        corner(ui, st, w);
+        side(ui, st, R::new(w - SIDE - 24, 64, SIDE, h - 64 - 24));
+    }
+    ui.cv.opacity = was;
+}
+
+/// аватар, имя и пароль
+fn enter(ui: &mut Ui, st: &State, w: i32, h: i32, k: f32) {
+    let l = |v: i32| (v as f32 * k).round() as i32;
+    let d = l(76);
+    let a = R::new((w - d) / 2, h - l(248), d, d);
+    match &st.lock_face {
+        Some(img) => {
+            let under = ui.cv.snap(a);
+            ui.cv.image_smooth(img, a, 1.0);
+            ui.cv.unsnap_corners(&under, a, d / 2);
+        }
+        None => {
+            plate(ui, a, d / 2);
+            let first: String = st.lock_name.chars().take(1).flat_map(char::to_uppercase).collect();
+            ui.cv.text_center(ui.f, px(l(34) as u16), a, &first, white(0.95));
+        }
+    }
+    let y = a.bottom() + l(12);
+    ui.cv.text_center(ui.f, px(l(19) as u16), R::new(0, y, w, l(26)), &st.lock_name, white(0.96));
+    // нет — качает головой: размах гаснет
+    let mut dx = 0;
+    if let Some(e) = st.lock_shake.map(|s| s.elapsed().as_secs_f32() / 0.55).filter(|e| *e < 1.0) {
+        dx = ((e * std::f32::consts::TAU * 3.0).sin() * 13.0 * (1.0 - e)).round() as i32;
+        ui.anim = true;
+    }
+    let f = R::new((w - FIELD.0) / 2 + dx, y + l(38), FIELD.0, FIELD.1);
+    field(ui, st, f);
+    if st.lock_fails > 0 && st.lock_status.is_empty() && st.lock_field.text.is_empty() {
+        ui.text_center(px(15), R::new(0, f.bottom() + 10, w, 20), "неверный пароль", white(0.85));
+    }
+}
+
+fn field(ui: &mut Ui, st: &State, f: R) {
+    let busy = st.lock_status == CHECKING;
+    plate(ui, f, f.h / 2);
+    ui.zone(f, Act::LockField, Cur::Text);
+    let n = st.lock_field.text.chars().count();
+    if n == 0 {
+        ui.text_center(px(15), f, "введите пароль", white(0.78));
     } else {
-        t.text_faint
-    };
-    ui.text_center(PX, R::new(fx, fy + 48, fw, 20), &status, sc);
-    ui.zone(R::new(0, 0, w, h), Act::Block, Cur::Default);
-    ui.zone(fr, Act::LockField, Cur::Text);
-    // раскладка: при блокировке — английская, но пароль бывает и русским. Хоткеи компоновщика
-    // под замком не работают — метка щелчком и Alt+Shift / Ctrl+Shift / Super+Space
+        // длинный пароль: видны последние точки, счёт букв не показываем
+        let seen = n.min(DOTS);
+        const STEP: i32 = 12;
+        let x = f.x + 18;
+        if st.lock_field.all {
+            blob(ui, R::new(x - 5, f.y + 9, seen as i32 * STEP + 6, f.h - 18), 5, white(0.28));
+        }
+        for i in 0..seen as i32 {
+            blob(ui, R::new(x + i * STEP, f.cy() - 4, 8, 8), 4, white(if busy { 0.5 } else { 0.95 }));
+        }
+        let cur = st.lock_field.cur.saturating_sub(n - seen) as i32;
+        if ui.blink && !busy && !st.lock_field.all {
+            ui.cv.fill(R::new(x + cur * STEP - 2, f.y + 10, 1, f.h - 20), white(0.9));
+        }
+        let go = R::new(f.right() - f.h + 4, f.y + 4, f.h - 8, f.h - 8);
+        if busy {
+            // крутится, пока система проверяет
+            let at = st.started.elapsed().as_secs_f32() * 400.0 % 360.0;
+            let mid = (go.x as f32 + go.w as f32 / 2.0, go.y as f32 + go.h as f32 / 2.0);
+            crate::smooth::arc(ui, mid, 8.0, 2.2, at, 260.0, white(0.9));
+            ui.anim = true;
+        } else {
+            blob(ui, go, go.w / 2, white(if ui.hover(go) { 1.0 } else { 0.88 }));
+            icon_mid(ui, go, "right", 18, C(0xff303030));
+            ui.zone(go, Act::LockGo, Cur::Pointer);
+        }
+    }
+    if st.leds.caps {
+        icon_mid(ui, R::new(f.right() - 2 * f.h + 6, f.y, f.h - 4, f.h), "up", 18, white(0.8));
+    }
+}
+
+/// правый верхний угол: раскладка и батарея. При блокировке раскладка английская, но пароль бывает и
+/// русским; хоткеи компоновщика под замком не работают — щелчок и Alt+Shift / Ctrl+Shift / Super+Space
+fn corner(ui: &mut Ui, st: &State, w: i32) {
+    let mut x = w - 24;
+    if let Some(b) = &st.sys.bat {
+        let s = format!("{} %", b.pct);
+        let sw = ui.w(px(15), &s);
+        x -= sw;
+        ui.cv.text_in(ui.f, px(15), R::new(x, 14, sw + 2, 24), &s, white(0.92));
+        x -= crate::status::BAT + 6;
+        crate::status::battery(ui, x, 26, b, white(0.92), C(0xff404040));
+        x -= 18;
+    }
     if st.wm.kb_names.len() > 1 {
-        let label = st.wm.kb_short();
-        let lw = ui.f.width(PX, &label) + 16;
-        let kr = R::new(fr.right() - lw, fy - 30, lw, 22);
-        ui.cv.pxbox(kr, &BoxStyle::new(t.glass_panel(), t.border));
-        ui.text_center(PX, kr, &label, t.text);
-        ui.zone(kr, Act::Kb, Cur::Pointer);
+        let s = st.wm.kb_short();
+        let sw = ui.w(px(15), &s);
+        let r = R::new(x - sw - 16, 13, sw + 16, 26);
+        if ui.hover(r) {
+            plate(ui, r, 8);
+        }
+        ui.cv.text_center(ui.f, px(15), r, &s, white(0.92));
+        ui.zone(r, Act::Kb, Cur::Pointer);
     }
-    let mut y = fy + 84;
+}
+
+/// справа под часами в углу: плеер и пришедшее, пока заперто
+fn side(ui: &mut Ui, st: &State, mut r: R) {
     if !st.media.title.is_empty() {
-        player(ui, st, R::new(fx, y, fw, 64));
-        y += 80;
+        player(ui, st, R::new(r.x, r.y, r.w, 72));
+        (r.y, r.h) = (r.y + 82, r.h - 82);
     }
-    notes(ui, st, R::new(fx, y, fw, h - y - 24));
+    notes(ui, st, r);
 }
 
 /// маленький плеер: обложка, название, исполнитель, назад · пауза · вперёд
 fn player(ui: &mut Ui, st: &State, r: R) {
-    let t = ui.t;
     let m = &st.media;
-    ui.cv
-        .pxbox(r, &BoxStyle::new(t.glass_panel(), t.border).shadow(4));
-    let a = R::new(r.x + 8, r.y + 8, 48, 48);
+    plate(ui, r, 18);
+    let a = R::new(r.x + 10, r.y + 10, 52, 52);
     match st.art.get(&m.art).cloned().flatten() {
         Some(img) => {
+            let under = ui.cv.snap(a);
             ui.cv.image_scaled(&img, a, 1.0);
-            ui.cv.outline(a, t.border, 1);
+            ui.cv.unsnap_corners(&under, a, 10);
         }
         None => {
-            ui.cv.pxbox(a, &BoxStyle::new(t.surface, t.border));
-            ui.cv.icon_in("music", a, 3, t.dim);
+            blob(ui, a, 10, white(0.18));
+            icon_mid(ui, a, "music", 24, white(0.8));
         }
     }
-    let bx = r.right() - 8 - 3 * 30 - 8;
-    let tw = bx - a.right() - 18;
-    ui.text_in(
-        PX,
-        R::new(a.right() + 10, r.y + 12, tw, 18),
-        &m.title,
-        t.text,
-    );
-    ui.text_in(
-        PX,
-        R::new(a.right() + 10, r.y + 32, tw, 18),
-        if m.artist.is_empty() {
-            &m.player
-        } else {
-            &m.artist
-        },
-        t.text_dim,
-    );
-    let by = r.y + (r.h - 26) / 2;
-    ui.button(
-        R::new(bx, by, 28, 26),
-        "",
-        "prev",
-        crate::ui::Tone::Ghost,
-        false,
-        true,
-        Act::MediaPrev,
-    );
-    ui.button(
-        R::new(bx + 32, by, 30, 26),
-        "",
-        if m.playing() { "pause" } else { "play" },
-        crate::ui::Tone::Primary,
-        false,
-        true,
-        Act::MediaPlay,
-    );
-    ui.button(
-        R::new(bx + 66, by, 28, 26),
-        "",
-        "next",
-        crate::ui::Tone::Ghost,
-        false,
-        true,
-        Act::MediaNext,
-    );
+    let (x, bx) = (a.right() + 12, r.right() - 12 - 3 * 34);
+    ui.cv.text_in(ui.f, px(15), R::new(x, r.y + 15, bx - x - 8, 20), &m.title, white(0.96));
+    let who = if m.artist.is_empty() { &m.player } else { &m.artist };
+    ui.cv.text_in(ui.f, px(13), R::new(x, r.y + 37, bx - x - 8, 18), who, white(0.68));
+    let play = if m.playing() { "pause" } else { "play" };
+    for (i, (icon, act)) in [("prev", Act::MediaPrev), (play, Act::MediaPlay), ("next", Act::MediaNext)].into_iter().enumerate() {
+        let b = R::new(bx + i as i32 * 34, r.cy() - 17, 34, 34);
+        if ui.hover(b) {
+            blob(ui, b, 17, white(0.16));
+        }
+        icon_mid(ui, b, icon, if i == 1 { 26 } else { 22 }, white(0.95));
+        ui.zone(b, act, Cur::Pointer);
+    }
 }
 
 /// уведомления, пришедшие пока заперто: только программа, её значок и время — текста нет
 fn notes(ui: &mut Ui, st: &State, r: R) {
-    let t = ui.t;
+    const ROW: i32 = 48;
     let Some(since) = st.lock_at else { return };
-    let list: Vec<&crate::notif::Note> = st
-        .notifs
-        .history
-        .iter()
-        .filter(|n| n.born >= since)
-        .collect();
-    if list.is_empty() || r.h < 40 {
-        return;
-    }
+    let list: Vec<&crate::notif::Note> = st.notifs.history.iter().filter(|n| n.born >= since).collect();
     let mut y = r.y;
-    let more = list.len().saturating_sub(5);
+    let mut left = list.len();
     for n in list.iter().take(5) {
-        if y + 30 > r.bottom() {
+        if y + ROW > r.bottom() {
             break;
         }
-        let row = R::new(r.x, y, r.w, 30);
-        ui.cv.pxbox(
-            row,
-            &BoxStyle::new(t.glass_panel(), if n.critical { t.ember } else { t.border }),
-        );
-        let mut x = row.x + 8;
+        let row = R::new(r.x, y, r.w, ROW);
+        plate(ui, row, 16);
+        let mut x = row.x + 14;
         if !n.icon.is_empty() {
-            let icon = n.icon.clone();
-            ui.app_icon(&icon, x, row.y + 7, 16, 1.0);
-            x += 24;
+            ui.app_icon(&n.icon, x, row.y + 12, 24, 1.0);
+            x += 36;
         }
-        let app = if n.app.is_empty() {
-            crate::i18n::tr("система").to_string()
-        } else {
-            n.app.clone()
+        let app = if n.app.is_empty() { crate::i18n::tr("система") } else { &n.app };
+        ui.cv.text_in(ui.f, px(15), R::new(x, row.y, row.right() - x - 74, ROW), app, white(0.96));
+        ui.cv.text_right(ui.f, px(13), R::new(row.x, row.y, row.w - 14, ROW), &n.time, white(0.62));
+        y += ROW + 8;
+        left -= 1;
+    }
+    if left > 0 && y > r.y {
+        ui.text_center(px(13), R::new(r.x, y, r.w, 20), &crate::tf!("и ещё {}", "and {} more", left), white(0.7));
+    }
+}
+
+/// имя для экрана блокировки: полное из учётной записи, нет — логин
+fn who() -> (String, String) {
+    // SAFETY: getpwuid отдаёт указатель на статическую запись, строки копируем сразу
+    let (login, full) = unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        let text = |p: *const libc::c_char| {
+            if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() }
         };
-        ui.text_in(
-            PX,
-            R::new(x, row.y, row.w - (x - row.x) - 70, row.h),
-            &app,
-            t.text,
-        );
-        ui.text_right(
-            PX,
-            R::new(row.x, row.y, row.w - 10, row.h),
-            &n.time,
-            t.text_faint,
-        );
-        y += 34;
-    }
-    if more > 0 {
-        ui.text_center(
-            PX,
-            R::new(r.x, y, r.w, 20),
-            &crate::tf!("и ещё {}", "and {} more", more),
-            t.text_faint,
-        );
-    }
+        if pw.is_null() { Default::default() } else { (text((*pw).pw_name), text((*pw).pw_gecos)) }
+    };
+    let login = if login.is_empty() { std::env::var("USER").unwrap_or_default() } else { login };
+    let full = full.split(',').next().unwrap_or("").trim().to_string();
+    (login.clone(), if full.is_empty() { login } else { full })
+}
+
+/// картинка пользователя: ~/.face или то, что выбрано в настройках системы
+fn portrait(login: &str) -> Option<Img> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    let own = [home.join(".face"), home.join(".face.icon")];
+    let system = std::path::Path::new("/var/lib/AccountsService/icons").join(login);
+    let img = own.into_iter().chain([system]).find_map(|p| {
+        // расширения у этих файлов нет: вид узнаём по содержимому
+        image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()
+    })?;
+    let side = 272;
+    let img = img.resize_to_fill(side, side, image::imageops::FilterType::Triangle).to_rgba8();
+    let px = img
+        .pixels()
+        .map(|p| C(u32::from_be_bytes([p[3], p[0], p[1], p[2]])).premul())
+        .collect();
+    Some(Img { w: side as i32, h: side as i32, px })
 }
 
 /// смена раскладки под замком: Super+Space, Alt+Shift, Ctrl+Shift (вторая клавиша при зажатой первой)
@@ -214,23 +450,11 @@ fn lock_layout_combo(k: Keysym, m: &smithay_client_toolkit::seat::keyboard::Modi
 
 impl App {
     pub fn lock_key(&mut self, e: &KeyEvent) {
-        if self.st.lock_status == "проверяю…" {
+        if self.st.lock_status == CHECKING {
             return;
         }
         match e.keysym {
-            Keysym::Return | Keysym::KP_Enter => {
-                let mut pass = self.st.lock_field.text.clone();
-                if pass.is_empty() {
-                    return;
-                }
-                self.st.lock_status = "проверяю…".into();
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let ok = crate::pam::check(&pass);
-                    hikari_px::ui::wipe(&mut pass);
-                    let _ = tx.send(crate::app::Msg::Pam(ok));
-                });
-            }
+            Keysym::Return | Keysym::KP_Enter => self.lock_go(),
             Keysym::Escape => self.st.lock_field.clear(),
             _ if lock_layout_combo(e.keysym, &self.mods) => {
                 self.st.wm.kb(crate::wm::Kb::Next);
@@ -240,6 +464,24 @@ impl App {
                 App::edit_field(&mut self.st.lock_field, e, &mods);
             }
         }
+        for l in self.lock_surfs.iter_mut() {
+            l.dirty = true;
+        }
+    }
+
+    /// проверить набранное: Enter или кнопка в капсуле
+    pub(crate) fn lock_go(&mut self) {
+        let mut pass = self.st.lock_field.text.clone();
+        if pass.is_empty() || self.st.lock_status == CHECKING {
+            return;
+        }
+        self.st.lock_status = CHECKING.into();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let ok = crate::pam::check(&pass);
+            hikari_px::ui::wipe(&mut pass);
+            let _ = tx.send(crate::app::Msg::Pam(ok));
+        });
         for l in self.lock_surfs.iter_mut() {
             l.dirty = true;
         }
@@ -304,6 +546,10 @@ impl App {
         }
         self.st.lock_field.wipe();
         self.st.lock_status.clear();
+        (self.st.lock_fails, self.st.lock_shake) = (0, None);
+        let (login, name) = who();
+        self.st.lock_name = name;
+        self.st.lock_face = portrait(&login).map(Rc::new);
         match self.lock_state.lock(&self.qh) {
             Ok(l) => {
                 self.lock = Some(l);
@@ -366,6 +612,9 @@ impl App {
         self.st.flow_power.set_suspended(false);
         self.flow_suspend_local_actions(false);
         self.st.lock_field.wipe();
+        // до следующего раза картинка и крупные буквы не нужны
+        self.st.lock_face = None;
+        self.res.lfonts = None;
         self.restore_kb();
         let _ = self.conn.roundtrip();
         self.dirty_all();
@@ -431,7 +680,7 @@ impl App {
         let ptr = self.ptr.filter(|p| p.0 == sid).map(|p| (p.1, p.2));
         let mut ui = Ui {
             cv: Canvas::new(buf, w, h),
-            f: &mut self.res.fonts,
+            f: self.res.lfonts.get_or_insert_with(|| crate::font::Fonts::with(crate::font::LOCK)),
             ic: &mut self.res.icons,
             t: self.st.t,
             zones: vec![],
@@ -465,5 +714,62 @@ impl App {
         }
         let _ = buffer.attach_to(&surf);
         surf.commit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks() {
+        let dir = std::env::var("HIKARI_TEST_SHOTS").ok();
+        // свои обои для снимка: LOCK_WALL=путь; без них — светлый и тёмный переход
+        let own = std::env::var("LOCK_WALL").ok().and_then(|p| image::open(p).ok()).map(|i| i.resize_to_fill(1920, 1080, image::imageops::FilterType::Triangle).to_rgb8());
+        let mut f = crate::font::Fonts::with(crate::font::LOCK);
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        for (name, lum, (w, h)) in [("dark", 60, (1920, 1080)), ("light", 225, (1920, 1080)), ("small", 90, (1280, 720)), ("tall", 90, (1080, 1920))] {
+            let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            st.set.animations = false;
+            st.wall = Some(match &own {
+                Some(i) => Img { w: 1920, h: 1080, px: i.pixels().map(|p| u32::from_be_bytes([255, p[0], p[1], p[2]])).collect() },
+                None => Img { w: 64, h: 36, px: (0..64 * 36).map(|i| 0xff000000 | (lum - i / 64) << 16 | lum << 8 | (lum + 20)).collect() },
+            }.into());
+            st.lock_name = "Имя Фамилия".into();
+            st.wm.kb_names = vec!["English (US)".into(), "Russian".into()];
+            st.sys.bat = Some(crate::sys::Bat { pct: 82, ..Default::default() });
+            st.lock_at = Some(Instant::now());
+            for shot in ["rest", "typing", "wrong", "busy"] {
+                st.lock_field.set(match shot { "typing" => "12345678", "busy" => "очень длинный пароль целиком", _ => "" });
+                st.lock_fails = u32::from(shot == "wrong") as _;
+                st.lock_status = if shot == "busy" { CHECKING.into() } else { String::new() };
+                if shot == "typing" {
+                    (st.media.title, st.media.artist) = ("Resonance".into(), "HOME".into());
+                }
+                let mut buf = vec![0u32; (w * h) as usize];
+                let mut ui = Ui {
+                    cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: true, tr: crate::i18n::tr,
+                };
+                draw(&mut ui, &st, "t", w, h, true);
+                let has = |a: Act| ui.zones.iter().any(|z| z.act == a);
+                assert!(has(Act::LockField) && has(Act::Kb), "{name} {shot}");
+                assert_eq!(has(Act::LockGo), shot == "typing", "{name} {shot}");
+                for z in &ui.zones {
+                    assert!(z.r.x >= 0 && z.r.y >= 0 && z.r.right() <= w && z.r.bottom() <= h, "{name} {shot} {:?}", z.act);
+                }
+                drop(ui);
+                if let Some(dir) = &dir {
+                    let rgb = buf.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                    image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(format!("{dir}/lock-{name}-{shot}.png")).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn date_starts_with_a_capital_letter() {
+        let s = date(&crate::clock::local_now());
+        assert!(s.chars().next().unwrap().is_uppercase(), "{s}");
     }
 }

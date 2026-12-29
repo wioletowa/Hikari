@@ -376,6 +376,8 @@ pub struct Res {
     pub font: String,
     /// шрифты виджетов стола (fontWidgets; "" — как у шелла) и их семейство
     pub wfonts: Fonts,
+    /// шрифт экрана блокировки; живёт, пока заперто
+    pub lfonts: Option<Fonts>,
     pub wfont: String,
     pub widget_fonts: crate::widget_fonts::Cache,
     /// набор значков системы, из которого собраны icons
@@ -615,6 +617,9 @@ pub struct State {
     /// раскладка до блокировки: на экране пароля включается английская, после — эта
     pub lock_kb: Option<usize>,
     pub lock_field: Field,
+    /// имя и картинка пользователя на экране блокировки
+    pub lock_name: String,
+    pub lock_face: Option<std::rc::Rc<crate::gfx::Img>>,
     pub lock_status: String,
     pub lock_fails: u32,
     pub lock_shake: Option<Instant>,
@@ -1085,6 +1090,8 @@ impl State {
             locked: false,
             lock_kb: None,
             lock_field: Field::default(),
+            lock_name: String::new(),
+            lock_face: None,
             lock_status: String::new(),
             lock_fails: 0,
             lock_shake: None,
@@ -1326,6 +1333,7 @@ pub fn run() {
         res: Res {
             fonts: Fonts::with(&set_font),
             wfonts: Fonts::with(&set_wfont),
+            lfonts: None,
             wfont: set_wfont,
             widget_fonts: Default::default(),
             icons,
