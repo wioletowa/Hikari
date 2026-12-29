@@ -109,8 +109,8 @@ impl Apps {
                 .find(|s| !s.is_empty())
                 .unwrap_or("Приложение")
                 .to_owned(),
+            // полный путь тоже «имя»: значок программы рисуется в выбранном стиле
             icon: match icon {
-                Some(i) if i.starts_with('/') => Icon::Path(i.into()),
                 Some(i) => Icon::Name(i.to_owned()),
                 None => Icon::None,
             },
