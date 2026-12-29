@@ -809,7 +809,7 @@ fn umbriel(p: &Pal, on: bool) {
     }
     let q = |c: C| backend::toml_str(&h(c));
     let t = format!(
-        "# {MARK}: written by the shell from its palette; rewritten on every change\n[colors]\naccent_primary = {a}\naccent_secondary = {br}\ninsert_hint = {hint}\nbackdrop = {bg}\n\n[colors.border]\nfocused = {a}\nunfocused = {b}\n\n[colors.tab_bar]\nbackground = {panel}\ntext = {dim}\nactive = {a}\nactive_text = {on}\nactive_unfocused = {b}\nactive_unfocused_text = {text}\nurgent = {br}\nurgent_text = {on}\n\n[colors.overview]\nbackground_tint = {bg}\nworkspace_background = {panel}\n",
+        "# {MARK}: written by the shell from its palette; rewritten on every change\n[colors]\naccent_primary = {a}\naccent_secondary = {br}\ninsert_hint = {hint}\nbackdrop = {bg}\n\n[colors.border]\nfocused = {a}\nunfocused = {b}\n\n[colors.tab_bar]\nbackground = {panel}\ntext = {dim}\nactive = {a}\nactive_text = {on}\nactive_unfocused = {b}\nactive_unfocused_text = {text}\nurgent = {br}\nurgent_text = {on}\n",
         a = q(p.accent),
         br = q(p.bright),
         b = q(p.border),
