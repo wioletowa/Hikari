@@ -91,6 +91,11 @@ impl App {
             Some((step, _)) => ms.min(step),
             None => ms,
         };
+        // след секунды на часах «циферблат»
+        let ms = match crate::widget_clock_dial::frames(&self.st) {
+            Some((step, _)) => ms.min(step),
+            None => ms,
+        };
         // полка наливает файл, пока идёт конвертация: рябь и уровень — той же дюжиной кадров
         let ms = if self.shelf_pours() { ms.min(80) } else { ms };
         Duration::from_millis(self.st.photo.next_ms(ms))
@@ -208,6 +213,14 @@ impl App {
         }
         if let Some((_, ids)) = crate::vinyl::frames(&self.st) {
             self.dirty_where(|k| matches!(k, SKind::Widget(id) if ids.contains(id)));
+        }
+        if let Some((_, ids)) = crate::widget_clock_dial::frames(&self.st) {
+            let wall = crate::wallclock::widget(&self.st).is_some_and(|w| ids.contains(&w.id));
+            self.dirty_where(|k| match k {
+                SKind::Widget(id) => ids.contains(id),
+                SKind::WallClock => wall,
+                _ => false,
+            });
         }
         if self.shelf_pours() {
             if let Some(id) = self.find_on(&SKind::Bar, self.st.shelf.out()) {

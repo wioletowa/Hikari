@@ -123,6 +123,9 @@ pub struct Widget {
     /// простые часы: минуты под часами
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clock_vertical: bool,
+    /// часы «циферблат»: стрелки вместо цифр
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clock_hands: bool,
     #[serde(default, deserialize_with = "crate::widget_photo::read_album", skip_serializing_if = "crate::widget_photo::Album::empty")]
     pub photo: crate::widget_photo::Album,
     /// Bluetooth: дополнить сетку до четырёх мест, пока есть подключённое устройство.
@@ -175,6 +178,7 @@ impl Default for Widget {
             tile_clock: Default::default(),
             visual: Default::default(),
             clock_vertical: false,
+            clock_hands: false,
             folder: Default::default(),
             photo: Default::default(),
             bt_fixed_slots: false,

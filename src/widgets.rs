@@ -198,6 +198,7 @@ pub const CLOCK_STYLES: &[(&str, &str)] = &[
     ("matrix", "Терминал"),
     ("monoblock", "Моноблок"),
     ("standby", "StandBy"),
+    ("dial", "циферблат"),
     ("tonal", "тональный"),
 ];
 
@@ -219,7 +220,7 @@ fn clock_style(w: &Widget) -> &str {
 
 pub(crate) fn modern_clock_face(w: &Widget) -> bool {
     matches!(w.kind.as_str(), "clock" | "wallclock")
-        && matches!(clock_style(w), "matrix" | "monoblock" | "standby")
+        && matches!(clock_style(w), "matrix" | "monoblock" | "standby" | "dial")
 }
 
 pub(crate) fn clock_face_shows_seconds(w: &Widget) -> bool {
@@ -311,6 +312,10 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
                 i.1 + 28 + GAP + 6 + chip + 2 * pad,
             )
         }
+        "dial" => {
+            let s = [140, 190, 260][k];
+            (s, s)
+        }
         "matrix" => {
             let c = MX_CELL[k];
             let cols = if w.seconds { MX_COLS_SEC } else { 17 };
@@ -391,6 +396,8 @@ pub(crate) fn clock_fit_with_contrast(
             ),
             "monoblock" => crate::widget_clock_matrix::draw_monoblock(ui, inner, hm, date.as_deref(), c, contrast),
             "standby" => crate::widget_clock_bold::draw_standby(ui, inner, hm, date.as_deref(), c),
+            // риски идут по самой рамке, без полей
+            "dial" => crate::widget_clock_dial::draw(ui, w, r, c),
             _ => {}
         }
         ui.cv.pop_clip();
@@ -693,6 +700,7 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
         }
         "weather" => w.weather = !w.weather,
         "clock_vertical" => w.clock_vertical = !w.clock_vertical,
+        "clock_hands" => w.clock_hands = !w.clock_hands,
         // «за объектом»: место само; выключили — остаются, где стоят (wallclock.rs)
         "auto" => {
             w.auto = !w.auto;
@@ -724,6 +732,7 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
             w.date = d.date;
             w.terminal_black = d.terminal_black;
             w.clock_vertical = d.clock_vertical;
+            w.clock_hands = d.clock_hands;
             w.anim = d.anim;
             w.w = 0;
             w.h = 0;
@@ -1429,6 +1438,9 @@ fn draw_widget(
         }
         _ if widget_is_compact(st, w, r) => compact_widget(ui, st, w, r, c),
         _ => draw_widget_content(ui, st, w, r, c, contrast),
+    }
+    if w.kind == "clock" && clock_style(w) == "dial" && !st.editing && id != 0 {
+        ui.zone(r, Act::ClockFace(id), Cur::Pointer);
     }
     ui.cv.pop_clip();
 }

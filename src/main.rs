@@ -185,6 +185,7 @@ mod wayland;
 mod weather;
 mod widget_layout;
 mod widget_clock_tiles;
+mod widget_clock_dial;
 mod widget_clock_matrix;
 mod widget_clock_contrast;
 mod widget_clock_bold;

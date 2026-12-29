@@ -108,6 +108,7 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
             let all: Vec<(u8, u8)> = (1..=6).flat_map(|h| (1..=12).map(move |w| (w, h))).collect();
             S::new(if widget.clock_vertical { (2, 2) } else { (3, 1) }, &all, (48, 40))
         }
+        ("clock" | "wallclock", "dial") => S::new((2, 2), &[(1, 1), (2, 2), (3, 3)], (72, 72)),
         ("clock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2)], (138, 120)),
         // Терминал сохраняет все прежние размеры Matrix, в том числе старые 2×1.
         ("clock", "matrix" | "terminal") => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (124, 76)),

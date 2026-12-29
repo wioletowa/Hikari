@@ -138,7 +138,11 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
                     "seconds", w.seconds,
                 ));
             }
-            v.push(Row::Switch("дата", "date", w.clock_date()));
+            if style == "dial" {
+                v.push(Row::Switch("стрелки", "clock_hands", w.clock_hands));
+            } else {
+                v.push(Row::Switch("дата", "date", w.clock_date()));
+            }
             if style == "matrix" {
                 v.push(Row::Seg("цвет точек", "terminal_ink", crate::widgets::TERMINAL_INKS));
             }
