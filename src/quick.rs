@@ -39,6 +39,7 @@ pub enum What {
     Night,
     Theme,
     Battery,
+    Rec,
 }
 
 /// чем ведёт лежачий ползунок; у подсветки — номер в State.lights
@@ -274,6 +275,7 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         What::Coffee | What::Dnd | What::Night => SWITCH + GAP + HEAD + TIME,
         What::Theme => TIME + GAP + HEAD + TIME,
         What::Battery => battery_h(st),
+        What::Rec => TIME,
         What::Wifi => {
             let pass = if st.wifi_target.is_empty() { 0 } else { PASS + GAP };
             let n = if st.net.wifi_on { nets(st).len().max(1) as i32 } else { 0 };
@@ -291,7 +293,7 @@ fn foot(w: What) -> Option<(&'static str, Act)> {
         What::Night => tab("время и место", "place"),
         What::Theme => tab("тема и цвет", "color"),
         What::Wifi => Some(("все подключения", Act::NetEditor)),
-        What::Light | What::Coffee | What::Battery => None,
+        What::Light | What::Coffee | What::Battery | What::Rec => None,
     }
 }
 
@@ -313,6 +315,7 @@ pub fn draw(ui: &mut Ui, st: &State, panel: R) {
             What::Night => "ночной свет",
             What::Theme => "тема",
             What::Battery => "батарея",
+            What::Rec => "запись",
             // чем занят или почему не вышло — на месте заголовка
             What::Wifi if !st.net.msg.is_empty() => &st.net.msg,
             What::Wifi => "Wi-Fi",
@@ -349,6 +352,11 @@ pub(crate) fn body(ui: &mut Ui, st: &State, what: What, r: R) {
             What::Night => night_body(ui, st, r),
             What::Theme => theme_body(ui, st, r),
             What::Battery => battery_body(ui, st, r),
+            What::Rec => {
+                // выбор сразу ведёт к выделению зоны
+                let list = [30, 60].map(|n| (format!("{n} FPS"), Act::Ctl(CtlAct::RecFps(n))));
+                choice(ui, st, r, r.y, "fps", &list, Some(usize::from(st.set.record_settings.rate() == 60)));
+            }
             What::Wifi => wifi_body(ui, st, r),
     }
 }
@@ -821,6 +829,12 @@ pub fn face(ui: &mut Ui, r: R, icon: &str, v: f32, to: f32, steps: u32) {
 
 impl App {
     pub(crate) fn quick_sheet(&mut self, what: What, open: bool) {
+        // запись уже идёт: выбирать нечего, плитка её заканчивает
+        if what == What::Rec && open && self.st.record.is_some() {
+            self.record_stop(false);
+            self.dirty(&SKind::Popup);
+            return;
+        }
         let q = &mut self.st.ctl_quick;
         q.sheet = Some((what, open, Instant::now()));
         if open {
@@ -863,6 +877,7 @@ impl App {
             Act::CtlVol => What::Sound,
             Act::CtlBright => What::Light,
             Act::Caffeine => What::Coffee,
+            Act::Ctl(CtlAct::Rec) => What::Rec,
             Act::Ctl(CtlAct::Quick(w, true)) => *w,
             Act::CtlTile(k) => match crate::ctlpanel::sheet_of(k) {
                 Some(w) => w,

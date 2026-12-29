@@ -112,6 +112,8 @@ pub struct Prefs {
     pub size: Size,
     /// Пусто = стандартная папка. Выбранная папка дублируется только в настройках.
     pub directory: String,
+    /// выбранная в последний раз частота кадров
+    pub fps: u8,
 }
 
 impl Default for Prefs {
@@ -123,6 +125,7 @@ impl Default for Prefs {
             remember_monitor: false,
             size: Size::Original,
             directory: String::new(),
+            fps: 30,
         }
     }
 }
@@ -135,6 +138,11 @@ pub struct Frame {
 }
 
 impl Prefs {
+    /// запись умеет только 30 и 60
+    pub fn rate(&self) -> u8 {
+        if self.fps == 60 { 60 } else { 30 }
+    }
+
     pub fn frame(&self, mut crop: R) -> Option<Frame> {
         let (w, h) = (crop.w, crop.h);
         if w < 16 || h < 16 {

@@ -175,6 +175,8 @@ pub struct Snap {
     pub wins: Vec<(String, R, String)>,
     pub busy: bool,
     pub record_fps: u8,
+    /// выбирают зону записи: ни панели, ни меток, отпустил мышь — пошла запись
+    pub rec: bool,
     pub record_error: Option<&'static str>,
     pub hint: Option<(String, Instant)>,
     pub translation: Option<crate::snaptranslate::Panel>,
@@ -189,7 +191,7 @@ pub struct Snap {
 impl Snap {
     pub(crate) fn read_selected_qr(&mut self, size: (i32, i32), tx: calloop::channel::Sender<Msg>) {
         self.qr = None;
-        if self.mode == Mode::Screen || self.busy || self.flash.is_some()
+        if self.rec || self.mode == Mode::Screen || self.busy || self.flash.is_some()
             || self.drag.is_some() || self.translation.is_some() {
             return;
         }
@@ -671,6 +673,7 @@ impl App {
         focus: String,
     ) {
         self.st.snap_wait = false;
+        let rec = std::mem::take(&mut self.st.snap_record);
         if imgs.is_empty() {
             self.toast_note("скриншот не вышел", "нужен grim (пакет grim)");
             return;
@@ -701,7 +704,8 @@ impl App {
             flash: None,
             wins,
             busy: false,
-            record_fps: 30,
+            record_fps: self.st.set.record_settings.rate(),
+            rec,
             record_error: None,
             hint: None,
             translation: None,
@@ -984,7 +988,7 @@ impl App {
         }
     }
 
-    fn snap_hint(&mut self, s: &str) {
+    pub(crate) fn snap_hint(&mut self, s: &str) {
         if let Some(sn) = &mut self.st.snap {
             sn.hint = Some((s.to_string(), Instant::now()));
         }
@@ -1257,6 +1261,12 @@ impl App {
                         }
                     }
                 }
+                if sn.rec {
+                    if picked {
+                        self.record_area();
+                    }
+                    return true;
+                }
                 // мгновенный режим: выделил (протянул или щёлкнул по окну) — снимок готов
                 if picked && sn.sel.is_some() && self.st.set.shot_confirm == "instant" {
                     self.snap_done();
@@ -1442,6 +1452,23 @@ impl App {
         // снимок уже сделан (вспышка) или ждёт диалога: второй пробел, enter или автоповтор
         // клавиши не делают второй снимок (#13)
         if sn.flash.is_some() || sn.busy {
+            return;
+        }
+        if sn.rec {
+            match e.keysym {
+                Keysym::Escape => self.snap_close(),
+                // весь монитор под курсором
+                Keysym::Return | Keysym::KP_Enter => {
+                    let out = sn.ptr.as_ref().map(|p| p.0.clone());
+                    self.snap_whole(out);
+                    self.record_area();
+                }
+                Keysym::space => {
+                    self.st.set.shot_loupe = !self.st.set.shot_loupe;
+                    self.dirty(&SKind::Snap);
+                }
+                _ => {}
+            }
             return;
         }
         let raw = e.raw_code;

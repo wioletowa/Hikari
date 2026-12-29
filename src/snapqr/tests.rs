@@ -121,6 +121,7 @@ fn snap(img: Arc<Img>) -> Snap {
         busy: false,
         record_fps: 30,
         record_error: None,
+        rec: false,
         hint: None,
         translation: None,
         ocr: true,

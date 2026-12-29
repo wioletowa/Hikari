@@ -260,6 +260,40 @@ impl App {
             .collect()
     }
 
+    /// выбрать зону и сразу писать: без панели снималки
+    pub fn record_pick(&mut self) {
+        self.drop_popup();
+        if !crate::features::SNAP || !crate::features::NIRI {
+            return;
+        }
+        if self.st.annotate.as_ref().is_some_and(|a| a.drawing) {
+            self.annotate_mode(false);
+        }
+        self.snap_start(crate::snap::Mode::Area, 0, false);
+        self.st.snap_record = self.st.snap_wait;
+    }
+
+    /// зона записи выделена
+    pub(crate) fn record_area(&mut self) {
+        let Some(sn) = self.st.snap.as_mut() else { return };
+        // мельче кодек не возьмёт: дрогнула рука, пусть выделят ещё раз
+        if sn.sel.as_ref().is_none_or(|(_, r)| r.w < 18 || r.h < 18) {
+            sn.sel = None;
+            self.snap_hint(crate::i18n::select("зона слишком маленькая", "the area is too small"));
+            self.dirty(&SKind::Snap);
+            return;
+        }
+        let fps = sn.record_fps;
+        self.record_start(fps);
+        if self.st.record.is_none() {
+            let why = self.st.snap.as_ref().and_then(|s| s.record_error);
+            self.snap_close();
+            if let Some(why) = why {
+                self.toast_note(why, "");
+            }
+        }
+    }
+
     pub fn record_start(&mut self, fps: u8) {
         if self.quit || self.restart {
             return;

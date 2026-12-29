@@ -102,6 +102,7 @@ impl App {
         if !self.capture_allowed() { return; }
         self.st.snap_wait = true;
         self.st.snap_instant = instant;
+        self.st.snap_record = false;
         // меню шелла не закрываем: они попадают в кадр как есть
         if delay == 0 {
             self.begin_capture(mode);

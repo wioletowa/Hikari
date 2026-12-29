@@ -672,6 +672,8 @@ pub struct State {
     pub record_saved_on_restart: Option<std::path::PathBuf>,
     pub snap_wait: bool,
     pub snap_instant: bool,
+    /// снимают ради записи: выделил зону — запись пошла
+    pub snap_record: bool,
     pub shot_files: HashMap<u32, std::path::PathBuf>,
     /// вкладка настроек лаунчера (launchset.rs)
     pub lset: crate::launchset::SetState,
@@ -1123,6 +1125,7 @@ impl State {
             record_saved_on_restart: None,
             snap_wait: false,
             snap_instant: false,
+            snap_record: false,
             shot_files: HashMap::new(),
             lset: Default::default(),
             geo_field: Field::default(),

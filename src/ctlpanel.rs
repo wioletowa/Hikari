@@ -57,6 +57,8 @@ pub enum CtlAct {
     Warm(i32),
     Snap,
     Rec,
+    /// запись с такой частотой кадров
+    RecFps(u8),
     NextProfile,
     Close,
 }
@@ -916,6 +918,7 @@ pub(crate) fn sheet_of(key: &str) -> Option<crate::quick::What> {
         "dnd" => What::Dnd,
         "night" => What::Night,
         "theme" => What::Theme,
+        "rec" => What::Rec,
         _ => return None,
     })
 }
@@ -1473,7 +1476,7 @@ impl App {
                 self.night_sync();
             }
             CtlAct::Snap => {
-                self.close_popup_now();
+                self.drop_popup();
                 #[cfg(feature = "snap")]
                 self.snap_ipc("");
                 return;
@@ -1482,9 +1485,13 @@ impl App {
                 if self.st.record.is_some() {
                     self.record_stop(false);
                 } else {
-                    // область и частоту записи выбирают в снималке
-                    return self.ctl_act(CtlAct::Snap);
+                    return self.record_pick();
                 }
+            }
+            CtlAct::RecFps(fps) => {
+                self.st.set.record_settings.fps = fps;
+                self.settings_changed();
+                return self.record_pick();
             }
             CtlAct::NextProfile => {
                 let next = self.st.profiles.as_ref().and_then(|p| {
@@ -1955,7 +1962,7 @@ pub(crate) mod tests {
             ssid: ssid.into(), active, known, secure, signal, ..Default::default()
         };
         st.net.nets = vec![net("Соседи", false, false, true, 81), net("Дом 5G", true, true, true, 74), net("Кафе", false, false, false, 40)];
-        for (what, name) in [(What::Dnd, "dnd"), (What::Night, "night"), (What::Theme, "theme"), (What::Wifi, "wifi")] {
+        for (what, name) in [(What::Dnd, "dnd"), (What::Night, "night"), (What::Theme, "theme"), (What::Rec, "rec"), (What::Wifi, "wifi")] {
             st.set.dnd_until = 0;
             q::opened(&mut st, what);
             for light in [false, true] {
@@ -1971,6 +1978,7 @@ pub(crate) mod tests {
                     What::Dnd => assert!(has(Act::Ctl(CtlAct::DndFor(15))) && has(Act::Ctl(CtlAct::Tab("notif")))),
                     What::Night => assert!(has(Act::Ctl(CtlAct::Warm(3000))) && has(Act::CtlTile("night".into()))),
                     What::Theme => assert!(has(Act::SCycle("theme_light")) && has(Act::SPreset(2)) && has(Act::SWall("accent"))),
+                    What::Rec => assert!(has(Act::Ctl(CtlAct::RecFps(30))) && has(Act::Ctl(CtlAct::RecFps(60)))),
                     // к подключённой второй раз не подключаются
                     _ => assert!(has(Act::WifiNet("Соседи".into())) && !has(Act::WifiNet("Дом 5G".into())) && has(Act::NetEditor)),
                 }

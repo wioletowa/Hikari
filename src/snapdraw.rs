@@ -394,7 +394,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         ui.cv.outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), C(0xff000000).alpha(0.35), 1);
         ui.cv.outline(R::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4), C(0xffffffff), 2);
         ui.anim |= sn.translation.is_none();
-        if sn.tool == Tool::Select || sn.drag.is_some() {
+        if !sn.rec && (sn.tool == Tool::Select || sn.drag.is_some()) {
             for hr in handles(r) {
                 let (x, y) = (hr.x as f32 + 4.0, hr.y as f32 + 4.0);
                 ui.cv.smooth_dot(x - 7.0, y - 7.0, 14.0, C(0xff000000).alpha(0.45));
@@ -411,7 +411,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         if let Some(panel) = &sn.translation {
             crate::snaptranslate::draw(ui, panel, r, w, h); return;
         }
-        toolbar(ui, st, sn, &crate::snap::recent(&st.set), r, w, h);
+        // зону записи не правят: отпустил — пошла запись
+        if !sn.rec {
+            toolbar(ui, st, sn, &crate::snap::recent(&st.set), r, w, h);
+        }
     }
     if sn.translation.is_some() { return; }
     // перекрестье и лупа
@@ -437,7 +440,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             loupe(ui, img, px, py, w, h);
         }
     }
-    if sel.is_none() && sn.drag.is_none() {
+    if sel.is_none() && sn.drag.is_none() && !sn.rec {
         let name = crate::i18n::select("рисовать поверх окон", "draw on live screen");
         let bw = (ui.w(PX, name) + 66).min(w);
         let b = R::new((w - bw) / 2, h - 62, bw, 40);

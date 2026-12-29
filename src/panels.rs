@@ -475,6 +475,16 @@ impl App {
         }
     }
 
+    /// убрать всплывашку без анимации: дальше снимок экрана, и уходящая панель попала бы в кадр
+    pub(crate) fn drop_popup(&mut self) {
+        // закрывающуюся find уже не отдаёт
+        let ids = self.find(&SKind::Popup);
+        self.close_popup_now();
+        for id in ids {
+            self.destroy(id);
+        }
+    }
+
     /// прозрачный ловец кликов мимо всплывашки (бар остаётся живым)
     pub fn mk_catcher(&mut self, out: &str) {
         self.mk_catcher_on(out, Layer::Top);
