@@ -467,6 +467,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     ui.cv.push_clip(lr);
     ui.zone(lr, Act::LaunchList, Cur::Default);
     // заливка выбранного едет, а не перескакивает
+    let mut picked = None;
     if let Some(c) = l.sel.checked_sub(start).and_then(|k| cells.get(k)) {
         let to = [c.x, c.y, c.w, c.h].map(|v| v as f32);
         let key = crate::motion::key(1, 0);
@@ -478,6 +479,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
         // подтверждение — тревожным цветом: следующий Enter перезагрузит или выключит
         let fill = if armed { t.alert } else { t.surface_hi };
         blob(ui, R::new(at[0], lr.y + at[1] + 1, at[2], at[3] - 2), 20, fill);
+        picked = Some(R::new(at[0], lr.y + at[1], at[2], at[3]));
     }
     for (k, mut r) in cells.into_iter().enumerate() {
         r.y += lr.y;
@@ -489,6 +491,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
             draw_row(ui, st, row, i, r, v.descriptions);
         }
         ui.zone(r, Act::LaunchRow(row.item.id.clone()), Cur::Pointer);
+    }
+    // подсказка едет вместе с заливкой
+    if let Some(r) = picked.filter(|_| cols == 1) {
+        draw_hint(ui, st, r);
     }
     let total = l.rows.len().div_ceil(layout.cols);
     if total > shown {
@@ -606,22 +612,6 @@ fn draw_row(ui: &mut Ui, st: &State, row: &Row, i: usize, r: R, descriptions: bo
         let sub = ui.f.elide(PX, &sub, tw);
         ui.cv.text(ui.f, PX, x, y, &sub, sub_c);
     }
-    // подсказка у выбранной строки: что сделает Enter
-    if sel {
-        let hint = match &it.action {
-            _ if armed => crate::tf!("↵ ещё раз", "↵ again"),
-            Action::Spawn(_) => crate::tf!("↵ запуск", "↵ open"),
-            Action::Copy(_) => crate::tf!("↵ копировать", "↵ copy"),
-            Action::Open(_) => crate::tf!("↵ открыть", "↵ open"),
-            Action::None => String::new(),
-        };
-        if !hint.is_empty() {
-            let w = ui.f.width(PX, &hint) + 24;
-            let b = R::new(r.right() - 12 - w, r.y + (ROW - 28) / 2, w, 28);
-            blob(ui, b, 14, if armed { white.alpha(0.2) } else { t.dim });
-            ui.cv.text_center(ui.f, PX, b, &hint, if armed { white } else { t.text });
-        }
-    }
 }
 
 /// «…» ожидания сети: точки по одной, по полсекунды
@@ -631,6 +621,28 @@ fn dots(st: &State) -> &'static str {
         1 => "..",
         _ => "...",
     }
+}
+
+/// подсказка у выбранной строки: что сделает Enter
+fn draw_hint(ui: &mut Ui, st: &State, r: R) {
+    let t = ui.t;
+    let l = &st.launch;
+    let Some(it) = l.rows.get(l.sel).map(|r| &r.item) else {
+        return;
+    };
+    let armed = l.armed.as_deref() == Some(it.id.as_str());
+    let white = crate::theme::WHITE;
+    let hint = match &it.action {
+        _ if armed => crate::tf!("↵ ещё раз", "↵ again"),
+        Action::Spawn(_) => crate::tf!("↵ запуск", "↵ open"),
+        Action::Copy(_) => crate::tf!("↵ копировать", "↵ copy"),
+        Action::Open(_) => crate::tf!("↵ открыть", "↵ open"),
+        Action::None => return,
+    };
+    let w = ui.f.width(PX, &hint) + 24;
+    let b = R::new(r.right() - 12 - w, r.y + (ROW - 28) / 2, w, 28);
+    blob(ui, b, 14, if armed { white.alpha(0.2) } else { t.dim });
+    ui.cv.text_center(ui.f, PX, b, &hint, if armed { white } else { t.text });
 }
 
 fn draw_icon(ui: &mut Ui, icon: &Icon, title: &str, r: R, sel: bool) {
