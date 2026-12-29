@@ -1362,6 +1362,184 @@ impl BoxStyle {
 
 pub use crate::glyphs::has_icon;
 
+/// скруглённый прямоугольник под углом: центр, размер, радиус, угол по часовой стрелке (радианы)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tilt {
+    pub cx: f32,
+    pub cy: f32,
+    pub w: f32,
+    pub h: f32,
+    pub rad: f32,
+    pub ang: f32,
+}
+
+impl Tilt {
+    pub fn new(cx: f32, cy: f32, w: f32, h: f32, rad: f32, ang: f32) -> Tilt {
+        Tilt { cx, cy, w, h, rad, ang }
+    }
+    /// точка экрана в осях самого прямоугольника (начало — центр)
+    pub fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        let (s, c) = self.ang.sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        (dx * c + dy * s, -dx * s + dy * c)
+    }
+    /// расстояние до края со знаком: внутри — меньше нуля
+    pub fn dist(&self, x: f32, y: f32) -> f32 {
+        let (lx, ly) = self.local(x, y);
+        self.dist_local(lx, ly)
+    }
+    #[inline]
+    fn dist_local(&self, lx: f32, ly: f32) -> f32 {
+        let rad = self.rad.min(self.w.min(self.h) / 2.0);
+        let (qx, qy) = (lx.abs() - (self.w / 2.0 - rad), ly.abs() - (self.h / 2.0 - rad));
+        if qx <= 0.0 || qy <= 0.0 {
+            qx.max(qy) - rad
+        } else {
+            (qx * qx + qy * qy).sqrt() - rad
+        }
+    }
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        self.dist(x, y) <= 0.0
+    }
+    /// рамка по осям экрана, с полями pad
+    pub fn bounds(&self, pad: f32) -> R {
+        let (s, c) = self.ang.sin_cos();
+        let hw = (self.w * c.abs() + self.h * s.abs()) / 2.0 + pad;
+        let hh = (self.w * s.abs() + self.h * c.abs()) / 2.0 + pad;
+        let (x, y) = ((self.cx - hw).floor() as i32, (self.cy - hh).floor() as i32);
+        R::new(x, y, (self.cx + hw).ceil() as i32 - x, (self.cy + hh).ceil() as i32 - y)
+    }
+}
+
+/// срез прямой: видно только то, где nx·x + ny·y >= at (край сглажен)
+#[derive(Clone, Copy, Debug)]
+pub struct Half {
+    pub nx: f32,
+    pub ny: f32,
+    pub at: f32,
+}
+
+impl Half {
+    #[inline]
+    fn cover(&self, x: f32, y: f32) -> f32 {
+        (self.nx * x + self.ny * y - self.at + 0.5).clamp(0.0, 1.0)
+    }
+}
+
+/// чем заливать наклонный прямоугольник
+#[derive(Clone, Copy)]
+pub enum TiltFill<'a> {
+    Color(C),
+    /// картинка растянута на весь прямоугольник; второе — яркость 0..1
+    Img(&'a Img, f32),
+}
+
+impl Canvas<'_> {
+    /// пиксели рамки, что видны на холсте (в координатах рисунка)
+    fn seen(&self, r: R) -> R {
+        let c = self.clip;
+        r.inter(&R::new(c.x - self.ox, c.y - self.oy, c.w, c.h))
+    }
+
+    /// Скруглённый прямоугольник под углом со сглаженным краем; картинка — с билинейной выборкой
+    pub fn tilt(&mut self, t: &Tilt, fill: TiltFill, alpha: f32, cut: Option<Half>) {
+        let alpha = (alpha * self.opacity).clamp(0.0, 1.0);
+        if alpha <= 0.0 || t.w <= 0.0 || t.h <= 0.0 {
+            return;
+        }
+        let b = self.seen(t.bounds(1.0));
+        let (s, c) = t.ang.sin_cos();
+        let color = match fill {
+            TiltFill::Color(col) => col.premul(),
+            TiltFill::Img(img, _) if !img.valid() => return,
+            TiltFill::Img(..) => 0,
+        };
+        for y in b.y..b.bottom() {
+            let py = y as f32 + 0.5;
+            for x in b.x..b.right() {
+                let px = x as f32 + 0.5;
+                let (dx, dy) = (px - t.cx, py - t.cy);
+                let (lx, ly) = (dx * c + dy * s, -dx * s + dy * c);
+                let mut cov = (0.5 - t.dist_local(lx, ly)).clamp(0.0, 1.0);
+                if let Some(h) = cut {
+                    cov *= h.cover(px, py);
+                }
+                if cov <= 0.0 {
+                    continue;
+                }
+                let src = match fill {
+                    TiltFill::Color(_) => color,
+                    TiltFill::Img(img, light) => {
+                        let u = ((lx / t.w + 0.5) * img.w as f32 - 0.5).clamp(0.0, (img.w - 1) as f32);
+                        let v = ((ly / t.h + 0.5) * img.h as f32 - 0.5).clamp(0.0, (img.h - 1) as f32);
+                        let (x0, y0) = (u as i32, v as i32);
+                        let (x1, y1) = ((x0 + 1).min(img.w - 1), (y0 + 1).min(img.h - 1));
+                        let (fx, fy) = (((u - x0 as f32) * 256.0) as u32, ((v - y0 as f32) * 256.0) as u32);
+                        let at = |x: i32, y: i32| img.px[(y * img.w + x) as usize];
+                        let p = mix_premul(mix_premul(at(x0, y0), at(x1, y0), fx), mix_premul(at(x0, y1), at(x1, y1), fx), fy);
+                        if light < 1.0 {
+                            let m = |s: u32| (((p >> s) & 255) as f32 * light) as u32;
+                            (p & 0xff00_0000) | (m(16) << 16) | (m(8) << 8) | m(0)
+                        } else {
+                            p
+                        }
+                    }
+                };
+                let k = cov * alpha;
+                self.put(x, y, if k >= 0.999 { src } else { scale_premul(src, k) });
+            }
+        }
+    }
+
+    /// мягкая тень того же прямоугольника: spread — на сколько расплывается
+    pub fn tilt_shadow(&mut self, t: &Tilt, spread: f32, col: C, cut: Option<Half>) {
+        if col.a() == 0 || self.opacity <= 0.0 {
+            return;
+        }
+        let src = col.fade(self.opacity).premul();
+        let b = self.seen(t.bounds(spread));
+        for y in b.y..b.bottom() {
+            let py = y as f32 + 0.5;
+            for x in b.x..b.right() {
+                let px = x as f32 + 0.5;
+                let d = t.dist(px, py);
+                let q = (0.5 - d / (2.0 * spread)).clamp(0.0, 1.0);
+                let mut k = q * q * (3.0 - 2.0 * q);
+                if let Some(h) = cut {
+                    k *= h.cover(px, py);
+                }
+                if k > 0.004 {
+                    self.put(x, y, scale_premul(src, k));
+                }
+            }
+        }
+    }
+
+    /// обводка внутри края; dash > 0 — пунктиром с таким шагом
+    pub fn tilt_ring(&mut self, t: &Tilt, width: f32, col: C, dash: f32) {
+        if col.a() == 0 || self.opacity <= 0.0 {
+            return;
+        }
+        let src = col.fade(self.opacity).premul();
+        let b = self.seen(t.bounds(1.0));
+        for y in b.y..b.bottom() {
+            for x in b.x..b.right() {
+                let (lx, ly) = t.local(x as f32 + 0.5, y as f32 + 0.5);
+                let d = t.dist_local(lx, ly);
+                let mut k = (0.5 - d).clamp(0.0, 1.0) * (d + width + 0.5).clamp(0.0, 1.0);
+                if dash > 0.0 {
+                    // вдоль той стороны, что ближе
+                    let along = if t.w / 2.0 - lx.abs() < t.h / 2.0 - ly.abs() { ly } else { lx };
+                    k *= (((along / dash).rem_euclid(1.0) - 0.5).abs() * dash - dash * 0.22).clamp(0.0, 1.0);
+                }
+                if k > 0.004 {
+                    self.put(x, y, scale_premul(src, k));
+                }
+            }
+        }
+    }
+}
+
 /// Размер буфера в физических пикселях для логического w×h при масштабе вывода `scale`
 /// (1.0, 1.25, 2.0 — из wp_fractional_scale, preferred_scale / 120).
 pub fn phys(w: i32, h: i32, scale: f64) -> (i32, i32) {
@@ -1622,5 +1800,46 @@ mod quick_tests {
         assert!(buf.iter().all(|p| p >> 24 >= 250), "фон остаётся непрозрачным");
         let red = |x: usize| buf[8 * 20 + x] >> 16 & 255;
         assert!(red(4) > red(3) && red(4) < red(7));
+    }
+}
+
+#[cfg(test)]
+mod tilt_tests {
+    use super::*;
+
+    fn draw(t: Tilt) -> Vec<u32> {
+        let mut px = vec![0u32; 100 * 100];
+        Canvas::new(&mut px, 100, 100).tilt(&t, TiltFill::Color(C::hex(0xffffff)), 1.0, None);
+        px
+    }
+
+    /// без наклона — тот же рисунок, что и обычная скруглённая заливка (с точностью до сглаживания)
+    #[test]
+    fn flat_tilt_matches_a_plain_rounded_rect() {
+        let a = draw(Tilt::new(50.0, 50.0, 60.0, 80.0, 15.0, 0.0));
+        let mut b = vec![0u32; 100 * 100];
+        Canvas::new(&mut b, 100, 100).smooth_rect(R::new(20, 10, 60, 80), 15.0, C::hex(0xffffff), C(0), 0.0);
+        let off: u32 = a.iter().zip(&b).map(|(a, b)| (a >> 24).abs_diff(b >> 24)).max().unwrap();
+        assert!(off < 70, "{off}");
+        let area = |v: &[u32]| v.iter().map(|p| (p >> 24) as f32 / 255.0).sum::<f32>();
+        assert!((area(&a) - area(&b)).abs() < 8.0, "{} {}", area(&a), area(&b));
+    }
+
+    /// край под углом сглажен: есть доли, а площадь та же
+    #[test]
+    fn tilted_edge_is_smooth_and_keeps_its_area() {
+        let flat = draw(Tilt::new(50.0, 50.0, 40.0, 56.0, 9.0, 0.0));
+        let turned = draw(Tilt::new(50.0, 50.0, 40.0, 56.0, 9.0, 0.7));
+        let area = |v: &[u32]| v.iter().map(|p| (p >> 24) as f32 / 255.0).sum::<f32>();
+        assert!((area(&flat) - area(&turned)).abs() < 12.0);
+        assert!(turned.iter().filter(|p| !matches!(**p >> 24, 0 | 255)).count() > 60);
+    }
+
+    #[test]
+    fn a_cut_hides_one_side() {
+        let mut px = vec![0u32; 100 * 100];
+        let t = Tilt::new(50.0, 50.0, 60.0, 60.0, 0.0, 0.0);
+        Canvas::new(&mut px, 100, 100).tilt(&t, TiltFill::Color(C::hex(0xffffff)), 1.0, Some(Half { nx: 0.0, ny: -1.0, at: -50.0 }));
+        assert_eq!((px[30 * 100 + 50] >> 24, px[70 * 100 + 50] >> 24), (255, 0));
     }
 }
