@@ -10,7 +10,7 @@ use crate::net::BtDev;
 use crate::quick::{Frame, Roll, FOOT, SWITCH, TITLE};
 use crate::ui::{Act, Cur, Ui};
 use std::cell::{Cell, RefCell};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const ROW: i32 = 68;
 const MORE: i32 = 116;
@@ -32,6 +32,16 @@ pub struct Bt {
     pub(crate) roll: Roll,
     /// что раскрыто, что закрывается и с какого момента
     fold: RefCell<(String, String, Option<Instant>)>,
+}
+
+/// чаще колесо не листает: быстрый прокрут проскакивал плашки, не давая их увидеть
+const PAUSE: Duration = Duration::from_millis(200);
+
+impl Bt {
+    /// прошлая плашка уже показана — можно листать дальше
+    fn ready(&self) -> bool {
+        self.turned.is_none_or(|(at, _)| at.elapsed() >= PAUSE)
+    }
 }
 
 /// знакомые устройства, подключённые первыми
@@ -322,6 +332,9 @@ pub(crate) fn devices(ui: &mut Ui, st: &State, r: R, card: C) {
 impl App {
     /// колесо над плиткой: соседнее устройство, по кругу
     pub(crate) fn bt_step(&mut self, next: bool) {
+        if !self.st.ctl_bt.ready() {
+            return;
+        }
         self.st.ctl_bt.pull = 0.0;
         self.bt_turn(next, if next { 1.0 } else { -1.0 });
     }
@@ -441,6 +454,16 @@ pub(crate) mod tests {
     /// страница на полпути: к соседу или от него
     pub(crate) fn pulled(st: &mut State, by: f32) {
         st.ctl_bt.pull = by;
+    }
+
+    #[test]
+    fn wheel_waits_between_pages() {
+        let mut b = Bt::default();
+        assert!(b.ready());
+        b.turned = Some((Instant::now(), 1.0));
+        assert!(!b.ready());
+        b.turned = Some((Instant::now() - PAUSE, 1.0));
+        assert!(b.ready());
     }
 
     #[test]
