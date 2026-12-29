@@ -30,6 +30,7 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
+    tab("keys", "глобальные бинды", "keys", crate::hotkeys::tab, "бинды, сочетания, горячие клавиши, глобальные сочетания, клавиатура, программы, портал, Discord, OBS"),
 ];
 
 /// «О шелле» внизу списка: сама страница и всё о шелле вкладками сверху неё
@@ -42,7 +43,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 6, 3];
+const GROUPS: &[usize] = &[4, 6, 4];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -63,7 +64,7 @@ pub fn all() -> impl Iterator<Item = &'static Tab> {
 }
 
 fn side_w(w: i32) -> i32 {
-    (w * 24 / 100).clamp(190, 236)
+    (w * 24 / 100).clamp(204, 236)
 }
 
 /// видимая часть страницы — общая для рисования и колеса
@@ -329,7 +330,8 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
             Kind::Pills(v) => v.iter().map(|p| ui.w(PX, &p.0) + 36).sum::<i32>() - 8,
             _ => 0,
         };
-        let below = need > 0 && ui.w(PX, o.name) + need + 48 > w;
+        let icon = if o.icon.is_empty() { 0 } else { 40 };
+        let below = need > 0 && ui.w(PX, o.name) + icon + need + 48 > w;
         // картинки: сколько в ряд и сколько рядов
         let (cols, lines) = match &o.kind {
             Kind::Pics(_, v) => {
@@ -356,7 +358,8 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
         let line = R::new(r.x + 16, r.y, r.w - 32, if below || pics || cursor { LINE } else { h });
         let mut tx = line.x;
         if !o.icon.is_empty() {
-            let c = R::new(line.x - 4, r.cy() - 16, 32, 32);
+            // значок — у подписи: кнопки могли уйти на вторую строку
+            let c = R::new(line.x - 4, if below { line.cy() } else { r.cy() } - 16, 32, 32);
             let glyph = hikari_px::glyphs::has_icon(o.icon);
             if !glyph && ui.ic.has_app(o.icon) {
                 ui.app_icon(o.icon, c.x + 2, c.y + 2, 28, 1.0);
@@ -1389,6 +1392,34 @@ mod tests {
         // открытая раньше старая вкладка не оставляет окно пустым
         st.stab = "media";
         assert!(zones(&st, 800, 600).contains(&Act::SPreset(0)));
+    }
+
+    #[test]
+    fn shortcuts_of_apps_wait_for_keys() {
+        use crate::hotkeys::HotAct;
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "keys";
+        st.apps = vec![crate::icons::App { id: "discord".into(), name: "Discord".into(), icon: "discord".into(), ..Default::default() }];
+        // пока не прочитано — пусто, без ложной подсказки
+        assert!(!zones(&st, 899, 848).iter().any(|a| matches!(a, Act::Hot(_))));
+        st.hotkeys.list = Some(crate::hotkeys::tests::sample());
+        let wait = |app: &str, id: &str| Act::Hot(HotAct::Hear(app.into(), id.into()));
+        for (w, h) in [(899, 848), (640, 420)] {
+            let z = zones(&st, w, h);
+            assert!(z.contains(&wait("discord", "deafen")) && z.contains(&wait("discord", "mute")));
+            assert!(!z.contains(&Act::Hot(HotAct::Clear)));
+        }
+        // снять можно то, что назначено
+        st.hotkeys.hear = Some(("discord".into(), "mute".into()));
+        assert!(!zones(&st, 899, 847).contains(&Act::Hot(HotAct::Clear)));
+        st.hotkeys.hear = Some(("discord".into(), "deafen".into()));
+        st.hotkeys.held.ctrl = true;
+        st.hotkeys.oops = Some("Ctrl + F9 уже занято: OBS Studio, начать запись".into());
+        for light in [false, true] {
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            assert!(zones(&st, 900, 700).contains(&Act::Hot(HotAct::Clear)));
+        }
     }
 
     #[test]

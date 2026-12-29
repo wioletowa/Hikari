@@ -621,6 +621,11 @@ const PAIRS: &[(&str, &str)] = &[
     // ── блокировка ──
     ("пароль", "password"),
     ("введите пароль", "enter password"),
+    ("глобальные бинды", "global binds"),
+    ("клавиши…", "press keys…"),
+    ("назначить", "assign"),
+    ("сочетания хранит dconf, а он не установлен", "shortcuts are stored in dconf, which is not installed"),
+    ("ни одна программа ещё не просила глобальных сочетаний", "no app has asked for global shortcuts yet"),
     ("атмосфера на столе", "desktop atmosphere"),
     ("проверяю…", "checking…"),
     // ── меню окна ──

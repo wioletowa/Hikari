@@ -93,6 +93,7 @@ mod ipc;
 mod island;
 mod islnew;
 mod jobs;
+mod hotkeys;
 mod keys;
 mod launcher;
 mod launchnew;

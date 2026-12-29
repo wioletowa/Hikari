@@ -65,6 +65,12 @@ impl App {
             }
             return;
         }
+        if let Act::Hot(a) = a {
+            if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
+                self.hot_click(a);
+            }
+            return;
+        }
         if let Act::Sound(a) = a {
             if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {
                 self.sound_click(a, sid, zone);

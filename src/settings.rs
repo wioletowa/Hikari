@@ -598,6 +598,7 @@ impl App {
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         self.connect_discovery_reset();
         self.st.flow_ui.leave_page();
+        self.hot_stop();
         self.dismiss_notif_test();
         for id in self.find(&SKind::Settings) {
             self.destroy(id);
@@ -786,6 +787,8 @@ impl App {
         if self.st.stab != "flow" { self.st.flow_ui.leave_page(); }
         self.sound_sync();
         self.shelf_demo_sync();
+        self.hot_stop();
+        self.hot_refresh();
         if self.st.stab == "config" {
             self.bak_refresh();
         }
@@ -798,7 +801,7 @@ impl App {
     }
 
     pub fn settings_key(&mut self, e: &KeyEvent) {
-        if self.flow_key(e) { return; }
+        if self.hot_key(e) || self.flow_key(e) { return; }
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
         }

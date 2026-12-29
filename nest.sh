@@ -183,6 +183,10 @@ input {
 }
 screenshot-path null
 spawn-at-startup "sh" "-c" "echo \$\$ >'$nest/shell.pid'; RUST_BACKTRACE=1 exec '$bin' >>'$nest/shell.log' 2>&1"
+debug {
+    // свои имена на своей шине (dbus-run-session): без них портал не отдаёт сочетания и запись экрана
+    dbus-interfaces-in-non-session-instances
+}
 binds {
     Mod+Shift+F8 repeat=false {
         press { spawn "$bin" "annotate" "press"; }

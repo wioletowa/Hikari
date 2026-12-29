@@ -266,6 +266,7 @@ impl App {
                     || matches!(k, SKind::Widget(id) if batteries.contains(id)));
             }
             Msg::Pam(ok) => self.on_pam(ok),
+            Msg::Hotkeys(list) => self.hot_ready(list),
             Msg::WhResults(gen, r) => self.wh_results(gen, r),
             Msg::WhThumb(gen, id, img) => self.wh_thumb(gen, id, img),
             Msg::WhApplied(r) => self.wh_applied(r),

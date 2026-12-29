@@ -343,6 +343,10 @@ impl KeyboardHandler for App {
         _: &[Keysym],
     ) {
         self.kb_surf = self.surf_of(surface);
+        // пока окно было не в фокусе, программа могла попросить новое сочетание
+        if self.kb_surf.and_then(|s| self.surf_kind(s)) == Some(SKind::Settings) {
+            self.hot_refresh();
+        }
     }
     fn leave(
         &mut self,
@@ -357,6 +361,7 @@ impl KeyboardHandler for App {
             self.kb_surf = None;
             // клавиатура ушла от шелла: отпускания Shift и прочих он уже не увидит — не держать
             // их «нажатыми» (иначе виджеты тянутся без магнитов)
+            self.hot_stop();
             let was_shift=self.mods.shift;
             self.mods = Modifiers::default();
             if was_shift && self.st.editing { self.widget_editor_modifiers_changed(); }
@@ -419,6 +424,7 @@ impl KeyboardHandler for App {
     ) {
         let changed = self.mods.shift != m.shift;
         self.mods = m;
+        self.hot_mods();
         if changed && self.st.editing {
             self.widget_editor_modifiers_changed();
         }
@@ -541,6 +547,9 @@ impl Dispatch<frac::WpFractionalScaleV1, u32> for App {
         }
     }
 }
+
+pub(crate) type HushManager = ksi_mgr::ZwpKeyboardShortcutsInhibitManagerV1;
+pub(crate) type Hush = ksi::ZwpKeyboardShortcutsInhibitorV1;
 
 impl Dispatch<ksi_mgr::ZwpKeyboardShortcutsInhibitManagerV1, ()> for App {
     fn event(
