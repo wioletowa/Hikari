@@ -982,15 +982,14 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
     match k.key {
         "vol" => {
             let a = &st.audio;
-            let swap = digits(ui, st, false);
+            let swap = digits(ui, st);
             let f = flow(ui, st, false, a.volume as f32, a.muted);
             return level(ui, r, ["music", "note_off"], f, swap, Act::CtlVol);
         }
         "bright" => {
-            let swap = digits(ui, st, true);
             let v = st.leds.bright.unwrap_or(0.0);
             let f = flow(ui, st, true, v, false);
-            return level(ui, r, ["sun", "sun"], f, swap, Act::CtlBright);
+            return level(ui, r, ["sun", "sun"], f, 0.0, Act::CtlBright);
         }
         "profile" if k.w == 2 => return profile(ui, st, r, "profile", p.tile),
         _ => {}
@@ -1116,7 +1115,7 @@ impl Face {
     }
 }
 
-/// Ползунок трогают: на месте его значка — число. Держится, пока ведут, и ещё секунду после
+/// Ползунок трогают: у громкости на месте значка — число. Держится, пока ведут, и ещё секунду после
 #[derive(Clone, Copy, Debug)]
 pub struct Touch {
     bright: bool,
@@ -1148,9 +1147,9 @@ pub fn on_icon(r: R, y: f64) -> bool {
     y >= (r.bottom() - r.w * 2 / 5 - 32) as f64
 }
 
-/// доля числа вместо значка сейчас; пока меняется, просит кадры
-fn digits(ui: &mut Ui, st: &State, bright: bool) -> f32 {
-    let Some(c) = st.ctl_touch.filter(|c| c.bright == bright) else {
+/// доля числа вместо значка громкости сейчас; пока меняется, просит кадры
+fn digits(ui: &mut Ui, st: &State) -> f32 {
+    let Some(c) = st.ctl_touch.filter(|c| !c.bright) else {
         return 0.0;
     };
     let (k, done) = c.mix(Instant::now());
@@ -1217,6 +1216,21 @@ fn flow(ui: &mut Ui, st: &State, bright: bool, v: f32, muted: bool) -> (f32, f32
     (f.v, f.off)
 }
 
+/// на столько градусов поворачиваются лучи солнца от нуля до полной яркости
+const SPIN: f32 = 240.0;
+
+/// солнце яркости: лучи крутятся вслед за ползунком, вверх — по часовой. rad — до конца луча
+fn sun(ui: &mut Ui, r: R, rad: f32, v: f32, ink: C) {
+    let (cx, cy) = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+    crate::smooth::line(ui, (cx, cy), (cx, cy), rad * 1.08, ink);
+    let w = rad * 0.16;
+    for i in 0..8 {
+        let a = (i as f32 * 45.0 + v * SPIN).to_radians();
+        let at = |k: f32| (cx + a.sin() * rad * k, cy - a.cos() * rad * k);
+        crate::smooth::line(ui, at(0.79), at(0.92), w, ink);
+    }
+}
+
 /// стоячий ползунок: заливка снизу, внизу значок, который на время уступает место числу (swap).
 /// Значок и число двухцветные: на заливке — цвет для неё, выше края заливки — для плитки
 fn level(ui: &mut Ui, r: R, icons: [&str; 2], (v, off): (f32, f32), swap: f32, act: Act) {
@@ -1251,6 +1265,11 @@ fn level(ui: &mut Ui, r: R, icons: [&str; 2], (v, off): (f32, f32), swap: f32, a
             continue;
         }
         ui.cv.push_clip(half);
+        if icons[0] == "sun" {
+            sun(ui, ir, is as f32 * 0.55, v, ink);
+            ui.cv.pop_clip();
+            continue;
+        }
         for (icon, k) in [(icons[0], 1.0 - off), (icons[1], off)] {
             if k * (1.0 - swap) > 0.0 {
                 icon_mid(ui, ir, icon, s, ink.fade(k * (1.0 - swap)));
@@ -1843,6 +1862,13 @@ pub(crate) mod tests {
         st.audio.volume = 0.2;
         st.ctl_fill.set([None; 2]);
         paint(&st, "cut");
+        // солнце яркости: лучи повёрнуты на своё для каждой высоты, числа нет
+        for (v, held) in [(0.0, false), (0.22, true), (0.5, true), (0.55, true), (0.6, true), (1.0, true)] {
+            st.leds.bright = Some(v);
+            st.ctl_fill.set([None; 2]);
+            st.ctl_touch = Some(Touch { bright: true, since, last: now, held });
+            paint(&st, &format!("sun-{:.0}", v * 100.0));
+        }
         crate::btsheet::tests::fill(&mut st);
         let z = paint(&st, "bt");
         assert!(z.iter().any(|x| x.0 == Act::Ctl(CtlAct::BtKnob)));
