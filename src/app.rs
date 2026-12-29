@@ -107,8 +107,10 @@ pub enum SKind {
     DockDrag,
     /// полоса у верхнего края над полноэкранным окном: подержать курсор — бар поверх (peek.rs)
     PeekEdge,
-    /// полоска между краем экрана и плавающим баром: задержать курсор — откроется полка (shelf_call.rs)
-    ShelfEdge,
+    /// веер полки в углу монитора (shelf.rs, fan.rs)
+    Shelf,
+    /// ловец щелчков мимо раскрытой полки
+    ShelfCatch,
     /// снегопад на столе: одна поверхность на монитор (snow.rs)
     Snow,
     /// оверлей скриншота: замороженный экран, одна поверхность на монитор (snap.rs)
@@ -592,8 +594,6 @@ pub struct State {
     /// рабочий стол (desk.rs)
     pub desk: crate::desk::Desk,
     pub shelf: crate::shelf::Shelf,
-    /// сценка «как пользоваться полкой» в настройках (shelf_demo.rs)
-    pub shelf_demo: crate::shelf_demo::Demo,
     /// виджеты-таймеры (timer.rs): состояние по id и когда крутили колесо (разгон шага)
     pub timers: HashMap<u32, crate::timer::Timer>,
     /// вкладка калькулятора (calc.rs): выражение и история
@@ -1082,7 +1082,6 @@ impl State {
             bt_shown: Default::default(),
             procs: Default::default(),
             shelf: Default::default(),
-            shelf_demo: Default::default(),
             desk: Default::default(),
             timers: crate::timer::load(),
             calc: crate::calc::Calc::load(),

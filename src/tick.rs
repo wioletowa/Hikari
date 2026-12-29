@@ -98,8 +98,6 @@ impl App {
             Some((step, _)) => ms.min(step),
             None => ms,
         };
-        // полка наливает файл, пока идёт конвертация: рябь и уровень — той же дюжиной кадров
-        let ms = if self.shelf_pours() { ms.min(80) } else { ms };
         Duration::from_millis(self.st.photo.next_ms(ms))
     }
 
@@ -161,7 +159,6 @@ impl App {
         // settings_changed) — подхватить; на паузе — кадр под новый размер
         self.fxprev_sync();
         self.fxprev_fit();
-        self.shelf_demo_sync();
         let now = Instant::now();
         // старт позади (конфиги, темы значков, шрифты, все модули) или окно закрыто полминуты
         // назад: их код больше не исполняется — из памяти; нужное вернётся из кеша страниц
@@ -223,11 +220,6 @@ impl App {
                 SKind::WallClock => wall,
                 _ => false,
             });
-        }
-        if self.shelf_pours() {
-            if let Some(id) = self.find_on(&SKind::Bar, self.st.shelf.out()) {
-                self.mark(id);
-            }
         }
         if now.duration_since(self.last_sample) >= Duration::from_millis(990) {
             self.last_sample = now;

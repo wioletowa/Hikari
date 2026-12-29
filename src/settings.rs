@@ -73,7 +73,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "экран",
         &[
-            tab("shelf", "полка", "menu", crate::shelf::tab, "полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
+            tab("shelf", "полка", "menu", crate::shelfnew::old_tab, "полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
         ],
     ),
     (
@@ -676,7 +676,6 @@ impl App {
     pub fn tab_probe(&mut self) {
         if self.st.stab != "flow" { self.st.flow_ui.leave_page(); }
         self.sound_sync();
-        self.shelf_demo_sync();
         if self.st.stab == "config" {
             self.bak_refresh();
         }

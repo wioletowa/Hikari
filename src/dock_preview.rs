@@ -203,6 +203,23 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
                 }
             }
         }
+        // экран, а в углу его — веер
+        "shelf_corner" => {
+            let w = (r.w - 24).min(r.h * 8 / 5).max(24);
+            let scr = R::new(r.x + (r.w - w) / 2, r.y + 10, w, r.h - 20);
+            blob(ui, scr, 8, t.bg.alpha(1.0));
+            let c = crate::cardfan::Corner::of(v);
+            let (cx, cy) = (if c.right { scr.right() } else { scr.x } as f32, if c.bottom { scr.bottom() } else { scr.y } as f32);
+            ui.cv.push_clip(scr);
+            for th in [14.0f32, 45.0, 76.0] {
+                let (s, co) = th.to_radians().sin_cos();
+                let (x, y) = (cx + if c.right { -co } else { co } * 18.0, cy + if c.bottom { -s } else { s } * 18.0);
+                let card = crate::gfx::Tilt::new(x, y, 13.0, 18.0, 4.0, c.rot(th));
+                ui.cv.tilt(&card, crate::gfx::TiltFill::Color(ink), 1.0, None);
+                ui.cv.tilt_ring(&card, 1.2, t.bg.alpha(1.0), 0.0);
+            }
+            ui.cv.pop_clip();
+        }
         // верх экрана и бар на нём: во всю ширину, плашкой, частями, островком
         "bar_shape" => {
             let w = (r.w - 24).min(r.h * 8 / 5).max(24);

@@ -376,11 +376,6 @@ fn plate(ui: &mut Ui, set: &Settings, r: R) {
     ui.cv.round_box(r, &shape);
 }
 
-/// скругление плашки для полки: из него она раздувается и в него же садится
-fn rest_round(s: &Settings) -> i32 {
-    round_px(s).clamp(2, H / 2)
-}
-
 /// подложка модуля под мышью или с открытым окошком
 fn hot_plate(ui: &mut Ui, r: R) {
     let c = ui.t.surface_hi.alpha(1.0);
@@ -410,7 +405,7 @@ fn hot_of(m: &str) -> Option<(i32, &'static str)> {
 pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let t = ui.t;
     let set = &st.set;
-    // нижний бар с полкой лежит у дна поверхности, а не у её верха (shelf.rs)
+    // бар лежит там, куда его сдвинули (появление у нижнего края)
     let by = ui.cv.oy;
     if crate::island::on(set) {
         return Some(crate::island::draw_bar(ui, st, out, w, h));
@@ -585,117 +580,42 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         }
         _ => (w / 2 - gw / 2).clamp(x0, (x1 - gw).max(x0)),
     };
-    // место от середины до конца бара; «стоп» записи остаётся на виду
-    let ends = if split { 2 * pad_l.max(pad_r) } else { pad_l.max(pad_r) };
     let pc = (pad_l + pad_r) / 2;
     let plate_l = (cx - pc).max(if left_end > pad_l { left_end + pad_l + APART } else { 0 });
     let plate_r = (cx + gw + pc).min(if right_start < w - pad_r { right_start - pad_r - APART } else { w });
-    let middle = if gw > 0 { (plate_l, plate_r) } else { (w / 2, w / 2) };
-    st.shelf.sit(out, middle, w, w / 2 - ends - rec - 4, rest_round(set));
-    // открыта полка: модули, что заходят на её место, уезжают вместе со средними
-    let (left_all, right_all) = (left_end, right_modules);
-    let (mut left_end, mut right_modules, mut right_start) = (left_end, right_modules, right_start);
-    if let Some(hole) = st.shelf.hole(out) {
-        let (l, r) = (l_mods, r_mods);
-        let lim = w / 2 - hole;
-        let end = |n: usize| row(ui, st, out, &mut l[..n].iter(), pad_l, 1, false, tw(0, tw_now));
-        left_end = fits(l.len(), lim - if split { pad_l } else { 0 }, end);
-        let lim = w / 2 + hole + if split { pad_r } else { 0 };
-        let end = |n: usize| {
-            let x = row(ui, st, out, &mut r.iter().rev().take(n), w - pad_r, -1, false, tw(2, tw_now));
-            rec + rec_gap(x < w - pad_r) - x
-        };
-        right_start = -fits(r.len(), -lim, end);
-        right_modules = right_start + rec;
-        right_modules += rec_gap(right_modules < w - pad_r);
-    }
-    // докуда видны группы, пока модули уезжают и возвращаются
-    let (mut left_vis, mut right_vis, mut start_vis) = (left_all, right_all, right_start);
-    if st.shelf.hole(out).is_some() {
-        if split {
-            left_vis = st.shelf.regrow(left_end, left_all, |from, _| w / 2 + from - 2 - pad_l);
-        }
-        if split || rec > 0 {
-            let own = rec + rec_gap(true);
-            let stop = |_, to: i32| if split { w / 2 + to + 2 + pad_r + own } else { 0 };
-            right_vis = st.shelf.regrow(right_modules, right_all, stop);
-            start_vis = right_vis - rec - rec_gap(right_vis < w - pad_r);
-        }
-    }
-    let rec_x = start_vis.max(0);
+    let rec_x = right_start.max(0);
     if split {
         // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
         let mut parts = vec![];
-        if left_vis > pad_l {
-            parts.push(R::new(0, 0, left_vis + pad_l, th));
+        if left_end > pad_l {
+            parts.push(R::new(0, 0, left_end + pad_l, th));
         }
-        // место средней плашки — полке: открытая раздувает её сама (shelf.rs)
-        if gw > 0 && st.shelf.hole(out).is_none() {
+        if gw > 0 {
             parts.push(R::new(plate_l, 0, (plate_r - plate_l).max(0), th));
         }
-        if start_vis < w - pad_r {
-            let l = start_vis - pad_r;
+        if right_start < w - pad_r {
+            let l = right_start - pad_r;
             parts.push(R::new(l, 0, w - l, th));
         }
-        let oy = ui.cv.oy;
-        ui.cv.oy = by;
         for p in parts {
             plate(ui, set, p);
             ui.zone(p, Act::BarBg, Cur::Default);
         }
-        ui.cv.oy = oy;
     }
-    // ряд целиком; ушедшая под полку часть — отдельно, со сдвигом
-    let mut side = |keep: R, gone: R, cut: bool, right: bool| {
-        let draw = |ui: &mut Ui| {
-            if right {
-                row(ui, st, out, &mut r_mods.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
-            } else {
-                row(ui, st, out, &mut l_mods.iter(), pad_l, 1, true, tw(0, tw_now));
-            }
-        };
-        if !cut {
-            return draw(ui);
-        }
-        ui.cv.push_clip(keep);
-        draw(ui);
-        ui.cv.pop_clip();
-        if let Some(dy) = st.shelf.lift(out) {
-            let dy = if low(set) { -dy } else { dy };
-            ui.cv.push_clip(gone);
-            ui.cv.oy += dy;
-            draw(ui);
-            ui.cv.oy -= dy;
-            ui.cv.pop_clip();
-        }
-    };
-    side(R::new(0, -H, left_end + 1, 3 * H), R::new(left_end + 1, 0, (left_vis - left_end - 1).max(0), H), left_end < left_all, false);
-    side(
-        R::new(right_modules - 1, -H, w - right_modules + 1 + SHADE, 3 * H),
-        R::new(right_vis, 0, (right_modules - 1 - right_vis).max(0), H),
-        right_modules > right_all,
-        true,
-    );
+    row(ui, st, out, &mut l_mods.iter(), pad_l, 1, true, tw(0, tw_now));
+    row(ui, st, out, &mut r_mods.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
     if let Some(label) = recording {
         crate::record::stop_button(ui, R::new(rec_x, 0, rec.min(w - rec_x), H - 1), &label);
     }
-    let deep = st.shelf.floor(out);
-    ui.cv.push_clip(R::new(x0, if low(set) { H - deep } else { 0 }, (x1 - x0).max(0), deep));
-    // открыта полка — середина уезжает за край экрана, уступая место файлам
-    if let Some(dy) = st.shelf.lift(out) {
-        let dy = if low(set) { -dy } else { dy };
-        ui.cv.oy += dy;
-        row(ui, st, out, &mut c_mods.iter(), cx, 1, true, ctw);
-        ui.cv.oy -= dy;
-    }
-    ui.anim |= st.shelf.live(out);
+    ui.cv.push_clip(R::new(x0, 0, (x1 - x0).max(0), H));
+    row(ui, st, out, &mut c_mods.iter(), cx, 1, true, ctw);
     ui.cv.pop_clip();
     // модули ловят мышь на всю высоту бара — и у самого края экрана, и на нижней линии;
     // рисуются они как раньше, растягиваются только зоны
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
         z.r = R::new(z.r.x, by, z.r.w, th + SHADE);
     }
-    reach(ui, false, w, left_vis > pad_l, start_vis < w - pad_r);
+    reach(ui, false, w, left_end > pad_l, right_start < w - pad_r);
     ui.cv.oy = by;
     None
 }
@@ -775,18 +695,6 @@ fn middle_of(list: &[String], room: i32, mut len: impl FnMut(&[String]) -> i32) 
         n -= 1;
     }
     &list[..n]
-}
-
-/// край группы, если оставить столько первых модулей, сколько кончается не дальше lim (end — край
-/// первых n)
-fn fits(n: usize, lim: i32, mut end: impl FnMut(usize) -> i32) -> i32 {
-    for k in (1..=n).rev() {
-        let e = end(k);
-        if e <= lim {
-            return e;
-        }
-    }
-    end(0)
 }
 
 /// ряд модулей от x0 в сторону dir (1 — вправо, -1 — влево). Разделитель — только между двумя
@@ -1899,7 +1807,6 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let t = ui.t;
     let set = &st.set;
     let split = split(set);
-    let right = set.bar_pos == "right";
     let flush = strip(set) || (far(set) && !set.bar_float);
     // длина плашки: тень — снизу и сбоку, поверхность длиннее на неё
     let len = if flush { h } else { h - SHADE };
@@ -1998,50 +1905,20 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         }
         _ => (len / 2 - gh / 2).clamp(y0, (y1 - gh).max(y0)),
     };
-    let ends = if split { 2 * pad_t.max(pad_b) } else { pad_t.max(pad_b) };
     let pc = (pad_t + pad_b) / 2;
     let plate_a = (cy - pc).max(if top_end > pad_t { top_end + pad_t + APART } else { 0 });
     let plate_b = (cy + gh + pc).min(if bot_start < len - pad_b { bot_start - pad_b - APART } else { len });
-    let middle = if gh > 0 { (plate_a, plate_b) } else { (len / 2, len / 2) };
-    st.shelf.sit(out, middle, len, len / 2 - ends - rec_h - 4, rest_round(set));
-    // открыта полка: модули, что заходят на её место, уезжают вместе со средними
-    let (top_all, bot_all) = (top_end, bottom_edge - rh);
-    let (mut top_end, mut bot_modules, mut bot_start) = (top_end, bot_all, bot_start);
-    if let Some(hole) = st.shelf.hole(out) {
-        let (l, r) = (l_mods, r_mods);
-        let lim = len / 2 - hole - if split { pad_t } else { 0 };
-        top_end = fits(l.len(), lim, |n| col(ui, st, out, &mut l[..n].iter(), pad_t, 1, false, th(0, th_now)));
-        let lim = len / 2 + hole + if split { pad_b } else { 0 };
-        bot_start = -fits(r.len(), -lim, |n| {
-            let y = col(ui, st, out, &mut r.iter().rev().take(n), bottom_edge, -1, false, th(2, th_now));
-            rec_h + rec_gap(y < bottom_edge) - y
-        });
-        bot_modules = bot_start + rec_h;
-        bot_modules += rec_gap(bot_modules < bottom_edge);
-    }
-    let (mut top_vis, mut bot_vis, mut start_vis) = (top_all, bot_all, bot_start);
-    if st.shelf.hole(out).is_some() {
-        if split {
-            top_vis = st.shelf.regrow(top_end, top_all, |from, _| len / 2 + from - 2 - pad_t);
-        }
-        if split || rec {
-            let own = rec_h + rec_gap(true);
-            let stop = |_, to: i32| if split { len / 2 + to + 2 + pad_b + own } else { 0 };
-            bot_vis = st.shelf.regrow(bot_modules, bot_all, stop);
-            start_vis = bot_vis - rec_h - rec_gap(bot_vis < bottom_edge);
-        }
-    }
     if split {
         // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
         let mut parts = vec![];
-        if top_vis > pad_t {
-            parts.push(R::new(0, 0, deep_all, top_vis + pad_t));
+        if top_end > pad_t {
+            parts.push(R::new(0, 0, deep_all, top_end + pad_t));
         }
-        if gh > 0 && st.shelf.hole(out).is_none() {
+        if gh > 0 {
             parts.push(R::new(0, plate_a, deep_all, (plate_b - plate_a).max(0)));
         }
-        if start_vis < len - pad_b {
-            let a = start_vis - pad_b;
+        if bot_start < len - pad_b {
+            let a = bot_start - pad_b;
             parts.push(R::new(0, a, deep_all, len - a));
         }
         for p in parts {
@@ -2049,54 +1926,19 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             ui.zone(p, Act::BarBg, Cur::Default);
         }
     }
-    let mut side = |keep: R, gone: R, cut: bool, bottom: bool| {
-        let draw = |ui: &mut Ui| {
-            if bottom {
-                col(ui, st, out, &mut r_mods.iter().rev(), bottom_edge, -1, true, th(2, th_now));
-            } else {
-                col(ui, st, out, &mut l_mods.iter(), pad_t, 1, true, th(0, th_now));
-            }
-        };
-        if !cut {
-            return draw(ui);
-        }
-        ui.cv.push_clip(keep);
-        draw(ui);
-        ui.cv.pop_clip();
-        if let Some(dx) = st.shelf.lift(out) {
-            let dx = if right { -dx } else { dx };
-            ui.cv.push_clip(gone);
-            ui.cv.ox += dx;
-            draw(ui);
-            ui.cv.ox -= dx;
-            ui.cv.pop_clip();
-        }
-    };
-    side(R::new(-deep_all, 0, 3 * deep_all, top_end + 1), R::new(0, top_end + 1, deep_all, (top_vis - top_end - 1).max(0)), top_end < top_all, false);
-    side(
-        R::new(-deep_all, bot_modules - 1, 3 * deep_all, len - bot_modules + 1 + SHADE),
-        R::new(0, bot_vis, deep_all, (bot_modules - 1 - bot_vis).max(0)),
-        bot_modules > bot_all,
-        true,
-    );
+    col(ui, st, out, &mut l_mods.iter(), pad_t, 1, true, th(0, th_now));
+    col(ui, st, out, &mut r_mods.iter().rev(), bottom_edge, -1, true, th(2, th_now));
     if rec {
-        vstop(ui, x0, start_vis.max(0));
+        vstop(ui, x0, bot_start.max(0));
     }
-    let deep = st.shelf.floor(out) + deep_all - H;
-    ui.cv.push_clip(R::new(if right { deep_all - deep } else { 0 }, y0, deep, (y1 - y0).max(0)));
-    if let Some(dx) = st.shelf.lift(out) {
-        let dx = if right { -dx } else { dx };
-        ui.cv.ox += dx;
-        col(ui, st, out, &mut c_mods.iter(), cy, 1, true, cth);
-        ui.cv.ox -= dx;
-    }
-    ui.anim |= st.shelf.live(out);
+    ui.cv.push_clip(R::new(0, y0, deep_all, (y1 - y0).max(0)));
+    col(ui, st, out, &mut c_mods.iter(), cy, 1, true, cth);
     ui.cv.pop_clip();
     // модули ловят мышь на всю толщину бара — и у самого края экрана, и на линии
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
         z.r = R::new(bx, z.r.y, deep_all + SHADE, z.r.h);
     }
-    reach(ui, true, len, top_vis > pad_t, start_vis < len - pad_b);
+    reach(ui, true, len, top_end > pad_t, bot_start < len - pad_b);
 }
 
 /// высота кнопки «стоп» записи экрана в боковом баре
@@ -2840,11 +2682,6 @@ impl App {
             // mk считает верх по отступу сверху, а у нижнего бара он снизу
             s.margin = p.origin;
             s.applied = p.origin;
-            // бар пересоздан (поднят над полноэкранным) при открытой полке
-            if p.extra > 0 {
-                s.layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
-                s.layer.commit();
-            }
         }
     }
 
@@ -2855,14 +2692,7 @@ impl App {
         let s = &self.st.set;
         let (m, side, th) = geo_on(s, ow, oh);
         let edge = edge(s);
-        // открыта полка: бар толще вглубь экрана, место у окон при этом прежнее (bar_excl)
-        let extra = self.st.shelf.extra(out);
-        let th = th + extra;
-        let key = format!(
-            "{} {edge} {m} {side} {} {ow} {oh} +{extra}",
-            if crate::island::on(s) { "island" } else { "bar" },
-            th - extra
-        );
+        let key = format!("{} {edge} {m} {side} {th} {ow} {oh}", if crate::island::on(s) { "island" } else { "bar" });
         let (anchor, margin, size, origin) = match edge {
             "bottom" => (
                 Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
@@ -2895,14 +2725,12 @@ impl App {
             size,
             origin,
             key,
-            extra,
         }
     }
 
     /// форма бара сменилась (настройки, размер монитора): поверхность меняется на месте, не
     /// пересоздаётся — у niri бар остаётся первым и не уступает место доку сбоку
     pub fn sync_bar(&mut self) {
-        use smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity;
         let mut moved = false;
         for id in self.find(&SKind::Bar) {
             let out = self
@@ -2921,19 +2749,10 @@ impl App {
             // бар ↔ островок: прежний рассыпается, новый проявляется (ниже, sync_bar_outputs) —
             // а не перекраивается на месте рывком
             if s.anchor_side.split(' ').next() != p.key.split(' ').next() {
-                self.shelf_reset();
                 self.close(id);
                 moved = true;
                 continue;
             }
-            // только наросла или убралась полка: сам бар на месте, соседям двигаться незачем
-            let base = |k: &str| k.rsplit_once(" +").map(|x| x.0.to_string());
-            let only_shelf = base(&s.anchor_side) == base(&p.key);
-            s.layer.set_keyboard_interactivity(if p.extra > 0 {
-                KeyboardInteractivity::OnDemand
-            } else {
-                KeyboardInteractivity::None
-            });
             s.anchor_side = p.key;
             s.layer.set_anchor(p.anchor);
             s.layer.set_size(p.size.0 as u32, p.size.1 as u32);
@@ -2944,9 +2763,8 @@ impl App {
             s.margin = p.origin;
             s.applied = p.origin;
             s.dirty = true;
-            moved |= !only_shelf;
+            moved = true;
         }
-        self.dock_relayer();
         if moved {
             self.sync_bar_outputs();
             // всё, что встаёт рядом с баром, — на новое место
@@ -2986,7 +2804,7 @@ impl App {
                 _ => {}
             }
         }
-        self.shelf_follow();
+        self.shelf_sync();
     }
 
     /// niri раздаёт место по порядку создания: пересозданный бар (островок и обратно, автоскрытие)
@@ -3114,8 +2932,6 @@ struct BarPlace {
     size: (i32, i32),
     origin: (i32, i32),
     key: String,
-    /// на сколько бар толще обычного из-за полки
-    extra: i32,
 }
 
 /// бар на экране out (barOutputs = list, present — экраны сейчас): список пуст — везде; ни одного

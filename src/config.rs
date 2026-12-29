@@ -677,14 +677,13 @@ pub struct Settings {
     pub smart_pause_delay: f32,
     /// PiP на всех столах (pip.rs): окно «картинка в картинке» переезжает на стол в фокусе
     pub pip_follow: bool,
-    /// полка под баром (shelf.rs): включена, закрывается сама, когда курсор ушёл, открывается после
+    /// полка — веер из угла экрана (shelf.rs): включена, закрывается сама, когда курсор ушёл, открывается после
     /// записи видео, качество конвертации (low|mid|high)
     pub shelf: bool,
     pub shelf_autoclose: bool,
     pub shelf_clip_open: bool,
-    /// открывать без бинда: средней кнопкой по бару; задержав курсор у середины края
-    pub shelf_middle: bool,
-    pub shelf_hover: bool,
+    /// угол веера: br | bl | tr | tl
+    pub shelf_corner: String,
     pub shelf_quality: String,
     /// куда складывать картинки, брошенные из браузера; пусто — «Загрузки»
     pub shelf_dir: String,
@@ -1107,8 +1106,7 @@ impl Default for Settings {
             shelf: true,
             shelf_autoclose: true,
             shelf_clip_open: false,
-            shelf_middle: false,
-            shelf_hover: false,
+            shelf_corner: "br".into(),
             shelf_quality: "mid".into(),
             shelf_dir: String::new(),
             media_viz: "bars".into(),
@@ -1384,6 +1382,7 @@ impl Settings {
         pick(&mut self.jobs_color, &["accent", "accent2", "text"]);
         pick(&mut self.dock_anim, &["magnify", "none"]);
         pick(&mut self.shelf_quality, &["mid", "low", "high"]);
+        pick(&mut self.shelf_corner, &["br", "bl", "tr", "tl"]);
         pick(&mut self.dock_dot_style, &["squares", "dot", "line"]);
         pick(&mut self.dock_bg, &["glass", "solid", "none"]);
         pick(&mut self.dock_shape, &["pixel", "steps", "round"]);

@@ -99,7 +99,6 @@ impl App {
                 }
             }
             SKind::PeekEdge => self.peek_edge(false),
-            SKind::ShelfEdge => self.peek_bar(false),
             SKind::Bar | SKind::Popup | SKind::Menu => self.peek_bar(false),
             _ => {}
         }
@@ -124,13 +123,19 @@ impl App {
             self.snap_on_pointer(sid, e);
             return;
         }
-        // полку зовут мышью: средней кнопкой по бару или задержав курсор у края
-        if self.shelf_call(sid, e) {
-            return;
-        }
-        // полка — часть бара: своё место в нём она разбирает сама
-        if self.shelf_pointer(sid, e) {
-            return;
+        // веер разбирает мышь сам
+        match self.surf_kind(sid) {
+            Some(SKind::Shelf) => {
+                self.shelf_pointer(sid, e);
+                return;
+            }
+            Some(SKind::ShelfCatch) => {
+                if matches!(e.kind, PointerEventKind::Press { .. }) {
+                    self.shelf_close();
+                }
+                return;
+            }
+            _ => {}
         }
         let (x, y) = e.position;
         match e.kind {
@@ -145,7 +150,6 @@ impl App {
                 }
                 match self.surf_kind(sid) {
                     Some(SKind::PeekEdge) => self.peek_edge(true),
-                    Some(SKind::ShelfEdge) => self.peek_bar(true),
                     Some(SKind::Bar | SKind::Popup | SKind::Menu) => self.peek_bar(true),
                     // бар и док у одного нижнего края: ловец дока лежит поверх полосы бара и
                     // поднимает оба; док под курсором держит поднятый бар
@@ -890,7 +894,7 @@ impl App {
                 self.notes_key(id, e);
             }
             Some(SKind::Desk) => self.desk_key(e),
-            Some(SKind::Bar) => self.shelf_key(e),
+            Some(SKind::Shelf) => self.shelf_key(e),
             Some(SKind::Annotate) => self.annotate_key(e),
             Some(SKind::Snap) => {
                 self.snap_key(e);

@@ -29,7 +29,7 @@ pub struct Peek {
 impl App {
     /// полоса у края: нужна, пока включено, в фокусе окно на весь экран и бар не поднят
     pub fn peek_sync(&mut self) {
-        self.shelf_edge_sync();
+        self.shelf_sync();
         let out = self.focus_out();
         // и нижний бар: полоса — у того края, где он
         let base = !self.st.peek.on && !self.st.bar_hidden && self.bar_on(&out);
@@ -173,7 +173,7 @@ impl App {
         }
         // открыта всплывашка, меню или раскрытый островок — держать: им отдан фокус клавиатуры, и
         // niri на это время не видит окна в фокусе (game.fullscreen падает), хотя оно на месте
-        let busy = self.st.popup.is_some() || self.st.menu.is_some() || self.st.modal.is_some() || self.shelf_busy();
+        let busy = self.st.popup.is_some() || self.st.menu.is_some() || self.st.modal.is_some();
         let gone = self.st.peek.leave.is_some_and(|t| t.elapsed() >= LEAVE);
         if !busy && gone {
             self.peek_set(false);

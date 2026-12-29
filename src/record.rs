@@ -808,43 +808,6 @@ mod tests {
             .unwrap();
     }
 
-    /// полка открыта — «стопа» в островке нет, как и остальных модулей; закрылась — вернулся
-    #[test]
-    fn recording_button_leaves_while_the_shelf_is_open() {
-        use crate::shelf_liquid::H as DEEP;
-        const W: i32 = 720;
-        let h = DEEP + crate::bar::SHADE;
-        let mut fonts = crate::font::Fonts::with("Inter");
-        let mut icons = crate::icons::Icons::new("");
-        for (edge, hang) in [("top", true), ("top", false), ("bottom", true), ("bottom", false)] {
-            let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
-            (st.set.bar_island, st.set.island_hang, st.set.island_edge) = (true, hang, edge.into());
-            let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
-            let phase = Phase::Running { since: Instant::now(), seconds: 65 };
-            st.record = Some(Session { cap, flag: Arc::new(AtomicU8::new(0)), phase });
-            let mut px = vec![0; (W * h) as usize];
-            // первый кадр сообщает полке размер островка, второй — уже по нему
-            for pass in 0..3 {
-                if pass < 2 {
-                    st.shelf.opened("test");
-                } else {
-                    st.shelf.shelf_shut();
-                }
-                px.fill(0);
-                let mut ui = Ui {
-                    cv: crate::gfx::Canvas::new(&mut px, W, h), f: &mut fonts, ic: &mut icons, t: st.t, zones: vec![],
-                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
-                };
-                crate::shelf::draw_bar(&mut ui, &st, "test", W, h);
-                let stop = ui.zones.iter().any(|z| z.act == Act::RecordStop);
-                assert_eq!(stop, pass == 2, "{edge} {hang}: проход {pass}");
-                if pass > 0 {
-                    preview(&format!("recording-shelf-{edge}-{hang}-{pass}.png"), &ui, W, h);
-                }
-            }
-        }
-    }
-
     #[test]
     fn recording_button_in_bar_and_both_island_states() {
         const W: i32 = 720;

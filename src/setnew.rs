@@ -30,6 +30,7 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
+    tab("shelf", "полка", "folder", crate::shelfnew::tab, "полка, веер, угол, файлы, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
     tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
     tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
     tab("system", "блокировка", "lock", crate::sysnew::lock, "заблокировать через, погасить экран, простой, блокировка, процессы, перечитать"),
@@ -49,7 +50,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 6, 3, 7];
+const GROUPS: &[usize] = &[4, 6, 4, 7];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -342,7 +343,9 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
         let (cols, lines) = match &o.kind {
             Kind::Pics(_, v) => {
                 let n = v.len() as i32;
-                let cols = if (w - 22) / n.max(1) >= 94 { n } else { (n + 1) / 2 };
+                // и подпись под картинкой должна влезть целиком
+                let longest = v.iter().map(|c| ui.w(PX, c.1)).max().unwrap_or(0);
+                let cols = if (w - 22) / n.max(1) >= (longest + 14).max(94) { n } else { (n + 1) / 2 };
                 (cols, (n + cols - 1) / cols)
             }
             _ => (1, 0),
@@ -1373,6 +1376,25 @@ mod tests {
             img.save(format!("{dir}/set-{}-{w}-{mode}.png", st.stab)).unwrap();
         }
         acts
+    }
+
+    #[test]
+    fn shelf_tab_offers_the_four_corners() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab) = (true, "shelf");
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            for (w, h) in [(1240, 848), (640, 420)] {
+                let z = zones(&st, w, h);
+                if w > 640 {
+                    for c in ["br", "bl", "tr", "tl"] {
+                        assert!(z.contains(&Act::SPick("shelf_corner", c)), "{c}");
+                    }
+                    assert!(z.contains(&Act::SBool("shelf_autoclose")) && z.contains(&Act::SField("shelf_dir")));
+                }
+            }
+        }
     }
 
     #[test]

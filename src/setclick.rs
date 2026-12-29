@@ -65,7 +65,6 @@ impl App {
                     self.news_seen();
                 }
             }
-            Act::ShelfDemo(d) => self.shelf_demo_turn(*d),
             Act::NewsLink(addr) => self.news_go(addr, false),
             Act::CopyLog => {
                 let s = format!("{}\n{}", crate::cmd::log_head(), hikari_px::log::tail(300));
@@ -251,12 +250,10 @@ impl App {
                     "pip_follow" => s.pip_follow = !s.pip_follow,
                     "shelf" => {
                         s.shelf = !s.shelf;
-                        self.shelf_follow();
+                        self.shelf_sync();
                     }
                     "shelf_autoclose" => s.shelf_autoclose = !s.shelf_autoclose,
                     "shelf_clip_open" => s.shelf_clip_open = !s.shelf_clip_open,
-                    "shelf_middle" => s.shelf_middle = !s.shelf_middle,
-                    "shelf_hover" => s.shelf_hover = !s.shelf_hover,
                     "clip_blur" => s.clip_blur = !s.clip_blur,
                     "shot_loupe" => s.shot_loupe = !s.shot_loupe,
                     "shot_pointer" => s.shot_pointer = !s.shot_pointer,

@@ -53,6 +53,8 @@ pub struct Dnd {
     shelf_offer: Option<DragOffer>,
     /// тянут из полки: примут — уберём оттуда
     from_shelf: Option<PathBuf>,
+    /// масштаб значка полки под курсором
+    icon_view: Option<wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport>,
     /// тянут приложение из лаунчера
     app: bool,
     /// наш буфер: источник и что в нём
@@ -245,28 +247,66 @@ impl App {
         Some(((surf, pool, buf), (hx, hy, w, h)))
     }
 
-    /// вытянуть файл из полки. Только копией: исходник остаётся на месте
-    pub fn shelf_dnd_start(&mut self, p: PathBuf) {
-        let n = crate::shelf::ICON;
-        let mut px = vec![0u32; (n * n) as usize];
-        crate::shelf::drag_icon(&mut px, &self.st, &p);
-        let icon = SlotPool::new((n * n * 4) as usize, &self.shm).ok().and_then(|mut pool| {
+    /// вытянуть файл из полки. Только копией: исходник остаётся на месте. Значок — тот же лист, что
+    /// был в кармашке: тех же размеров, и курсор на нём там же (grip — от середины листа)
+    pub(crate) fn shelf_dnd_start(&mut self, p: PathBuf, sid: u32, grip: (f32, f32)) {
+        let Some(origin) = self.surfs.get(&sid) else {
+            return self.shelf_dropped(false);
+        };
+        let (origin, scale) = (origin.layer.wl_surface().clone(), origin.scale);
+        let c = crate::cardfan::Corner::of(&self.st.set.shelf_corner);
+        let pad = crate::cardfan::PAD;
+        let (w, h) = (crate::cardfan::CW as i32 + 2 * pad, crate::cardfan::CH as i32 + 2 * pad);
+        let mut px = vec![0u32; (w * h) as usize];
+        {
+            let st = &self.st;
+            let mut ui = crate::ui::Ui {
+                cv: Canvas::new(&mut px, w, h),
+                f: &mut self.res.fonts,
+                ic: &mut self.res.icons,
+                t: st.t,
+                zones: vec![],
+                ptr: None,
+                down: false,
+                anim: false,
+                blink: false,
+                tr: crate::i18n::tr,
+            };
+            let face = st.shelf.face(&mut ui, &p, true, c);
+            crate::cardfan::icon(&mut ui, &face);
+        }
+        // на HiDPI — увеличение ближайшим, как у самой поверхности веера
+        let (pw, ph) = if self.viewporter.is_some() { crate::gfx::phys(w, h, scale) } else { (w, h) };
+        let icon = SlotPool::new((pw * ph * 4) as usize, &self.shm).ok().and_then(|mut pool| {
             let fmt = wayland_client::protocol::wl_shm::Format::Argb8888;
-            let (buf, mem) = pool.create_buffer(n, n, n * 4, fmt).ok()?;
-            for (dst, s) in mem.chunks_exact_mut(4).zip(&px) {
+            let (buf, mem) = pool.create_buffer(pw, ph, pw * 4, fmt).ok()?;
+            let mut big = vec![0u32; (pw * ph) as usize];
+            crate::gfx::upscale(&px, w, h, &mut big, pw, ph);
+            for (dst, s) in mem.chunks_exact_mut(4).zip(&big) {
                 dst.copy_from_slice(&s.to_le_bytes());
             }
             Some((self.compositor.create_surface(&self.qh), pool, buf))
         });
-        let origin = self.surfs.values().find(|s| self.st.shelf.at(s));
-        let (Some(origin), Some(mgr), Some(dev)) = (origin, self.dd_mgr.as_ref(), self.data_dev.as_ref()) else {
-            return;
+        let (Some(mgr), Some(dev)) = (self.dd_mgr.as_ref(), self.data_dev.as_ref()) else {
+            return self.shelf_dropped(false);
         };
         let src = mgr.create_drag_and_drop_source(&self.qh, [URIS, GNOME, TEXT], DndAction::Copy);
-        src.start_drag(dev, origin.layer.wl_surface(), icon.as_ref().map(|i| &i.0), self.press_serial);
+        src.start_drag(dev, &origin, icon.as_ref().map(|i| &i.0), self.press_serial);
+        let (hx, hy) = (w / 2 + grip.0.round() as i32, h / 2 + grip.1.round() as i32);
         if let Some((surf, _, buf)) = &icon {
-            let _ = buf.attach_to(surf);
-            surf.damage_buffer(0, 0, n, n);
+            self.dnd.icon_view = self.viewporter.as_ref().map(|v| {
+                let v = v.get_viewport(surf, &self.qh, ());
+                v.set_destination(w, h);
+                v
+            });
+            // сдвиг — только после start_drag: закоммиченный раньше пропадает
+            if surf.version() >= 5 {
+                surf.offset(-hx, -hy);
+                let _ = buf.attach_to(surf);
+            } else {
+                surf.attach(Some(buf.wl_buffer()), -hx, -hy);
+            }
+            surf.damage_buffer(0, 0, pw, ph);
             surf.commit();
         }
         self.dnd.paths = vec![p.clone()];
@@ -317,10 +357,8 @@ impl App {
         }
     }
 
-    fn dnd_over_shelf(&self, s: &WlSurface) -> bool {
-        self.surfs.values().any(|x| {
-            x.kind == SKind::Bar && !x.closing && x.layer.wl_surface() == s
-        })
+    fn dnd_over_shelf(&self, s: &WlSurface) -> Option<String> {
+        self.surfs.values().find(|x| x.kind == SKind::Shelf && !x.closing && x.layer.wl_surface() == s).map(|x| x.output.clone())
     }
 
     fn dnd_over_desk(&self, s: &WlSurface) -> bool {
@@ -333,6 +371,9 @@ impl App {
     fn dnd_out_done(&mut self) {
         self.dnd.src = None;
         self.dnd.icon = None;
+        if let Some(v) = self.dnd.icon_view.take() {
+            v.destroy();
+        }
         self.dnd.paths.clear();
         self.dnd.from_shelf = None;
         self.dnd.app = false;
@@ -527,16 +568,12 @@ impl DataDeviceHandler for App {
             self.peek_edge(true);
             return;
         }
-        if self.dnd_over_shelf(s) {
-            let bar = self.surfs.values().find(|b| b.layer.wl_surface() == s);
-            let at = bar.map(|b| crate::shelf::View::new(&self.st.set, b.w, b.h).back(x, y).0);
-            let out = bar.map(|b| b.output.clone()).unwrap_or_default();
-            let open = at.is_some() && self.st.set.shelf;
-            if open && wanted.is_some() && self.dnd.from_shelf.is_none() {
+        if let Some(out) = self.dnd_over_shelf(s) {
+            if self.st.set.shelf && wanted.is_some() && self.dnd.from_shelf.is_none() {
                 offer.accept_mime_type(offer.serial, wanted);
                 offer.set_actions(DndAction::Copy, DndAction::Copy);
                 self.dnd.shelf_offer = Some(offer);
-                self.shelf_drag_over(Some(out), at.unwrap_or(0.0) as f32);
+                self.shelf_drag_over(Some(out));
             } else {
                 offer.accept_mime_type(offer.serial, None);
             }
@@ -565,7 +602,7 @@ impl DataDeviceHandler for App {
         }
         self.folder_hover(None);
         if self.dnd.shelf_offer.take().is_some() {
-            self.shelf_drag_over(None, 0.0);
+            self.shelf_drag_over(None);
         }
         if self.ptr.is_none() {
             self.peek_edge(false);
@@ -640,7 +677,7 @@ impl DataDeviceHandler for App {
         if self.dnd.shelf_offer.as_ref() == Some(&offer) {
             self.dnd.shelf_offer = None;
             // не взялось — закроется сама; взялось — срок продлит shelf_add
-            self.shelf_drag_over(None, 0.0);
+            self.shelf_drag_over(None);
             // без выбранного действия finish() — ошибка протокола
             if offer.inner().version() >= 3 && offer.selected_action != DndAction::Copy {
                 offer.destroy();
@@ -800,6 +837,9 @@ impl DataSourceHandler for App {
 
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, src: &WlDataSource) {
         if self.dnd.src.as_ref().is_some_and(|s| s.inner() == src) {
+            if self.dnd.from_shelf.is_some() {
+                self.shelf_dropped(false);
+            }
             self.dnd_out_done();
         } else if self.dnd.clip.as_ref().is_some_and(|c| c.0.inner() == src) {
             // буфер занял кто-то другой: вырезанное больше не бледное
@@ -813,10 +853,9 @@ impl DataSourceHandler for App {
 
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, src: &WlDataSource) {
         if self.dnd.src.as_ref().is_some_and(|s| s.inner() == src) {
-            // снятое — список роликов сеанса: вытащенный в нём остаётся
-            let take = !self.st.shelf.on_clips();
-            if let Some(p) = self.dnd.from_shelf.take().filter(|_| take) {
-                self.shelf_remove(&p);
+            // файл остаётся на полке: кармашек снова наполняется
+            if self.dnd.from_shelf.is_some() {
+                self.shelf_dropped(true);
             }
             self.dnd_out_done();
         }

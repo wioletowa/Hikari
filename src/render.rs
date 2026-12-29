@@ -221,7 +221,7 @@ impl App {
             return;
         }
         // обои: пиксели нужны один раз
-        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher | SKind::DeskPad)
+        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher | SKind::DeskPad | SKind::ShelfCatch)
             || (s.viewport.is_some() && matches!(s.kind, SKind::RecordFrame(_)));
         let (bw, bh) = if scaled { (1, 1) } else { (s.w, s.h) };
         if bw <= 0 || bh <= 0 {
@@ -454,9 +454,15 @@ impl App {
                         crate::wallobj::draw(&mut ui, st, w, h);
                     }
                 }
-                SKind::Bar => {
-                    s.input = crate::shelf::draw_bar(&mut ui, st, &s.output, w, h)
+                SKind::Bar => s.input = crate::bar::draw(&mut ui, st, &s.output, w, h).map(|r| vec![r]),
+                SKind::Shelf => {
+                    let input = crate::cardfan::draw(&mut ui, st, &s.output);
+                    if st.shelf.open_on(&s.output) {
+                        *st.shelf.holes.borrow_mut() = input.clone();
+                    }
+                    s.input = Some(input);
                 }
+                SKind::ShelfCatch => s.input = Some(crate::shelf::catch_input(st, w, h)),
                 SKind::Dim => {
                     // затемнение цветом фона темы, а не чёрным: стол остаётся виден
                     let a = if st.modal == Some(crate::app::Modal::Walls) {
@@ -547,7 +553,7 @@ impl App {
                         ui.zones.iter().map(|z| z.r).collect()
                     });
                 }
-                SKind::DockEdge | SKind::PeekEdge | SKind::ShelfEdge => {}
+                SKind::DockEdge | SKind::PeekEdge => {}
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)
                 SKind::Snow | SKind::Atmo => {}
@@ -657,6 +663,10 @@ impl App {
                 && matches!(s.kind, SKind::Bar | SKind::Popup | SKind::Widget(_));
             text_layer = ui.cv.text_layer;
         }
+        // области веера сменились — ловцу щелчков мимо заново обойти их
+        if s.kind == SKind::Shelf && s.input != s.input_set {
+            self.surfs.values_mut().filter(|c| c.kind == SKind::ShelfCatch).for_each(|c| c.dirty = true);
+        }
         // тот же кадр, что уже у композитора (часы без секунд, датчики не сдвинулись): не отдавать —
         // композитору нечего пересобирать. Обои рисуются один раз и так
         let keep_big = (s.anim || s.live) && !matches!(s.kind, SKind::Wall | SKind::Snap);
@@ -688,9 +698,6 @@ impl App {
                 scratch
             };
             self.surfs.insert(id, s);
-            if self.st.shelf.gone() {
-                self.shelf_shrink();
-            }
             return;
         }
         s.drawn = hash;
@@ -816,10 +823,6 @@ impl App {
         self.surfs.insert(id, s);
         if let Some((k, out, w, h)) = drawn_kind {
             self.release_holds(&k, &out, w, h);
-        }
-        // жидкость вернулась в бар — он снова обычной толщины
-        if self.st.shelf.gone() {
-            self.shelf_shrink();
         }
         if done_closing {
             // Как и при немедленном закрытии, освободить Wayland-объекты и захват мыши.

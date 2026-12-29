@@ -115,7 +115,7 @@ pub enum Act {
     NewsKind(crate::news::Kind),
     NewsAsk(bool),
     /// сценка полки в настройках: слайд назад (-1) или вперёд (1)
-    ShelfDemo(i32),
+    Fan(crate::shelf::FanAct),
     /// «обновление»: команда, модуль сборки, компоновщик, лог (колесо)
     Upd(&'static str),
     UpdMod(&'static str),
