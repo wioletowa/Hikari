@@ -52,4 +52,25 @@ mod tests {
             ["calc", "convert", "translate", "apps", "power", "shell"]
         );
     }
+
+    #[test]
+    fn long_text_is_translated_only_when_allowed_and_money_is_never_a_text() {
+        let ids = |auto: bool, q: &str| -> Vec<String> {
+            // the pause is longer than the test: nothing goes to the network
+            let config = serde_json::json!({
+                "translate": {"auto": auto, "debounce_ms": 5000}, "apps": {"enabled": false}, "power": {"enabled": false},
+                "convert": {"refresh_minutes": 0},
+            });
+            let (providers, errors) = super::providers(&super::Config::from_json(&config).unwrap());
+            assert!(errors.is_empty(), "{errors:?}");
+            let mut engine = super::matcher::Engine::new(providers, 50);
+            engine.query(q).into_iter().map(|r| r.item.id).collect()
+        };
+        let text = "Сегодня мы пойдём гулять в парк";
+        assert_eq!(ids(true, text), ["translate:en", "shell:run"]);
+        assert_eq!(ids(false, text), ["shell:run"]);
+        assert_eq!(ids(true, "привет"), ["shell:run"]);
+        assert_eq!(ids(false, "tr привет"), ["translate:en"]);
+        assert!(ids(true, "переведи 5 км в мили").iter().all(|i| i.starts_with("convert")));
+    }
 }

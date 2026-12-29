@@ -111,7 +111,7 @@ pub fn default_terminal() -> Vec<String> {
     vec!["xterm".into(), "-e".into()]
 }
 
-fn which(name: &str) -> bool {
+pub(crate) fn which(name: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }

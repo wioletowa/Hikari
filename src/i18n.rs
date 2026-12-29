@@ -442,6 +442,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("кириллицу — на", "Cyrillic to"),
     ("остальное — на", "the rest to"),
     ("ждать ответа", "wait for an answer"),
+    ("переводить длинный текст сразу", "translate long text right away"),
+    ("сразу — от четырёх слов, если ничего не нашлось. Такой текст уходит в сервис перевода", "right away — from four words, when nothing else is found. Such text is sent to the translation service"),
     ("без ключа", "no key"),
     ("нужен ключ API", "needs an API key"),
     ("адрес сервера, ключ — если просит", "server address, key if it asks"),

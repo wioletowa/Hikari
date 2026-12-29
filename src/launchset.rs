@@ -114,7 +114,7 @@ pub fn toggle_opt(s: &mut crate::config::Settings, sec: &str, key: &str) {
     let on = if (sec, key) == ("view", "always_expanded") {
         always_expanded(s)
     } else {
-        get_bool(s, &path, true)
+        get_bool(s, &path, (sec, key) != ("translate", "auto"))
     };
     set(s, &path, Some(Value::Bool(!on)));
 }

@@ -1713,7 +1713,7 @@ mod tests {
             ]);
             page(2, "translate", &[
                 Act::Drop("launcher.translate.default_target"), Act::Drop("launcher.translate.fallback_target"),
-                Act::Drop("launcher.translate.timeout_ms"), Act::LaunchSvcOn(1), Act::LaunchSvcMove(0, 1), Act::LaunchSvcMove(2, -1),
+                Act::Drop("launcher.translate.timeout_ms"), Act::LaunchOpt("translate", "auto"), Act::LaunchSvcOn(1), Act::LaunchSvcMove(0, 1), Act::LaunchSvcMove(2, -1),
                 Act::SField("launcher.libre.url"), Act::SField("launcher.libre.key"), Act::SField("launcher.yandex.key"),
                 Act::SField("launcher.yandex.folder"),
             ]);

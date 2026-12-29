@@ -138,9 +138,13 @@ fn translate(ui: &mut Ui, st: &State, b: R) {
     ]);
     let dt = lang_name(&get_str(s, "translate.default_target", "en"));
     let ft = lang_name(&get_str(s, "translate.fallback_target", "ru"));
-    let text = crate::tf!("если язык не назван: «привет» → {dt}, «hello» → {ft}", "when no language is named: «привет» → {dt}, «hello» → {ft}");
+    let text = crate::tf!("если язык не назван: «tr привет» → {dt}, «tr hello» → {ft}", "when no language is named: «tr привет» → {dt}, «tr hello» → {ft}");
     let y = note(ui, b, y, &text);
-    let y = card(ui, st, b.x, y, b.w, vec![choice(st, "ждать ответа", "launcher.translate.timeout_ms")]);
+    let y = card(ui, st, b.x, y, b.w, vec![
+        opt("переводить длинный текст сразу", "translate", "auto", get_bool(s, "translate.auto", false)),
+        choice(st, "ждать ответа", "launcher.translate.timeout_ms"),
+    ]);
+    let y = note(ui, b, y, "сразу — от четырёх слов, если ничего не нашлось. Такой текст уходит в сервис перевода");
 
     let mut y = caption(ui, b.x, y, b.w, "сервисы");
     // включённые — в своём порядке, за ними выключенные

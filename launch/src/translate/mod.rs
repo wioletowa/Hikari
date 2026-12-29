@@ -42,6 +42,9 @@ struct Settings {
     fallback_target: String,
     debounce_ms: u64,
     timeout_ms: u64,
+    /// Long text that matched nothing is translated without being asked to. It leaves the
+    /// computer, so this is off until turned on.
+    auto: bool,
     deepl: KeyConf,
     libretranslate: KeyConf,
     lingva: KeyConf,
@@ -57,6 +60,7 @@ impl Default for Settings {
             fallback_target: "ru".into(),
             debounce_ms: 300,
             timeout_ms: 2000,
+            auto: false,
             deepl: KeyConf::default(),
             libretranslate: KeyConf::default(),
             lingva: KeyConf::default(),
@@ -178,7 +182,7 @@ impl<F: Fn(String) -> Box<dyn Translator> + Send + Sync> Translator for Keyed<F>
 }
 
 /// `[translate]`: `enabled`, `backends`, `default_target`, `fallback_target`,
-/// `debounce_ms`, `timeout_ms`, and `[translate.deepl|libretranslate|lingva|yandex]`.
+/// `debounce_ms`, `timeout_ms`, `auto`, and `[translate.deepl|libretranslate|lingva|yandex]`.
 pub fn from_config(config: &Config) -> Result<Option<Box<dyn Provider>>, String> {
     Ok(configured(config)?.map(|t| Box::new(t) as Box<dyn Provider>))
 }
@@ -225,6 +229,7 @@ pub fn configured(config: &Config) -> Result<Option<Translate>, String> {
         fallback_target,
         debounce: Duration::from_millis(s.debounce_ms.min(5000)),
         timeout: Duration::from_millis(s.timeout_ms.clamp(200, 30_000)),
+        auto: s.auto,
         waker: None,
     }))
 }
@@ -256,9 +261,12 @@ pub struct Translate {
     fallback_target: &'static Lang,
     debounce: Duration,
     timeout: Duration,
+    auto: bool,
     waker: Option<Waker>,
 }
 
+/// Text translated without being asked waits longer: it is not sent word by word.
+const AUTO_DEBOUNCE: Duration = Duration::from_millis(700);
 const CACHE_MAX: usize = 300;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
@@ -346,11 +354,11 @@ impl Translate {
         Err(())
     }
 
-    fn schedule(&self, text: String, explicit: Option<&'static Lang>) {
+    fn schedule(&self, text: String, explicit: Option<&'static Lang>, debounce: Duration) {
         let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let shared = self.shared.clone();
         let waker = self.waker.clone();
-        let (debounce, timeout) = (self.debounce, self.timeout);
+        let timeout = self.timeout;
         let first = explicit.unwrap_or_else(|| self.auto_target(&text));
         let other = if first.code == self.default_target.code {
             self.fallback_target
@@ -387,9 +395,9 @@ impl Translate {
                             }
                         }
                         log::info!(
-                            "{} translated {:?} to {} in {:?}",
+                            "{} translated {} characters to {} in {:?}",
                             b.name(),
-                            text,
+                            text.chars().count(),
                             to.code,
                             t0.elapsed()
                         );
@@ -442,6 +450,20 @@ impl Provider for Translate {
             self.shared.generation.fetch_add(1, Ordering::SeqCst);
             return Vec::new();
         };
+        self.rows(req, self.debounce)
+    }
+
+    fn prose(&mut self, query: &str) -> Vec<Item> {
+        if !self.auto || !parse::is_prose(query, &crate::base::exec::which) {
+            return Vec::new();
+        }
+        let text = query.trim().to_owned();
+        self.rows(parse::Request { text, to: None }, self.debounce.max(AUTO_DEBOUNCE))
+    }
+}
+
+impl Translate {
+    fn rows(&self, req: parse::Request, debounce: Duration) -> Vec<Item> {
         let key = (
             req.text.clone(),
             req.to.map_or(String::new(), |l| l.code.to_owned()),
@@ -504,7 +526,7 @@ impl Provider for Translate {
         }
         let target = req.to.unwrap_or_else(|| self.auto_target(&req.text));
         let title = format!("Перевожу «{}»…", req.text);
-        self.schedule(req.text, req.to);
+        self.schedule(req.text, req.to, debounce);
         let mut pending = Item::new(
             format!("translate:{}", target.code),
             title,

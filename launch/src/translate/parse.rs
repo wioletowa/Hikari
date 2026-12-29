@@ -73,6 +73,42 @@ pub fn parse(q: &str) -> Option<Request> {
     target_suffix(q)
 }
 
+/// Longer than this a request does not fit into the address of the free service.
+const PROSE_MAX: usize = 2000;
+
+/// Whether a query that names no language is still a text to translate: several words that
+/// look like a sentence, not like a command, a path or a list of options.
+pub fn is_prose(q: &str, command: &dyn Fn(&str) -> bool) -> bool {
+    let q = q.trim();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.len() < 4 || q.chars().count() > PROSE_MAX {
+        return false;
+    }
+    if words.iter().any(|w| matches!(*w, "|" | "||" | "&&" | "&" | ">" | ">>" | "<" | "2>&1")) {
+        return false;
+    }
+    let first = words[0];
+    if first.starts_with(['/', '.', '~', '$', '-', '#', '!']) {
+        return false;
+    }
+    let coded = words
+        .iter()
+        .filter(|w| {
+            w.starts_with(['/', '~', '$', '`'])
+                || (w.starts_with('-') && w.chars().nth(1).is_some_and(|c| c == '-' || c.is_alphanumeric()))
+                || w.contains("://")
+                || w.contains(['=', '{', '}', '\\', '|'])
+        })
+        .count();
+    let plain = words.iter().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() * 2 > w.chars().count()).count();
+    if coded * 8 > words.len() || plain * 10 < words.len() * 7 {
+        return false;
+    }
+    // "make sure that…" starts like a command too: then it has to be a clear sentence
+    let sentence = words.len() >= 12 || (words.len() >= 6 && q.ends_with(['.', '!', '?', '…']));
+    !command(first) || (coded == 0 && sentence)
+}
+
 /// `<text> на <lang>`, `<text> in/to/into <lang>`, `<text> по-<lang>ски`.
 fn target_suffix(q: &str) -> Option<Request> {
     let words: Vec<&str> = q.split_whitespace().collect();
@@ -122,6 +158,35 @@ fn unquote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sentences_are_prose_and_commands_are_not() {
+        let cmd = |w: &str| matches!(w, "git" | "make" | "sudo" | "find" | "cp");
+        for q in [
+            "Сегодня мы пойдём гулять",
+            "The quick brown fox jumps over the lazy dog.",
+            "make sure that everything is ready before the meeting.",
+            "find out more about our new and exciting products that we have released this very year",
+            "See https://example.com for more details about how this thing works",
+        ] {
+            assert!(is_prose(q, &cmd), "{q}");
+        }
+        for q in [
+            "привет",
+            "visual studio code",
+            "git commit all my changes",
+            "git commit -m fix the bug in the parser that was found today by us",
+            "sudo pacman -S firefox telegram-desktop kitty",
+            "cat log.txt | grep error now",
+            "/usr/bin/env python3 run my script",
+            "cp one.txt two.txt three.txt four.txt",
+            "foo --bar --baz --qux 1",
+            "12 34 56 78 90",
+        ] {
+            assert!(!is_prose(q, &cmd), "{q}");
+        }
+        assert!(!is_prose(&"слово ".repeat(400), &cmd));
+    }
 
     fn p(q: &str) -> Option<(String, Option<&'static str>)> {
         parse(q).map(|r| (r.text, r.to.map(|l| l.code)))

@@ -35,14 +35,14 @@ pub static CURRENCIES: &[Currency] = &[
         "USD",
         ["$"],
         ["dollar", "dollars", "buck", "bucks"],
-        ["доллар", "долл", "бакс"]
+        ["доллар", "долл", "долар", "бакс"]
     ),
-    c!("EUR", ["€"], ["евро", "euro", "euros"], []),
+    c!("EUR", ["€"], ["евро", "эвро", "euro", "euros"], []),
     c!("GBP", ["£"], ["pound", "pounds", "quid"], ["фунт"]),
     c!("JPY", ["¥"], ["yen"], ["йен", "иен"]),
     c!("CNY", [], ["yuan", "rmb", "renminbi"], ["юан"]),
-    c!("UAH", ["₴"], ["hryvnia", "hryvnias"], ["гривн", "гривен"]),
-    c!("KZT", ["₸"], ["тенге", "tenge"], []),
+    c!("UAH", ["₴"], ["грн", "hryvnia", "hryvnias"], ["гривн", "гривен"]),
+    c!("KZT", ["₸"], ["тенге", "тнг", "tenge"], []),
     c!("BYN", [], [], []),
     c!("PLN", [], ["zloty", "zlotys"], ["злот"]),
     c!("TRY", ["₺"], ["lira", "lire"], ["лир"]),
@@ -52,7 +52,7 @@ pub static CURRENCIES: &[Currency] = &[
     c!("GEL", ["₾"], ["лари", "lari"], []),
     c!("AMD", ["֏"], ["dram", "drams"], ["драм"]),
     c!("AED", [], ["dirham", "dirhams"], ["дирхам"]),
-    c!("THB", ["฿"], ["baht"], []),
+    c!("THB", ["฿"], ["бат", "бата", "баты", "батов", "батах", "baht"], []),
     c!("ILS", ["₪"], ["shekel", "shekels"], ["шекел"]),
     c!("CAD", [], [], []),
     c!("AUD", [], [], []),
@@ -66,6 +66,19 @@ pub static CURRENCIES: &[Currency] = &[
         ["биткоин", "биток"]
     ),
     c!("ETH", ["Ξ"], ["eth", "ether", "ethereum"], ["эфир"]),
+    c!("CZK", [], ["koruna"], ["крон"]),
+    c!("SEK", [], [], []),
+    c!("NOK", [], [], []),
+    c!("DKK", [], [], []),
+    c!("MDL", [], ["лей", "лея", "леи", "леев", "леях"], []),
+    c!("AZN", ["₼"], [], ["манат"]),
+    c!("UZS", [], ["сум", "сума", "сумы", "сумов", "сумах"], []),
+    c!("KGS", [], ["сом", "сома", "сомы", "сомов", "сомах"], []),
+    c!("RSD", [], [], ["динар"]),
+    c!("HUF", [], ["forint"], ["форинт"]),
+    c!("VND", ["₫"], ["dong"], ["донг"]),
+    c!("BRL", [], [], ["реал"]),
+    c!("MXN", [], ["песо"], []),
 ];
 
 /// Adjectives that turn a dollar (or ruble) into another country's.
@@ -80,6 +93,10 @@ static ADJECTIVES: &[(&str, &str, &str)] = &[
     ("американск", "USD", "USD"),
     ("белорусск", "RUB", "BYN"),
     ("швейцарск", "CHF", "CHF"),
+    ("чешск", "CZK", "CZK"),
+    ("шведск", "CZK", "SEK"),
+    ("норвежск", "CZK", "NOK"),
+    ("датск", "CZK", "DKK"),
 ];
 
 /// CoinGecko ids of the crypto codes.
@@ -111,6 +128,22 @@ pub fn lookup(
         .filter(|(s, _)| word.starts_with(**s))
         .max_by_key(|(s, _)| s.chars().count())
         .map(|(_, c)| c.code.into())
+}
+
+/// The currency a word being typed most likely starts: "ев" → EUR, "грив" → UAH. The table
+/// goes from the common ones to the rare; `skip` is the one being converted already.
+pub fn guess(word: &str, skip: &str) -> Option<&'static str> {
+    if word.is_empty() || !word.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    CURRENCIES
+        .iter()
+        .filter(|c| c.code != skip)
+        .find(|c| {
+            c.exact.iter().chain(c.stems).any(|n| n.starts_with(word))
+                || c.code.to_lowercase().starts_with(word)
+        })
+        .map(|c| c.code)
 }
 
 /// `канадских` + USD → CAD.

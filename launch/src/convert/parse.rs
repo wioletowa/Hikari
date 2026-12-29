@@ -1,6 +1,8 @@
 //! Free-form conversion queries in Russian and English:
 //! `[сколько [будет]] <amount> <unit> [connector] [<target>[, <target>…]]`, with case
 //! forms, symbols before or after the number, and no connector at all ("24 йен рубль").
+//! A currency is guessed from its first letters ("100 рублей в ев"), and without an amount
+//! it is one ("рубли в евро", "курс доллара").
 //! Any word that is not part of that grammar makes it not a conversion.
 
 use super::{
@@ -44,7 +46,16 @@ const FILLERS: &[&str] = &[
     "convert",
     "конвертируй",
     "конвертировать",
+    "переведи",
+    "перевести",
+    "перевод",
+    "обменять",
+    "обменяй",
+    "поменять",
+    RATE,
 ];
+/// Asks for the price of one: needs neither an amount nor a target.
+const RATE: &str = "курс";
 const CONNECTORS: &[&str] = &["в", "во", "на", "к", "to", "in", "into", "as"];
 
 pub struct Lookup<'a> {
@@ -57,6 +68,11 @@ pub struct Lookup<'a> {
 impl Lookup<'_> {
     fn things(&self, word: &str) -> Vec<Thing> {
         let mut out = Vec::new();
+        // "руб." and "долл."
+        let word = match word.strip_suffix('.') {
+            Some(w) if !w.is_empty() && units::lookup(word).is_none() => w,
+            _ => word,
+        };
         if let Some(c) = currency::lookup(word, self.known_code) {
             out.push(Thing::Cur(if word == "¥" { self.yen.into() } else { c }));
         }
@@ -78,6 +94,9 @@ impl Lookup<'_> {
                     return Some((vec![Thing::Cur(c.into())], 2));
                 }
             }
+            if next.starts_with("стерлинг") && self.things(w).contains(&Thing::Cur("GBP".into())) {
+                return Some((vec![Thing::Cur("GBP".into())], 2));
+            }
             if w == "fl" && (next == "oz" || next == "oz.") {
                 return Some((vec![Thing::Unit(units::by_id("floz")?)], 2));
             }
@@ -94,6 +113,11 @@ impl Lookup<'_> {
         let things = self.things(w);
         (!things.is_empty()).then_some((things, 1))
     }
+}
+
+/// Enough letters to guess the currency from, when nothing around says that it is one.
+fn telling(w: &str) -> bool {
+    w.chars().count() >= if w.is_ascii() { 3 } else { 2 }
 }
 
 /// Splits into words: lowercase, numbers apart from letters and symbols ("100usd",
@@ -162,7 +186,9 @@ fn multiplier(w: &str) -> Option<f64> {
 pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
     let t = tokens(q);
     let mut i = 0;
+    let mut rate = false;
     while t.get(i).is_some_and(|w| FILLERS.contains(&w.as_str())) {
+        rate |= t[i] == RATE;
         i += 1;
     }
 
@@ -182,10 +208,12 @@ pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
         i += 1;
     }
 
-    let mut amount = number(t.get(i)?)?;
-    i += 1;
+    let counted = number(t.get(i)?);
+    let mut amount = counted.unwrap_or(1.0);
+    i += usize::from(counted.is_some());
     // Digit groups: "1 000 000".
-    while amount.fract() == 0.0
+    while counted.is_some()
+        && amount.fract() == 0.0
         && t.get(i)
             .is_some_and(|w| w.len() == 3 && w.bytes().all(|b| b.is_ascii_digit()))
     {
@@ -193,7 +221,8 @@ pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
         i += 1;
     }
     // "1k usd", "2,5 млн рублей"; but "300 k" alone is kelvin.
-    if let Some(m) = t.get(i).and_then(|w| multiplier(w))
+    if counted.is_some()
+        && let Some(m) = t.get(i).and_then(|w| multiplier(w))
         && look.read(&t, i + 1).is_some()
     {
         amount *= m;
@@ -203,11 +232,21 @@ pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
     let mut from = match from {
         Some(f) => f,
         None => {
-            let (things, n) = look.read(&t, i)?;
+            let (things, n) = look.read(&t, i).or_else(|| {
+                let w = t.get(i).filter(|w| w.chars().count() >= 3)?;
+                Some((vec![Thing::Cur(currency::guess(w, "")?.into())], 1))
+            })?;
             i += n;
             things
         }
     };
+    // Without an amount only money makes sense.
+    if counted.is_none() {
+        from.retain(|f| matches!(f, Thing::Cur(_)));
+        if from.is_empty() {
+            return None;
+        }
+    }
 
     // A second, smaller part of the same quantity: "6'2", "6 ft 2 in", "1 м 80 см",
     // "5 lb 3 oz". After feet a bare number is inches.
@@ -241,11 +280,16 @@ pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
         }
     }
 
-    if t.get(i).is_some_and(|w| CONNECTORS.contains(&w.as_str())) {
-        i += 1;
-        // "100 usd в" while still typing.
-        t.get(i)?;
+    let named = t.get(i).is_some_and(|w| CONNECTORS.contains(&w.as_str()));
+    i += usize::from(named);
+    // "100 usd в" while still typing shows the usual ones; a lone "рубли" is just a word.
+    if i >= t.len() && counted.is_none() && !rate {
+        return None;
     }
+    let source = from.iter().find_map(|f| match f {
+        Thing::Cur(c) => Some(c.clone()),
+        Thing::Unit(_) => None,
+    });
     let mut targets: Vec<Thing> = Vec::new();
     while i < t.len() {
         let w = t[i].as_str();
@@ -253,7 +297,21 @@ pub fn parse(q: &str, look: &Lookup) -> Option<Parsed> {
             i += 1;
             continue;
         }
-        let (things, n) = look.read(&t, i)?;
+        let read = look.read(&t, i);
+        let fits = read
+            .as_ref()
+            .is_some_and(|(things, _)| things.iter().any(|x| from.iter().any(|f| f.compatible(x))));
+        // After "100 рублей в" one letter is enough, elsewhere it has to look like a name.
+        let guessed = source
+            .as_ref()
+            .filter(|_| !fits && (telling(w) || named && counted.is_some()))
+            .and_then(|s| currency::guess(w, s));
+        if let Some(c) = guessed {
+            targets.push(Thing::Cur(c.into()));
+            i += 1;
+            continue;
+        }
+        let (things, n) = read?;
         targets.extend(things);
         i += n;
     }
@@ -409,6 +467,40 @@ mod tests {
     }
 
     #[test]
+    fn a_currency_is_guessed_from_its_first_letters() {
+        for (q, to) in [
+            ("100 рублей в ев", "100 RUB -> EUR"),
+            ("100 рублей в е", "100 RUB -> EUR"),
+            ("100 рублей ев", "100 RUB -> EUR"),
+            ("100 руб. в дол", "100 RUB -> USD"),
+            ("100 рублей в г", "100 RUB -> UAH"),
+            ("100 рублей в грив", "100 RUB -> UAH"),
+            ("100 грив в руб", "100 UAH -> RUB"),
+            ("100 гри", "100 UAH -> "),
+            ("500 грн в евро", "500 UAH -> EUR"),
+            ("100 гривен", "100 UAH -> "),
+            ("100 usd to eu", "100 USD -> EUR"),
+            ("100 usd в rub, ев", "100 USD -> RUB,EUR"),
+            ("100 usd в", "100 USD -> "),
+            ("100 доларов в рубли", "100 USD -> RUB"),
+            ("50 фунтов стерлингов в евро", "50 GBP -> EUR"),
+            ("200 шведских крон в евро", "200 SEK -> EUR"),
+            ("переведи 100 рублей в евро", "100 RUB -> EUR"),
+        ] {
+            assert_eq!(p(q).as_deref(), Some(to), "{q}");
+        }
+    }
+
+    #[test]
+    fn without_an_amount_it_is_one() {
+        assert_eq!(p("рубли в ев").as_deref(), Some("1 RUB -> EUR"));
+        assert_eq!(p("usd в rub").as_deref(), Some("1 USD -> RUB"));
+        assert_eq!(p("usd uah").as_deref(), Some("1 USD -> UAH"));
+        assert_eq!(p("курс доллара").as_deref(), Some("1 USD -> "));
+        assert_eq!(p("курс евро к гривне").as_deref(), Some("1 EUR -> UAH"));
+    }
+
+    #[test]
     fn not_conversions() {
         for q in [
             "zen",
@@ -416,9 +508,14 @@ mod tests {
             "firefox 2",
             "2+2",
             "привет in english",
-            "100 usd в",
             "100 usd мир",
-            "usd в rub",
+            "рубли",
+            "рубли в",
+            "usd",
+            "рубли в банке",
+            "try to do",
+            "5 минут",
+            "3 ли",
             "5 км в кг",
         ] {
             assert_eq!(p(q), None, "{q}");

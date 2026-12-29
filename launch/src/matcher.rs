@@ -153,6 +153,9 @@ impl Engine {
         }
         let mut rows: Vec<Row> = Vec::new();
         for p in &mut self.providers {
+            // "переведи 100 рублей в евро" is about money, not about languages
+            let money = p.id() == "translate" && rows.iter().any(|r| r.item.id.starts_with("convert"));
+            let query = if money { "" } else { query };
             rows.extend(p.answer(query).into_iter().map(|item| Row {
                 item,
                 highlight: Vec::new(),
@@ -219,7 +222,13 @@ impl Engine {
                 }),
         );
         if rows.is_empty() {
-            rows = self.fallback(query);
+            rows = self
+                .providers
+                .iter_mut()
+                .flat_map(|p| p.prose(query))
+                .map(|item| Row { item, highlight: Vec::new() })
+                .collect();
+            rows.extend(self.fallback(query));
         }
         rows
     }

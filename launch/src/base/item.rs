@@ -121,6 +121,11 @@ pub trait Provider: Send {
         Vec::new()
     }
 
+    /// Rows shown above the fallback for a query nothing matched: it may be plain text.
+    fn prose(&mut self, _query: &str) -> Vec<Item> {
+        Vec::new()
+    }
+
     /// Rows for a query nothing else matched ("run as a command"); also what Shift+Enter
     /// activates whatever the list shows.
     fn fallback(&mut self, _query: &str) -> Vec<Item> {
