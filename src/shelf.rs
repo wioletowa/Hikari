@@ -1,7 +1,7 @@
-// Полка файлов: веер карт из угла экрана (cardfan.rs), свой слой у каждого монитора. В покое торчат
-// кончики карт; задержал мышь в углу — веер раскрылся. Колесо и протяжка вдоль веера крутят его,
-// наружу из карты вытягивается лист — это перетаскивание (dnd.rs). Щелчок по карте — всплывашка с
-// форматами (fan_pop.rs), конвертация рядом с исходным (ffmpeg, magick). Хранятся ссылки, а не
+// Полка файлов: веер карт из угла экрана (cardfan.rs), свой слой у каждого монитора. В покое его
+// не видно; задержал мышь в углу — веер раскрылся. Колесо и протяжка вдоль веера крутят его,
+// наружу вынимается карта — это перетаскивание (dnd.rs). Щелчок по карте — форматы маленьким веером
+// (fan_pop.rs), конвертация рядом с исходным (ffmpeg, magick). Хранятся ссылки, а не
 // копии, и только до перезапуска шелла.
 // Вторая страница — «снятое»: ролики, записанные шеллом за этот сеанс (список — в XDG_RUNTIME_DIR,
 // выход из сеанса его стирает).
@@ -50,24 +50,40 @@ pub(crate) fn kind(p: &Path) -> Kind {
     }
 }
 
-pub(crate) fn formats(p: &Path) -> Vec<&'static str> {
-    // ходовые — первыми
-    let all: &[&str] = match kind(p) {
-        Kind::Video => &["mp4", "webm", "gif", "mp3", "mkv", "mov", "wav"],
-        // живые картинки: форматы, что сохранят движение, — вперёд
-        Kind::Image if ext(p) == "gif" => &["mp4", "webm", "webp", "jpg", "png", "ico"],
-        Kind::Image if ext(p) == "webp" => &["jpg", "png", "gif", "avif", "tiff", "bmp", "ico"],
-        Kind::Image => &["jpg", "png", "webp", "avif", "tiff", "bmp", "ico"],
-        Kind::Audio => &["mp3", "wav", "flac", "opus", "ogg", "m4a"],
-        Kind::Other => &[],
-    };
+/// не формат, а сжатие в mp4 до размера из настроек (shelf_fit)
+pub const SMALL: &str = "small";
+
+/// Все форматы по видам исходного, ходовые первыми: из них в настройках выбирают нужные
+pub const FORMATS: [(&str, &str, &[(&str, &str)]); 3] = [
+    ("video", "видео", &[("video.small", SMALL), ("video.mp4", "mp4"), ("video.webm", "webm"), ("video.gif", "gif"), ("video.mp3", "mp3"), ("video.mkv", "mkv"), ("video.mov", "mov"), ("video.wav", "wav")]),
+    ("image", "картинки", &[("image.jpg", "jpg"), ("image.png", "png"), ("image.webp", "webp"), ("image.avif", "avif"), ("image.tiff", "tiff"), ("image.bmp", "bmp"), ("image.ico", "ico")]),
+    ("audio", "звук", &[("audio.mp3", "mp3"), ("audio.wav", "wav"), ("audio.flac", "flac"), ("audio.opus", "opus"), ("audio.ogg", "ogg"), ("audio.m4a", "m4a")]),
+];
+
+/// включены с самого начала
+pub const USUAL: [&str; 11] = ["video.small", "video.mp4", "video.webm", "video.gif", "video.mp3", "image.jpg", "image.png", "image.webp", "audio.mp3", "audio.wav", "audio.flac"];
+
+/// во что предложить перевести: из включённых в настройках
+pub(crate) fn formats(p: &Path, on: &[String]) -> Vec<&'static str> {
     let own = ext(p);
     let own = match own.as_str() {
         "jpeg" => "jpg",
         "tif" => "tiff",
         o => o,
     };
-    all.iter().copied().filter(|f| *f != own).collect()
+    let (video, image, audio) = (FORMATS[0].2, FORMATS[1].2, FORMATS[2].2);
+    let pick = |l: &[(&'static str, &'static str)], only: &[&str]| -> Vec<&'static str> {
+        l.iter().filter(|(k, f)| (only.is_empty() || only.contains(f)) && *f != own && on.iter().any(|x| x == k)).map(|x| x.1).collect()
+    };
+    match kind(p) {
+        Kind::Video => pick(video, &[]),
+        // живые картинки: форматы, что сохранят движение, — вперёд
+        Kind::Image if own == "gif" => [pick(video, &["mp4", "webm"]), pick(image, &["webp", "jpg", "png", "ico"])].concat(),
+        Kind::Image if own == "webp" => [pick(image, &[]), pick(video, &["gif"])].concat(),
+        Kind::Image => pick(image, &[]),
+        Kind::Audio => pick(audio, &[]),
+        Kind::Other => vec![],
+    }
 }
 
 /// что нажато во всплывашке и переключателе страниц
@@ -210,6 +226,9 @@ pub struct Shelf {
     spent: bool,
     /// колода меняется: складывается, и по этому времени подменяется
     swap: Option<bool>,
+    /// в настройках раскрыт список форматов; его высота в прошлом кадре
+    pub(crate) list_open: bool,
+    pub(crate) list_h: Cell<i32>,
     /// области ввода веера в прошлом кадре: ловец щелчков мимо их обходит
     pub(crate) holes: RefCell<Vec<R>>,
     /// отступ веера от краёв экрана у его угла: полоса бара
@@ -435,9 +454,12 @@ fn quality(s: &str) -> Quality {
     }
 }
 
-fn convert(src: &Path, to: &str, q: Quality, stop: &Stop, prog: impl Fn(f32)) -> Result<PathBuf, String> {
+/// fit — до скольких мегабайт сжимать (to == SMALL)
+fn convert(src: &Path, to: &str, q: Quality, fit: u64, stop: &Stop, prog: impl Fn(f32)) -> Result<PathBuf, String> {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = target_dir(src);
+    let small = to == SMALL;
+    let to = if small { "mp4" } else { to };
     // пишем в скрытый файл: недоделанный результат не примут за готовый
     let n = N.fetch_add(1, Ordering::Relaxed);
     let part = dir.join(format!(".hikari-{}-{n}.{to}", std::process::id()));
@@ -446,11 +468,13 @@ fn convert(src: &Path, to: &str, q: Quality, stop: &Stop, prog: impl Fn(f32)) ->
     if let Err(e) = std::fs::write(&note, part.as_os_str().as_encoded_bytes()) {
         eprintln!("полка: {e}");
     }
-    let r = run(src, to, &part, q, stop, prog).and_then(|()| {
+    let done = if small { shrink(src, &part, fit, stop, prog) } else { run(src, to, &part, q, stop, prog) };
+    let r = done.and_then(|()| {
         if stop.stopped() {
             return Err("отменено".into());
         }
-        let out = free_name(&dir, src, to);
+        let named = if small { src.with_file_name(format!("{} {fit}MB.x", src.file_stem().unwrap_or_default().to_string_lossy())) } else { src.into() };
+        let out = free_name(&dir, &named, to);
         std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
         Ok(out)
     });
@@ -544,6 +568,11 @@ fn run(src: &Path, to: &str, part: &Path, q: Quality, stop: &Stop, prog: impl Fn
         c.args(["-pix_fmt", "yuva420p"]);
     }
     c.arg(part);
+    ffmpeg(c, total, stop, prog)
+}
+
+/// запустить ffmpeg с `-progress pipe:1` и дождаться; total — длина ролика (0 — доли не будет)
+fn ffmpeg(mut c: Command, total: f32, stop: &Stop, prog: impl Fn(f32)) -> Result<(), String> {
     let child = stop
         .spawn(crate::proc::owned(c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())))
         .map_err(|e| no_tool("ffmpeg", e))?;
@@ -567,6 +596,73 @@ fn run(src: &Path, to: &str, part: &Path, q: Quality, stop: &Stop, prog: impl Fn
     stop.forget();
     let err = err.and_then(|e| e.join().ok()).unwrap_or_default();
     if ok { Ok(()) } else { Err(last_line(&err)) }
+}
+
+/// Чем сжимать, чтобы ролик длиной secs влез в bytes: битрейт картинки и звука (кбит/с), предел
+/// высоты и кадров. None — слишком длинный: вышла бы каша
+fn plan(bytes: f32, secs: f32) -> Option<(u32, u32, u32, u32)> {
+    let all = bytes * 8.0 / 1000.0 / secs.max(0.1);
+    let sound = if all < 250.0 { 48.0 } else if all < 700.0 { 64.0 } else { 128.0 };
+    let video = all - sound;
+    if video < 60.0 {
+        return None;
+    }
+    let (high, fps) = match video as u32 {
+        0..300 => (360, 24),
+        300..800 => (480, 30),
+        800..2500 => (720, 30),
+        2500..5000 => (1080, 30),
+        _ => (1080, 60),
+    };
+    // короткому ролику весь предел ни к чему: файл раздулся бы без пользы
+    Some((video.min(12_000.0) as u32, sound as u32, high, fps))
+}
+
+/// Сжать ролик в mp4 не больше fit мегабайт: два прохода x264 под нужный битрейт
+fn shrink(src: &Path, part: &Path, fit: u64, stop: &Stop, prog: impl Fn(f32)) -> Result<(), String> {
+    let limit = fit * 1_000_000;
+    let size = |p: &Path| p.metadata().map(|m| m.len()).unwrap_or(0);
+    if size(src) <= limit && ext(src) == "mp4" {
+        return Err(crate::tf!("он и так меньше {} МБ", "it is already under {} MB", fit));
+    }
+    let secs = seconds(src).filter(|s| *s > 0.0).ok_or_else(|| crate::i18n::tr("не понять длину ролика").to_string())?;
+    let log = part.with_extension("pass");
+    // запас на обёртку; не угадали — ещё раз, строже
+    let mut r = Ok(());
+    for spare in [0.95, 0.82] {
+        let Some((video, sound, high, fps)) = plan(limit as f32 * spare, secs) else {
+            r = Err(crate::tf!("слишком длинный для {} МБ", "too long for {} MB", fit));
+            break;
+        };
+        for pass in [1, 2] {
+            let mut c = Command::new("ffmpeg");
+            c.args(["-nostdin", "-v", "error", "-progress", "pipe:1", "-y", "-i"]).arg(src);
+            // меньшая сторона — не больше high; меньшее не растягиваем
+            c.arg("-vf").arg(format!("scale='if(gt(iw,ih),-2,min({high},trunc(iw/2)*2))':'if(gt(iw,ih),min({high},trunc(ih/2)*2),-2)'"));
+            c.args(["-fpsmax", &fps.to_string(), "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-b:v", &format!("{video}k")]);
+            c.args(["-pass", &pass.to_string(), "-passlogfile"]).arg(&log).arg("-sn");
+            if pass == 1 {
+                c.args(["-an", "-f", "null", "-"]);
+            } else {
+                c.args(["-c:a", "aac", "-ac", "2", "-b:a", &format!("{sound}k"), "-movflags", "+faststart"]).arg(part);
+            }
+            r = ffmpeg(c, secs, stop, |k| prog((k + (pass - 1) as f32) / 2.0));
+            if r.is_err() || stop.stopped() {
+                break;
+            }
+        }
+        if r.is_err() || stop.stopped() || size(part) <= limit {
+            break;
+        }
+        r = Err(crate::tf!("не влез в {} МБ", "did not fit into {} MB", fit));
+    }
+    if let (Some(dir), Some(name)) = (log.parent(), log.file_name()) {
+        let name = name.to_string_lossy().into_owned();
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&name)) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+    r
 }
 
 fn last_line(b: &[u8]) -> String {
@@ -1017,7 +1113,7 @@ impl App {
             return;
         }
         let Some(src) = s.items.get(s.cur).cloned() else { return };
-        let Some(to) = formats(&src).get(i).copied() else { return };
+        let Some(to) = formats(&src, &self.st.set.shelf_formats).get(i).copied() else { return };
         static ID: AtomicU32 = AtomicU32::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
         s.set_mode(Mode::Work { id, src: src.clone(), to, k: 0.0 });
@@ -1025,9 +1121,10 @@ impl App {
         let stop = Arc::new(Stop::default());
         s.stop = Some(stop.clone());
         let q = quality(&self.st.set.shelf_quality);
+        let fit = self.st.set.shelf_fit as u64;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = convert(&src, to, q, &stop, |k| {
+            let r = convert(&src, to, q, fit, &stop, |k| {
                 let _ = tx.send(Msg::Shelf(ShelfMsg::Prog(id, k)));
             });
             let _ = tx.send(Msg::Shelf(ShelfMsg::Done(id, r)));
@@ -1150,6 +1247,8 @@ impl App {
                 self.st.shelf.over = true;
             }
             self.st.shelf.leave = None;
+            // принесённое ложится в «файлы» — их и показать
+            self.shelf_page(false);
         } else {
             let ms = if self.st.shelf.auto { 700 } else { 1500 };
             self.shelf_leave(ms);
@@ -1178,11 +1277,10 @@ impl App {
 
     // ── мышь ────────────────────────────────────────────────────────────────
 
-    /// угол или кончики карт: здесь задерживают мышь
+    /// угол, где задерживают мышь
     fn shelf_calls(&self, x: f64, y: f64) -> bool {
         let c = Corner::of(&self.st.set.shelf_corner);
-        let s = &self.st.shelf;
-        c.square(cardfan::HOT).contains(x, y) || cardfan::hit(c, Phase::Rest, s.items.len(), s.off, s.cur, None, (x, y)).is_some()
+        c.square(cardfan::HOT).contains(x, y)
     }
 
     fn shelf_hold(&mut self, out: String) {
@@ -1236,7 +1334,8 @@ impl App {
                 self.press_serial = serial;
                 self.shelf_unhold();
                 let c = Corner::of(&self.st.set.shelf_corner);
-                let act = self.zone_at(sid, x, y).map(|z| z.act);
+                let page = Some(&self.st.shelf).filter(|s| s.open_on(&out)).and_then(|s| cardfan::page_at(c, s, (x, y)));
+                let act = page.map(|p| Act::Fan(FanAct::Page(p))).or_else(|| self.zone_at(sid, x, y).map(|z| z.act));
                 let s = &mut self.st.shelf;
                 let card = match (&act, s.open_on(&out)) {
                     (None, true) => cardfan::hit(c, s.phase(), s.items.len(), s.off, s.cur, s.was.get(), (x, y)),
@@ -1294,7 +1393,7 @@ impl App {
         let c = Corner::of(&self.st.set.shelf_corner);
         let s = &self.st.shelf;
         let over = self.zone_at(sid, x, y).is_some_and(|z| z.act != Act::Fan(FanAct::Panel))
-            || open && s.hovered(c, &out).is_some()
+            || open && (s.hovered(c, &out).is_some() || cardfan::page_at(c, s, (x, y)).is_some())
             || !open && self.shelf_calls(x, y);
         self.set_cursor(if over { Cur::Pointer } else { Cur::Default });
     }
@@ -1342,11 +1441,9 @@ impl App {
                 let k = (ahead / cardfan::PULL).clamp(0.0, 1.0);
                 s.pull = Some(Pull { path: path.clone(), k, lat: lat.clamp(-20.0, 20.0) });
                 if ahead >= cardfan::PULL {
-                    // где в листе взялись: точка нажатия относительно карты; сейчас — курсор
-                    // относительно вышедшего листа
-                    let d = cardfan::travel(&card);
-                    let leaf = (card.cx - axis.0 * 4.0 + axis.0 * d - axis.1 * lat.clamp(-20.0, 20.0), card.cy - axis.1 * 4.0 + axis.1 * d + axis.0 * lat.clamp(-20.0, 20.0));
-                    let grip = ((x as f32 - leaf.0).clamp(-44.0, 44.0), (y as f32 - leaf.1).clamp(-56.0, 56.0));
+                    // где на вышедшей карте курсор
+                    let leaf = cardfan::leaving(&card, c, 1.0, lat.clamp(-20.0, 20.0));
+                    let grip = ((x as f32 - leaf.cx).clamp(-44.0, 44.0), (y as f32 - leaf.cy).clamp(-56.0, 56.0));
                     s.grab = None;
                     s.pull = None;
                     s.carried = Some(path.clone());
@@ -1381,8 +1478,6 @@ impl App {
             Way::Undecided => {
                 if let Some(Act::Fan(a)) = g.act {
                     self.shelf_click(a);
-                } else if let Some(a @ Act::SPick("shelf_quality", _)) = g.act {
-                    self.settings_click(&a);
                 } else if !self.st.shelf.open_on(out) {
                     if self.shelf_calls(x, y) {
                         self.shelf_close();
@@ -1417,7 +1512,7 @@ impl App {
         }
         let s = &mut self.st.shelf;
         let (cur, clips) = (s.cur, s.clips);
-        let n = if s.mode == Mode::Pick { s.items.get(cur).map_or(0, |p| formats(p).len()) } else { 0 };
+        let n = if s.mode == Mode::Pick { s.items.get(cur).map_or(0, |p| formats(p, &self.st.set.shelf_formats).len()) } else { 0 };
         let centre = s.off.round().max(0.0) as usize;
         let mode = s.mode.clone();
         match e.keysym {

@@ -25,7 +25,7 @@ fn awkward_files_convert() {
         return;
     }
     let d = temp("conv-%d");
-    let go = |src: &Path, to: &str, q: &str| convert(src, to, quality(q), &Stop::default(), |_| ());
+    let go = |src: &Path, to: &str, q: &str| convert(src, to, quality(q), 20, &Stop::default(), |_| ());
     let png = d.join("а%03d [1].png");
     image::RgbaImage::new(8, 8).save(&png).unwrap();
     let jpg = go(&png, "jpg", "mid").unwrap();
@@ -82,16 +82,50 @@ fn cancel_kills_the_program_and_leaves_nothing() {
         std::thread::sleep(Duration::from_millis(400));
         other.kill();
     });
-    let r = convert(&src, "webm", quality("high"), &stop, |_| ());
+    let r = convert(&src, "webm", quality("high"), 20, &stop, |_| ());
     killer.join().unwrap();
     assert!(r.is_err() && at.elapsed() < Duration::from_secs(20), "{r:?}");
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "остался только исходник");
     // отменённое заранее не запускается вовсе
-    assert!(convert(&src, "mp4", quality("low"), &stop, |_| ()).is_err());
+    assert!(convert(&src, "mp4", quality("low"), 20, &stop, |_| ()).is_err());
     std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// шелл закрыли посреди конвертации: следующий убирает кусок, но только свой
+#[test]
+fn a_long_clip_gets_fewer_bits_and_never_a_mess() {
+    let (short, long) = (plan(19e6, 20.0).unwrap(), plan(19e6, 600.0).unwrap());
+    assert!(short.0 > long.0 && short.2 > long.2, "{short:?} {long:?}");
+    for secs in [1.0, 60.0, 600.0, 1200.0] {
+        let (v, a, ..) = plan(19e6, secs).unwrap();
+        assert!((v + a) as f32 * 1000.0 / 8.0 * secs <= 19e6 * 1.001, "{secs}");
+    }
+    assert!(plan(9.5e6, 7200.0).is_none());
+}
+
+#[test]
+fn a_clip_is_squeezed_under_the_limit() {
+    if !crate::proc::which("ffmpeg") {
+        return;
+    }
+    let d = temp("сжать");
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("шум.mp4");
+    // шум почти не сжимается: честная проверка предела
+    let ok = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "nullsrc=s=426x240:d=4,geq=random(1)*255:128:128", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10"])
+        .arg(&src).status().unwrap();
+    assert!(ok.success() && src.metadata().unwrap().len() > 2_000_000);
+    let out = convert(&src, SMALL, quality("mid"), 1, &Stop::default(), |_| ()).unwrap();
+    assert_eq!(out, d.join("шум 1MB.mp4"));
+    let n = out.metadata().unwrap().len();
+    assert!(n > 100_000 && n <= 1_000_000, "{n}");
+    // влезающее не трогаем; ни журналов, ни недоделанного
+    assert!(convert(&out, SMALL, quality("mid"), 1, &Stop::default(), |_| ()).is_err());
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn next_start_sweeps_the_unfinished_file() {
     let d = temp("sweep");
@@ -119,13 +153,35 @@ fn browser_pictures_go_where_asked() {
 }
 
 #[test]
-fn own_format_is_not_offered() {
-    assert!(!formats(Path::new("a.JPEG")).contains(&"jpg"));
-    assert!(!formats(Path::new("a.mp4")).contains(&"mp4"));
-    assert!(formats(Path::new("a.pdf")).is_empty());
-    // не больше двух рядов по четыре
-    for f in ["a.mp4", "a.gif", "a.webp", "a.png", "a.mp3", "a.mov", "a.jpg"] {
-        assert!(formats(Path::new(f)).len() <= 8, "{f}");
+fn only_wanted_formats_and_never_its_own() {
+    let every: Vec<String> = FORMATS.iter().flat_map(|c| c.2.iter().map(|f| f.0.to_string())).collect();
+    let usual: Vec<String> = USUAL.iter().map(|x| x.to_string()).collect();
+    assert!(usual.iter().all(|u| every.contains(u)));
+    for f in ["a.JPEG", "a.mp4", "a.gif", "a.webp", "a.png", "a.mp3", "a.mov", "a.avi", "a.tif"] {
+        let l = formats(Path::new(f), &every);
+        // дуга маленьких карт вмещает восемь
+        assert!(!l.is_empty() && l.len() <= 8, "{f}: {l:?}");
+        assert!(!l.contains(&ext(Path::new(f)).as_str()), "{f}");
+    }
+    assert!(!formats(Path::new("a.JPEG"), &every).contains(&"jpg"));
+    assert_eq!(formats(Path::new("a.mov"), &usual), ["small", "mp4", "webm", "gif", "mp3"]);
+    assert_eq!(formats(Path::new("a.jpg"), &usual), ["png", "webp"]);
+    assert_eq!(formats(Path::new("a.gif"), &usual), ["mp4", "webm", "jpg", "png", "webp"]);
+    assert!(formats(Path::new("a.pdf"), &every).is_empty() && formats(Path::new("a.mov"), &[]).is_empty());
+}
+
+#[test]
+fn format_cards_fit_and_read_from_left_to_right() {
+    for id in ["br", "bl", "tr", "tl"] {
+        let c = Corner::of(id);
+        for n in 1..=8 {
+            let at: Vec<_> = (0..n).map(|i| crate::fan_pop::slot(c, i, n)).collect();
+            assert!(at.windows(2).all(|w| w[0].cx < w[1].cx), "{id} {n}");
+            for t in &at {
+                let b = t.bounds(6.0);
+                assert_eq!(b.inter(&R::new(0, 0, W, H)), b, "{id} {n}");
+            }
+        }
     }
 }
 
@@ -188,24 +244,36 @@ fn pointer_finds_the_card_it_sees() {
 }
 
 #[test]
-fn a_leaf_comes_out_of_its_pocket_completely() {
+fn a_card_leaves_the_fan_outwards_and_straightens() {
     for id in ["br", "tl"] {
         let c = Corner::of(id);
         for th in [7.0f32, 45.0, 83.0] {
-            let card = crate::cardfan::tilt(c, th, 156.0, 1.0);
-            let axis = crate::cardfan::axis(&card, c);
-            // ось смотрит от угла
+            let card = crate::cardfan::tilt(c, th, 176.0, 1.08);
             let (cx, cy) = c.at();
-            assert!(axis.0 * (card.cx - cx) + axis.1 * (card.cy - cy) > 0.0, "{id} {th}");
-            let d = crate::cardfan::travel(&card);
-            assert!(d >= crate::cardfan::PULL);
-            // низ распрямлённого листа — по ту сторону кромки кармашка
-            let (s, co) = card.ang.sin_cos();
-            let half = card.h / 2.0 * co.abs() + card.w / 2.0 * s.abs();
-            let lip = -card.h / 2.0 + crate::cardfan::LIP;
-            assert!(d - half >= lip - 0.5, "{id} {th}: {d} {half} {lip}");
+            let far = |t: &crate::gfx::Tilt| (t.cx - cx).hypot(t.cy - cy);
+            let out = crate::cardfan::leaving(&card, c, 1.0, 0.0);
+            assert!((far(&out) - far(&card) - crate::cardfan::AWAY).abs() < 0.5, "{id} {th}");
+            assert!(out.ang == 0.0 && (out.w - crate::cardfan::CW).abs() < 0.01);
+            let still = crate::cardfan::leaving(&card, c, 0.0, 0.0);
+            assert!((still.cx - card.cx).abs() < 0.01 && still.ang == card.ang);
         }
     }
+}
+
+#[test]
+fn lower_arc_is_files_and_upper_is_clips() {
+    let mut s = Shelf::default();
+    s.other = vec![PathBuf::from("/нет/а.mp4")];
+    for id in ["br", "bl", "tr", "tl"] {
+        let c = Corner::of(id);
+        let at = |th: f32| { let p = c.pos(th, 82.0); (p.0 as f64, p.1 as f64) };
+        let (a, b) = (at(20.0), at(70.0));
+        let (low, high) = if a.1 > b.1 { (a, b) } else { (b, a) };
+        assert_eq!(crate::cardfan::page_at(c, &s, low), Some(false), "{id}");
+        assert_eq!(crate::cardfan::page_at(c, &s, high), Some(true), "{id}");
+    }
+    s.other.clear();
+    assert_eq!(crate::cardfan::page_at(Corner::of("br"), &s, (400.0, 380.0)), None);
 }
 
 // ── снимки ──────────────────────────────────────────────────────────────────

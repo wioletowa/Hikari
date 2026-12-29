@@ -1,33 +1,30 @@
-//! Всплывашка веера: подложка-карта растёт из ближнего к выбранной карте угла, форматы раздаются из
-//! неё маленькими картами, выбранная влетает обратно, а подложка ужимается в ход, «готово» или ошибку.
+//! Форматы — маленький веер вокруг выбранной карты: раздаются из неё по одной, выбранная влетает
+//! обратно. Рядом с ней потом — плашка: ход, «готово» или ошибка.
 
 use crate::app::State;
 use crate::cardfan::{self, Corner};
 use crate::font::{px, PX};
 use crate::gfx::{Tilt, TiltFill, C, R};
 use crate::motion::{out, CALM, LIVELY, QUICK};
-use crate::shelf::{FanAct, Kind, Mode};
+use crate::shelf::{FanAct, Mode};
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Ui};
 
 pub const WIDE: i32 = 212;
 /// маленькая карта формата
-const MW: i32 = 44;
-const MH: i32 = 56;
-const GAP: i32 = 6;
+const MW: i32 = 46;
+const MH: i32 = 60;
+/// их дуга: радиус от угла экрана и шаг в градусах
+const FAR: f32 = 278.0;
+const STEP: f32 = 10.6;
 const HEAD: i32 = 40;
 /// шаг раздачи и время одной карты
 const DEAL: f32 = 0.025;
 const FLY: f32 = 0.24;
 
-fn rows(n: usize) -> i32 {
-    n.div_ceil(4).min(2) as i32
-}
-
-fn high(mode: &Mode, n: usize) -> i32 {
+fn high(mode: &Mode) -> i32 {
     match mode {
-        Mode::Pick if n == 0 => HEAD + 40,
-        Mode::Pick => HEAD + rows(n) * (MH + GAP) - GAP + 10 + 30 + 10,
+        Mode::Pick => HEAD + 40,
         Mode::Work { .. } => 60,
         Mode::Done { .. } => 46,
         Mode::Err { .. } => 66,
@@ -43,19 +40,17 @@ pub fn rect(c: Corner, h: i32) -> R {
     R::new(x.clamp(0, cardfan::W - WIDE), y.clamp(0, cardfan::H - h), WIDE, h)
 }
 
-/// место i-й маленькой карты из n в подложке p
-pub fn slot(p: R, i: usize, n: usize) -> R {
-    let row = (i / 4) as i32;
-    let here = (n - row as usize * 4).min(4) as i32;
-    let x = p.x + (p.w - (here * MW + (here - 1) * GAP)) / 2 + (i % 4) as i32 * (MW + GAP);
-    R::new(x, p.y + HEAD + row * (MH + GAP), MW, MH)
+/// место i-й маленькой карты из n: читаются слева направо у любого угла
+pub fn slot(c: Corner, i: usize, n: usize) -> Tilt {
+    let d = (i as f32 - (n as f32 - 1.0) / 2.0) * STEP;
+    let th = 45.0 + if c.right { d } else { -d };
+    let (x, y) = c.pos(th, FAR);
+    Tilt::new(x, y, MW as f32, MH as f32, 12.0, c.rot(th))
 }
 
-fn kind_of(f: &str) -> Kind {
-    if f == "ico" {
-        return Kind::Image;
-    }
-    crate::shelf::kind(std::path::Path::new(&format!("a.{f}")))
+/// что написано на карте формата
+fn label(f: &str, st: &State) -> String {
+    if f == crate::shelf::SMALL { crate::tf!("{} МБ", "{} MB", st.set.shelf_fit) } else { f.into() }
 }
 
 /// лицо маленькой карты, вдвое крупнее
@@ -65,21 +60,14 @@ fn mini(ui: &mut Ui, f: &str, hot: bool) -> crate::gfx::Img {
         let all = R::new(0, 0, MW * 2, MH * 2);
         let (back, ink) = if hot { (t.red, t.on_accent) } else { (t.surface_hi, t.text_hi) };
         ui.cv.fill(all, back.alpha(1.0));
-        ui.cv.text_center(ui.f, px(28), R::new(0, 16, MW * 2, 44), f, ink);
-        let icon = match kind_of(f) {
-            Kind::Video => "play",
-            Kind::Image => "image",
-            Kind::Audio => "music",
-            Kind::Other => "text",
-        };
-        ui.cv.icon_px(icon, MW - 17, 66, 34, ink.fade(0.65));
+        ui.cv.text_center(ui.f, px(if f.chars().count() > 4 { 25 } else { 30 }), all, f, ink);
     })
 }
 
 /// маленькая карта с центром at
 fn put(ui: &mut Ui, f: &str, hot: bool, at: (f32, f32), scale: f32, ang: f32, alpha: f32) {
     let face = mini(ui, f, hot);
-    let t = Tilt::new(at.0, at.1, MW as f32 * scale, MH as f32 * scale, 11.0 * scale, ang);
+    let t = Tilt::new(at.0, at.1, MW as f32 * scale, MH as f32 * scale, 12.0 * scale, ang);
     let shade = ui.t.shade.alpha(0.35 * alpha);
     ui.cv.tilt_shadow(&Tilt { cy: t.cy + 3.0, ..t }, 6.0, shade, None);
     ui.cv.tilt(&t, TiltFill::Img(&face, 1.0), alpha, None);
@@ -93,23 +81,25 @@ fn between(a: (f32, f32), b: (f32, f32), k: f32) -> (f32, f32) {
     (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
 }
 
-/// наклон i-й карты в покое
-fn lean(i: usize) -> f32 {
-    [-3.0f32, 2.0, -1.5, 3.0][i % 4].to_radians()
-}
-
 /// Нарисовать всплывашку; возвращает, где она ловит мышь
-pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Option<R> {
+pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Vec<R> {
     let s = &st.shelf;
     let (kk, kh) = (crate::motion::key(0x5e1f, 3), crate::motion::key(0x5e1f, 4));
     if s.mode == Mode::Fan || s.pull.is_some() || s.room() {
         s.motion.forget(kk);
         s.motion.forget(kh);
-        return None;
+        return vec![];
     }
-    let n = s.items.get(s.cur).map_or(0, |p| crate::shelf::formats(p).len());
-    let formats = s.items.get(s.cur).map(|p| crate::shelf::formats(p)).unwrap_or_default();
-    let want = high(&s.mode, n);
+    let formats = s.items.get(s.cur).map(|p| crate::shelf::formats(p, &st.set.shelf_formats)).unwrap_or_default();
+    let n = formats.len();
+    let secs = s.since.map_or(9.0, |x| x.elapsed().as_secs_f32());
+    let secs = if st.animations() { secs / st.set.anim_speed.max(0.1) / crate::debug::slow() } else { 9.0 };
+    if s.mode == Mode::Pick && n > 0 {
+        s.motion.forget(kk);
+        s.motion.forget(kh);
+        return deal(ui, st, c, &formats, secs);
+    }
+    let want = high(&s.mode);
     let h = s.motion.one(ui, st, kh, want as f32, want as f32, CALM).round() as i32;
     let k = s.motion.one(ui, st, kk, 0.0, 1.0, LIVELY);
     let full = rect(c, h);
@@ -126,8 +116,6 @@ pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Option<R> {
     ui.zone(p, Act::Fan(FanAct::Panel), Cur::Default);
     ui.cv.push_clip(p);
 
-    let secs = s.since.map_or(9.0, |x| x.elapsed().as_secs_f32());
-    let secs = if st.animations() { secs / st.set.anim_speed.max(0.1) / crate::debug::slow() } else { 9.0 };
     let name = |p: &std::path::Path| p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
     let title = |ui: &mut Ui, text: &str, ink: C, right: i32| {
         ui.cv.text_in(ui.f, PX, R::new(p.x + 16, p.y + 10, p.w - 32 - right, 24), text, ink);
@@ -135,16 +123,12 @@ pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Option<R> {
     match &s.mode {
         Mode::Pick => {
             title(ui, &s.items.get(s.cur).map(|p| name(p)).unwrap_or_default(), t.text, 0);
-            if n == 0 {
-                button(ui, R::new(p.x + 12, p.y + HEAD, p.w - 24, 30), "показать", FanAct::Show);
-            } else {
-                let q = R::new(p.x + 10, p.y + HEAD + rows(n) * (MH + GAP) - GAP + 10, p.w - 20, 30);
-                quality(ui, st, q);
-            }
+            button(ui, R::new(p.x + 12, p.y + HEAD, p.w - 24, 30), "показать", FanAct::Show);
         }
         Mode::Work { to, k: done, .. } => {
             let cancel = ui.w(PX, "отмена");
-            title(ui, &crate::tf!("в {}", "to {}", to), t.text_hi, cancel + 8);
+            let to = if *to == crate::shelf::SMALL { crate::tf!("до {} МБ", "under {} MB", st.set.shelf_fit) } else { crate::tf!("в {}", "to {}", to) };
+            title(ui, &to, t.text_hi, cancel + 8);
             link(ui, R::new(p.right() - 16 - cancel, p.y + 10, cancel, 24), "отмена", FanAct::Cancel);
             let done = s.motion.one(ui, st, crate::motion::key(0x5e1f, 2), 0.0, *done, QUICK).clamp(0.0, 1.0);
             let bar = R::new(p.x + 16, p.y + 42, p.w - 32, 6);
@@ -167,48 +151,58 @@ pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Option<R> {
     }
     ui.cv.pop_clip();
 
-    // маленькие карты: раздача из выбранной, а после выбора — обратно в неё
-    let card = cardfan::tilt(c, 45.0, 176.0, 1.06);
-    let from = (card.cx, card.cy);
-    let deck = rect(c, high(&Mode::Pick, n));
-    match &s.mode {
-        Mode::Pick => {
-            for (i, f) in formats.iter().enumerate().take(8) {
-                let o = out((secs - i as f32 * DEAL) / FLY);
-                if o <= 0.0 {
-                    ui.anim = true;
-                    continue;
-                }
-                let r = slot(deck, i, n.min(8));
-                let over = o > 0.6 && (ui.hover(r) || s.hot == Some(i));
-                let up = s.motion.one(ui, st, crate::motion::key(0x5e20, i as u32), 0.0, if over { 1.0 } else { 0.0 }, QUICK);
-                let at = between(from, (mid(r).0, mid(r).1 - 4.0 * up), o);
-                let ang = card.ang + (lean(i) * (1.0 - up) - card.ang) * o;
-                put(ui, f, over, at, 0.5 + 0.5 * o, ang, (o * 2.0).min(1.0) * k.clamp(0.0, 1.0));
-                if o > 0.6 {
-                    ui.zone(r, Act::Fan(FanAct::Format(i)), Cur::Pointer);
-                }
-            }
-            ui.anim |= secs < n.min(8) as f32 * DEAL + FLY;
-        }
-        Mode::Work { .. } if secs < 0.32 => {
-            let all = crate::shelf::formats(s.items.get(s.cur)?);
-            for (i, f) in all.iter().enumerate().take(8) {
-                let chosen = s.chosen == Some(i);
-                let e = out(secs / if chosen { 0.3 } else { 0.2 });
-                let r = slot(deck, i, n.min(8));
-                let at = between(mid(r), from, e);
-                let (scale, alpha) = if chosen { (1.0 - 0.3 * e, 1.0 - e * e * e) } else { (1.0 - 0.5 * e, 1.0 - e) };
-                if alpha > 0.01 {
-                    put(ui, f, chosen, at, scale, lean(i) + (card.ang - lean(i)) * e, alpha);
-                }
-            }
-            ui.anim = true;
-        }
-        _ => {}
-    }
     ui.cv.opacity = old;
-    Some(full)
+    if matches!(s.mode, Mode::Work { .. }) && secs < 0.32 {
+        gather(ui, st, c, &formats, secs);
+    }
+    vec![full]
+}
+
+fn chosen_card(c: Corner) -> Tilt {
+    cardfan::tilt(c, 45.0, 176.0, 1.06)
+}
+
+/// раздача: карты вылетают из выбранной и ложатся дугой; под курсором — приподнимается
+fn deal(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f32) -> Vec<R> {
+    let s = &st.shelf;
+    let card = chosen_card(c);
+    let n = formats.len();
+    let mut input = vec![];
+    let hot = ui.ptr.and_then(|(x, y)| (0..n).rev().find(|i| slot(c, *i, n).holds(x as f32, y as f32))).or(s.hot);
+    for (i, f) in formats.iter().enumerate() {
+        let to = slot(c, i, n);
+        input.push(to.bounds(6.0));
+        let o = out((secs - i as f32 * DEAL) / FLY);
+        if o <= 0.0 {
+            continue;
+        }
+        let over = o > 0.6 && hot == Some(i);
+        let up = s.motion.one(ui, st, crate::motion::key(0x5e20, i as u32), 0.0, if over { 1.0 } else { 0.0 }, QUICK);
+        let axis = cardfan::axis(&to, c);
+        let at = between((card.cx, card.cy), (to.cx + axis.0 * 7.0 * up, to.cy + axis.1 * 7.0 * up), o);
+        put(ui, &label(f, st), over, at, 0.5 + 0.5 * o + 0.06 * up, card.ang + (to.ang - card.ang) * o, (o * 2.0).min(1.0));
+        if o > 0.6 {
+            ui.zone(R::new(to.cx as i32 - 23, to.cy as i32 - 25, 46, 50), Act::Fan(FanAct::Format(i)), Cur::Pointer);
+        }
+    }
+    ui.anim |= secs < n as f32 * DEAL + FLY;
+    input
+}
+
+/// выбранная влетает в карту файла, остальные складываются туда же
+fn gather(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f32) {
+    let card = chosen_card(c);
+    for (i, f) in formats.iter().enumerate() {
+        let chosen = st.shelf.chosen == Some(i);
+        let e = out(secs / if chosen { 0.3 } else { 0.2 });
+        let from = slot(c, i, formats.len());
+        let at = between((from.cx, from.cy), (card.cx, card.cy), e);
+        let (scale, alpha) = if chosen { (1.0 - 0.3 * e, 1.0 - e * e * e) } else { (1.0 - 0.5 * e, 1.0 - e) };
+        if alpha > 0.01 {
+            put(ui, &label(f, st), chosen, at, scale, from.ang + (card.ang - from.ang) * e, alpha);
+        }
+    }
+    ui.anim = true;
 }
 
 /// слово-ссылка справа
@@ -225,17 +219,4 @@ fn button(ui: &mut Ui, r: R, text: &str, act: FanAct) {
     ui.cv.smooth_rect(r, r.h as f32 / 2.0, fill.alpha(1.0), CLEAR, 0.0);
     ui.text_center(PX, r, text, ink);
     ui.zone(r, Act::Fan(act), Cur::Pointer);
-}
-
-/// качество — сегментами под картами
-fn quality(ui: &mut Ui, st: &State, r: R) {
-    const LIST: [(&str, &str); 3] = [("low", "низкое"), ("mid", "среднее"), ("high", "высокое")];
-    let t = ui.t;
-    ui.cv.smooth_rect(r, r.h as f32 / 2.0, t.surface_hi.alpha(1.0), CLEAR, 0.0);
-    let w = r.w / 3;
-    let cells: Vec<(R, Act)> = LIST.iter().enumerate().map(|(i, (id, _))| (R::new(r.x + i as i32 * w, r.y, if i == 2 { r.w - 2 * w } else { w }, r.h), Act::SPick("shelf_quality", id))).collect();
-    let now = LIST.iter().position(|(id, _)| *id == st.set.shelf_quality);
-    crate::glide::track(ui, st, "fan-quality", &cells, now, t.text_dim, &|ui, i, r, ink| {
-        ui.text_center(px(14), r, LIST[i].1, ink);
-    });
 }

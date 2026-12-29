@@ -144,6 +144,8 @@ pub enum Act {
     DropScroll,
     /// настройки → уведомления: отвечает ли OSD на это (notif::OSD_KINDS)
     SOsd(&'static str),
+    /// формат конвертации полки: предлагать или нет
+    ShelfFormat(&'static str),
     /// шрифт шелла из списка ("" — Tiny5, "sans" — системный); колесо над списком
     SFont(String),
     /// открыть список шрифтов: font_shell или font_widgets

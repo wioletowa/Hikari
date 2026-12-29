@@ -10,7 +10,7 @@ use crate::gfx::{Canvas, Half, Img, Tilt, TiltFill, C, R};
 use crate::motion::{Feel, CALM, LIVELY, QUICK};
 use crate::shelf::{Kind, Mode, Slide};
 use crate::theme::CLEAR;
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::Ui;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -21,17 +21,23 @@ pub const RAD: f32 = 15.0;
 /// поверхность: хватает на веер, имя и самую высокую всплывашку
 pub const W: i32 = 460;
 pub const H: i32 = 430;
-/// угол, что ловит мышь, когда полка пуста
-pub const HOT: i32 = 24;
+/// угол, что ловит мышь, пока веер спрятан
+pub const HOT: i32 = 14;
 /// а у раскрытой — вся середина веера у самого угла
 const NEAR: i32 = 96;
 /// шаг веера в градусах и радиус
 pub const STEP: f32 = 19.0;
 pub const R_FAN: f32 = 156.0;
-/// высота кармашка: столько карты от угла остаётся за «крышкой», пока из неё достают лист
-pub const LIP: f32 = 40.0;
-/// столько курсор ведёт лист, пока тот не выйдет из кармашка
+/// столько курсор ведёт карту, пока та не вышла из веера целиком
 pub const PULL: f32 = 44.0;
+/// а она сама за это время уезжает на столько
+pub const AWAY: f32 = 58.0;
+/// на столько градусов расступаются соседи вынутой
+const APART: f32 = 5.0;
+/// дуги режимов у самого угла: радиус, толщина, края нижней в градусах
+const ARC: f32 = 82.0;
+const THICK: f32 = 6.0;
+const SPAN: (f32, f32) = (9.0, 41.0);
 /// холсты лиц карт — вдвое крупнее карты: наклон выбирается из них без ступенек
 pub const FACE_W: i32 = 152;
 pub const FACE_H: i32 = 196;
@@ -77,7 +83,7 @@ impl Corner {
 /// чем занят веер
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Phase {
-    /// из угла торчат кончики
+    /// спрятан в угол
     Rest,
     /// несут файл: карты расступаются
     Incoming,
@@ -104,10 +110,9 @@ fn in_view(th: f32) -> bool {
     th > -8.0 && th < 98.0
 }
 
-/// докуда крутится веер: короткий список стоит посередине, длинный — от края до края
+/// докуда крутится веер: любая карта встаёт в середину
 pub fn limits(n: usize) -> (f32, f32) {
-    let mid = n.saturating_sub(1) as f32 / 2.0;
-    (mid.min(2.0), mid.max(n as f32 - 3.0))
+    (0.0, n.saturating_sub(1) as f32)
 }
 
 pub fn place(phase: Phase, i: usize, off: f32, sel: usize, hover: Option<usize>) -> Place {
@@ -116,13 +121,12 @@ pub fn place(phase: Phase, i: usize, off: f32, sel: usize, hover: Option<usize>)
     let p = |th: f32, r: f32| Place { th, r, scale: 1.0, show: in_view(th), dim: 0.0, z };
     match phase {
         Phase::Rest => {
-            let q = d.clamp(-3.0, 3.0);
-            Place { show: (-1.6..2.1).contains(&d), ..p(34.0 + q * 23.0, 30.0) }
+            Place { show: false, ..p(45.0 + d.clamp(-3.0, 3.0) * 11.0, -70.0) }
         }
         Phase::Incoming => {
             // посередине — проход для нового листа
             let th = if d >= 0.0 { 74.0 + d * 11.0 } else { 27.0 + d * 11.0 };
-            Place { show: (-3.0..2.5).contains(&d), z: 10 - d.abs().round() as i32, ..p(th, 112.0) }
+            Place { show: (-3.0..2.5).contains(&d), z: 10 - d.abs().round() as i32, ..p(th, 144.0) }
         }
         Phase::Fan => {
             let th = 45.0 + d * STEP;
@@ -260,63 +264,22 @@ fn sheet(ui: &mut Ui, t: &Tilt, face: &Img, alpha: f32, dim: f32) {
     ui.cv.tilt(t, TiltFill::Img(face, 1.0 - dim), alpha, None);
 }
 
-/// Лист, выехавший из карты. k — насколько вытянут (1 — вышел весь, больше — отлетел дальше),
-/// lat — увод в сторону. Возвращает, где лист
-pub fn pulled(ui: &mut Ui, card: &Tilt, c: Corner, face: &Img, k: f32, lat: f32) -> Tilt {
-    let t = ui.t;
+/// Где вынимаемая карта. k — насколько вышла (1 — вся, больше — отлетела дальше), lat — увод в
+/// сторону. По дороге она выпрямляется и становится обычного размера
+pub fn leaving(card: &Tilt, c: Corner, k: f32, lat: f32) -> Tilt {
     let axis = axis(card, c);
-    let side = (-axis.1, axis.0);
     let flat = k.clamp(0.0, 1.0);
-    // карта чуть приседает к углу
-    let back = 4.0 * flat * (CW / card.w);
-    let card = Tilt { cx: card.cx - axis.0 * back, cy: card.cy - axis.1 * back, ..*card };
-    let d = travel(&card) * k.max(0.0).powf(1.2);
+    let d = AWAY * k.max(0.0).powf(1.2);
     let scale = card.w / CW;
     let scale = scale + (1.0 - scale) * flat;
-    let leaf = Tilt::new(
-        card.cx + axis.0 * d + side.0 * lat,
-        card.cy + axis.1 * d + side.1 * lat,
-        CW * scale,
-        CH * scale,
-        RAD * scale,
-        card.ang * (1.0 - flat),
-    );
-    let seen = (k * PULL / 8.0).clamp(0.0, 1.0);
-    // задняя стенка кармашка: видна там, откуда лист уже вышел
-    shadow(ui, &card, 1.0);
-    ui.cv.tilt(&card, TiltFill::Color(t.surface.alpha(1.0)), 1.0, None);
-    ui.cv.tilt_ring(&card, 1.5, t.surface_hi.alpha(1.0), 0.0);
-    // тень листа на кармашке и на обоях, потом сам лист
-    let under = Tilt { cy: leaf.cy + 5.0 * flat, ..leaf };
-    ui.cv.tilt_shadow(&under, 11.0, t.shade.alpha(0.3 * flat), None);
-    ui.cv.tilt(&leaf, TiltFill::Img(face, 1.0), 1.0, None);
-    // передняя стенка со стороны угла режет то, что ещё внутри
-    let edge = axis.0 * card.cx + axis.1 * card.cy - card.h / 2.0 + LIP * card.h / CH;
-    let cut = Half { nx: -axis.0, ny: -axis.1, at: -edge };
-    ui.cv.tilt(&card, TiltFill::Color(t.surface_hi.alpha(1.0)), seen, Some(cut));
-    lip_line(ui, &card, axis, edge, seen);
-    leaf
+    let (x, y) = (card.cx + axis.0 * d - axis.1 * lat, card.cy + axis.1 * d + axis.0 * lat);
+    Tilt::new(x, y, CW * scale, CH * scale, RAD * scale, card.ang * (1.0 - flat))
 }
 
-/// светлая кромка кармашка
-fn lip_line(ui: &mut Ui, card: &Tilt, axis: (f32, f32), edge: f32, k: f32) {
-    let d = edge - (axis.0 * card.cx + axis.1 * card.cy);
-    let line = Tilt::new(card.cx + axis.0 * (d - 1.0), card.cy + axis.1 * (d - 1.0), card.w - 10.0, 1.5, 0.75, card.ang);
-    let col = ui.t.text_faint.alpha(0.55);
-    ui.cv.tilt(&line, TiltFill::Color(col), k, None);
-}
-
-/// направление «из кармашка»: от угла вдоль карты
+/// от угла вдоль карты
 pub fn axis(card: &Tilt, c: Corner) -> (f32, f32) {
     let (s, co) = card.ang.sin_cos();
     if c.bottom { (s, -co) } else { (-s, co) }
-}
-
-/// на сколько должен уехать лист, чтобы выйти из кармашка целиком, распрямившись
-pub fn travel(card: &Tilt) -> f32 {
-    let (s, c) = card.ang.sin_cos();
-    let half = card.h / 2.0 * c.abs() + card.w / 2.0 * s.abs();
-    (LIP * card.h / CH - card.h / 2.0 + half + 2.0).max(PULL)
 }
 
 // ── рисование ───────────────────────────────────────────────────────────────
@@ -404,14 +367,20 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     let shade = st.shelf.motion.one(ui, st, spring_key(out, Path::new("glow")), 0.0, if open { 1.0 } else { 0.0 }, QUICK);
     glow(ui, c, shade);
 
-    // карта, из которой достают лист, остаётся выехавшей, как под курсором
+    // вынимаемая карта остаётся выехавшей, как под курсором
     let held = s.pull.as_ref().map(|q| &q.path).or(s.carried.as_ref()).filter(|_| open);
     let held = held.and_then(|p| s.items.iter().position(|x| x == p));
     let hover = match phase {
         Phase::Fan => held.or_else(|| s.hovered(c, out)),
         _ => None,
     };
-    // порядок: дальние сначала; карта с едущим листом — поверх соседей
+    // место вынутой: соседи чуть расступаются
+    let gap = held.filter(|_| matches!(phase, Phase::Fan));
+    let spread = |i: usize, p: Place| match gap {
+        Some(g) if i != g => Place { th: p.th + APART * (i as f32 - g as f32).signum(), ..p },
+        _ => p,
+    };
+    // порядок: дальние сначала; та, что в пути, — поверх соседей
     let moving = |i: usize| s.slide.as_ref().is_some_and(|q| q.path == s.items[i] && q.k(st) > 0.001);
     let mut order: Vec<(i32, usize)> = (0..n).map(|i| (if moving(i) { 45 } else { place(phase, i, off, s.cur, hover).z }, i)).collect();
     order.sort_unstable();
@@ -419,10 +388,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     // пока колода меняется, старая складывается в угол
     let folding = open && s.folding();
     for (_, i) in order {
-        let p = place(phase, i, off, s.cur, hover);
+        let p = spread(i, place(phase, i, off, s.cur, hover));
         let path = &s.items[i];
         let key = spring_key(out, path);
-        // лист, который сейчас тянут, несут или возвращают
+        // ту, что сейчас тянут, несут или возвращают
         let pulling = s.pull.as_ref().filter(|q| open && q.path == *path);
         let slide = s.slide.as_ref().filter(|q| q.path == *path);
         let carried = s.carried.as_deref() == Some(path.as_path());
@@ -441,22 +410,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
         }
         let old = ui.cv.opacity;
         ui.cv.opacity = old * alpha;
-        if carried {
-            // лист унесли: пустой кармашек с меткой
-            ghost(ui, &card, 1.0);
-            let ext = crate::shelf::ext(path);
-            ui.cv.text_center(ui.f, px(14), card.bounds(0.0), &ext, ui.t.text_dim);
-        } else if let Some(q) = pulling {
-            pulled(ui, &card, c, &face, q.k, q.lat);
-        } else if let Some(q) = slide {
-            let k = q.k(st);
-            ui.anim |= k > 0.0;
-            if k > 0.001 {
-                pulled(ui, &card, c, &face, k, 0.0);
-            } else {
-                sheet(ui, &card, &face, 1.0, p.dim);
-            }
-        } else {
+        if let Some(q) = pulling {
+            sheet(ui, &leaving(&card, c, q.k, q.lat), &face, 1.0, 0.0);
+        } else if let Some(k) = slide.map(|q| q.k(st)).filter(|k| *k > 0.001) {
+            ui.anim = true;
+            sheet(ui, &leaving(&card, c, k, 0.0), &face, 1.0, p.dim);
+        } else if !carried {
             sheet(ui, &card, &face, 1.0, p.dim);
         }
         if open && i == s.cur {
@@ -466,12 +425,13 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     }
 
     if folding {
-        return vec![c.square(HOT)];
+        // файл над веером не должен из него выпасть, пока колода меняется
+        return vec![c.square(if s.room() { 300 } else { NEAR })];
     }
 
     // место под файл, что несут или качают
     if open && s.room() {
-        let gap = tilt(c, 45.0, 96.0, 1.0);
+        let gap = tilt(c, 48.0, 144.0, 1.0);
         let k = st.shelf.motion.one(ui, st, spring_key(out, Path::new("room")), 0.0, 1.0, LIVELY);
         ghost(ui, &Tilt { w: CW * k, h: CH * k, ..gap }, k.clamp(0.0, 1.0));
         ui.cv.icon_px("plus", gap.cx as i32 - 12, gap.cy as i32 - 12, 24, ui.t.text_dim);
@@ -502,14 +462,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     }
 
     // «файлы / снятое»
-    if open && (s.clips || !s.other.is_empty()) && s.pull.is_none() {
-        input.push(pages(ui, st, c));
+    if open && two_pages(s) {
+        pages(ui, st, c);
     }
 
     if open {
-        if let Some(r) = crate::fan_pop::draw(ui, st, c) {
-            input.push(r);
-        }
+        input.extend(crate::fan_pop::draw(ui, st, c));
     }
 
     if open && s.room() {
@@ -543,26 +501,79 @@ fn progress(ui: &mut Ui, st: &State, card: &Tilt, c: Corner) {
     ui.cv.text_center(ui.f, px(16), r, &text, ui.t.text);
 }
 
-/// переключатель страниц у самого угла
-fn pages(ui: &mut Ui, st: &State, c: Corner) -> R {
-    let names = ["файлы", "снятое"];
-    let w: Vec<i32> = names.iter().map(|n| ui.w(px(14), n) + 24).collect();
-    let all = w[0] + w[1] + 8;
-    let x = if c.right { W - 218 - all } else { 218 };
-    let y = if c.bottom { H - 40 } else { 8 };
-    let b = R::new(x, y, all, 32);
-    ui.cv.smooth_rect(b, 16.0, ui.t.surface.alpha(1.0), CLEAR, 0.0);
-    let cells = [
-        (R::new(x + 4, y + 4, w[0], 24), Act::Fan(crate::shelf::FanAct::Page(false))),
-        (R::new(x + 4 + w[0], y + 4, w[1], 24), Act::Fan(crate::shelf::FanAct::Page(true))),
-    ];
-    let now = Some(st.shelf.clips as usize);
-    let t = ui.t;
-    ui.zone(b, Act::Fan(crate::shelf::FanAct::Panel), Cur::Default);
-    crate::glide::track(ui, st, "fan-page", &cells, now, t.text, &|ui, i, r, ink| {
-        ui.text_center(px(14), r, names[i], ink);
-    });
-    b
+/// есть ли на что переключать
+fn two_pages(s: &crate::shelf::Shelf) -> bool {
+    s.clips || !s.other.is_empty()
+}
+
+/// края дуги страницы в градусах: «файлы» — нижняя, «снятое» — верхняя
+fn span(c: Corner, clips: bool) -> (f32, f32) {
+    // у верхних углов ниже на экране та, что дальше от горизонтального края
+    if c.bottom != clips { SPAN } else { (90.0 - SPAN.1, 90.0 - SPAN.0) }
+}
+
+/// дуга режима под точкой
+pub fn page_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> Option<bool> {
+    let (cx, cy) = c.at();
+    let (dx, dy) = ((x as f32 - cx).abs(), (y as f32 - cy).abs());
+    let r = dx.hypot(dy);
+    if !two_pages(s) || !(ARC - 22.0..ARC + 18.0).contains(&r) {
+        return None;
+    }
+    let th = dy.atan2(dx).to_degrees();
+    [false, true].into_iter().find(|p| {
+        let (a, b) = span(c, *p);
+        (a - 4.0..b + 4.0).contains(&th)
+    })
+}
+
+/// переключатель страниц: две дуги у самого угла, открытая — яркая
+fn pages(ui: &mut Ui, st: &State, c: Corner) {
+    let s = &st.shelf;
+    let over = s.ptr.as_ref().and_then(|p| page_at(c, s, (p.1, p.2)));
+    // несут файл — он всё равно ляжет в «файлы»
+    let now = s.clips && !s.room();
+    for clips in [false, true] {
+        let n = clips as u32;
+        let lit = st.shelf.motion.one(ui, st, crate::motion::key(0x5e21, n), 0.0, if clips == now { 1.0 } else { 0.0 }, CALM);
+        let hot = st.shelf.motion.one(ui, st, crate::motion::key(0x5e22, n), 0.0, if over == Some(clips) { 1.0 } else { 0.0 }, QUICK);
+        let ink = ui.t.text_hi.alpha(0.28 + 0.14 * hot + (0.72 - 0.14 * hot) * lit.clamp(0.0, 1.0));
+        arc(ui, c, span(c, clips), THICK + 3.0 * hot, ink);
+        if hot > 0.02 && s.pull.is_none() {
+            let (a, b) = span(c, clips);
+            tag(ui, c.pos((a + b) / 2.0, ARC - 34.0), (ui.tr)(if clips { "снятое" } else { "файлы" }), hot.clamp(0.0, 1.0));
+        }
+    }
+}
+
+/// дуга вокруг угла с круглыми концами
+fn arc(ui: &mut Ui, c: Corner, (a, b): (f32, f32), thick: f32, ink: C) {
+    let (cx, cy) = c.at();
+    let end = |th: f32| (ARC * th.to_radians().cos(), ARC * th.to_radians().sin());
+    let (p, q) = (end(a), end(b));
+    let (lo, hi) = (a.to_radians(), b.to_radians());
+    let (ox, oy) = (ui.cv.ox as f32, ui.cv.oy as f32);
+    let reach = (ARC + thick) as i32 + 2;
+    let area = c.square(reach);
+    let k = ui.cv.opacity;
+    for y in area.y.max(0)..area.bottom().min(ui.cv.h) {
+        for x in area.x.max(0)..area.right().min(ui.cv.w) {
+            let (dx, dy) = ((x as f32 + 0.5 - ox - cx).abs(), (y as f32 + 0.5 - oy - cy).abs());
+            let th = dy.atan2(dx);
+            let d = if th < lo {
+                (dx - p.0).hypot(dy - p.1)
+            } else if th > hi {
+                (dx - q.0).hypot(dy - q.1)
+            } else {
+                (dx.hypot(dy) - ARC).abs()
+            };
+            let cover = (thick / 2.0 - d + 0.5).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                let i = (y * ui.cv.w + x) as usize;
+                ui.cv.buf[i] = crate::gfx::over(ui.cv.buf[i], ink.fade(cover * k).premul());
+            }
+        }
+    }
 }
 
 /// лист только что принесли или вернули

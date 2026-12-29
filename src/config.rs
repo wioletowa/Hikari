@@ -685,6 +685,10 @@ pub struct Settings {
     /// угол веера: br | bl | tr | tl
     pub shelf_corner: String,
     pub shelf_quality: String,
+    /// до скольких мегабайт сжимать ролики
+    pub shelf_fit: i32,
+    /// форматы конвертации, что предлагать: «video.mp4» (shelf::FORMATS)
+    pub shelf_formats: Vec<String>,
     /// куда складывать картинки, брошенные из браузера; пусто — «Загрузки»
     pub shelf_dir: String,
     /// эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или "off" (#13)
@@ -1108,6 +1112,8 @@ impl Default for Settings {
             shelf_clip_open: false,
             shelf_corner: "br".into(),
             shelf_quality: "mid".into(),
+            shelf_fit: 20,
+            shelf_formats: crate::shelf::USUAL.iter().map(|x| x.to_string()).collect(),
             shelf_dir: String::new(),
             media_viz: "bars".into(),
             audio_names: Default::default(),
@@ -1382,6 +1388,10 @@ impl Settings {
         pick(&mut self.jobs_color, &["accent", "accent2", "text"]);
         pick(&mut self.dock_anim, &["magnify", "none"]);
         pick(&mut self.shelf_quality, &["mid", "low", "high"]);
+        if ![10, 20, 50, 100].contains(&self.shelf_fit) {
+            self.shelf_fit = 20;
+        }
+        self.shelf_formats.retain(|k| crate::shelf::FORMATS.iter().any(|c| c.2.iter().any(|f| f.0 == k)));
         pick(&mut self.shelf_corner, &["br", "bl", "tr", "tl"]);
         pick(&mut self.dock_dot_style, &["squares", "dot", "line"]);
         pick(&mut self.dock_bg, &["glass", "solid", "none"]);

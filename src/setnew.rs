@@ -30,7 +30,7 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
-    tab("shelf", "полка", "folder", crate::shelfnew::tab, "полка, веер, угол, файлы, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
+    tab("shelf", "полка", "folder", crate::shelfnew::tab, "полка, веер, угол, файлы, форматы, качество, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
     tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
     tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
     tab("system", "блокировка", "lock", crate::sysnew::lock, "заблокировать через, погасить экран, простой, блокировка, процессы, перечитать"),
@@ -1392,6 +1392,17 @@ mod tests {
                         assert!(z.contains(&Act::SPick("shelf_corner", c)), "{c}");
                     }
                     assert!(z.contains(&Act::SBool("shelf_autoclose")) && z.contains(&Act::SField("shelf_dir")));
+                    // форматы раскрываются под своей строкой и сдвигают остальное вниз
+                    assert!(!z.iter().any(|a| matches!(a, Act::ShelfFormat(_))));
+                    st.shelf.list_open = true;
+                    let open = (0..200).any(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        let z = zones(&st, w, 1700);
+                        crate::shelf::FORMATS.iter().all(|c| c.2.iter().all(|f| z.contains(&Act::ShelfFormat(f.0))))
+                    });
+                    assert!(open);
+                    st.shelf.list_open = false;
+                    st.shelf.motion = Default::default();
                 }
             }
         }

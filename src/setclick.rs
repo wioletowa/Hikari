@@ -141,6 +141,15 @@ impl App {
                 let a = a.clone();
                 self.launch_set_click(&a);
             }
+            Act::ShelfFormat(k) => {
+                match s.shelf_formats.iter().position(|x| x == k) {
+                    Some(i) => {
+                        s.shelf_formats.remove(i);
+                    }
+                    None => s.shelf_formats.push(k.to_string()),
+                }
+                self.settings_changed();
+            }
             Act::SOsd(k) => {
                 match s.osd_kinds.iter().position(|x| x == k) {
                     Some(i) => {
@@ -304,6 +313,7 @@ impl App {
                     self.settings_changed();
                 }
                 "clip_private" => self.clip_private(None),
+                "shelf_list" => self.st.shelf.list_open = !self.st.shelf.list_open,
                 "osd_test" => {
                     // первое включённое: выключенные OSD не показываются и для пробы
                     if let Some(k) = crate::notif::OSD_KINDS
