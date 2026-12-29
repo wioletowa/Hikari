@@ -53,6 +53,10 @@ pub struct Dnd {
     shelf_offer: Option<DragOffer>,
     /// тянут из полки: примут — уберём оттуда
     from_shelf: Option<PathBuf>,
+    /// где взялись за лист полки: от его середины
+    shelf_grip: Option<(f32, f32)>,
+    /// свой лист сейчас над веером
+    over_fan: bool,
     /// масштаб значка полки под курсором
     icon_view: Option<wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport>,
     /// тянут приложение из лаунчера
@@ -292,6 +296,7 @@ impl App {
         };
         let src = mgr.create_drag_and_drop_source(&self.qh, [URIS, GNOME, TEXT], DndAction::Copy);
         src.start_drag(dev, &origin, icon.as_ref().map(|i| &i.0), self.press_serial);
+        self.dnd.shelf_grip = Some(grip);
         let (hx, hy) = (w / 2 + grip.0.round() as i32, h / 2 + grip.1.round() as i32);
         if let Some((surf, _, buf)) = &icon {
             self.dnd.icon_view = self.viewporter.as_ref().map(|v| {
@@ -576,6 +581,10 @@ impl DataDeviceHandler for App {
                 self.shelf_drag_over(Some(out));
             } else {
                 offer.accept_mime_type(offer.serial, None);
+                if self.dnd.from_shelf.is_some() {
+                    self.dnd.over_fan = true;
+                    self.shelf_carry(self.dnd.shelf_grip, Some((x, y)));
+                }
             }
             return;
         }
@@ -596,6 +605,9 @@ impl DataDeviceHandler for App {
     }
 
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if std::mem::take(&mut self.dnd.over_fan) {
+            self.shelf_carry(None, None);
+        }
         self.dnd.photo_offer=None;
         if self.dnd.folder_offer.as_ref().is_some_and(|o| !o.dropped) {
             self.dnd.folder_offer = None;
@@ -621,6 +633,10 @@ impl DataDeviceHandler for App {
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        if self.dnd.over_fan {
+            self.shelf_carry(self.dnd.shelf_grip, Some((x, y)));
+            return;
+        }
         if self.dnd.offer.as_ref().is_some_and(|o| self.dnd_over_desk(&o.surface)) {
             self.desk_drag_over(x as i32, y as i32);
         }
@@ -853,9 +869,12 @@ impl DataSourceHandler for App {
 
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, src: &WlDataSource) {
         if self.dnd.src.as_ref().is_some_and(|s| s.inner() == src) {
-            // файл остаётся на полке: кармашек снова наполняется
-            if self.dnd.from_shelf.is_some() {
+            if let Some(p) = self.dnd.from_shelf.take() {
                 self.shelf_dropped(true);
+                // забрали — карты больше нет; снятое — список роликов сеанса, в нём вытащенный остаётся
+                if !self.st.shelf.clips {
+                    self.shelf_remove(&p);
+                }
             }
             self.dnd_out_done();
         }

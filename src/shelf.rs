@@ -1,4 +1,4 @@
-// Полка файлов: веер карт из угла экрана (fan.rs), свой слой у каждого монитора. В покое торчат
+// Полка файлов: веер карт из угла экрана (cardfan.rs), свой слой у каждого монитора. В покое торчат
 // кончики карт; задержал мышь в углу — веер раскрылся. Колесо и протяжка вдоль веера крутят его,
 // наружу из карты вытягивается лист — это перетаскивание (dnd.rs). Щелчок по карте — всплывашка с
 // форматами (fan_pop.rs), конвертация рядом с исходным (ffmpeg, magick). Хранятся ссылки, а не
@@ -197,6 +197,9 @@ pub struct Shelf {
     pub(crate) pull: Option<Pull>,
     /// лист унесли из карты: пока он в пути, кармашек пуст
     pub(crate) carried: Option<PathBuf>,
+    /// где он над самим веером: точка захвата от середины листа и курсор. umbriel кладёт
+    /// перетаскиваемое под верхние панели — поверх карт лист рисует сама полка
+    pub(crate) carry: Option<((f32, f32), (f32, f32))>,
     pub(crate) slide: Option<Slide>,
     /// недокрученное колесо (тачпад)
     wheel: f64,
@@ -209,6 +212,8 @@ pub struct Shelf {
     swap: Option<bool>,
     /// области ввода веера в прошлом кадре: ловец щелчков мимо их обходит
     pub(crate) holes: RefCell<Vec<R>>,
+    /// отступ веера от краёв экрана у его угла: полоса бара
+    inset: (i32, i32),
 }
 
 impl Default for Mode {
@@ -611,7 +616,8 @@ pub(crate) fn catch_input(st: &State, w: i32, h: i32) -> Vec<R> {
         return vec![];
     }
     let c = Corner::of(&st.set.shelf_corner);
-    let (dx, dy) = (if c.right { w - cardfan::W } else { 0 }, if c.bottom { h - cardfan::H } else { 0 });
+    let (ix, iy) = s.inset;
+    let (dx, dy) = (if c.right { w - cardfan::W - ix } else { ix }, if c.bottom { h - cardfan::H - iy } else { iy });
     let holes: Vec<R> = s.holes.borrow().iter().map(|r| R::new(r.x + dx, r.y + dy, r.w, r.h)).collect();
     around(w, h, &holes)
 }
@@ -621,10 +627,11 @@ impl App {
     pub fn shelf_sync(&mut self) {
         let want = self.st.set.shelf && !self.st.locked;
         let c = Corner::of(&self.st.set.shelf_corner);
-        let key = self.st.set.shelf_corner.clone();
         let outs = self.output_names();
+        let key = |inset: (i32, i32)| format!("{} {inset:?}", self.st.set.shelf_corner);
+        let keys: HashMap<String, String> = outs.iter().map(|o| (o.clone(), key(self.shelf_inset(o)))).collect();
         for id in self.find(&SKind::Shelf) {
-            let gone = self.surfs.get(&id).is_some_and(|s| !want || s.anchor_side != key || !outs.contains(&s.output));
+            let gone = self.surfs.get(&id).is_some_and(|s| !want || keys.get(&s.output) != Some(&s.anchor_side));
             if gone {
                 self.destroy(id);
                 self.st.shelf.motion = Default::default();
@@ -641,11 +648,20 @@ impl App {
             if self.find_on(&SKind::Shelf, &out).is_some() {
                 continue;
             }
-            let id = self.mk(SKind::Shelf, &out, Layer::Top, "hikari-shelf", anchor(c), (cardfan::W, cardfan::H), (0, 0, 0, 0), 0, KeyboardInteractivity::None);
+            // место других панелей (док) веер не обходит: он в самом углу. Только бар — своим отступом
+            let (x, y) = self.shelf_inset(&out);
+            let id = self.mk(SKind::Shelf, &out, Layer::Top, "hikari-shelf", anchor(c), (cardfan::W, cardfan::H), (y, x, y, x), -1, KeyboardInteractivity::None);
             if let Some(s) = self.surfs.get_mut(&id) {
-                s.anchor_side = key.clone();
+                s.anchor_side = keys.get(&out).cloned().unwrap_or_default();
             }
         }
+    }
+
+    /// сколько у угла веера занимает бар: (по ширине, по высоте)
+    fn shelf_inset(&self, out: &str) -> (i32, i32) {
+        let c = Corner::of(&self.st.set.shelf_corner);
+        let (t, r, b, l) = self.bar_reserve(out);
+        (if c.right { r } else { l }, if c.bottom { b } else { t })
     }
 
     /// клавиатура — только раскрытой, ловец щелчков мимо — пока раскрыта не от перетаскивания
@@ -664,9 +680,10 @@ impl App {
             }
         }
         if let Some(out) = want {
+            self.st.shelf.inset = self.shelf_inset(&out);
             if self.find_on(&SKind::ShelfCatch, &out).is_none() {
                 let all = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
-                self.mk(SKind::ShelfCatch, &out, Layer::Top, "hikari-shelf-catch", all, (0, 0), (0, 0, 0, 0), 0, KeyboardInteractivity::None);
+                self.mk(SKind::ShelfCatch, &out, Layer::Top, "hikari-shelf-catch", all, (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
             }
         }
     }
@@ -1140,8 +1157,15 @@ impl App {
         self.shelf_dirty();
     }
 
-    /// перетаскивание из полки кончилось: взяли — кармашек снова полон, нет — лист влетает обратно
+    /// свой же лист над веером: ведём его за курсором; None — ушёл
+    pub(crate) fn shelf_carry(&mut self, grip: Option<(f32, f32)>, at: Option<(f64, f64)>) {
+        self.st.shelf.carry = grip.zip(at).map(|(g, (x, y))| (g, (x as f32, y as f32)));
+        self.dirty(&SKind::Shelf);
+    }
+
+    /// перетаскивание из полки кончилось: взяли — карта уходит (dnd.rs), нет — лист влетает обратно
     pub(crate) fn shelf_dropped(&mut self, taken: bool) {
+        self.st.shelf.carry = None;
         let Some(path) = self.st.shelf.carried.take() else { return };
         if !taken {
             self.st.shelf.slide = Some(Slide { path, from: 1.7, secs: 0.28, at: Instant::now() });
@@ -1326,6 +1350,7 @@ impl App {
                     s.grab = None;
                     s.pull = None;
                     s.carried = Some(path.clone());
+                    s.carry = Some((grip, (x as f32, y as f32)));
                     // всплывашка была о выбранной — веер остаётся на той, из которой достали
                     if s.mode != Mode::Fan {
                         (s.cur, s.off) = (i, i as f32);

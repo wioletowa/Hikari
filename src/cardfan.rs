@@ -220,7 +220,8 @@ pub fn face(ui: &mut Ui, ext: &str, kind: Kind, thumb: Option<&Img>, chip: bool,
         match thumb {
             Some(img) => {
                 ui.cv.fill(all, t.surface_hi.alpha(1.0));
-                ui.cv.image_cover(img, 0.0, 0.0, FACE_W as f32, FACE_H as f32);
+                // прозрачная картинка ложится на карту, а не просвечивает насквозь
+                ui.cv.image(img, 0, 0, 1.0);
             }
             None => {
                 ui.cv.fill(all, t.surface_hi.alpha(1.0));
@@ -495,7 +496,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
         let i = hover.unwrap_or((off.round().max(0.0) as usize).min(n - 1));
         let name = s.items[i].file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
         let th = (45.0 + (i as f32 - off) * STEP).clamp(14.0, 76.0);
-        tag(ui, c.pos(th, 252.0), &name, 1.0);
+        // выехавшей карте имя уступает место
+        let far = st.shelf.motion.one(ui, st, crate::motion::key(0x5e1f, 5), 252.0, if hover.is_some() { 282.0 } else { 252.0 }, QUICK);
+        tag(ui, c.pos(th, far), &name, 1.0);
     }
 
     // «файлы / снятое»
@@ -515,8 +518,15 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     // у раскрытой угол шире: курсор, что ждал на кончиках, не должен считаться ушедшим — иначе
     // закрылась бы и раскрылась снова
     input.push(c.square(if open { NEAR } else { HOT }));
+    // лист над веером: здесь его видно поверх карт, дальше — несёт композитор. Область шире карт:
+    // пока лист их касается, вести его надо самим
+    let near = if open && s.carried.is_some() { 56 } else { 0 };
+    if let Some((path, (grip, at))) = s.carried.as_ref().filter(|_| open).zip(s.carry) {
+        let face = s.face(ui, path, true, c);
+        sheet(ui, &Tilt::new(at.0 - grip.0, at.1 - grip.1, CW, CH, RAD, 0.0), &face, 1.0, 0.0);
+    }
     let screen = R::new(0, 0, W, H);
-    input.iter().map(|r| r.inter(&screen)).filter(|r| !r.empty()).collect()
+    input.iter().map(|r| r.inset(-near).inter(&screen)).filter(|r| !r.empty()).collect()
 }
 
 /// доля конвертации прямо на карте: заливка поднимается от угла
