@@ -563,7 +563,8 @@ mod tests {
         for (c, s) in c.iter().zip([16, 8, 0]) {
             assert!((c - mid(s)).abs() < 4.0, "{c} {}", mid(s));
         }
-        assert_ne!(buf[5000] & 255, buf[5003] & 255);
+        let shades: std::collections::HashSet<u32> = buf[5000..5200].iter().map(|p| p & 255).collect();
+        assert!(shades.len() > 5, "зерна нет: {shades:?}");
         if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
             sheet.save(format!("{dir}/air-frames.png")).unwrap();
             let rgb = buf.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
