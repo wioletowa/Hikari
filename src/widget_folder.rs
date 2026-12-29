@@ -511,6 +511,13 @@ fn entry_of(st: &State, p: &Path) -> Option<Entry> {
     Some(Entry { id: p.display().to_string(), name: it.label.clone(), icon: it.icons.first().cloned().unwrap_or_default(), exec: it.exec? })
 }
 
+/// на активном столе монитора нет окон в ленте: пусто или только плавающие
+fn desk_empty(st: &State, out: &str) -> bool {
+    st.wm
+        .active_ws(out)
+        .is_none_or(|ws| st.wm.windows_on(ws.id).iter().all(|w| w.floating))
+}
+
 impl App {
     /// папка под указателем перетаскивания
     pub(crate) fn folder_surface(&self, s: &wayland_client::protocol::wl_surface::WlSurface) -> Option<u32> {
@@ -548,7 +555,7 @@ impl App {
 
     /// папка на столе под точкой экрана, если стол там не закрыт окнами
     pub(crate) fn folder_at(&self, out: &str, x: f64, y: f64) -> Option<u32> {
-        if self.st.editing || !crate::ovmedia::desk_empty(&self.st, out) {
+        if self.st.editing || !desk_empty(&self.st, out) {
             return None;
         }
         self.st

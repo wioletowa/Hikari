@@ -320,9 +320,6 @@ impl App {
             {
                 self.dirty(&SKind::Popup);
             }
-            if self.st.media.playing() {
-                self.dirty(&SKind::OvMedia);
-            }
             let lt = local_now();
             let playing = self.st.media.playing();
             let updates_each_second = |w: &crate::config::Widget| {

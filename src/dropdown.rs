@@ -82,8 +82,6 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
             ]),
             s.dock_side.clone(),
         ),
-        "ovm_side" => (list(crate::ovmedia::SIDES), s.ovm_side.clone()),
-        "ovm_width" => (list(crate::ovmedia::WIDTHS), s.ovm_width.clone()),
         "island_edge" => (list(crate::island::EDGES), s.island_edge.clone()),
         "bar_hide" => (
             list(&[
@@ -450,8 +448,6 @@ impl App {
             "dock_side" => s.dock_side = v,
             "desk_size" => s.desk_size = num as i32,
             "desk_lines" => s.desk_lines = num as i32,
-            "ovm_side" => s.ovm_side = v,
-            "ovm_width" => s.ovm_width = v,
             "dock_hide" => s.dock_hide = v,
             "bar_hide" => s.bar_hide = v,
             "island_edge" => s.island_edge = v,

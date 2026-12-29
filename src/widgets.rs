@@ -2340,8 +2340,6 @@ impl App {
             }).map_or(0, |w| w.id);
             self.select_widget(first);
         }
-        // плашка плеера на пустом столе прячется на время расстановки
-        self.ovmedia_sync();
         self.dirty_where(|k| matches!(k, SKind::Widget(_)));
     }
 

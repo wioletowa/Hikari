@@ -611,24 +611,6 @@ pub struct Settings {
     pub dock_trash: bool,
     pub dock_pins: Vec<String>,
 
-    // плашка плеера в обзоре niri (ovmedia.rs), настройки — во вкладке «док»
-    pub ovm: bool,
-    /// bar — у бара | top | bottom
-    pub ovm_side: String,
-    /// s | m | l
-    pub ovm_width: String,
-    pub ovm_art: bool,
-    pub ovm_seek: bool,
-    pub ovm_vol: bool,
-    /// переключатель плееров, когда их несколько
-    pub ovm_players: bool,
-    /// и на паузе; выключено — только пока играет
-    pub ovm_paused: bool,
-    /// и на пустом столе: на активном столе нет окон или только плавающие
-    pub ovm_desk: bool,
-    /// отступ от бара или края экрана, px
-    pub ovm_gap: i32,
-
     // шрифты (вкладка «шрифты»): семейства fontconfig, "" — по умолчанию
     /// шелл: "" — Tiny5 (пиксельный)
     pub font_shell: String,
@@ -1069,16 +1051,6 @@ impl Default for Settings {
                 .map(String::from)
                 .to_vec(),
             dock_trash: true,
-            ovm: true,
-            ovm_side: "bar".into(),
-            ovm_width: "m".into(),
-            ovm_art: true,
-            ovm_seek: true,
-            ovm_vol: true,
-            ovm_players: true,
-            ovm_paused: true,
-            ovm_desk: false,
-            ovm_gap: 10,
             font_shell: String::new(),
             font_size: crate::font::PX.px,
             font_widgets: String::new(),
@@ -1371,13 +1343,6 @@ impl Settings {
         if self.snow_color != "accent" {
             self.snow_color = "white".into();
         }
-        if !["bar", "top", "bottom"].contains(&self.ovm_side.as_str()) {
-            self.ovm_side = "bar".into();
-        }
-        if !["s", "m", "l"].contains(&self.ovm_width.as_str()) {
-            self.ovm_width = "m".into();
-        }
-        self.ovm_gap = self.ovm_gap.clamp(0, 120);
         self.snow_density = self.snow_density.clamp(0.1, 1.0);
         self.snow_speed = self.snow_speed.clamp(0.3, 2.0);
         if self.ws_style != "dots" {

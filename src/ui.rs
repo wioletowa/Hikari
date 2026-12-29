@@ -316,7 +316,6 @@ pub enum Act {
     /// шапка всплывашки музыки: другой плеер (#24)
     MediaPlayer,
     /// окно показанного плеера — в фокус (обложка в плашке обзора)
-    MediaFocus,
     Wifi(bool),
     WifiNet(String),
     WifiRescan,

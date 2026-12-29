@@ -79,8 +79,6 @@ impl App {
                     // поверх игры кайма видна только в обзоре: захват звука — тоже
                     self.viz_sync();
                 }
-                // обзор, окна стола (пустой стол — тоже повод для плашки)
-                self.ovmedia_sync();
                 for e in evs {
                     match e {
                         wm::Ev::KbSwitched => {
@@ -129,7 +127,7 @@ impl App {
                     }
                 }
                 self.dirty_where(|k| {
-                    matches!(k, SKind::Bar | SKind::Popup | SKind::Osd | SKind::OvMedia)
+                    matches!(k, SKind::Bar | SKind::Popup | SKind::Osd)
                 });
             }
             Msg::SoundFail(f) => {
@@ -208,7 +206,7 @@ impl App {
                     self.st.art_big.insert(url.clone(), std::rc::Rc::new(big));
                 }
                 self.st.art.insert(url, px.map(std::rc::Rc::new));
-                self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_) | SKind::OvMedia));
+                self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_)));
             }
             Msg::Notif(n) => self.on_notif(n),
             Msg::NotifClose(id) => {

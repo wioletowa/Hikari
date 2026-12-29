@@ -103,8 +103,6 @@ impl Surf {
 impl App {
     // ── рисование ───────────────────────────────────────────────────────────
     pub fn flush(&mut self) {
-        // всплывашки, меню и окна открываются отовсюду: плашка обзора сверяется с ними перед кадром
-        self.ovmedia_sync();
         // закрывающееся под закрытым столом кадров не получает: доиграть ему нечем — просто убрать
         self.reap_closing();
         // окно на весь экран (игра): что под ним, не рисуем — останется грязным до выхода из него.
@@ -319,7 +317,7 @@ impl App {
             _ if island || s.anchor_side.starts_with("launcher") => 0,
             SKind::Modal | SKind::Popup => 12,
             SKind::Widget(_) => crate::widgets::RISE,
-            SKind::Osd | SKind::OvMedia => 8,
+            SKind::Osd => 8,
             SKind::Dock => crate::dock::RISE,
             SKind::Menu => 4,
             _ => 0,
@@ -383,16 +381,13 @@ impl App {
                 | SKind::Osd
                 | SKind::Widget(_)
                 | SKind::Dock
-                | SKind::Bar
-                | SKind::OvMedia => {
+                | SKind::Bar => {
                     let dur = match s.kind {
                         SKind::Bar => 200.0,
                         SKind::Dock => 200.0,
                         SKind::Widget(_) => 320.0,
                         SKind::Menu => 140.0,
                         SKind::Popup | SKind::Osd => 190.0,
-                        // уходит быстрее анимации обзора niri: не заслоняет столы, пока они съезжаются
-                        SKind::OvMedia => crate::ovmedia::DUR,
                         _ => 230.0,
                     };
                     let (k, fin) = reveal_of(st, &s, dur);
@@ -554,7 +549,6 @@ impl App {
                 }
                 SKind::DockEdge | SKind::PeekEdge | SKind::ShelfEdge => {}
                 SKind::DockDrag => crate::dock::draw_drag(&mut ui, st, w, h),
-                SKind::OvMedia => crate::ovmedia::draw(&mut ui, st, w, h),
                 // снег рисует себя сам (snow.rs)
                 SKind::Snow | SKind::Atmo => {}
                 SKind::Annotate => {
@@ -588,7 +582,6 @@ impl App {
                         | SKind::Widget(_)
                         | SKind::Dock
                         | SKind::Bar
-                        | SKind::OvMedia
                 );
             if !matches!(s.kind, SKind::Wall | SKind::WallObj) && !sensitive && snap.is_none() {
                 crate::debug::overlay(&mut ui, paint_started);

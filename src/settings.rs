@@ -11,7 +11,7 @@ use crate::bars::{bar, Bar};
 pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
-use crate::settabs::{tab_anim, tab_media, tab_osd, tab_place, tab_svc, tab_system};
+use crate::settabs::tab_anim;
 use crate::setsearch;
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
@@ -74,13 +74,6 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         "экран",
         &[
             tab("shelf", "полка", "menu", crate::shelf::tab, "полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
-            tab("osd", "OSD", "bell", tab_osd, "osd, отступ"),
-        ],
-    ),
-    (
-        "звук и музыка",
-        &[
-            tab("media", "плееры", "play", tab_media, "плеер в обзоре, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
         ],
     ),
     (
@@ -93,13 +86,8 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "система",
         &[
-            tab("bt", "bluetooth", "bt", crate::bttab::tab, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
             #[cfg(feature = "connect-preview")]
             tab("connect", "телефон", "phone", crate::connect_ui::tab, "Hikari Connect, KDE Connect, Android, phone, телефон, сопряжение"),
-            tab("system", "блокировка", "lock", tab_system, "заблокировать через, погасить экран, простой, блокировка, процессы, экранное время, screen time, учёт, приватность"),
-            tab("place", "место и погода", "snow", tab_place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
-            tab("games", "игры", "play", crate::games::tab, "игры, не беспокоить в играх, steam, gamescope, app-id"),
-            tab("svc", "язык и службы", "gear", tab_svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst, перечитать"),
         ],
     ),
 ];
@@ -148,8 +136,6 @@ pub fn visible(st: &State) -> Vec<&'static Tab> {
 
 /// вкладка по ключу (из IPC)
 pub fn find(id: &str) -> Option<&'static Tab> {
-    // вкладка, что влилась в другую: старое имя из биндов и скриптов работает
-    let id = if id == "ovm" { "media" } else { id };
     tabs().find(|t| t.id == id)
 }
 
@@ -633,44 +619,6 @@ pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
     y + 34
 }
 
-/// число в пикселях: ‹ значение › — щелчок по стрелке или колесо меняют на шаг
-pub fn num_btn(ui: &mut Ui, r: R, label: &str, v: i32, key: &'static str) {
-    let t = ui.t;
-    let hov = ui.hover(r);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(
-            if hov { t.surface_hi } else { t.surface },
-            if hov { t.red } else { t.border },
-        )
-        .bevel(true),
-    );
-    ui.text_in(PX, R::new(r.x + 8, r.y, r.w - 80, r.h), label, t.text_dim);
-    ui.zone(r, Act::SNum(key, 1), Cur::Pointer);
-    let (l, rr) = (
-        R::new(r.right() - 72, r.y + 2, 16, r.h - 4),
-        R::new(r.right() - 18, r.y + 2, 16, r.h - 4),
-    );
-    for (b, icon) in [(l, "left"), (rr, "right")] {
-        ui.cv.icon(
-            icon,
-            b.x + 1,
-            b.cy() - 7,
-            2,
-            if ui.hover(b) { t.ember } else { t.red },
-        );
-    }
-    ui.zone(l, Act::SNum(key, -1), Cur::Pointer);
-    ui.zone(rr, Act::SNum(key, 1), Cur::Pointer);
-    ui.cv.text_center(
-        ui.f,
-        PX,
-        R::new(l.right(), r.y, rr.x - l.right(), r.h),
-        &format!("{v}"),
-        t.text,
-    );
-}
-
 /// кнопка выбора: подпись слева, значение справа; подписи — всё место, что значение не заняло
 pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
     let t = ui.t;
@@ -966,12 +914,6 @@ mod umbriel_window_tests {
 #[cfg(test)]
 mod merged_tab_tests {
     use super::*;
-
-    #[test]
-    fn old_names_open_the_tab_they_moved_to() {
-        assert_eq!(find("ovm").map(|t| t.id), Some("media"));
-        assert!(tabs().all(|t| t.id != "ovm"));
-    }
 
     /// целиком перенесённого в прежнем окне нет: видно, что ещё осталось
     #[test]

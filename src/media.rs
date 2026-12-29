@@ -370,6 +370,8 @@ fn parse_line(l: &str, cap: (bool, bool)) -> MediaState {
     }
 }
 
+/// сторона маленькой гладкой обложки, px
+const ART_SMALL: u32 = 48;
 /// сторона обложки: хватает самой крупной карточке
 pub const ART_BIG: u32 = 256;
 
@@ -420,11 +422,11 @@ pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
                     rgba = image::imageops::crop_imm(&rgba, (w - s) / 2, (h - s) / 2, s, s)
                         .to_image();
                 }
-                // маленькая — для плашки в обзоре (ovmedia.rs)
+                // маленькая — для мелких виджетов плеера
                 let hd = image::imageops::resize(
                     &rgba,
-                    crate::ovmedia::ART,
-                    crate::ovmedia::ART,
+                    ART_SMALL,
+                    ART_SMALL,
                     image::imageops::FilterType::Lanczos3,
                 );
                 let large = image::imageops::resize(
@@ -602,11 +604,10 @@ impl App {
         let old = std::mem::replace(&mut self.st.media, cur);
         self.island_track(&old.title);
         self.viz_sync();
-        self.ovmedia_sync();
         self.dirty_where(|k| {
             matches!(
                 k,
-                SKind::Bar | SKind::Popup | SKind::Widget(_) | SKind::OvMedia
+                SKind::Bar | SKind::Popup | SKind::Widget(_)
             )
         });
     }
@@ -637,7 +638,6 @@ impl App {
             f(p);
         }
         self.dirty(&SKind::Popup);
-        self.dirty(&SKind::OvMedia);
     }
 
     /// эквалайзер поменялся: захват звука — если он виден

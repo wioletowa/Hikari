@@ -817,7 +817,7 @@ impl App {
                 self.media_patch(|m| m.seek_to(f as f64 * m.length, now));
                 crate::media::seek(&self.st.media.inst, self.st.media.pos);
             }
-            self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_) | SKind::OvMedia));
+            self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_)));
         }
         if let Act::SSlider(..) = p.act {
             // ползунок отпустили: теперь пересчитать обои (если это был их ползунок)

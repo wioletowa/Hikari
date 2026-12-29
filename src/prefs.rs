@@ -373,6 +373,10 @@ impl App {
             }
         }
         self.notif_edit_finished(preview);
+        // только OSD переякоривается: уже видимые уведомления остаются в своей ленте
+        if key == "osd_offset" {
+            self.renew_notif(SKind::Osd);
+        }
     }
 
     /// процессы при шелле: ночной свет — по настройкам
@@ -403,7 +407,6 @@ pub fn settings_set_f32(s: &mut Settings, key: &str, v: f32) {
         "dock_gap" => s.dock_gap = v.round() as i32,
         "dock_pad" => s.dock_pad = v.round() as i32,
         "dock_margin" => s.dock_margin = v.round() as i32,
-        "ovm_gap" => s.ovm_gap = ((v / 2.0).round() * 2.0) as i32,
         "lock_after" => s.lock_after = v.round() as u32,
         "smart_pause_delay" => s.smart_pause_delay = (v * 10.0).round() / 10.0,
         "clip_opacity" => s.clip_opacity = (v * 20.0).round() / 20.0,
@@ -447,7 +450,6 @@ pub fn settings_get_f32(s: &Settings, key: &str) -> f32 {
         "dock_gap" => s.dock_gap as f32,
         "dock_pad" => s.dock_pad as f32,
         "dock_margin" => s.dock_margin as f32,
-        "ovm_gap" => s.ovm_gap as f32,
         "lock_after" => s.lock_after as f32,
         "smart_pause_delay" => s.smart_pause_delay,
         "clip_opacity" => s.clip_opacity,

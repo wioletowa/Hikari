@@ -25,33 +25,9 @@ entries! {
     "anim"/"" {
         "blur_shell" => "размытие под панелями" ; "blur behind shell panels",
     }
-    "osd"/"" {
-        "osd_offset" => "отступ OSD" ; "OSD offset",
-    }
     "wallfx"/"general" {
         "snow_mode" => "что идёт на обоях" ; "wallpaper precipitation",
         "snow_fps" => "кадров в секунду эффекты обоев" ; "wallpaper effects FPS",
-    }
-    "system"/"" {
-        "screen_time_enabled" => "учитывать экранное время" ; "track screen time",
-        "screen_time_clear" => "очистить историю экранного времени" ; "clear screen time history",
-        "lock_after" => "заблокировать через" ; "lock screen timeout",
-        "screen_off_after" => "погасить экран через" ; "screen off timeout",
-    }
-    "media"/"" {
-        "ovm" => "показывать плеер в обзоре" ; "show overview player",
-        "ovm_art" => "обложка плеера в обзоре" ; "overview player album cover",
-        "ovm_side" => "место плеера в обзоре" ; "overview player position",
-        "ovm_width" => "ширина плеера в обзоре" ; "overview player width",
-        "ovm_gap" => "отступ плеера в обзоре" ; "overview player gap",
-    }
-    "place"/"" {
-        "night" => "ночной свет" ; "night light",
-    }
-    "svc"/"" {
-        "lang" => "язык интерфейса" ; "interface language",
-        "agent_notif" => "сервер уведомлений" ; "notification daemon",
-        "agent_tray" => "системный трей" ; "system tray service",
     }
 }
 
@@ -303,41 +279,38 @@ mod tests {
         }
         let mut missing = vec![];
         let mut verified = std::collections::BTreeSet::new();
-        for alternate in [false, true] {
-            st.set.ovm = alternate;
-            for &(tab, sub) in &groups {
-                let Some(t) = crate::settings::find(tab) else {
-                    continue;
-                };
-                st.stab = tab;
-                if tab == "wallfx" {
-                    st.fx_tab = sub;
-                }
-                let mut ui = Ui {
-                    cv: crate::gfx::Canvas::new(&mut buf, 800, 600),
-                    f: &mut fonts,
-                    ic: &mut icons,
-                    t: st.t,
-                    zones: vec![],
-                    ptr: None,
-                    down: false,
-                    anim: false,
-                    blink: false,
-                    tr: crate::i18n::tr,
-                };
-                ui.cv.probe = true;
-                ui.cv.push_clip(R::new(0, 0, 0, 0));
-                (t.draw)(&mut ui, &st, R::new(205, 48, 567, 536));
-                for e in ENTRIES
-                    .iter()
-                    .copied()
-                    .filter(|e| e.tab == tab && e.sub == sub && e.available(&st))
-                {
-                    if e.rect(&ui.zones).is_none() {
-                        missing.push((tab, sub, e.key));
-                    } else {
-                        verified.insert((tab, sub, e.key));
-                    }
+        for &(tab, sub) in &groups {
+            let Some(t) = crate::settings::find(tab) else {
+                continue;
+            };
+            st.stab = tab;
+            if tab == "wallfx" {
+                st.fx_tab = sub;
+            }
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut buf, 800, 600),
+                f: &mut fonts,
+                ic: &mut icons,
+                t: st.t,
+                zones: vec![],
+                ptr: None,
+                down: false,
+                anim: false,
+                blink: false,
+                tr: crate::i18n::tr,
+            };
+            ui.cv.probe = true;
+            ui.cv.push_clip(R::new(0, 0, 0, 0));
+            (t.draw)(&mut ui, &st, R::new(205, 48, 567, 536));
+            for e in ENTRIES
+                .iter()
+                .copied()
+                .filter(|e| e.tab == tab && e.sub == sub && e.available(&st))
+            {
+                if e.rect(&ui.zones).is_none() {
+                    missing.push((tab, sub, e.key));
+                } else {
+                    verified.insert((tab, sub, e.key));
                 }
             }
         }

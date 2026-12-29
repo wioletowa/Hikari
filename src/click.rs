@@ -532,7 +532,6 @@ impl App {
             Act::MediaNext => self.media_ctl("next"),
             Act::MediaPrev => self.media_ctl("previous"),
             // шапка всплывашки музыки: ЛКМ — следующий плеер, ПКМ — прошлый
-            Act::MediaFocus => self.ovmedia_focus(),
             Act::MediaPlayer => self.media_step(if button == RMB { -1 } else { 1 }),
             Act::Wifi(on) => net::wifi_cmd(
                 vec![

@@ -263,67 +263,6 @@ pub(crate) fn settings_action(a: &Act) -> bool {
     )
 }
 
-pub(crate) fn draw_settings(ui: &mut Ui, st: &State, b: R) {
-    let h = &st.screen_time;
-    let y = crate::settings::title(ui, b.x, b.y, b.w, "экранное время");
-    ui.toggle(
-        R::new(b.x, y, b.w, 44),
-        "учитывать экранное время",
-        if h.available {
-            "только на этом устройстве, 31 день"
-        } else {
-            "доступно в niri и umbriel с поддержкой отслеживания простоя"
-        },
-        h.enabled(),
-        if h.available || h.enabled() {
-            Act::SBool("screen_time_enabled")
-        } else {
-            Act::Block
-        },
-    );
-    let y = y + 49;
-    ui.button(
-        R::new(b.x, y, 172, 28),
-        if h.clear_pending {
-            "удалить историю"
-        } else {
-            "очистить историю"
-        },
-        "",
-        if h.clear_pending {
-            Tone::Danger
-        } else {
-            Tone::Plain
-        },
-        false,
-        h.has_history(),
-        Act::SCycle("screen_time_clear"),
-    );
-    if h.clear_pending {
-        ui.button(
-            R::new(b.x + 179, y, 100, 28),
-            "отмена",
-            "",
-            Tone::Plain,
-            false,
-            true,
-            Act::SCycle("screen_time_cancel_clear"),
-        );
-    }
-    let note = if h.consent_revoke_failed {
-        "учёт остановлен, но не удалось сохранить отключение"
-    } else if h.io_error {
-        "не удалось прочитать или сохранить историю"
-    } else if h.clear_pending {
-        "удалить всю историю?"
-    } else if !h.enabled() {
-        "пока выключено, ничего не учитывается"
-    } else {
-        "простой и блокировка не учитываются"
-    };
-    ui.text_in(PX, R::new(b.x, y + 34, b.w, 23), note, ui.t.text_dim);
-}
-
 impl App {
     pub(crate) fn screen_time_reset_input(&mut self) {
         for n in self
@@ -515,7 +454,7 @@ mod tests {
                 tr: crate::i18n::tr,
             };
             if settings {
-                crate::settabs::tab_system(&mut ui, &st, R::new(14, 14, width - 28, height - 38));
+                crate::timenew::tab(&mut ui, &st, R::new(14, 14, width - 28, height - 38));
                 assert_eq!(
                     ui.zones
                         .iter()

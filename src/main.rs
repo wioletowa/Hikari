@@ -23,7 +23,6 @@ mod wallnew;
 mod glide;
 mod style;
 mod quick;
-mod bttab;
 #[cfg(feature = "connect-preview")]
 mod connect_ui;
 mod aboutnew;
@@ -119,7 +118,6 @@ mod notelist;
 mod notif;
 mod notifnew;
 mod ocr;
-mod ovmedia;
 mod shelf;
 mod shelf_call;
 mod shelf_demo;
