@@ -102,7 +102,7 @@ pub fn tier_label(t: &Tier) -> String {
     )
 }
 
-fn mb(b: u64) -> String {
+pub fn mb(b: u64) -> String {
     crate::tf!("{} МБ", "{} MB", (b + 500_000) / 1_000_000)
 }
 
@@ -879,6 +879,64 @@ impl App {
     }
 }
 
+/// что с поиском объектов сейчас и плохо ли это; пусто — сказать нечего
+pub fn status(st: &State) -> (String, bool) {
+    let (s, c) = (&st.set, &st.cut);
+    let got = have(tier(&s.cut_tier));
+    // что сейчас: нет движка / нет модели / считает / готово / ошибка
+    let src = crate::wall::source(st);
+    if runtime().is_none() {
+        (
+            crate::i18n::tr(
+                "нет onnxruntime: поставь пакет onnxruntime-cpu (или -cuda / -rocm для видеокарты)",
+            )
+            .to_string(),
+            true,
+        )
+    } else if !c.err.is_empty() {
+        (c.err.clone(), true)
+    } else if src.is_none() {
+        (
+            crate::i18n::tr("обои из палитры — объекты не нужны").to_string(),
+            false,
+        )
+    } else if !s.cut_on {
+        (String::new(), false)
+    } else if !got {
+        (
+            crate::i18n::tr("скачай модель — без неё эффекты работают без объектов").to_string(),
+            false,
+        )
+    } else if c.busy {
+        (crate::i18n::tr("ищу объекты…").to_string(), false)
+    } else if c.data.is_some() {
+        let d = if c.device.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", c.device)
+        };
+        (format!("{}{d}", crate::i18n::tr("объекты найдены")), false)
+    } else if let Some(h) = &c.held {
+        // посчитано, но не используется: само (неудачная) или вручную
+        match (h.bad, s.cut_over.contains_key(&cut_name(st))) {
+            (Some(why), false) => (
+                crate::tf!(
+                    "вырезка неудачная: {} — эффекты по объекту на этих обоях выключены",
+                    "bad cutout: {} — object effects are off for this wallpaper",
+                    crate::i18n::tr(why)
+                ),
+                true,
+            ),
+            _ => (
+                crate::i18n::tr("на этих обоях объект не используется").to_string(),
+                false,
+            ),
+        }
+    } else {
+        (String::new(), false)
+    }
+}
+
 /// раздел «объекты на обоях»; возвращает низ
 pub fn tab(ui: &mut Ui, st: &State, b: R) -> i32 {
     use crate::settings::opt_btn;
@@ -953,58 +1011,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) -> i32 {
         }
     }
     y += 36;
-    // что сейчас: нет движка / нет модели / считает / готово / ошибка
-    let src = crate::wall::source(st);
-    let (msg, bad) = if runtime().is_none() {
-        (
-            crate::i18n::tr(
-                "нет onnxruntime: поставь пакет onnxruntime-cpu (или -cuda / -rocm для видеокарты)",
-            )
-            .to_string(),
-            true,
-        )
-    } else if !c.err.is_empty() {
-        (c.err.clone(), true)
-    } else if src.is_none() {
-        (
-            crate::i18n::tr("обои из палитры — объекты не нужны").to_string(),
-            false,
-        )
-    } else if !s.cut_on {
-        (String::new(), false)
-    } else if !got {
-        (
-            crate::i18n::tr("скачай модель — без неё эффекты работают без объектов").to_string(),
-            false,
-        )
-    } else if c.busy {
-        (crate::i18n::tr("ищу объекты…").to_string(), false)
-    } else if c.data.is_some() {
-        let d = if c.device.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", c.device)
-        };
-        (format!("{}{d}", crate::i18n::tr("объекты найдены")), false)
-    } else if let Some(h) = &c.held {
-        // посчитано, но не используется: само (неудачная) или вручную
-        match (h.bad, s.cut_over.contains_key(&cut_name(st))) {
-            (Some(why), false) => (
-                crate::tf!(
-                    "вырезка неудачная: {} — эффекты по объекту на этих обоях выключены",
-                    "bad cutout: {} — object effects are off for this wallpaper",
-                    crate::i18n::tr(why)
-                ),
-                true,
-            ),
-            _ => (
-                crate::i18n::tr("на этих обоях объект не используется").to_string(),
-                false,
-            ),
-        }
-    } else {
-        (String::new(), false)
-    };
+    let (msg, bad) = status(st);
     if !msg.is_empty() {
         ui.text_in(
             crate::font::PX,

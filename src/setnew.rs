@@ -19,6 +19,7 @@ const TOP: i32 = 112;
 pub const TABS: &[Tab] = &[
     tab("color", "тема и цвет", "drop", color, "тема, светлая, тёмная, палитра, тон, цвет, акцент, свой цвет, hex, палитра из обоев, цвета обоев, прозрачность, плотность, яркость, затемнение, программы, перекраска, терминал, kitty, Ghostty, foot, GTK, Qt, niri, Hyprland, рамки окон, значки папок, VS Code, Zed, Neovim, Discord, Telegram, Firefox, Zen, Spotify, шаблоны"),
     tab("wall", "обои", "image", crate::wallnew::tab, "обои, картинка, монитор, подгонка, окраска, затемнение, атмосфера, смена, длительность, папка, Wallhaven, ключ API"),
+    tab("wallfx", "эффекты обоев", "snow", crate::fxnew::tab, "эффекты обоев, осадки, снег, дождь, гроза, молнии, листья, сакура, туман, свет, оттенки, объекты на обоях, маска, глубина, сугробы, лужи, кадров в секунду"),
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
     tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
     tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
@@ -50,7 +51,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 6, 4, 7];
+const GROUPS: &[usize] = &[5, 6, 4, 7];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -1397,6 +1398,53 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(8));
                 zones(&st, 646, 500);
                 assert!((fill(&st) - was).abs() <= 1.0, "{to}: {} {was}", fill(&st));
+            }
+        }
+    }
+
+    #[test]
+    fn wall_effects_keep_every_control() {
+        if !crate::features::WEATHER {
+            return;
+        }
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab) = (true, "wallfx");
+        let shots = std::env::var("HIKARI_TEST_SHOTS").ok();
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            for (_, id, _) in crate::wallfx::TABS {
+                st.fx_tab = id;
+                for (w, h, open) in [(640, 420, false), (800, 1500, true), (1240, 848, true)] {
+                    st.fxprev.more = open;
+                    st.fxprev.img = None;
+                    zones(&st, w, h);
+                    // кадр вместо живого: небо и земля
+                    let (iw, ih) = st.fxprev.size.get();
+                    let px = (0..iw * ih).map(|i| if i / iw < ih * 2 / 3 { 0xff6b_5a78 } else { 0xff2b_3038 }).collect();
+                    st.fxprev.img = Some(crate::gfx::Img { w: iw, h: ih, px });
+                    let z = zones(&st, w, h);
+                    if let Some(dir) = &shots {
+                        let mode = if light { "light" } else { "dark" };
+                        std::fs::rename(format!("{dir}/set-wallfx-{w}-{mode}.png"), format!("{dir}/set-wallfx-{id}-{w}-{mode}.png")).unwrap();
+                    }
+                    assert!(z.contains(&Act::SCycle("fxprev_pause")) && z.contains(&Act::SCycle("fxtab_fog")), "{id} {w}");
+                    if h < 1500 {
+                        continue;
+                    }
+                    let slider = |k: &str| z.iter().any(|a| matches!(a, Act::SSlider(x, ..) if *x == k));
+                    let k = crate::fxset::keys(id);
+                    match *id {
+                        "general" => assert!(z.contains(&Act::Drop("snow_mode")) && z.contains(&Act::Drop("snow_fps")) && z.contains(&Act::SBool("cut_on")) && z.contains(&Act::Drop("cut_tier"))),
+                        "fog" => assert!(["fog.density", "fog.speed", "fog.wispH"].iter().all(|k| slider(k)) && z.contains(&Act::Drop("fog.mode")) && z.contains(&Act::SBool("fog.keepObj"))),
+                        "light" => assert!(["light.strength", "light.obj", "light.bgDark", "light.objWarm"].iter().all(|k| slider(k)) && z.contains(&Act::Drop("light.mode"))),
+                        _ => {
+                            assert!([k.density, k.speed, k.wind, k.size].iter().all(|k| slider(k)), "{id}");
+                            assert!(z.contains(&Act::SPick("snow_mode", id)) && z.contains(&Act::SBool(k.behind)) && z.contains(&Act::SBool(k.over)));
+                            assert_eq!(slider(k.flash_rate), *id == "storm");
+                        }
+                    }
+                }
             }
         }
     }

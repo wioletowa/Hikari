@@ -393,7 +393,7 @@ fn color_mut<'a>(s: &'a mut Effects, id: &str) -> Option<&'a mut String> {
 }
 
 /// ключ списка цвета вида
-fn color_key(id: &str) -> &'static str {
+pub fn color_key(id: &str) -> &'static str {
     match id {
         "fog" => "fog.color",
         _ => keys(id).color,

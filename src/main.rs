@@ -69,6 +69,7 @@ mod features;
 mod fileops;
 mod fonttab;
 mod widget_fonts;
+mod fxnew;
 mod fxprev;
 mod fxset;
 mod flow;

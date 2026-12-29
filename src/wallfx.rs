@@ -18,7 +18,7 @@ pub const TABS: &[(&str, &str, &str)] = &[
 ];
 
 /// значок подвкладки
-fn tab_icon(id: &str) -> &'static str {
+pub(crate) fn tab_icon(id: &str) -> &'static str {
     match id {
         "general" => "gear",
         "snow" => "snow",
