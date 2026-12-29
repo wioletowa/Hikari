@@ -43,6 +43,11 @@ impl Stage {
         Stage { desk, side, k }
     }
 
+    /// указатель подошёл к списку: пора показывать корзину. Дальше на столе список как был
+    pub fn near_bin(&self, x: f64) -> bool {
+        x < f64::from(self.side.right() + self.desk.w * 13 / 100)
+    }
+
     /// с настоящего стола на уменьшенный
     pub fn put(&self, r: R) -> R {
         let l = |v: i32| (v as f32 * self.k).round() as i32;

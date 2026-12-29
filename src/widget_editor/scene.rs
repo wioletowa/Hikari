@@ -690,7 +690,7 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
         stage::handles(ui, r, id, h);
     }
 
-    pane(ui, st, s, moving.filter(|g| g.fresh.is_none()).map(|g| g.over));
+    pane(ui, st, s, moving.filter(|g| g.fresh.is_none() && (g.over || ui.ptr.is_some_and(|p| s.near_bin(p.0)))).map(|g| g.over));
 
     // поднятый — поверх всего
     if let Some(g) = moving {
@@ -726,7 +726,7 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
     }
 }
 
-/// drop — со стола несут виджет; true — он уже над списком
+/// drop — к списку несут виджет со стола; true — он уже над ним
 fn pane(ui: &mut Ui, st: &State, s: &Stage, drop: Option<bool>) {
     let sc = &st.scene;
     let m = &sc.motion;
@@ -893,6 +893,9 @@ mod tests {
         let mut f = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("Adwaita");
         for light in [false, true] {
+            // корзина — только у списка, а не с первого движения
+            let s = Stage::new(1920, 1080);
+            assert!(s.near_bin(600.0) && !s.near_bin(640.0) && s.near_bin(f64::from(s.side.x)));
             for shot in ["enter", "still", "hover", "drag", "resize", "new", "drop", "looks", "folders", "graphs"] {
                 let (mut st, grid) = state(light, size);
                 st.scene.group = match shot {
