@@ -204,7 +204,7 @@ impl App {
         if self.snapbar_click(&a, button) || self.plug_click(&a, button) {
             return;
         }
-        if self.scene_click(&a, button) || self.folder_click(&a, button) || self.clock_click(&a, button) {
+        if self.scene_click(&a, button) || self.folder_click(&a, button) {
             return;
         }
         if crate::screen_time_ui::settings_action(&a) && button != LMB {

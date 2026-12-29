@@ -1439,9 +1439,6 @@ fn draw_widget(
         _ if widget_is_compact(st, w, r) => compact_widget(ui, st, w, r, c),
         _ => draw_widget_content(ui, st, w, r, c, contrast),
     }
-    if w.kind == "clock" && clock_style(w) == "dial" && !st.editing && id != 0 {
-        ui.zone(r, Act::ClockFace(id), Cur::Pointer);
-    }
     ui.cv.pop_clip();
 }
 

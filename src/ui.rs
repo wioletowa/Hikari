@@ -382,8 +382,6 @@ pub enum Act {
     FolderOpen(u32),
     FolderRun(u32, usize),
     FolderClose,
-    /// часы «циферблат»: цифры или стрелки
-    ClockFace(u32),
     FolderApp(usize),
     /// ручка панели редактора: тащить её по экрану
     EditBarDrag,

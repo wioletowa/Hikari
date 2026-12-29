@@ -1,5 +1,5 @@
 //! Часы «циферблат»: 60 рисок по краю скруглённого квадрата с тающим следом секунды,
-//! в середине — цифры или стрелки (щелчок по виджету меняет).
+//! в середине — цифры или стрелки (переключатель в настройках виджета).
 
 use crate::clock::local_now;
 use crate::config::Widget;
@@ -93,21 +93,6 @@ pub fn draw(ui: &mut Ui, w: &Widget, r: R, c: C) {
     let (dw, dh) = ((s * 0.72) as i32, (s * 0.24) as i32);
     let at = R::new((cx - dw as f32 / 2.0).round() as i32, (cy - dh as f32 / 2.0).round() as i32, dw, dh);
     crate::widget_clock_bold::draw_standby(ui, at, [hour, tm.min], None, c);
-}
-
-impl crate::app::App {
-    /// true — щелчок по циферблату: цифры и стрелки меняются местами
-    pub(crate) fn clock_click(&mut self, a: &crate::ui::Act, button: u32) -> bool {
-        let crate::ui::Act::ClockFace(id) = *a else { return false };
-        if button == crate::click::RMB {
-            self.open_widget_menu(id);
-        } else if let Some(w) = self.st.set.widgets.iter_mut().find(|w| w.id == id) {
-            w.clock_hands = !w.clock_hands;
-            self.save_settings_if_changed();
-            self.dirty(&crate::app::SKind::Widget(id));
-        }
-        true
-    }
 }
 
 #[cfg(test)]
