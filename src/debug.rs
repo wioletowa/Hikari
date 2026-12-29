@@ -214,7 +214,7 @@ impl App {
                 self.st.field_focus = None;
                 self.st.drop = None;
                 self.st.set_search.set("");
-                self.st.stab_scroll = 0;
+                self.st.stab_scroll.set(0);
                 self.tab_probe();
             }
             "dbg_restart" => self.debug_restart(),

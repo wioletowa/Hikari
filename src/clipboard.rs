@@ -133,7 +133,7 @@ impl Clip {
     pub fn private(&self) -> bool {
         self.shared.private.load(Ordering::SeqCst)
     }
-    fn armed(&self) -> bool {
+    pub(crate) fn armed(&self) -> bool {
         self.clear_armed
             .is_some_and(|t| t.elapsed() < CLEAR_CONFIRM)
     }

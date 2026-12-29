@@ -6,7 +6,7 @@ use crate::audio::{self, Dev, Stream};
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::PX;
 use crate::gfx::{C, R};
-use crate::setnew::{caption, card, pick, plate, row, top_tabs, Kind, Row, LINE};
+use crate::setnew::{caption, card, hint, note, pick, plate, row, top_tabs, Kind, Row, LINE};
 use crate::soundfx::{Eq, BANDS, FREQS, LEVEL_CELLS, MAX_DB};
 use crate::soundtab::{act, dev_label, eq_dev, eq_of, freq, level_source, page, percent, preset_of, short, whence, Pick, SndAct, PAGES};
 use crate::ui::{Cur, Ui};
@@ -35,16 +35,6 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         "eq" => eq(ui, st, b),
         _ => apps(ui, st, b),
     }
-}
-
-/// карточка с одной бледной фразой; возвращает y следующей
-fn hint(ui: &mut Ui, b: R, text: &str) -> i32 {
-    let t = ui.t;
-    let h = ui.f.wrap_height(PX, (ui.tr)(text), b.w - 32, 3).max(20) + 20;
-    let r = R::new(b.x, b.y, b.w, h);
-    plate(ui, r, true, true, t.surface);
-    ui.wrap(PX, R::new(r.x + 16, r.y + 10, r.w - 32, h - 20), text, t.text_dim, 3);
-    r.bottom() + 12
 }
 
 /// Ползунок громкости до 150 %: на 100 % отметка, всё, что громче, — красным
@@ -287,14 +277,6 @@ fn mic(ui: &mut Ui, st: &State, b: R) {
     } else if st.sound.lock_armed {
         note(ui, b, y, "точно? звук и звонки прервутся на секунду — щёлкни ещё раз");
     }
-}
-
-/// пояснение под карточкой, до двух строк; возвращает y следующей карточки
-fn note(ui: &mut Ui, b: R, y: i32, text: &str) -> i32 {
-    let ink = ui.t.text_dim;
-    let h = ui.f.wrap_height(PX, (ui.tr)(text), b.w - 32, 2);
-    ui.wrap(PX, R::new(b.x + 16, y - 4, b.w - 32, h), text, ink, 2);
-    y + h + 10
 }
 
 fn eq(ui: &mut Ui, st: &State, b: R) {

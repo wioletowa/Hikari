@@ -201,20 +201,20 @@ const CHIP: i32 = 30;
 const STEP: i32 = CHIP + 4;
 
 pub struct Grab {
-    act: &'static str,
-    x: i32,
-    y: i32,
-    off: (i32, i32),
+    pub act: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub off: (i32, i32),
     /// место среди видимых своего ряда; None — отпустят мимо
-    target: Option<usize>,
+    pub target: Option<usize>,
 }
 
 #[derive(Default)]
 pub struct Editor {
-    drag: Option<Grab>,
+    pub drag: Option<Grab>,
     /// из последнего кадра: ряды (инструменты, кнопки) и их фишки без той, что в руке
-    rows: std::cell::Cell<[R; 2]>,
-    chips: std::cell::RefCell<Vec<(usize, R)>>,
+    pub rows: std::cell::Cell<[R; 2]>,
+    pub chips: std::cell::RefCell<Vec<(usize, R)>>,
 }
 
 fn chip(ui: &mut Ui, r: R, s: &Slot, look: Look) {

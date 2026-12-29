@@ -429,7 +429,9 @@ pub struct State {
     pub osd_fill: std::cell::Cell<Option<(&'static str, f32, Instant)>>,
     /// высота содержимого открытой вкладки и списка вкладок с прошлого кадра
     pub sscroll_h: std::cell::Cell<i32>,
-    pub stab_scroll: i32,
+    pub stab_scroll: std::cell::Cell<i32>,
+    /// для какой вкладки и высоты списка он уже прокручен к выбранной
+    pub stab_seen: std::cell::Cell<(&'static str, i32)>,
     pub stab_h: std::cell::Cell<i32>,
     /// «новое» (news.rs): какой релиз открыт (номер в журнале), какой вид строк оставлен; вопрос
     /// «добавить модуль в бар?» (адрес ссылки)
@@ -954,7 +956,8 @@ impl State {
             demo: Default::default(),
             osd_fill: Default::default(),
             sscroll_h: Default::default(),
-            stab_scroll: 0,
+            stab_scroll: std::cell::Cell::new(0),
+            stab_seen: std::cell::Cell::new(("", 0)),
             stab_h: Default::default(),
             news_pick: 0,
             news_all: false,

@@ -291,7 +291,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let list = list_rect(h);
     let q = st.set_search.text.trim().to_lowercase();
     ui.cv.push_clip(list);
-    let mut y = list.y + 2 - st.stab_scroll;
+    let mut y = list.y + 2 - st.stab_scroll.get();
     let mut any = false;
     let mut alert = None;
     let hits = setsearch::hits(st, &q);
@@ -400,7 +400,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         );
         y += 24;
     }
-    let side_full = y + st.stab_scroll - list.y;
+    let side_full = y + st.stab_scroll.get() - list.y;
     st.stab_h.set(side_full);
     ui.cv.pop_clip();
     scrollbar(
@@ -408,7 +408,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         R::new(list.right() - 5, list.y + 2, 4, list.h - 4),
         list.h,
         side_full,
-        st.stab_scroll,
+        st.stab_scroll.get(),
     );
     // «о шелле» — под списком, отделена чертой
     let nb = R::new(side.x, list.bottom(), side.w, NEWS_H);
@@ -674,7 +674,7 @@ impl App {
             target
         };
         if let Some((y, h)) = item {
-            self.st.stab_scroll = self.st.stab_scroll.clamp((y + h - list.h).max(0), y);
+            self.st.stab_scroll.set(self.st.stab_scroll.get().clamp((y + h - list.h).max(0), y));
         }
     }
 
@@ -683,7 +683,7 @@ impl App {
         let (w, h) = self.settings_size();
         let list = if self.st.set_new { crate::setnew::list_rect(w, h) } else { list_rect(h) };
         let max = (self.st.stab_h.get() - list.h).max(0);
-        self.st.stab_scroll = (self.st.stab_scroll + d * WHEEL).clamp(0, max);
+        self.st.stab_scroll.set((self.st.stab_scroll.get() + d * WHEEL).clamp(0, max));
         self.dirty_panels();
     }
 }
@@ -810,7 +810,7 @@ impl App {
                         self.config_path_cancel();
                     } else if f == "set_search" && !self.st.set_search.text.is_empty() {
                         self.st.set_search.set("");
-                        self.st.stab_scroll = 0;
+                        self.st.stab_scroll.set(0);
                         self.st.search_pos = 0;
                     } else {
                         self.st.field_focus = None;
@@ -912,7 +912,7 @@ impl App {
                         self.st.font_scroll = 0;
                     }
                     if f == "set_search" {
-                        self.st.stab_scroll = 0;
+                        self.st.stab_scroll.set(0);
                         self.st.search_pos = 0;
                     }
                 }

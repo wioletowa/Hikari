@@ -13,7 +13,7 @@ use hikari_launch::convert::currency;
 use hikari_launch::translate::languages::LANGS;
 
 /// подвкладки: ключ и подпись
-const TABS: &[(&str, &str)] = &[
+pub(crate) const TABS: &[(&str, &str)] = &[
     ("general", "общее"),
     ("rates", "курсы"),
     ("translate", "перевод"),
@@ -22,7 +22,7 @@ const TABS: &[(&str, &str)] = &[
 ];
 
 /// что ищет лаунчер: секция настроек
-const PROVIDERS: &[(&str, &str)] = &[
+pub(crate) const PROVIDERS: &[(&str, &str)] = &[
     ("apps", "приложения"),
     ("calc", "калькулятор"),
     ("convert", "курсы и единицы"),
@@ -65,15 +65,15 @@ pub fn get<'a>(s: &'a crate::config::Settings, path: &str) -> Option<&'a Value> 
     path.split('.').try_fold(&s.launcher, |v, k| v.get(k))
 }
 
-fn get_bool(s: &crate::config::Settings, path: &str, d: bool) -> bool {
+pub(crate) fn get_bool(s: &crate::config::Settings, path: &str, d: bool) -> bool {
     get(s, path).and_then(Value::as_bool).unwrap_or(d)
 }
 
-fn get_i64(s: &crate::config::Settings, path: &str, d: i64) -> i64 {
+pub(crate) fn get_i64(s: &crate::config::Settings, path: &str, d: i64) -> i64 {
     get(s, path).and_then(Value::as_i64).unwrap_or(d)
 }
 
-fn get_str(s: &crate::config::Settings, path: &str, d: &str) -> String {
+pub(crate) fn get_str(s: &crate::config::Settings, path: &str, d: &str) -> String {
     get(s, path)
         .and_then(Value::as_str)
         .unwrap_or(d)
@@ -203,7 +203,7 @@ fn tr_list(l: &[(&str, &str)]) -> Opts {
         .collect()
 }
 
-fn lang_name(code: &str) -> String {
+pub(crate) fn lang_name(code: &str) -> String {
     LANGS
         .iter()
         .find(|l| l.code == code)
@@ -330,7 +330,7 @@ pub fn drop_pick(s: &mut crate::config::Settings, key: &str, v: &str) {
     }
 }
 
-fn home_currencies(s: &crate::config::Settings) -> Vec<String> {
+pub(crate) fn home_currencies(s: &crate::config::Settings) -> Vec<String> {
     get(s, "convert.home_currencies")
         .and_then(Value::as_array)
         .map(|a| {
@@ -341,7 +341,7 @@ fn home_currencies(s: &crate::config::Settings) -> Vec<String> {
         .unwrap_or_else(|| ["RUB", "USD", "EUR"].map(String::from).to_vec())
 }
 
-fn backends(s: &crate::config::Settings) -> Vec<String> {
+pub(crate) fn backends(s: &crate::config::Settings) -> Vec<String> {
     get(s, "translate.backends")
         .and_then(Value::as_array)
         .map(|a| {
@@ -384,7 +384,7 @@ fn field_value(s: &crate::config::Settings, key: &str) -> String {
     }
 }
 
-fn field(ui: &mut Ui, st: &State, r: R, key: &'static str, hint: &str) {
+pub(crate) fn field(ui: &mut Ui, st: &State, r: R, key: &'static str, hint: &str) {
     let Some((_, masked)) = field_spec(key) else {
         return;
     };
