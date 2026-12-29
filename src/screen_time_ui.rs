@@ -270,7 +270,7 @@ pub(crate) fn draw_settings(ui: &mut Ui, st: &State, b: R) {
         R::new(b.x, y, b.w, 44),
         "учитывать экранное время",
         if h.available {
-            "только на этом устройстве, 30 дней"
+            "только на этом устройстве, 31 день"
         } else {
             "доступно в niri и umbriel с поддержкой отслеживания простоя"
         },
@@ -383,9 +383,6 @@ impl App {
             }
             if last != available {
                 self.screen_time_dirty();
-                if self.st.settings_shown && self.st.stab == "system" {
-                    self.dirty(&SKind::Settings);
-                }
             }
             return;
         }
@@ -429,6 +426,9 @@ impl App {
         if self.st.popup_is(KIND) || crate::quick::battery_open(&self.st) {
             self.dirty(&SKind::Popup);
         }
+        if self.st.settings_shown && matches!(self.st.stab, "system" | "time") {
+            self.dirty(&SKind::Settings);
+        }
         let ids: Vec<_> = self
             .st
             .set
@@ -460,7 +460,7 @@ impl App {
     }
 
     pub(crate) fn screen_time_settings_click(&mut self, a: &Act) {
-        if !self.st.settings_shown || self.st.stab != "system" {
+        if !self.st.settings_shown || !matches!(self.st.stab, "system" | "time") {
             return;
         }
         match a {

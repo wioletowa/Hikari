@@ -49,7 +49,7 @@ impl App {
                 if *id != "notif" && self.st.notifs.has_test() {
                     self.dismiss_notif_test();
                 }
-                if *id != "system" {
+                if !matches!(*id, "system" | "time") {
                     self.st.screen_time.clear_pending = false;
                 }
                 self.st.notif_settings_focus = 0;

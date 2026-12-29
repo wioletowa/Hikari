@@ -1,4 +1,4 @@
-// Экранное время: нет журнала событий, пишем только почасовые суммы за 30 местных дней.
+// Экранное время: нет журнала событий, пишем только почасовые суммы за 31 местный день.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -7,7 +7,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DAYS: i32 = 30;
+/// месяц целиком, даже в 31 день
+pub(crate) const DAYS: i32 = 31;
 const MAX_APPS: usize = 256;
 const MAX_HOUR_MS: u32 = 7_200_000; // повторный местный час при переводе часов
 const MAX_FILE: u64 = 6 * 1024 * 1024;
@@ -52,6 +53,9 @@ pub(crate) struct ScreenTime {
     pub(crate) active_input: bool,
     pub(crate) suspended: bool,
     pub(crate) range_index: usize,
+    /// вкладка настроек: открытый день (None — сегодня) и месяц календаря от нынешнего
+    pub(crate) day: Option<i32>,
+    pub(crate) month: i32,
     pub(crate) clear_pending: bool,
 }
 
@@ -329,6 +333,22 @@ impl ScreenTime {
                 0
             },
         )
+    }
+
+    pub(crate) fn today(&self) -> i32 {
+        bucket(wall_now()).map_or(0, |b| b.day)
+    }
+
+    /// один день по часам
+    pub(crate) fn day_view(&self, day: i32) -> View<'_> {
+        self.view_at(1, day)
+    }
+
+    pub(crate) fn day_total(&self, day: i32) -> u64 {
+        if !self.enabled() {
+            return 0;
+        }
+        self.history.days.get(&day).map_or(0, |apps| apps.values().flatten().map(|&v| u64::from(v)).sum())
     }
 
     fn view_at(&self, days: i32, today: i32) -> View<'_> {
@@ -622,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn midnight_bins_roll_and_keep_only_thirty_local_days() {
+    fn midnight_bins_roll_and_keep_a_month_of_local_days() {
         let at = bucket(EPOCH).unwrap();
         let mid = (EPOCH..EPOCH + 2 * 86_400_000)
             .step_by(1000)
@@ -639,7 +659,7 @@ mod tests {
         );
         assert_eq!(h.view_at(1, at.day).bars[23]["A"], 123);
         assert_eq!(h.view_at(1, at.day + 1).bars[0]["A"], 877);
-        h.prune(at.day + 30);
+        h.prune(at.day + DAYS);
         assert_eq!(h.history.days.len(), 1);
         assert_eq!(h.view_at(30, at.day + 30).total, 877);
         assert_eq!(month_day(civil_day(2024, 2, 29)), (2, 29));

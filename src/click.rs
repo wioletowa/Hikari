@@ -266,6 +266,17 @@ impl App {
             Act::ScreenTimeRange(i) => {
                 if button == LMB { self.screen_time_set_range(i); }
             }
+            Act::ScreenTimeDay(d) => {
+                let h = &mut self.st.screen_time;
+                h.day = (d != h.today()).then_some(d);
+                self.dirty(&SKind::Settings);
+            }
+            Act::ScreenTimeMonth(d) => {
+                let first = crate::timenew::first_month(&self.st);
+                let h = &mut self.st.screen_time;
+                h.month = (h.month + d).clamp(first, 0);
+                self.dirty(&SKind::Settings);
+            }
             Act::CalcKey(k) => self.calc_key(k),
             Act::CalcHist(i) => self.calc_hist(i),
             Act::CalcClear => self.st.calc.clear_history(),

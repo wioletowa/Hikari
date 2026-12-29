@@ -150,7 +150,7 @@ fn title(ui: &mut Ui, r: R, name: &str, sub: &str, w: i32) {
 }
 
 /// круглая кнопка значком; main — заливкой
-fn round(ui: &mut Ui, r: R, icon: &str, size: i32, main: bool, act: Act) {
+pub(crate) fn round(ui: &mut Ui, r: R, icon: &str, size: i32, main: bool, act: Act) {
     let t = ui.t;
     let hov = ui.hover(r);
     if main {
@@ -176,13 +176,13 @@ fn notes(ui: &mut Ui, st: &State, b: R) {
 // ── часы: календарь ─────────────────────────────────────────────────────────
 
 /// первый день месяца со сдвигом от нынешнего: год, месяц 1..12
-fn month_of(year: i32, mon: i32, shift: i32) -> (i32, u32) {
+pub(crate) fn month_of(year: i32, mon: i32, shift: i32) -> (i32, u32) {
     let m = mon - 1 + shift;
     (year + m.div_euclid(12), m.rem_euclid(12) as u32 + 1)
 }
 
 /// число, месяц 1..12 и день недели (0 — вс) по номеру дня
-fn date_of(day: i64) -> (u32, usize, usize) {
+pub(crate) fn date_of(day: i64) -> (u32, usize, usize) {
     // от 1.03.0000, чтобы високосный день был последним в году
     let z = day + 719_468;
     let doe = z.rem_euclid(146_097);

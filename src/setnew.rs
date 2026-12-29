@@ -30,6 +30,12 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
+    tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
+    tab("system", "блокировка", "lock", crate::sysnew::lock, "заблокировать через, погасить экран, простой, блокировка, процессы, перечитать"),
+    tab("time", "экранное время", "chart", crate::timenew::tab, "экранное время, screen time, учёт, статистика, календарь, день, по часам, программы, история, приватность"),
+    tab("place", "место и погода", "cloudsun", crate::sysnew::place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
+    tab("games", "игры", "dev_pad", crate::sysnew::games, "игры, не беспокоить в играх, steam, gamescope, app-id"),
+    tab("svc", "язык и службы", "gear", crate::sysnew::svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst"),
 ];
 
 /// «О шелле» внизу списка: сама страница и всё о шелле вкладками сверху неё
@@ -42,7 +48,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 6, 3];
+const GROUPS: &[usize] = &[4, 6, 3, 6];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -1746,6 +1752,89 @@ mod tests {
         // кнопку несут: под неё просвет, сама она в руке
         st.snap_ed.drag = Some(crate::snapbar::Grab { act: "t:arrow", x: 400, y: 190, target: Some(4) });
         assert!(!zones(&st, 932, 900).contains(&Act::SnapSlot("t:arrow")));
+    }
+
+    #[test]
+    fn system_tabs_keep_every_control() {
+        use crate::net::BtDev;
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.set.lang = "ru".into();
+        let dev = |path: &str, name: &str, connected, paired, battery| BtDev {
+            path: path.into(), name: name.into(), icon: "audio-headphones".into(), connected, paired, battery, ..Default::default()
+        };
+        (st.bt.present, st.bt.powered) = (true, true);
+        st.bt.devices = vec![dev("a", "AirPods Pro", true, true, Some(12)), dev("b", "MX Master 3S", false, true, None), dev("c", "TV Samsung", false, false, None)];
+        st.apps = ["Minecraft", "osu!", "Dota 2"].map(|n| crate::icons::App { id: n.to_lowercase(), name: n.into(), ..Default::default() }).to_vec();
+        let want: [(&str, Vec<Act>); 5] = [
+            ("bt", vec![Act::BtPower(false), Act::BtConnectOn, Act::BtScan, Act::BtDev("a".into()), Act::BtForget("a".into()), Act::BtDev("b".into()), Act::BtForget("b".into()), Act::BtDev("c".into())]),
+            ("system", vec![Act::SCycle("do_lock"), Act::SysMon, Act::SCycle("reload")]),
+            ("place", vec![Act::SBool("night"), Act::SNum("night_temp", 1), Act::SField("night_geo"), Act::SNum("night_on_h", 1), Act::SNum("night_off_h", -1), Act::SField("weather_city"), Act::SCycle("weather_units")]),
+            ("games", vec![Act::SBool("game_dnd"), Act::SField("game_apps"), Act::SField("game_search"), Act::SGame("osu!".into())]),
+            ("svc", vec![Act::Drop("lang"), Act::SBool("agent_notif"), Act::SBool("agent_tray")]),
+        ];
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for (id, acts) in &want {
+                st.stab = id;
+                for (w, h) in [(901, 900), (641, 900)] {
+                    let z = zones(&st, w, h);
+                    for a in acts {
+                        assert!(z.contains(a), "{id} {w}: {a:?}");
+                    }
+                }
+                zones(&st, 640, 420);
+            }
+        }
+        st.stab = "system";
+        let z = zones(&st, 901, 900);
+        assert!(["lock_after", "screen_off_after"].iter().all(|k| z.iter().any(|a| matches!(a, Act::SSlider(x, ..) if x == k))));
+        // незнакомое устройство забывать нечего; по координатам часы не нужны
+        st.stab = "bt";
+        assert!(!zones(&st, 902, 900).contains(&Act::BtForget("c".into())));
+        (st.stab, st.set.night_geo) = ("place", "50.4, 30.5".into());
+        assert!(!zones(&st, 902, 900).contains(&Act::SNum("night_on_h", 1)));
+    }
+
+    #[test]
+    fn any_day_of_the_month_opens() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab) = (true, "time");
+        st.set.lang = "ru".into();
+        st.set.animations = false;
+        assert!(zones(&st, 899, 800).contains(&Act::Block));
+        st.screen_time = crate::screen_time::demo();
+        let today = st.screen_time.today();
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for (w, h) in [(903, 1000), (643, 1400), (640, 420), (1240, 1000)] {
+                let z = zones(&st, w, h);
+                assert!(z.contains(&Act::ScreenTimeDay(today)));
+                if h > 420 {
+                    assert!(z.contains(&Act::SBool("screen_time_enabled")) && z.contains(&Act::SCycle("screen_time_clear")), "{w}");
+                }
+            }
+        }
+        // все 31 день доступны: в этом месяце или листая назад, а завтра и старше — нет
+        let mut days = std::collections::BTreeSet::new();
+        for m in crate::timenew::first_month(&st)..=0 {
+            st.screen_time.month = m;
+            days.extend(zones(&st, 904, 1000).into_iter().filter_map(|a| match a {
+                Act::ScreenTimeDay(d) => Some(d),
+                _ => None,
+            }));
+        }
+        assert_eq!(days.into_iter().collect::<Vec<_>>(), (today - 30..=today).collect::<Vec<_>>());
+        st.screen_time.day = Some(today - 3);
+        assert_eq!(crate::timenew::shown(&st), today - 3);
+        zones(&st, 905, 1000);
+        // день ушёл из истории — снова сегодня
+        st.screen_time.day = Some(today - 31);
+        assert_eq!(crate::timenew::shown(&st), today);
+        st.screen_time.clear_pending = true;
+        assert!(zones(&st, 906, 1100).contains(&Act::SCycle("screen_time_cancel_clear")));
     }
 
     #[test]

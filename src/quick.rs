@@ -503,7 +503,7 @@ fn battery_body(ui: &mut Ui, st: &State, r: R) {
 }
 
 /// крупное время: цифры большие, подписи мелкие по их нижнему краю
-fn big_time(ui: &mut Ui, r: R, mins: u64) {
+pub(crate) fn big_time(ui: &mut Ui, r: R, mins: u64) {
     let t = ui.t;
     let big = px(46);
     let mut parts = vec![];
@@ -514,7 +514,8 @@ fn big_time(ui: &mut Ui, r: R, mins: u64) {
     let mut x = r.x;
     for (num, unit) in parts {
         x += ui.cv.text_in(ui.f, big, R::new(x, r.y, r.right() - x, r.h), &num, t.text_hi) + 5;
-        x += ui.text_in(px(14), R::new(x, r.bottom() - 25, 40, 20), unit, t.text_dim) + 12;
+        // единицы — с маленькой и в настройках
+        x += ui.cv.text_in(ui.f, px(14), R::new(x, r.bottom() - 25, 40, 20), crate::i18n::tr(unit), t.text_dim) + 12;
     }
 }
 

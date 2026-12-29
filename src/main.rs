@@ -167,6 +167,8 @@ mod soundfx;
 mod soft;
 mod soundnew;
 mod soundtab;
+mod sysnew;
+mod timenew;
 mod sys;
 mod tick;
 mod tmpltab;
