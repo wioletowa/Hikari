@@ -422,6 +422,8 @@ impl Icons {
             .and_then(|p| load_file(&p, src))
             .or_else(|| self.generic(src).map(|g| (*g).clone()));
         let sym = if self.style.glyph() {
+            // у «Файлов» свой символьный значок — шкафчик; нужна папка
+            let name = if name.eq_ignore_ascii_case("org.gnome.Nautilus") { "folder" } else { name };
             let low = name.to_lowercase();
             self.find(&format!("{name}-symbolic"), src)
                 .or_else(|| self.find(&format!("{low}-symbolic"), src))
