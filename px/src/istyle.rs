@@ -238,6 +238,53 @@ fn glyph_mask(src: &Img) -> Vec<f32> {
     }
 }
 
+/// маска вышла пятном: не вырезано почти ничего, а внутри значка есть и светлое, и тёмное
+fn blob(src: &Img, mask: &[f32]) -> bool {
+    let (mut all, mut kept, mut sum, mut sq, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for (&p, &m) in src.px.iter().zip(mask) {
+        let p = unpack(p);
+        all += p[3];
+        kept += p[3].min(m);
+        if p[3] > 0.9 {
+            let l = lum(&p);
+            (sum, sq, n) = (sum + l, sq + l * l, n + 1.0);
+        }
+    }
+    n > 0.0 && kept > all * 0.85 && sq / n - (sum / n).powi(2) > 0.18 * 0.18
+}
+
+/// знак в полутонах вместо пятна: яркость исходника задаёт плотность знака. Тёмная плитка самого
+/// значка убирается; в светлой теме знак тёмный, поэтому плотнее тёмные места
+fn tone_mask(src: &Img, light: bool) -> Vec<f32> {
+    let px: Vec<Px> = src.px.iter().map(|&p| unpack(p)).collect();
+    let mut v: Vec<f32> = px.iter().filter(|p| p[3] > 0.9).map(|p| lum(p)).collect();
+    v.sort_by(f32::total_cmp);
+    let mut bins = [0usize; 16];
+    for l in &v {
+        bins[((l * 16.0) as usize).min(15)] += 1;
+    }
+    let top = (0..16).max_by_key(|&i| bins[i]).unwrap_or(0);
+    let bg = (top as f32 + 0.5) / 16.0;
+    // плитка — только серая: цветной тёмный кусок рисунка убирать нельзя
+    let grey = px.iter().filter(|p| p[3] > 0.9 && (lum(&p[..]) * 16.0) as usize == top);
+    let grey = grey.filter(|p| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]) < 0.1);
+    let plated = bins[top] * 10 > v.len() * 3 && bg < 0.35 && grey.count() * 2 > bins[top];
+    let at = |k: usize| v.get(v.len().saturating_sub(1) * k / 100).copied().unwrap_or(0.0);
+    let lo = if plated { bg + 0.12 } else { at(2) };
+    let span = (at(98) - lo).max(0.1);
+    px.iter()
+        .map(|p| {
+            let t = ((lum(p) - lo) / span).clamp(0.0, 1.0);
+            let t = if plated {
+                t
+            } else {
+                0.25 + 0.75 * (if light { 1.0 - t } else { t }).powf(1.3)
+            };
+            p[3] * t
+        })
+        .collect()
+}
+
 /// вписать картинку (size_src) в квадрат dst с центром, билинейно; None за пределами
 fn sample(src: &Img, x: f32, y: f32) -> Px {
     let (x, y) = (x - 0.5, y - 0.5);
@@ -384,7 +431,12 @@ pub fn stylize(
                 .map(|&p| (p >> 24) as f32 / 255.0)
                 .collect()
         } else {
-            glyph_mask(&mask_src)
+            let m = glyph_mask(&mask_src);
+            if blob(&mask_src, &m) {
+                tone_mask(&mask_src, light)
+            } else {
+                m
+            }
         };
         Some((&mask_src, m))
     } else {
