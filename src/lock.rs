@@ -6,6 +6,7 @@ use crate::app::{App, State};
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::{px, Face};
 use crate::gfx::{Canvas, Img, C, R};
+use crate::motion::{key, Feel, QUICK};
 use crate::ui::{Act, Cur, Ui};
 use std::rc::Rc;
 use std::time::Instant;
@@ -21,6 +22,19 @@ const CHECKING: &str = "проверяю…";
 const FIELD: (i32, i32) = (224, 36);
 /// карточки справа: плеер и уведомления
 const SIDE: i32 = 340;
+/// шаг точек
+const STEP: f32 = 12.0;
+/// что движется в капсуле: точки, их ряд, курсор, кнопка, круг проверки, подсказка
+const DOT: u32 = 1;
+const ROW: u32 = 2;
+const CARET: u32 = 3;
+const GO: u32 = 4;
+const SPIN: u32 = 5;
+const HINT: u32 = 6;
+/// появление точки и кнопки: быстро и с заметным перелётом
+const POP: Feel = Feel(30.0, 0.5);
+/// столько секунд точки сыплются при ошибке
+const SPILL: f32 = 0.5;
 /// больше точек в капсулу не влезает
 const DOTS: usize = 13;
 
@@ -265,9 +279,37 @@ fn enter(ui: &mut Ui, st: &State, w: i32, h: i32, k: f32) {
     }
     let f = R::new((w - FIELD.0) / 2 + dx, y + l(38), FIELD.0, FIELD.1);
     field(ui, st, f);
+    spilled(ui, st, f);
     if st.lock_fails > 0 && st.lock_status.is_empty() && st.lock_field.text.is_empty() {
-        ui.text_center(px(15), R::new(0, f.bottom() + 10, w, 20), "неверный пароль", white(0.85));
+        let since = st.lock_shake.filter(|_| st.animations()).map_or(9.0, |s| s.elapsed().as_secs_f32());
+        let k = ((since - SPILL * 0.7) / 0.25).clamp(0.0, 1.0);
+        ui.anim |= k < 1.0;
+        ui.text_center(px(15), R::new(0, f.bottom() + 10, w, 20), "неверный пароль", white(0.85 * k));
     }
+}
+
+/// неверный пароль: точки высыпаются из капсулы
+fn spilled(ui: &mut Ui, st: &State, f: R) {
+    let Some(t) = st.lock_shake.filter(|_| st.animations()).map(|s| s.elapsed().as_secs_f32()) else { return };
+    let n = st.lock_lost;
+    for i in 0..n {
+        // у каждой свой толчок, один и тот же от раза к разу
+        let odd = (i * 37 % 11) as f32 / 10.0;
+        let t = t - odd * 0.12;
+        let k = 1.0 - (t / 0.6).clamp(0.0, 1.0);
+        if k <= 0.0 {
+            continue;
+        }
+        let t = t.max(0.0);
+        let x = (f.x + 14 + f.right() - f.h) as f32 / 2.0 + (i as f32 - (n as f32 - 1.0) / 2.0) * STEP;
+        let y = f.y as f32 + f.h as f32 / 2.0 - 70.0 * (1.0 - odd * 0.6) * t + 420.0 * t * t;
+        dot(ui, (x + (odd - 0.5) * 90.0 * t, y), 4.0, white(0.95 * k).lerp(ui.t.alert.alpha(k), 0.75));
+        ui.anim = true;
+    }
+}
+
+fn dot(ui: &mut Ui, at: (f32, f32), rad: f32, c: C) {
+    crate::smooth::line(ui, at, at, rad * 2.0, c);
 }
 
 fn field(ui: &mut Ui, st: &State, f: R) {
@@ -275,36 +317,63 @@ fn field(ui: &mut Ui, st: &State, f: R) {
     plate(ui, f, f.h / 2);
     ui.zone(f, Act::LockField, Cur::Text);
     let n = st.lock_field.text.chars().count();
-    if n == 0 {
-        ui.text_center(px(15), f, "введите пароль", white(0.78));
-    } else {
-        // длинный пароль: видны последние точки, счёт букв не показываем
-        let seen = n.min(DOTS);
-        const STEP: i32 = 12;
-        let x = f.x + 18;
-        if st.lock_field.all {
-            blob(ui, R::new(x - 5, f.y + 9, seen as i32 * STEP + 6, f.h - 18), 5, white(0.28));
+    // длинный пароль: видны последние точки, счёт букв не показываем
+    let seen = n.min(DOTS);
+    let m = &st.lock_motion;
+    let shown = |on: bool| if on { 1.0 } else { 0.0 };
+    // после ошибки подсказка ждёт, пока точки высыплются
+    let falling = st.animations() && st.lock_shake.is_some_and(|s| s.elapsed().as_secs_f32() < SPILL);
+    let hint = m.one(ui, st, key(HINT, 0), shown(n == 0), shown(n == 0 && !falling), QUICK).clamp(0.0, 1.0);
+    if hint > 0.01 {
+        ui.text_center(px(15), f, "введите пароль", white(0.78 * hint));
+    }
+    // ряд держится по середине: с каждой буквой он чуть отъезжает, освобождая место новой точке
+    let half = m.one(ui, st, key(ROW, 0), 0.0, seen as f32 * STEP / 2.0, Feel(24.0, 1.0));
+    let mid = (f.x + 14 + f.right() - f.h) as f32 / 2.0;
+    let (x0, cy) = (mid - half + STEP / 2.0, f.y as f32 + f.h as f32 / 2.0);
+    if st.lock_field.all {
+        blob(ui, R::new((mid - half) as i32 - 3, f.y + 9, (half * 2.0) as i32 + 6, f.h - 18), 5, white(0.28));
+    }
+    // больше точек не помещается: на новую букву вздрагивает последняя
+    if n > DOTS && n > st.lock_seen.get() && st.animations() {
+        m.put(key(DOT, DOTS as u32 - 1), [0.5; 4]);
+    }
+    st.lock_seen.set(n);
+    let beat = st.started.elapsed().as_secs_f32();
+    for i in 0..DOTS {
+        // новая выпрыгивает чуть крупнее себя и садится, стёртая сжимается на месте
+        let k = m.one(ui, st, key(DOT, i as u32), 0.0, shown(i < seen), if i < seen { POP } else { QUICK });
+        if k <= 0.02 {
+            continue;
         }
-        for i in 0..seen as i32 {
-            blob(ui, R::new(x + i * STEP, f.cy() - 4, 8, 8), 4, white(if busy { 0.5 } else { 0.95 }));
-        }
-        let cur = st.lock_field.cur.saturating_sub(n - seen) as i32;
-        if ui.blink && !busy && !st.lock_field.all {
-            ui.cv.fill(R::new(x + cur * STEP - 2, f.y + 10, 1, f.h - 20), white(0.9));
-        }
-        let go = R::new(f.right() - f.h + 4, f.y + 4, f.h - 8, f.h - 8);
-        if busy {
-            // крутится, пока система проверяет
-            let at = st.started.elapsed().as_secs_f32() * 400.0 % 360.0;
-            let mid = (go.x as f32 + go.w as f32 / 2.0, go.y as f32 + go.h as f32 / 2.0);
-            crate::smooth::arc(ui, mid, 8.0, 2.2, at, 260.0, white(0.9));
-            ui.anim = true;
-        } else {
-            blob(ui, go, go.w / 2, white(if ui.hover(go) { 1.0 } else { 0.88 }));
-            icon_mid(ui, go, "right", 18, C(0xff303030));
+        // пока система проверяет, по точкам бежит волна
+        let up = if busy && st.animations() { (beat * 7.0 - i as f32 * 0.6).sin().max(0.0) * 4.0 } else { 0.0 };
+        let y = cy - up + (1.0 - k.min(1.0)) * 7.0;
+        dot(ui, (x0 + i as f32 * STEP, y), 4.0 * k, white(0.95 * k.min(1.0)));
+    }
+    let cur = st.lock_field.cur.saturating_sub(n - seen) as f32;
+    let caret = m.one(ui, st, key(CARET, 0), 0.0, cur * STEP, Feel(32.0, 1.0));
+    if ui.blink && !busy && n > 0 && !st.lock_field.all {
+        ui.cv.fill(R::new((mid - half + caret + 1.0).round() as i32, f.y + 10, 1, f.h - 20), white(0.9));
+    }
+    let go = R::new(f.right() - f.h + 4, f.y + 4, f.h - 8, f.h - 8);
+    let at = (go.x as f32 + go.w as f32 / 2.0, go.y as f32 + go.h as f32 / 2.0);
+    let ready = n > 0 && !busy;
+    let k = m.one(ui, st, key(GO, 0), 0.0, shown(ready), if ready { POP } else { QUICK });
+    if k > 0.02 {
+        let hot = m.one(ui, st, key(GO, 1), 0.0, shown(ui.hover(go)), QUICK);
+        dot(ui, at, go.w as f32 / 2.0 * k * (1.0 + 0.06 * hot), white((0.88 + 0.12 * hot) * k.min(1.0)));
+        icon_mid(ui, go, "right", (18.0 * k).round() as i32, C(0xff303030).fade(k.min(1.0)));
+        if ready {
             ui.zone(go, Act::LockGo, Cur::Pointer);
         }
     }
+    let spin = m.one(ui, st, key(SPIN, 0), 0.0, shown(busy), QUICK).clamp(0.0, 1.0);
+    if spin > 0.02 {
+        crate::smooth::arc(ui, at, 8.0, 2.2, beat * 400.0 % 360.0, 40.0 + 220.0 * spin, white(0.9 * spin));
+        ui.anim |= st.animations();
+    }
+    ui.anim |= falling;
     if st.leds.caps {
         icon_mid(ui, R::new(f.right() - 2 * f.h + 6, f.y, f.h - 4, f.h), "up", 18, white(0.8));
     }
@@ -496,6 +565,9 @@ impl App {
             self.sync_dock();
         } else {
             self.st.lock_fails += 1;
+            // набранное высыпается, сами точки больше не нужны
+            self.st.lock_lost = self.st.lock_field.text.chars().count().min(DOTS);
+            (0..DOTS as u32).for_each(|i| self.st.lock_motion.forget(key(DOT, i)));
             self.st.lock_field.wipe();
             self.st.lock_shake = Some(Instant::now());
             for l in self.lock_surfs.iter_mut() {
@@ -547,6 +619,8 @@ impl App {
         self.st.lock_field.wipe();
         self.st.lock_status.clear();
         (self.st.lock_fails, self.st.lock_shake) = (0, None);
+        self.st.lock_motion = Default::default();
+        self.st.lock_seen.set(0);
         let (login, name) = who();
         self.st.lock_name = name;
         self.st.lock_face = portrait(&login).map(Rc::new);
@@ -764,6 +838,68 @@ mod tests {
                     image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(format!("{dir}/lock-{name}-{shot}.png")).unwrap();
                 }
             }
+        }
+    }
+
+    /// раскадровка: набор, стирание, проверка и ошибка
+    #[test]
+    fn typing_is_alive_and_settles() {
+        let mut f = crate::font::Fonts::with(crate::font::LOCK);
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let (w, h) = (300, 150);
+        let mut sheet = image::RgbImage::new(300 * 6, 150 * 5);
+        let mut frame = |st: &State| {
+            let mut buf = vec![0xff3a5a78u32; (w * h) as usize];
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            let r = R::new(38, 40, FIELD.0, FIELD.1);
+            field(&mut ui, st, r);
+            spilled(&mut ui, st, r);
+            let anim = ui.anim;
+            drop(ui);
+            (anim, buf)
+        };
+        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        frame(&st);
+        for row in 0..5u32 {
+            match row {
+                0 => st.lock_field.set("a"),
+                1 => st.lock_field.set("abcdef"),
+                2 => st.lock_field.set("ab"),
+                3 => {
+                    st.lock_field.set("abcdefgh");
+                    st.lock_status = CHECKING.into();
+                }
+                _ => {
+                    st.lock_status.clear();
+                    st.lock_lost = 8;
+                    st.lock_field.set("");
+                    st.lock_shake = Some(Instant::now());
+                }
+            }
+            for col in 0..6u32 {
+                for _ in 0..3 {
+                    wait(12);
+                    let (anim, buf) = frame(&st);
+                    assert!(anim || col > 1, "ряд {row}: замерло сразу");
+                    for (i, p) in buf.iter().enumerate() {
+                        let (x, y) = (i as u32 % 300 + col * 300, i as u32 / 300 + row * 150);
+                        sheet.put_pixel(x, y, image::Rgb([(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+                    }
+                }
+            }
+        }
+        // всё доехало — кадры больше не нужны
+        for _ in 0..80 {
+            wait(12);
+            frame(&st);
+        }
+        assert!(!frame(&st).0, "в покое кадров быть не должно");
+        if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+            sheet.save(format!("{dir}/lock-typing-frames.png")).unwrap();
         }
     }
 

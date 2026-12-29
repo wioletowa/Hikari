@@ -619,6 +619,10 @@ pub struct State {
     pub lock_field: Field,
     /// имя и картинка пользователя на экране блокировки
     pub lock_name: String,
+    /// движение в поле пароля, сколько букв нарисовано и сколько точек высыпалось при ошибке
+    pub lock_motion: crate::motion::Motion,
+    pub lock_seen: std::cell::Cell<usize>,
+    pub lock_lost: usize,
     pub lock_face: Option<std::rc::Rc<crate::gfx::Img>>,
     pub lock_status: String,
     pub lock_fails: u32,
@@ -1091,6 +1095,9 @@ impl State {
             lock_kb: None,
             lock_field: Field::default(),
             lock_name: String::new(),
+            lock_motion: Default::default(),
+            lock_seen: Default::default(),
+            lock_lost: 0,
             lock_face: None,
             lock_status: String::new(),
             lock_fails: 0,
