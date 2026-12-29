@@ -597,10 +597,14 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
             let l = right_start - pad_r;
             parts.push(R::new(l, 0, w - l, th));
         }
+        // плашки — во всю толщину, а не по середине, как модули
+        let oy = ui.cv.oy;
+        ui.cv.oy = by;
         for p in parts {
             plate(ui, set, p);
             ui.zone(p, Act::BarBg, Cur::Default);
         }
+        ui.cv.oy = oy;
     }
     row(ui, st, out, &mut l_mods.iter(), pad_l, 1, true, tw(0, tw_now));
     row(ui, st, out, &mut r_mods.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
