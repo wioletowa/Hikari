@@ -137,6 +137,9 @@ impl App {
             PointerEventKind::Enter { serial } => {
                 // sync_dock должен видеть, на каком ловце сейчас курсор.
                 self.ptr = Some((sid, x, y));
+                if let Some(o) = self.st.folder.as_mut() {
+                    o.away = None;
+                }
                 if matches!(self.surf_kind(sid), Some(SKind::Dock | SKind::DockEdge)) {
                     self.dock_hover(true);
                 }
@@ -170,6 +173,9 @@ impl App {
                 }
             }
             PointerEventKind::Leave { .. } => {
+                if let Some(o) = self.st.folder.as_mut() {
+                    o.away = Some(std::time::Instant::now());
+                }
                 // Ловец дока не уничтожаем на leave: до enter панели может быть зазор.
                 if self.st.tip.is_some() && self.surf_kind(sid) == Some(SKind::Bar) {
                     self.privacy_tip_close();

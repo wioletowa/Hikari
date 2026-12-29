@@ -1863,6 +1863,7 @@ impl App {
     /// (закрыта окном или ушла со столом). Убираем, иначе она всплывёт полурассыпанной
     pub fn reap_closing(&mut self) {
         let limit = std::time::Duration::from_secs_f32(1.5 * self.st.set.anim_speed.max(1.0));
+        self.folder_watch();
         self.folder_reap(limit);
         let stuck: Vec<u32> = self
             .surfs

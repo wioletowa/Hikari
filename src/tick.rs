@@ -67,7 +67,9 @@ impl App {
             || self.st.dock_leave.is_some()
             || !self.st.dock_bounce.is_empty()
             || self.st.dock_pop.is_some()
-            || self.st.icons_job.is_some();
+            || self.st.icons_job.is_some()
+            // раскрытая папка следит, не ушли ли со стола
+            || self.st.folder.is_some();
         // «новое»: точка дышит, рамка мигает (news.rs) — только пока окно настроек открыто
         let fast = fast
             || (self.st.settings_shown

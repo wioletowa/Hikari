@@ -71,6 +71,7 @@ impl App {
                     self.dismiss_notif_test();
                 }
                 self.island_ws(ws_before);
+                self.folder_watch();
                 // стол сменился: окна «картинка в картинке» — за ним
                 self.pip_follow(ws_before);
                 self.tuck_sync();

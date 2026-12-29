@@ -53,10 +53,49 @@ pub struct Open {
     /// карточка на экране: закрытая папка под ней не рисуется, она сама в неё и превратилась
     pub over: Cell<bool>,
     motion: Motion,
+    since: Instant,
+    /// что было вокруг, когда её раскрыли
+    around: Option<Around>,
+    /// указатель ушёл со стола на чужое окно
+    pub away: Option<Instant>,
 }
 
+/// по чему видно, что человек ушёл со стола
+#[derive(Clone, PartialEq, Default)]
+struct Around {
+    win: Option<u64>,
+    ws: Option<u64>,
+    overview: bool,
+    /// всплывашка бара, лаунчер или блокировка
+    cover: bool,
+}
+
+impl Around {
+    fn of(st: &State) -> Around {
+        Around {
+            win: st.wm.focused_win().map(|w| w.id),
+            ws: st.wm.ws.iter().find(|w| w.focused).map(|w| w.id),
+            overview: st.wm.overview,
+            cover: st.popup.is_some() || st.modal.is_some() || st.locked,
+        }
+    }
+
+    /// окно без фокуса — ещё не уход: его отдают на время и свои меню
+    fn left(&self, now: &Around) -> bool {
+        (now.win.is_some() && now.win != self.win)
+            || now.ws != self.ws
+            || (now.overview && !self.overview)
+            || (now.cover && !self.cover)
+    }
+}
+
+/// столько после раскрытия фокус ещё устаканивается: щелчок по папке мог закрыть лаунчер
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+/// столько указатель должен пробыть над чужим окном
+const AWAY: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub fn opened(id: u32, from: R) -> Open {
-    Open { id, from, drag: None, ran: None, shut: None, over: Cell::new(false), motion: Motion::default() }
+    Open { id, from, drag: None, ran: None, shut: None, over: Cell::new(false), motion: Motion::default(), since: Instant::now(), around: None, away: None }
 }
 
 pub struct Folder<'a> {
@@ -356,12 +395,20 @@ pub fn widget(ui: &mut Ui, st: &State, w: &Widget, r: R) {
         }
         return;
     }
+    let m = &st.folder_motion;
+    let part = |p: u32| w.id.wrapping_mul(8).wrapping_add(p);
     if st.folder.as_ref().is_some_and(|o| o.id == w.id && o.over.get()) {
+        // приложения переставили в раскрытой: показаться надо уже с новыми местами, карточка сама
+        // привела значки туда
+        for (e, (x, y, s)) in w.folder.apps.iter().zip(slots(&f, q)) {
+            let id = mark(&e.id);
+            m.put(key(part(1), id), [x, y, s, s]);
+            m.put(key(part(2), id), [1.0; 4]);
+        }
+        m.put(key(part(0), 2), [1.0; 4]);
         ui.zone(q, Act::FolderOpen(w.id), Cur::Pointer);
         return;
     }
-    let m = &st.folder_motion;
-    let part = |p: u32| w.id.wrapping_mul(8).wrapping_add(p);
     let over = m.one(ui, st, key(part(0), 0), 0.0, if st.folder_over == Some(w.id) { 1.0 } else { 0.0 }, QUICK);
     let push = if ui.down && ui.hover(q) { 0.95 } else { 1.0 };
     let size = m.one(ui, st, key(part(0), 1), 1.0, push - 0.06 * over, LIVELY);
@@ -537,6 +584,7 @@ impl App {
         match self.st.folder.as_mut().filter(|o| live && o.id == id) {
             Some(o) if o.shut.is_some() => {
                 (o.shut, o.ran) = (None, None);
+                (o.since, o.around, o.away) = (Instant::now(), None, None);
                 self.dirty(&SKind::Folder);
             }
             Some(_) => self.folder_close(),
@@ -563,6 +611,23 @@ impl App {
             o.shut.get_or_insert_with(Instant::now);
         }
         self.dirty(&SKind::Folder);
+    }
+
+    /// Человек ушёл со стола — раскрытая папка закрывается сама
+    pub(crate) fn folder_watch(&mut self) {
+        let now = Around::of(&self.st);
+        let pressed = self.press.is_some();
+        let Some(o) = self.st.folder.as_mut().filter(|o| o.shut.is_none()) else { return };
+        let gone = match &o.around {
+            Some(was) if o.since.elapsed() > SETTLE => was.left(&now),
+            _ => {
+                o.around = Some(now);
+                false
+            }
+        };
+        if gone || (!pressed && o.away.is_some_and(|t| t.elapsed() > AWAY)) {
+            self.folder_close();
+        }
     }
 
     /// закрылась под окнами: кадров там нет, доиграть нечем
@@ -651,6 +716,55 @@ mod tests {
             let r = open_rect(12, from, screen);
             assert!(r.x >= PAD && r.y >= PAD && r.right() <= screen.0 - PAD && r.bottom() <= screen.1 - PAD);
         }
+    }
+
+    #[test]
+    fn icons_moved_in_the_open_folder_do_not_travel_again_after_closing() {
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let mut w = Widget::new(5, KIND);
+        w.style = "ring".into();
+        w.folder.apps = ["a", "b", "c"].map(|id| Entry { id: id.into(), ..Default::default() }).to_vec();
+        let r = R::new(0, 0, 200, 200);
+        let (mut f, mut icons) = (crate::font::Fonts::new(), crate::icons::Icons::new("Adwaita"));
+        let mut frame = |st: &State, w: &Widget| {
+            let mut px = vec![0u32; 200 * 200];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut px, 200, 200), f: &mut f, ic: &mut icons, t: st.t,
+                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            widget(&mut ui, st, w, r);
+            ui.anim
+        };
+        let place = |st: &State| st.folder_motion.get(key(5 * 8 + 1, mark("b"))).unwrap();
+        frame(&st, &w);
+        let was = place(&st);
+        // раскрыли и вынесли третье: у второго теперь другое место
+        let o = opened(5, r);
+        o.over.set(true);
+        st.folder = Some(o);
+        w.folder.apps.pop();
+        frame(&st, &w);
+        st.folder = None;
+        assert!(!frame(&st, &w), "после закрытия двигаться нечему");
+        assert_ne!(place(&st), was);
+    }
+
+    #[test]
+    fn leaving_the_desk_is_told_from_a_passing_loss_of_focus() {
+        let was = Around { win: Some(1), ws: Some(1), ..Default::default() };
+        assert!(!was.left(&was.clone()));
+        assert!(!was.left(&Around { win: None, ..was.clone() }));
+        for now in [
+            Around { win: Some(2), ..was.clone() },
+            Around { ws: Some(2), ..was.clone() },
+            Around { overview: true, ..was.clone() },
+            Around { cover: true, ..was.clone() },
+        ] {
+            assert!(was.left(&now));
+        }
+        // то, что уже было открыто, папку не закрывает
+        let busy = Around { cover: true, ..was.clone() };
+        assert!(!busy.left(&busy.clone()) && !busy.left(&was));
     }
 
     #[test]
