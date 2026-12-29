@@ -20,7 +20,7 @@ pub const NIRI: bool = !SWAY && !HYPRLAND && !UMBRIEL && !LABWC;
 pub const WINDOWS: bool = NIRI || UMBRIEL;
 /// запись экрана (record.rs): скриншотилка и портал, который называет монитор
 pub const RECORD: bool = SNAP && (NIRI || UMBRIEL);
-/// эффекты обоев (wallfx.rs): осадки, туман, свет, часы за объектом, вырезка нейросетью (onnxruntime)
+/// эффекты обоев (fxnew.rs): осадки, туман, свет, часы за объектом, вырезка нейросетью (onnxruntime)
 pub const WEATHER: bool = cfg!(feature = "weather");
 /// встроенный лаунчер (launcher.rs): приложения, калькулятор, курсы, перевод
 pub const LAUNCHER: bool = cfg!(feature = "launcher");

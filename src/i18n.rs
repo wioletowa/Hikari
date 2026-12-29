@@ -1456,7 +1456,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("по погоде — что идёт за окном", "by weather: whatever falls outside"),
     ("ничего", "nothing"),
     ("гроза", "storm"),
-    // подвкладки погод (wallfx.rs, fxset.rs)
+    // подвкладки погод (fxnew.rs, fxset.rs)
     ("идёт сейчас", "falling now"),
     ("ветер", "wind"),
     ("свой — белый", "own: white"),
@@ -1510,7 +1510,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("Высокое качество", "High quality"),
     ("край объекта", "object edge"),
     ("мягкость края", "edge softness"),
-    ("скачать", "download"),
     ("удалить модель", "delete model"),
     ("показать глубину", "show depth"),
     ("показать объект", "show object"),
@@ -1529,7 +1528,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("скачай модель — без неё эффекты работают без объектов", "download a model; without it the effects run without objects"),
     ("обои из палитры — объекты не нужны", "wallpaper from the palette: no objects needed"),
     ("нет onnxruntime: поставь пакет onnxruntime-cpu (или -cuda / -rocm для видеокарты)", "no onnxruntime: install onnxruntime-cpu (or -cuda / -rocm for a gpu)"),
-    ("модуль не собран: install.sh --weather", "module not built: install.sh --weather"),
     ("кэш не читается", "cache unreadable"),
     ("снег копится внизу и на виджетах; выкл — проходит насквозь", "snow piles up at the bottom and on widgets; off: it falls straight through"),
     ("по погоде", "by weather"),
@@ -1557,8 +1555,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("погода", "weather"),
     ("всегда — свои оттенки", "always: own tints"),
     ("днём объект меняется меньше", "by day the object changes less"),
-    ("свои оттенки", "own tints"),
-    ("ночь — свои оттенки", "night: own tints"),
     ("фон", "background"),
     ("объект", "object"),
     ("синева", "blueness"),

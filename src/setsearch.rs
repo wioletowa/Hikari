@@ -25,10 +25,6 @@ entries! {
     "anim"/"" {
         "blur_shell" => "размытие под панелями" ; "blur behind shell panels",
     }
-    "wallfx"/"general" {
-        "snow_mode" => "что идёт на обоях" ; "wallpaper precipitation",
-        "snow_fps" => "кадров в секунду эффекты обоев" ; "wallpaper effects FPS",
-    }
 }
 
 impl Entry {
@@ -52,7 +48,7 @@ impl Entry {
     }
 
     pub fn on_page(self, st: &State) -> bool {
-        self.tab == st.stab && (self.tab != "wallfx" || st.fx_tab == self.sub)
+        self.tab == st.stab
     }
 
     fn matches(self, act: &Act) -> bool {
@@ -198,10 +194,6 @@ impl App {
         let Some(e) = ENTRIES.get(id).copied().filter(|e| e.available(&self.st)) else {
             return;
         };
-        if e.tab == "wallfx" {
-            self.st.fx_tab = e.sub;
-            self.fxprev_changed();
-        }
         self.settings_click(&Act::STab(e.tab));
         self.drop_close();
         self.st.sscroll = (0, e.tab);
@@ -284,9 +276,6 @@ mod tests {
                 continue;
             };
             st.stab = tab;
-            if tab == "wallfx" {
-                st.fx_tab = sub;
-            }
             let mut ui = Ui {
                 cv: crate::gfx::Canvas::new(&mut buf, 800, 600),
                 f: &mut fonts,

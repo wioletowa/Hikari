@@ -1413,7 +1413,7 @@ mod tests {
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
-            for (_, id, _) in crate::wallfx::TABS {
+            for (_, id, _) in crate::fxnew::TABS {
                 st.fx_tab = id;
                 for (w, h, open) in [(640, 420, false), (800, 1500, true), (1240, 848, true)] {
                     st.fxprev.more = open;

@@ -7,7 +7,32 @@ use crate::gfx::{BoxStyle, R};
 use crate::setnew::{caption, card, note, row, Kind, Row};
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Ui};
-use crate::wallfx::{tab_icon, TABS};
+
+/// страницы: ключ кнопки, имя, подпись
+pub const TABS: &[(&str, &str, &str)] = &[
+    ("fxtab_general", "general", "общее"),
+    ("fxtab_snow", "snow", "снег"),
+    ("fxtab_rain", "rain", "дождь"),
+    ("fxtab_storm", "storm", "гроза"),
+    ("fxtab_leaves", "leaves", "листья"),
+    ("fxtab_sakura", "sakura", "сакура"),
+    ("fxtab_fog", "fog", "туман"),
+    ("fxtab_light", "light", "свет"),
+];
+
+/// значок страницы
+fn tab_icon(id: &str) -> &'static str {
+    match id {
+        "general" => "gear",
+        "snow" => "snow",
+        "rain" => "rain",
+        "storm" => "storm",
+        "leaves" => "leaf",
+        "sakura" => "flower",
+        "fog" => "fog",
+        _ => "sun",
+    }
+}
 
 /// шире — кадр и настройки рядом, уже — кадр над ними
 const WIDE: i32 = 820;
