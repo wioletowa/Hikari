@@ -160,8 +160,8 @@ pub const GROUPS: &[(&str, &str, &[&str])] = &[
 
 /// сторона виджета в карточке: он крупнее окошка и уходит за его край
 const BIG: i32 = 192;
-/// то, что от него видно в карточке: циферблат помещается целиком
-const WINDOW: i32 = 114;
+/// сторона циферблата: правый и нижний край с рисками уходят за окошко, цифры по высоте видны
+const DIAL: i32 = 184;
 
 /// Готовая картинка для карточки, если содержимое рисует сам виджет
 pub fn thumb(ui: &mut Ui, st: &State, kind: &str) -> Option<Img> {
@@ -171,7 +171,7 @@ pub fn thumb(ui: &mut Ui, st: &State, kind: &str) -> Option<Img> {
         crate::widget_folder::KIND => return Some(crate::widget_folder::thumb(ui, st)),
         "clock" => {
             w.style = "dial".into();
-            (WINDOW - 4, WINDOW - 4)
+            (DIAL - 4, DIAL - 4)
         }
         "cal" => (BIG, BIG),
         _ => return None,
@@ -193,8 +193,8 @@ fn big(ui: &mut Ui, card: &Card, b: R) {
     blob(ui, b, if round { b.w / 2 } else { 26 }, dark);
     let at = |x: i32, y: i32, w: i32, h: i32| R::new(b.x + x, b.y + y, w, h);
     match (card.kind, card.img) {
-        // часы целиком
-        ("clock", Some(img)) => quick(ui, img, at(13, 0, WINDOW, WINDOW)),
+        // левый верхний кусок циферблата
+        ("clock", Some(img)) => quick(ui, img, at(0, 0, DIAL, DIAL)),
         ("cal", Some(img)) => quick(ui, img, at(0, -6, BIG * 4 / 5, BIG * 4 / 5)),
         ("folder", Some(img)) => quick(ui, img, at(40, 32, 112, 112)),
         ("plugin", Some(img)) => {
