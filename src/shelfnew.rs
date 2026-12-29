@@ -6,7 +6,7 @@ use crate::gfx::R;
 use crate::motion::{key, CALM};
 use crate::setnew::{caption, card, plate, row, toggles, Kind};
 use crate::shelf::{FORMATS, SMALL};
-use crate::ui::{Act, Field, Tone, Ui};
+use crate::ui::{Act, Field, Ui};
 
 const CORNERS: [(&str, &str); 4] = [("br", "снизу справа"), ("bl", "снизу слева"), ("tr", "сверху справа"), ("tl", "сверху слева")];
 
@@ -82,35 +82,5 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     dir_field(ui, st, R::new(r.x + 16, r.y + 12, r.w - 32, 28));
     if bad_dir(&s.shelf_dir) {
         ui.text_in(PX, R::new(b.x + 16, r.bottom() + 8, b.w - 32, 20), "путь начинается с / или ~, пока сохраняю в загрузки", ui.t.text_dim);
-    }
-}
-
-/// Настройки → полка в прежнем окне
-pub fn old_tab(ui: &mut Ui, st: &State, b: R) {
-    let s = &st.set;
-    let mut y = crate::settings::title(ui, b.x, b.y, b.w, "полка");
-    let row = |ui: &mut Ui, y: &mut i32, text, on, key| {
-        ui.toggle(R::new(b.x, *y, b.w, 26), text, "", on, Act::SBool(key));
-        *y += 32;
-    };
-    row(ui, &mut y, "полка", s.shelf, "shelf");
-    if !s.shelf {
-        return;
-    }
-    row(ui, &mut y, "закрывать автоматически", s.shelf_autoclose, "shelf_autoclose");
-    row(ui, &mut y, "открывать после записи видео", s.shelf_clip_open, "shelf_clip_open");
-    y = crate::settings::title(ui, b.x, y + 6, b.w, "папка для картинок из браузера");
-    dir_field(ui, st, R::new(b.x, y, b.w, 28));
-    y += 34;
-    if bad_dir(&s.shelf_dir) {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), "путь начинается с / или ~, пока сохраняю в загрузки", ui.t.text_dim);
-        y += 24;
-    }
-    y = crate::settings::title(ui, b.x, y + 6, b.w, "качество конвертации");
-    let w = (b.w - 12) / 3;
-    for (i, (id, name)) in [("low", "низкое"), ("mid", "среднее"), ("high", "высокое")].into_iter().enumerate() {
-        let tone = if s.shelf_quality == id { Tone::Primary } else { Tone::Plain };
-        let r = R::new(b.x + i as i32 * (w + 6), y, w, 28);
-        ui.button(r, name, "", tone, false, true, Act::SPick("shelf_quality", id));
     }
 }

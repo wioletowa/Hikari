@@ -17,6 +17,7 @@ struct Entry {
     key: String,
     /// края заливки от начала группы
     at: (f32, f32),
+    base: i32,
     seen: Instant,
     /// зоны на поверхности и действия — для перетаскивания
     cells: Vec<(R, Act)>,
@@ -40,6 +41,15 @@ fn flow((lo, hi): (f32, f32), to: (f32, f32), dt: f32) -> (f32, f32) {
     let right = to.0 + to.1 > lo + hi;
     let (a, b) = if right { (TRAIL, LEAD) } else { (LEAD, TRAIL) };
     (step(lo, to.0, dt, a), step(hi, to.1, dt, b))
+}
+
+/// Ячейка now группы прокрутке не подчиняется: пока выбрана она, заливка стоит на экране, а не едет
+/// вместе с началом группы. Звать перед `band` с тем же base
+pub fn pinned(st: &State, key: &str, base: i32, now: usize) {
+    if let Some(e) = st.glide.all.borrow_mut().iter_mut().find(|e| e.key == key && e.now == now) {
+        let by = (e.base - base) as f32;
+        (e.at, e.base) = ((e.at.0 + by, e.at.1 + by), base);
+    }
 }
 
 /// Где заливка сейчас: края вдоль оси. base — начало группы (прокрутка его двигает, заливку — нет),
@@ -79,10 +89,10 @@ pub fn band(ui: &mut Ui, st: &State, key: &str, base: i32, spans: &[(i32, i32)],
     match i {
         Some(i) => {
             let e = &mut all[i];
-            (e.at, e.seen, e.now) = (at, seen, now);
+            (e.at, e.base, e.seen, e.now) = (at, base, seen, now);
             e.cells.clear();
         }
-        None => all.push(Entry { key: key.into(), at, seen, cells: vec![], now }),
+        None => all.push(Entry { key: key.into(), at, base, seen, cells: vec![], now }),
     }
     Some((base + at.0.round() as i32, base + at.1.round() as i32))
 }
@@ -195,6 +205,7 @@ mod tests {
         let entry = || Entry {
             key: "k".into(),
             at: (0.0, 50.0),
+            base: 0,
             seen: Instant::now(),
             cells: vec![cell(0, "a"), cell(50, "b"), cell(100, "c")],
             now: 0,

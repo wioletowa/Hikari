@@ -229,6 +229,8 @@ fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let about = ABOUT.iter().any(|x| x.id == st.stab);
     let spans: Vec<(i32, i32)> = rail.iter().map(|r| (r.0.y, r.0.bottom())).chain([(low.y, low.bottom())]).collect();
     let now = if about { Some(rail.len()) } else { now };
+    // «о шелле» внизу стоит на месте, сколько список ни листай
+    crate::glide::pinned(st, "side", list.y - seen, rail.len());
     let band = crate::glide::band(ui, st, "side", list.y - seen, &spans, now);
     for (r, ends, tb) in &rail {
         item(ui, *r, *ends, tb.icon, tb.name, band, Act::STab(tb.id));
@@ -1376,6 +1378,27 @@ mod tests {
             img.save(format!("{dir}/set-{}-{w}-{mode}.png", st.stab)).unwrap();
         }
         acts
+    }
+
+    #[test]
+    fn pinned_about_keeps_its_fill_while_the_list_scrolls() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        (st.set_new, st.stab) = (true, "about");
+        zones(&st, 646, 500);
+        let fill = |st: &State| {
+            let at = st.glide.places().into_iter().find(|p| p.0 == "side").unwrap().1;
+            // от начала списка — на экран
+            at.0 - st.bars.now(crate::bars::Bar::Side).unwrap_or(0.0).round()
+        };
+        let was = fill(&st);
+        for to in [300, 0, 200, 40] {
+            st.stab_scroll.set(to);
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                zones(&st, 646, 500);
+                assert!((fill(&st) - was).abs() <= 1.0, "{to}: {} {was}", fill(&st));
+            }
+        }
     }
 
     #[test]
