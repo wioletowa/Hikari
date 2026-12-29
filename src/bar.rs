@@ -236,8 +236,13 @@ mod tests {
                             let mut mods: Vec<(i32, i32, &Act)> =
                                 zones.iter().filter(|z| z.0 != Act::BarBg).map(|z| (span(&z.1).0, span(&z.1).1, &z.0)).collect();
                             mods.sort_by_key(|m| (m.0, m.1));
+                            // зоны крайних — до самого края, подложки их туда не доходят
+                            let ends = plates.last().unwrap().1;
+                            if long == 2560 && !full {
+                                assert_eq!((mods[0].0, mods.iter().map(|m| m.1).max()), (0, Some(ends)), "зона не до края: {what}");
+                            }
                             for (a, b, act) in &mods {
-                                let inside = plates.iter().any(|p| *a >= p.0 + 2 && *b <= p.1 - 2);
+                                let inside = plates.iter().any(|p| (*a >= p.0 + 2 || *a == 0) && (*b <= p.1 - 2 || *b == ends));
                                 assert!(inside, "у самого края: {what} {act:?} {a}..{b} в {plates:?}");
                             }
                             // подложки соседей могут соприкасаться краями, но не сами модули
@@ -456,6 +461,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         // крайний модуль не заходит на скругление
         pad_l = pad_l.max(round_px(set) * 3 / 4);
         pad_r = pad_r.max(round_px(set) * 3 / 4);
+    }
+    // у самого края экрана подсвечивается крайний модуль: зона его доходит дотуда
+    if let Some((px, py)) = ui.ptr {
+        ui.ptr = Some((ends(px, w, set, pad_l, pad_r), py));
     }
     // окна стола (#28) — модуль как все, в любой группе: своя ширина по числу окон, а когда места
     // не хватает, сжимается он один (кнопки уже, заголовки короче). Достаётся первой группе с ним
@@ -687,8 +696,40 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
         z.r = R::new(z.r.x, by, z.r.w, th + SHADE);
     }
+    reach(ui, false, w, left_vis > pad_l, start_vis < w - pad_r);
     ui.cv.oy = by;
     None
+}
+
+/// указатель на поле у края бара — всё равно что на крайнем модуле
+fn ends(p: f64, len: i32, set: &Settings, a: i32, b: i32) -> f64 {
+    let p = if set.bar_left.is_empty() { p } else { p.max(f64::from(a + 1)) };
+    if set.bar_right.is_empty() { p } else { p.min(f64::from(len - b - 2)) }
+}
+
+/// зоны крайних модулей — до самых концов бара: поле у края экрана тоже их
+fn reach(ui: &mut Ui, tall: bool, len: i32, first: bool, last: bool) {
+    let span = |r: &R| if tall { (r.y, r.bottom()) } else { (r.x, r.right()) };
+    let set = |r: &mut R, a: i32, b: i32| {
+        if tall {
+            (r.y, r.h) = (a, b - a);
+        } else {
+            (r.x, r.w) = (a, b - a);
+        }
+    };
+    let mods = || |z: &&mut crate::ui::Zone| z.act != Act::BarBg && !z.r.empty();
+    if first {
+        if let Some(z) = ui.zones.iter_mut().filter(mods()).min_by_key(|z| span(&z.r).0) {
+            let b = span(&z.r).1;
+            set(&mut z.r, 0, b);
+        }
+    }
+    if last {
+        if let Some(z) = ui.zones.iter_mut().filter(mods()).max_by_key(|z| span(&z.r).1) {
+            let a = span(&z.r).0;
+            set(&mut z.r, a, len);
+        }
+    }
 }
 
 /// Кому из крайних групп сколько модулей оставить, чтобы они разошлись на room с просветом gap. Каждой
@@ -1912,6 +1953,9 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         pad_t = pad_t.max(round_px(set) * 3 / 4);
         pad_b = pad_b.max(round_px(set) * 3 / 4);
     }
+    if let Some((px, py)) = ui.ptr {
+        ui.ptr = Some((px, ends(py, len, set, pad_t, pad_b)));
+    }
     // окна стола сжимаются, как у верхнего бара: сначала все группы без них, остаток — им
     let has = |l: &[String]| l.iter().any(|m| m == "tasks");
     let at = if has(&set.bar_left) {
@@ -2073,6 +2117,7 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     for z in ui.zones.iter_mut().filter(|z| z.act != Act::BarBg) {
         z.r = R::new(bx, z.r.y, deep_all + SHADE, z.r.h);
     }
+    reach(ui, true, len, top_vis > pad_t, start_vis < len - pad_b);
 }
 
 /// длина столбца бокового бара по его модулям (окна — все), с полями: для предпросмотра в настройках
