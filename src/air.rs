@@ -15,7 +15,7 @@ use std::time::Instant;
 /// кусочков обоев на экране
 const N: usize = 5;
 /// сетка поля по высоте; по ширине — сколько выйдет по форме экрана
-const ROWS: usize = 90;
+const ROWS: usize = 60;
 /// чуть размытая картинка между чёткой и полем
 const NEAR: usize = 270;
 /// размах зерна, ступеней яркости
@@ -223,7 +223,7 @@ fn scatter(d: &mut Dice, ratio: f32) -> [Spot; N] {
 impl Air {
     pub fn new(img: &Img, ratio: f32) -> Air {
         let near = Grid::of(img, ratio, NEAR).blur(3);
-        let soft = Grid::of(img, ratio, ROWS).blur(4);
+        let soft = Grid::of(img, ratio, ROWS).blur(3);
         let (ground, pieces) = pick(&soft);
         let mut d = Dice::new();
         let mut a = Air {
@@ -348,40 +348,7 @@ fn grain() -> &'static [f32; 65536] {
 
 /// положить сетку на весь холст с плотностью k и зерном размаха noise
 fn lay(buf: &mut [u32], w: usize, h: usize, g: &Grid, k: f32, noise: f32) {
-    let tile = grain();
-    let part = h.div_ceil(4).max(1);
-    std::thread::scope(|scope| {
-        for (n, rows) in buf.chunks_mut(part * w).enumerate() {
-            scope.spawn(move || {
-                let mut line = vec![[0.0f32; 3]; g.w];
-                for (i, row) in rows.chunks_mut(w).enumerate() {
-                    let y = n * part + i;
-                    let fy = y as f32 * (g.h - 1) as f32 / (h - 1).max(1) as f32;
-                    let j = (fy as usize).min(g.h - 2);
-                    let (a, b) = (&g.px[j * g.w..(j + 1) * g.w], &g.px[(j + 1) * g.w..(j + 2) * g.w]);
-                    for ((o, a), b) in line.iter_mut().zip(a).zip(b) {
-                        *o = mix(*a, *b, fy - j as f32);
-                    }
-                    let step = (g.w - 1) as f32 / (w - 1).max(1) as f32;
-                    let dust = &tile[(y & 255) << 8..((y & 255) + 1) << 8];
-                    for (x, p) in row.iter_mut().enumerate() {
-                        let fx = x as f32 * step;
-                        let j = (fx as usize).min(g.w - 2);
-                        let c = mix(line[j], line[j + 1], fx - j as f32);
-                        let add = dust[x & 255] * noise + 0.5;
-                        let c = if k >= 1.0 {
-                            c
-                        } else {
-                            mix([(*p >> 16 & 255) as f32, (*p >> 8 & 255) as f32, (*p & 255) as f32], c, k)
-                        };
-                        // f32 → u8 сам прижимает к краям
-                        let v = c.map(|v| (v + add) as u8 as u32);
-                        *p = 0xff000000 | v[0] << 16 | v[1] << 8 | v[2];
-                    }
-                }
-            });
-        }
-    });
+    hikari_px::field::lay(buf, (w, h), (&g.px, g.w, g.h), k, grain(), noise);
 }
 
 /// Обои стола: заперто — чёткая картинка, иначе атмосфера. false — её для этого выхода ещё нет
@@ -601,6 +568,54 @@ mod tests {
             sheet.save(format!("{dir}/air-frames.png")).unwrap();
             let rgb = buf.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
             image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(format!("{dir}/air-still.png")).unwrap();
+        }
+    }
+
+    /// цена кадра: cargo test --features full frame_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn frame_cost() {
+        let (w, h) = (1920, 1080);
+        let img = wall();
+        let at = Instant::now();
+        let mut a = Air::new(&img, w as f32 / h as f32);
+        println!("сборка: {:.1} мс", at.elapsed().as_secs_f32() * 1000.0);
+        a.hop(true, true);
+        let mut f = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        let t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, false);
+        let mut buf = vec![0u32; (w * h) as usize];
+        // процессор считаем по всем нитям, а не по часам
+        let cpu = || {
+            // SAFETY: getrusage заполняет переданную структуру
+            let u = unsafe {
+                let mut u: libc::rusage = std::mem::zeroed();
+                libc::getrusage(libc::RUSAGE_SELF, &mut u);
+                u
+            };
+            (u.ru_utime.tv_sec + u.ru_stime.tv_sec) as f32 * 1000.0 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) as f32 / 1000.0
+        };
+        let (at, used) = (Instant::now(), cpu());
+        for _ in 0..40 {
+            std::hint::black_box(a.field(1.0, &a.spots_at(0.5), ROWS));
+        }
+        println!("поле: {:.1} мс, процессора {:.1} мс", at.elapsed().as_secs_f32() * 25.0, (cpu() - used) / 40.0);
+        let g = a.field(1.0, &a.to, ROWS);
+        let (at, used) = (Instant::now(), cpu());
+        for _ in 0..40 {
+            lay(&mut buf, w as usize, h as usize, &g, 1.0, GRAIN);
+        }
+        println!("на экран: {:.1} мс, процессора {:.1} мс", at.elapsed().as_secs_f32() * 25.0, (cpu() - used) / 40.0);
+        for (name, secs, way) in [("картинка теряет резкость", Some(0.1), 0.0), ("размытая → пятна", Some(0.35), 0.1), ("кусочки отрываются", Some(0.7), 0.4), ("перелёт", None, 0.5)] {
+            let (at, used) = (Instant::now(), cpu());
+            for _ in 0..40 {
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                paint(&mut ui, &a, &img, (w, h), secs, way);
+            }
+            println!("{name}: {:.1} мс на кадр, процессора {:.1} мс", at.elapsed().as_secs_f32() * 25.0, (cpu() - used) / 40.0);
         }
     }
 }

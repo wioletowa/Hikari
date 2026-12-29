@@ -4,6 +4,7 @@
 
 mod color;
 pub mod face;
+pub mod field;
 pub mod font;
 pub mod glyphs;
 pub mod gfx;

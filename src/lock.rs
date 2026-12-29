@@ -62,43 +62,9 @@ fn blur(ui: &mut Ui, r: R, rad: i32) {
     }
 }
 
-/// размытый кусок холста: три прохода средним по строкам и столбцам, край повторяется
+/// размытый кусок холста
 fn blurred(ui: &Ui, r: R, rad: i32) -> Vec<u32> {
-    let w = ui.cv.w;
-    if r.empty() {
-        return vec![];
-    }
-    let (rw, rh) = (r.w as usize, r.h as usize);
-    let mut a: Vec<u32> = (0..rh).flat_map(|y| {
-        let at = (r.y as usize + y) * w as usize + r.x as usize;
-        ui.cv.buf[at..at + rw].to_vec()
-    }).collect();
-    let pass = |src: &[u32], w: usize, h: usize| -> Vec<u32> {
-        let mut out = vec![0; src.len()];
-        for y in 0..h {
-            let row = &src[y * w..(y + 1) * w];
-            let get = |i: i32| row[i.clamp(0, w as i32 - 1) as usize];
-            let mut sum = [0i32; 3];
-            let add = |p: u32, k: i32, sum: &mut [i32; 3]| {
-                for (s, b) in sum.iter_mut().zip([16, 8, 0]) {
-                    *s += k * (p >> b & 255) as i32;
-                }
-            };
-            (-rad..=rad).for_each(|i| add(get(i), 1, &mut sum));
-            for x in 0..w {
-                // на выходе картинка повёрнута: второй проход идёт по столбцам
-                let n = 2 * rad + 1;
-                out[x * h + y] = 0xff000000 | ((sum[0] / n) << 16 | (sum[1] / n) << 8 | sum[2] / n) as u32;
-                add(get(x as i32 + rad + 1), 1, &mut sum);
-                add(get(x as i32 - rad), -1, &mut sum);
-            }
-        }
-        out
-    };
-    for _ in 0..3 {
-        a = pass(&pass(&a, rw, rh), rh, rw);
-    }
-    a
+    hikari_px::field::blurred(ui.cv.buf, ui.cv.w, r, rad)
 }
 
 /// Надпись из самих обоев, как в macOS: под буквами они расплываются и светлеют, оттенок остаётся.
@@ -222,34 +188,60 @@ fn middle(ui: &mut Ui, face: Face, w: i32, cy: i32, s: &str, c: C) {
     ui.text(face, (w - iw) / 2 - lo, cy - ui.f.line(face) / 2, s, c);
 }
 
+/// Готовый фон экрана блокировки: обои с тенью, а когда надписи проступили — и со временем. От буквы
+/// к букве он не меняется, а рисовать его заново — десятки миллисекунд
+pub struct Base {
+    key: (usize, i32, i32, String),
+    img: Img,
+}
+
 pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
-    let wall = crate::wall::image_on(st, out);
-    match wall {
-        Some(img) => hikari_px::face::cover(ui, img, w, h),
-        None => ui.cv.clear(ui.t.bg.alpha(1.0)),
-    }
-    shades(ui, wall, w, h);
-    // надписи проступают, обои стоят сразу
     let come = match st.lock_at {
         Some(at) if st.animations() => (at.elapsed().as_secs_f32() / 0.45).min(1.0),
         _ => 1.0,
     };
     ui.anim |= come < 1.0;
+    let k = scale(h);
+    let wall = crate::wall::image_on(st, out);
+    let tm = crate::clock::local_now();
+    let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
+    let day = date(&tm);
+    let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
+    // пока надписи проступают, в готовом фоне их нет
+    let key = (seen, w, h, if come < 1.0 { String::new() } else { format!("{day} {time}") });
+    let mut all = st.lock_base.borrow_mut();
+    if all.get(out).is_none_or(|b| b.key != key) {
+        match wall {
+            Some(img) => hikari_px::face::cover(ui, img, w, h),
+            None => ui.cv.clear(ui.t.bg.alpha(1.0)),
+        }
+        shades(ui, wall, w, h);
+        if come >= 1.0 {
+            stamp(ui, w, k, &day, &time);
+        }
+        all.insert(out.to_string(), Base { key, img: Img { w, h, px: ui.cv.buf.to_vec() } });
+    } else if let Some(b) = all.get(out) {
+        ui.cv.buf.copy_from_slice(&b.img.px);
+    }
+    drop(all);
     let was = ui.cv.opacity;
     ui.cv.opacity = was * come * come * (3.0 - 2.0 * come);
-    let k = scale(h);
-    let l = |v: i32| (v as f32 * k).round() as i32;
-    let tm = crate::clock::local_now();
-    let day = date(&tm);
-    vibrant(ui, R::new(w / 2 - l(260), l(86), l(520), l(44)), |ui| middle(ui, px(l(27) as u16), w, l(108), &day, white(1.0)));
-    let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
-    vibrant(ui, R::new(w / 2 - l(330), l(124), l(660), l(156)), |ui| clock(ui, w, l(200), l(158), &time, white(1.0)));
+    if come < 1.0 {
+        stamp(ui, w, k, &day, &time);
+    }
     if main {
         enter(ui, st, w, h, k);
         corner(ui, st, w);
         side(ui, st, R::new(w - SIDE - 24, 64, SIDE, h - 64 - 24));
     }
     ui.cv.opacity = was;
+}
+
+/// дата и время
+fn stamp(ui: &mut Ui, w: i32, k: f32, day: &str, time: &str) {
+    let l = |v: i32| (v as f32 * k).round() as i32;
+    vibrant(ui, R::new(w / 2 - l(260), l(86), l(520), l(44)), |ui| middle(ui, px(l(27) as u16), w, l(108), day, white(1.0)));
+    vibrant(ui, R::new(w / 2 - l(330), l(124), l(660), l(156)), |ui| clock(ui, w, l(200), l(158), time, white(1.0)));
 }
 
 /// аватар, имя и пароль
@@ -689,6 +681,7 @@ impl App {
         self.st.lock_field.wipe();
         // до следующего раза картинка и крупные буквы не нужны
         self.st.lock_face = None;
+        self.st.lock_base.borrow_mut().clear();
         self.res.lfonts = None;
         self.restore_kb();
         // обои под замком чёткие: отсюда они и расплываются
@@ -910,5 +903,26 @@ mod tests {
     fn date_starts_with_a_capital_letter() {
         let s = date(&crate::clock::local_now());
         assert!(s.chars().next().unwrap().is_uppercase(), "{s}");
+    }
+
+    #[test]
+    #[ignore]
+    fn frame_cost() {
+        let (w, h) = (1920, 1080);
+        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        st.wall = Some(Img { w, h, px: (0..w * h).map(|i| 0xff304050 + (i % 97) as u32).collect() }.into());
+        st.lock_field.set("abcdef");
+        let mut f = crate::font::Fonts::with(crate::font::LOCK);
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        let mut buf = vec![0u32; (w * h) as usize];
+        let at = Instant::now();
+        for _ in 0..40 {
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: true, tr: crate::i18n::tr,
+            };
+            draw(&mut ui, &st, "t", w, h, true);
+        }
+        println!("блокировка: {:.1} мс на кадр", at.elapsed().as_secs_f32() * 25.0);
     }
 }
