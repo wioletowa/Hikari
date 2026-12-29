@@ -7,7 +7,7 @@ use crate::app::{App, SKind, State, BAR_H};
 use crate::clock::{local_now, RU_DAY};
 use crate::config::Settings;
 use crate::font::{self, PX};
-use crate::gfx::{BoxStyle, RoundBox, C, R};
+use crate::gfx::{RoundBox, C, R};
 use crate::icons;
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Ui};
@@ -2102,14 +2102,10 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
 /// высота кнопки «стоп» записи экрана в боковом баре
 const VSTOP: i32 = 24;
 
-/// «стоп» записи экрана: квадрат по ширине столбца (подпись со временем — в верхнем баре)
+/// «стоп» записи экрана: таблетка с кружком по ширине столбца (время — в верхнем баре)
 fn vstop(ui: &mut Ui, x0: i32, y: i32) {
-    let t = ui.t;
-    let c = crate::privacy::RED;
-    let r = R::new(x0 + 3, y, W - 6, VSTOP);
-    let fill = if ui.hover(r) { t.panel.lerp(c, 0.24) } else { t.panel };
-    ui.cv.pxbox(r, &BoxStyle::new(fill, c));
-    ui.cv.fill(R::new(r.x + (r.w - 7) / 2, r.y + (r.h - 7) / 2, 7, 7), c);
+    let r = crate::record::stop_pill(ui, R::new(x0 + 3, y, W - 6, VSTOP));
+    crate::ctlpanel::blob(ui, R::new(r.x + (r.w - 12) / 2, r.y + (r.h - 12) / 2, 12, 12), 6, crate::theme::WHITE);
     ui.zone(r, Act::RecordStop, Cur::Pointer);
 }
 

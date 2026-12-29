@@ -1,7 +1,7 @@
 // Запись области: niri или umbriel + ScreenCast portal → PipeWire → GStreamer, только видео.
 // Ни временный файл, ни уведомление не появляются до явного выбора и проверки монитора.
 use crate::app::{App, Msg, SKind, State};
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::{R};
 use crate::record_opts::{Format, Frame, Prefs};
 use crate::ui::{Act, Cur, Ui};
 use std::borrow::Cow;
@@ -586,9 +586,8 @@ impl Dispatch<wl_callback::WlCallback, Barrier> for App {
 pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
     // красный круг с белой точкой одинаков при любом акценте и FPS
     let hot = !sn.busy && ui.hover(rec);
-    let red = crate::gfx::C::hex(0xe01d28);
     let white = crate::theme::WHITE;
-    crate::ctlpanel::blob(ui, rec, rec.w / 2, if hot { red.lerp(white, 0.15) } else { red });
+    crate::ctlpanel::blob(ui, rec, rec.w / 2, if hot { RED.lerp(white, 0.15) } else { RED });
     let d = rec.w as f32 * 0.38;
     ui.cv.smooth_dot(rec.x as f32 + (rec.w as f32 - d) / 2.0, rec.y as f32 + (rec.h as f32 - d) / 2.0, d, white);
     if !sn.busy {
@@ -599,44 +598,38 @@ pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
     crate::soft::word(ui, fps, text, false, !sn.busy, Act::SnapBtn("rec-fps"));
 }
 
+/// красный записи: один при любой палитре
+const RED: crate::gfx::C = crate::gfx::C(0xffe01d28);
+/// белый кружок в таблетке и поля
+const DOT: i32 = 12;
+const PAD: i32 = 9;
+
 pub fn bar_button_width(ui: &mut Ui, label: &str) -> i32 {
-    // Одинаковая ширина при отсчёте и ожидании портала, не прыгают соседние модули.
-    let digit = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
-        .into_iter()
-        .map(|d| ui.w(crate::font::PX, d))
-        .max()
-        .unwrap_or(0);
-    let elapsed = 6 * digit + 2 * ui.w(crate::font::PX, ":");
-    106.max(30 + elapsed.max(ui.w(crate::font::PX, "Отмена")).max(ui.w(crate::font::PX, label)))
+    // цифры все по самой широкой: соседние модули не дрожат каждую секунду
+    let wide = (0..10).map(|d| ui.w(crate::font::PX, &d.to_string())).max().unwrap_or(0);
+    let text: i32 = if label.starts_with(|c: char| c.is_ascii_digit()) {
+        label.chars().map(|c| if c.is_ascii_digit() { wide } else { ui.w(crate::font::PX, &c.to_string()) }).sum()
+    } else {
+        ui.w(crate::font::PX, label)
+    };
+    PAD + DOT + 7 + text + PAD + 4
 }
 
+/// таблетка записи: красная, в ней белый кружок и время; щелчок останавливает
 pub fn stop_button(ui: &mut Ui, r: R, label: &str) {
-    let c = crate::privacy::RED;
-    let t = ui.t;
-    let hover = ui.hover(r);
-    let bounds = r.inset(3);
-    ui.cv.pxbox(
-        bounds,
-        &BoxStyle::new(
-            if hover {
-                t.panel.lerp(c, 0.24)
-            } else {
-                t.panel
-            },
-            c,
-        ),
-    );
-    ui.cv.fill(
-        R::new(bounds.x + 10, bounds.y + (bounds.h - 7) / 2, 7, 7),
-        c,
-    );
-    ui.text_center(
-        crate::font::PX,
-        R::new(bounds.x + 20, bounds.y, bounds.w - 24, bounds.h),
-        label,
-        t.text,
-    );
+    let b = stop_pill(ui, R::new(r.x, r.y + 4, r.w, r.h - 8));
+    let dot = R::new(b.x + PAD, b.y + (b.h - DOT) / 2, DOT, DOT);
+    crate::ctlpanel::blob(ui, dot, DOT / 2, crate::theme::WHITE);
+    let x = dot.right() + 7;
+    ui.text_in(crate::font::PX, R::new(x, b.y, b.right() - x, b.h), label, crate::theme::WHITE);
     ui.zone(r, Act::RecordStop, Cur::Pointer);
+}
+
+/// подложка таблетки, под курсором чуть светлее
+pub(crate) fn stop_pill(ui: &mut Ui, b: R) -> R {
+    let fill = if ui.hover(b) { RED.lerp(crate::theme::WHITE, 0.15) } else { RED };
+    crate::ctlpanel::blob(ui, b, b.h.min(b.w) / 2, fill);
+    b
 }
 
 fn video_dir(prefs: &Prefs) -> Result<PathBuf, Error> {
@@ -886,10 +879,12 @@ mod tests {
         let since = Instant::now();
         st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 65 };
         let running = draw(&mut ui, &st);
-        assert_eq!((pending.x, pending.w), (running.x, running.w));
+        // кнопка по своему тексту: время короче «отмены», а минуты и секунды ширину не меняют
+        assert!(running.w < pending.w && running.right() == pending.right());
         preview("recording-bar.png", &ui, W, H);
         let in_running = |x: i32, y: i32| (y * W + x) as usize;
-        assert_eq!(ui.cv.buf[in_running(running.x + 14, (H - 3) / 2)], crate::privacy::RED.0);
+        assert_eq!(ui.cv.buf[in_running(running.x + 5, (H - 1) / 2)], RED.0, "таблетка красная");
+        assert_eq!(ui.cv.buf[in_running(running.x + PAD + DOT / 2, (H - 1) / 2)], crate::theme::WHITE.0, "в ней белый кружок");
         st.set.bar_island = true;
         st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 3600 };
         ui.cv.buf.fill(0);
