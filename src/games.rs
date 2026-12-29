@@ -58,6 +58,8 @@ impl App {
         };
         let was = std::mem::replace(&mut self.st.game.fullscreen, full);
         if was && !full {
+            // стол снова виден: пятна атмосферы разлетаются заново
+            self.air_hop(false);
             // вышли из полноэкранного: накопившееся под ним — нарисовать
             self.flush();
         }

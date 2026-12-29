@@ -799,6 +799,19 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, startup: &mut St
     if !st.animations() || st.flow_platform.pause_wallpaper {
         *startup = StartupReveal::Off;
     }
+    if let Some(img) = image_on(st, out).filter(|_| st.set.wall_air) {
+        let start = startup.frame(&st.set, true, false);
+        ui.cv.fill(R::new(0, 0, w, h), ui.t.bg);
+        if crate::air::draw(ui, st, out, img, w, h) {
+            // проявлять новые обои поверх старых незачем: атмосфера сама начинается с картинки
+            finish_fade(st);
+            if let Some(k) = start {
+                ui.cv.fade_from(k, ui.t.bg);
+                ui.anim = true;
+            }
+            return;
+        }
+    }
     if let Some(extra) = st.wall_extra.get(out) {
         // Своя картинка выхода: прежняя остаётся до готовности новой, до первой — общие.
         let img = extra.image.as_deref().or(st.wall.as_deref());
@@ -1221,6 +1234,7 @@ impl App {
         }
         self.st.wall_main_out = self.wallpaper_output();
         self.sync_cut();
+        self.air_sync();
         let (w, h) = self.output_size(&self.st.wall_main_out);
         let job = Job::new(&self.st.set, &self.st.t, w, h, source(&self.st));
         let key = job.key();
@@ -1381,6 +1395,7 @@ impl App {
         }
         self.st.wall_preview_stamp += 1;
         self.fxprev_changed();
+        self.air_sync();
         self.dirty_wall_output(&out);
         self.dirty(&SKind::Settings);
         self.widget_contrast();
@@ -1521,6 +1536,7 @@ impl App {
     /// новая картинка обоев на месте: поверхности, блокировка, панели, виджеты — перерисовать
     fn wall_shown(&mut self) {
         self.st.wall_parked = false;
+        self.air_sync();
         // карточка часов панели управления — на тех же обоях
         self.dirty(&SKind::Popup);
         self.wall_reload = false;

@@ -77,7 +77,7 @@ impl App {
             || self.st.upd.busy();
         // смена обоев: свой темп кадров (обои под окнами niri будит редко); скриншот — вспышка и
         // курсор в горячем углу (snap_tick)
-        let ms = if self.st.wall_fade.is_some() {
+        let ms = if self.st.wall_fade.is_some() || self.st.air.values().any(|a| a.flying()) {
             33
         } else if self.st.snap.is_some() || self.st.snap_wait {
             40
@@ -414,6 +414,7 @@ impl App {
             self.st.wall_fade = None;
             self.dirty(&SKind::WallObj);
         }
+        self.air_tick();
         // уведомления и всплывашка громкости гаснут сами
         if self.notif_tick() {
             self.sync_notifs();

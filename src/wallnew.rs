@@ -47,6 +47,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
             "затемнение",
             Kind::Slider(s.wall_dim / 0.8, format!("{:.0}%", s.wall_dim * 100.0), Act::SSlider("wall_dim", 0.0, 0.8, 16)),
         ),
+        row("атмосфера на столе", Kind::Toggle(s.wall_air, Act::SBool("wall_air"))),
     ]);
 
     y = caption(ui, b.x, y, b.w, "смена обоев");

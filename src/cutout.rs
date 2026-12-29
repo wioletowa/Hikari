@@ -471,6 +471,10 @@ pub struct ScreenMap {
 
 impl ScreenMap {
     pub fn new(st: &State, w: i32, h: i32) -> Option<ScreenMap> {
+        // на столе атмосфера: объекта там нет, прятать за ним нечего
+        if st.set.wall_air {
+            return None;
+        }
         Self::with(st, st.cut.data.as_ref()?, w, h)
     }
 

@@ -278,6 +278,10 @@ impl App {
                     "game_dnd" => s.game_dnd = !s.game_dnd,
                     "desk" => s.desk = !s.desk,
                     "desk_thumbs" => s.desk_thumbs = !s.desk_thumbs,
+                    "wall_air" => {
+                        s.wall_air = !s.wall_air;
+                        self.air_sync();
+                    }
                     "desk_hidden" => {
                         s.desk_hidden = !s.desk_hidden;
                         self.desk_watch();

@@ -59,7 +59,8 @@ impl<'a> Source<'a> {
         {
             return None;
         }
-        let wall = st.wall.as_deref()?;
+        let air = st.air.values().next().filter(|_| st.set.wall_air);
+        let wall = air.map(|a| &*a.still).or(st.wall.as_deref())?;
         let subject = if behind && crate::wallobj::on(st) {
             st.wallobj.img.as_deref().map(|img| (img, st.cut.job))
         } else {

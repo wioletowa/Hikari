@@ -231,7 +231,7 @@ impl App {
             return;
         }
         let s = Stage::new(w, h);
-        let wall = crate::wall::image_on(&self.st, &out);
+        let wall = crate::air::under(&self.st, &out);
         let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
         let key = format!("{out}|{w}×{h}|{seen}|{}|{:?}", self.st.set.light, self.st.t.bg.0);
         // обои дочитались посреди входа: подменить их после него, чтобы не споткнуться
@@ -520,7 +520,7 @@ pub struct Way {
 fn way(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), closing: bool) -> Option<Way> {
     let sc = &st.scene;
     let back = sc.base.clone()?;
-    let wall = crate::wall::image_on(st, out);
+    let wall = crate::air::under(st, out);
     let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
     if sc.flat.borrow().as_ref().is_none_or(|f| f.0 != seen) {
         let img = still(ui, w, h, |own| {

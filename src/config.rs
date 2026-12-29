@@ -361,6 +361,8 @@ pub struct Settings {
     pub wall_tone: String,
     /// затемнение обоев к фону темы: 0 — нет, 0.8 — почти фон
     pub wall_dim: f32,
+    /// на столе вместо картинки — её цвета мягкими пятнами (air.rs)
+    pub wall_air: bool,
     /// акцент (а с ним вся палитра) берётся из своих обоев
     pub wall_accent: bool,
     /// какой по весу цвет обоев брать акцентом (0 — главный); на новых обоях — тот же номер
@@ -905,6 +907,7 @@ impl Default for Settings {
             wall_fit: "fill".into(),
             wall_tone: String::new(),
             wall_dim: 0.0,
+            wall_air: false,
             wall_accent: false,
             wall_pick: 0,
             accent2: String::new(),

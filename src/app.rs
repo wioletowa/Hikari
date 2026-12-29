@@ -644,6 +644,8 @@ pub struct State {
     /// в wall лежит уменьшенная копия (wall_park): полная уже у niri
     pub wall_parked: bool,
     pub wall_stamp: u64,
+    /// атмосфера обоев по мониторам (air.rs); пусто — выключена
+    pub air: HashMap<String, crate::air::Air>,
     /// смена обоев: прошлая картинка, когда началась, и кадр смеси (шаг, картинка)
     pub wall_prev: Option<std::rc::Rc<crate::gfx::Img>>,
     pub wall_fade: Option<Instant>,
@@ -1115,6 +1117,7 @@ impl State {
             wall_extra: HashMap::new(),
             wall_parked: false,
             wall_stamp: 0,
+            air: HashMap::new(),
             wall_prev: None,
             wall_fade: None,
             wall_mix: std::cell::RefCell::new(None),

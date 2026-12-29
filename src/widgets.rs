@@ -2131,7 +2131,7 @@ impl App {
             };
             let r = visible_rect(s);
             let (ow, oh) = self.output_size(&s.output);
-            let sample = match crate::wall::image_on(&self.st, &s.output) {
+            let sample = match crate::air::under(&self.st, &s.output) {
                 Some(img) => wall_sample(img, ow, oh, r),
                 None => Some((if self.st.t.light { 0.9 } else { 0.1 }, None)),
             };

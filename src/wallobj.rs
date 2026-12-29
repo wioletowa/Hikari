@@ -30,7 +30,7 @@ pub fn on(st: &State) -> bool {
     if !crate::features::WEATHER {
         return false;
     }
-    crate::wallclock::on(st) && st.cut.data.is_some() && st.wall.is_some()
+    !st.set.wall_air && crate::wallclock::on(st) && st.cut.data.is_some() && st.wall.is_some()
 }
 
 /// объект в размере картинки обоев: её пиксели с альфой маски (умноженные); None — объекта нет

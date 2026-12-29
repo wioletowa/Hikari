@@ -628,6 +628,7 @@ impl App {
             Ok(l) => {
                 self.lock = Some(l);
                 self.sync_lock_surfs();
+                self.air_lock();
             }
             Err(_) => {
                 self.st.locked = false;
@@ -690,6 +691,8 @@ impl App {
         self.st.lock_face = None;
         self.res.lfonts = None;
         self.restore_kb();
+        // обои под замком чёткие: отсюда они и расплываются
+        self.air_hop(true);
         let _ = self.conn.roundtrip();
         self.dirty_all();
     }

@@ -148,7 +148,9 @@ impl App {
             .map(|(i, _)| *i)
             .collect();
         // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
-        if self.st.wall_parked && ids.iter().any(|i| {
+        // атмосфере полная не нужна — пока не заперто: там картинка чёткая
+        let soft = self.st.set.wall_air && !self.st.locked;
+        if self.st.wall_parked && !soft && ids.iter().any(|i| {
             let s = &self.surfs[i];
             s.kind == SKind::Wall && crate::wall::shared_image(&self.st, &s.output)
         }) {
@@ -165,7 +167,7 @@ impl App {
             let out = self.surfs.get(&id)
                 .filter(|s| s.kind == SKind::Wall)
                 .map(|s| s.output.clone());
-            if out.as_deref().is_some_and(|out| self.wall_extra_need(out)) {
+            if out.as_deref().is_some_and(|out| !soft && self.wall_extra_need(out)) {
                 continue;
             }
             self.draw(id);
