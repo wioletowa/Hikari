@@ -243,7 +243,10 @@ fn volume(ui: &mut Ui, r: R, text: &str, v: f64, muted: bool, a: SndAct) {
 /// место на ползунке → громкость; у самой отметки прилипает к 100%
 fn at_slider(frac: f64) -> f64 {
     let v = frac.clamp(0.0, 1.0) * audio::MAX_VOL;
-    if (v - 1.0).abs() < 0.03 { 1.0 } else { v }
+    // вокруг отметки ползунок стоит, дальше трогается с неё же: без прыжка вдогонку за мышью
+    const STICK: f64 = 0.03;
+    let far = |d: f64, room: f64| (d - STICK).max(0.0) * room / (room - STICK);
+    if v < 1.0 { 1.0 - far(1.0 - v, 1.0) } else { 1.0 + far(v - 1.0, audio::MAX_VOL - 1.0) }
 }
 
 /// почему программа там, где она есть; true — не там, где просили
@@ -748,6 +751,11 @@ pub(crate) mod tests {
         assert_eq!((at_slider(0.0), at_slider(5.0)), (0.0, audio::MAX_VOL));
         assert_eq!((at_slider(0.66), at_slider(0.68)), (1.0, 1.0));
         assert!(at_slider(0.75) > 1.1);
+        // нигде не прыгает: шаг мыши — такой же шаг громкости
+        for i in 0..1000 {
+            let step = at_slider((i + 1) as f64 / 1000.0) - at_slider(i as f64 / 1000.0);
+            assert!((0.0..0.0017).contains(&step), "{i}: {step}");
+        }
     }
 
     #[test]

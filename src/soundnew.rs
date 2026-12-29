@@ -49,7 +49,7 @@ fn volume(ui: &mut Ui, b: R, v: f64, muted: bool, a: SndAct) {
     let hundred = b.x + at(1.0);
     blob(ui, fill, rad, if muted { t.dim } else { t.red });
     // перегруз — от отметки до конца заливки
-    let over = R::new(hundred, b.y, if v > 1.005 && !muted { fill.right() - hundred } else { 0 }, b.h);
+    let over = R::new(hundred, b.y, if v > 1.0 && !muted { (fill.right() - hundred).max(0) } else { 0 }, b.h);
     if over.w > 0 {
         ui.cv.push_clip(over);
         blob(ui, fill, rad, t.alert);
