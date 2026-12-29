@@ -697,7 +697,6 @@ mod tests {
             "popup cal",
             "popup media",
             "settings color",
-            "settings keys",
             "wallpaper /a b.png",
             "wallpaper",
             "wallpaper-output DP-1",

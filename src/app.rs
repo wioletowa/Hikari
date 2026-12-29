@@ -220,8 +220,6 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
-    /// сочетания программ из хранилища
-    Hotkeys(Vec<crate::hotkeys::Program>),
     ConfigPicked {
         save: bool,
         path: Result<Option<std::path::PathBuf>, String>,
@@ -537,7 +535,6 @@ pub struct State {
     pub audio: audio::AudioState,
     /// показанный плеер (media_pick_sync), все живые и выбранный в шапке всплывашки (#24)
     pub media: media::MediaState,
-    pub hotkeys: crate::hotkeys::Hotkeys,
     pub players: Vec<media::MediaState>,
     pub photo: crate::widget_photo::Runtime,
     pub widget_music_pages: crate::widget_music_pages::MusicPages,
@@ -830,9 +827,6 @@ pub struct App {
     pub lock: Option<SessionLock>,
     pub lock_surfs: Vec<LockSurf>,
     pub(crate) inhibit_mgr: Option<crate::caffeine::Manager>,
-    /// пока ждём клавиш для сочетания, компоновщик не забирает свои
-    pub(crate) hush_mgr: Option<crate::wayland::HushManager>,
-    pub(crate) hush: Option<crate::wayland::Hush>,
     pub(crate) idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
     pub(crate) idle_notes: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
     pub(crate) flow_when_idles: std::collections::BTreeMap<u16, ext_idle_notification_v1::ExtIdleNotificationV1>,
@@ -1046,7 +1040,6 @@ impl State {
             tip: None,
             audio: audio::AudioState::default(),
             media: media::MediaState::default(),
-            hotkeys: Default::default(),
             photo: Default::default(),
             widget_music_pages: Default::default(),
             players: Vec::new(),
@@ -1258,7 +1251,6 @@ pub fn run() {
     let fx_mgr: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> =
         globals.bind(&qh, 1..=1, ()).ok();
     let inhibit_mgr = globals.bind(&qh, 1..=1, ()).ok();
-    let hush_mgr = globals.bind(&qh, 1..=1, ()).ok();
     let idle: Option<ext_idle_notifier_v1::ExtIdleNotifierV1> = globals.bind(&qh, 1..=2, ()).ok();
     let frac_mgr: Option<frac_mgr::WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
 
@@ -1338,8 +1330,6 @@ pub fn run() {
         flow_when_idles: Default::default(),
         flow_when_idle_seat: None,
         inhibit_mgr,
-        hush_mgr,
-        hush: None,
         idle_cfg: (0, 0),
         screen_time_idle: None,
         screen_time_probe: None,

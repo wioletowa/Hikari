@@ -14,8 +14,6 @@ pub enum Act {
     FlowBarRun(u32),
     FlowBarSettings,
     Flow(crate::flow_ui::UiAct),
-    /// вкладка «глобальные бинды»
-    Hot(crate::hotkeys::HotAct),
     /// вкладка «звук»
     Sound(crate::soundtab::SndAct),
     /// глушит клики (фон панели)
