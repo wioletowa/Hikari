@@ -61,11 +61,11 @@ pub fn act_of(t: Tool) -> &'static str {
 
 fn button(act: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match act {
-        "undo" => ("undo", "left", select("отменить", "undo")),
+        "undo" => ("undo", "back", select("отменить", "undo")),
         "redo" => ("redo", "redo", select("вернуть", "redo")),
         "translate" => ("translate", "translate", select("перевести", "translate")),
         "copy" => ("copy", "copy", select("копировать", "copy")),
-        "save" => ("save", "down", select("сохранить", "save")),
+        "save" => ("save", "save", select("сохранить", "save")),
         "extra" => ("extra", "dots", select("ещё", "more")),
         "close" => ("close", "close", select("закрыть", "close")),
         "record" => ("record", "camera", select("запись видео", "video recording")),

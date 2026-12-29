@@ -12,8 +12,11 @@
 // i18n: inline pairs
 
 use crate::app::{App, Modal, SKind, State};
+use crate::ctlpanel::{blob, icon_mid};
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, R};
+use crate::soft;
+use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Ui};
 use hikari_launch::base::exec;
 use hikari_launch::editor::LineEditor;
@@ -23,11 +26,11 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::time::Duration;
 
 /// высота поля запроса
-const HEAD: i32 = 52;
+const HEAD: i32 = 60;
 /// id строки «запустить таймер» (timer::parse_phrase)
 const TIMER_ROW: &str = "shell:timer";
 /// высота строки (иконка 32 и две строки текста)
-const ROW: i32 = 46;
+const ROW: i32 = 50;
 /// строк текста у длинного перевода (Item::wrap), больше — многоточие
 const WRAP_LINES: usize = 4;
 /// вид окна из настроек (`launcher.view`): ширина с тенью, строк без прокрутки, место, анимации
@@ -76,12 +79,14 @@ pub fn view(st: &State) -> View {
 /// поверхность: под самый высокий список; лишнее прозрачно и пропускает щелчки
 pub fn size(st: &State) -> (i32, i32) {
     let v = view(st);
-    (v.width, HEAD + 8 + v.rows as i32 * ROW + 12 + 6)
+    (v.width, HEAD + 2 * PAD + v.rows as i32 * ROW + SHADOW)
 }
 
 // В файле сохранена позиция поверхности старого лаунчера: поле начиналось на 12 px ниже.
 const FIELD_INSET: i32 = 12;
-const PAD: i32 = 6;
+const PAD: i32 = 8;
+/// поля списка по бокам
+const SIDE: i32 = 8;
 const SHADOW: i32 = 6;
 
 // Обратный переход чуть дальше первого: дрожание у границы не гоняет список туда-сюда.
@@ -203,6 +208,8 @@ pub struct Launcher {
     position: (i32, i32),
     placement: Placement,
     unfold: std::cell::Cell<Option<Unfold>>,
+    /// заливка выбранного: перетекает к новой строке
+    glide: crate::motion::Motion,
     /// настройки, из которых собран engine: сменились — собрать заново
     built_from: Option<serde_json::Value>,
     terminal: Vec<String>,
@@ -323,7 +330,7 @@ impl Layout {
         if v.grid && !rows.is_empty() && rows.iter().all(|r| r.item.id.starts_with("app:")) {
             let height = if v.descriptions { 106 } else { 86 };
             Self {
-                cols: ((v.width - 14) / 112).max(1) as usize,
+                cols: ((v.width - SHADOW - 2 * SIDE) / 112).max(1) as usize,
                 lines: (budget / height).max(1) as usize,
                 height,
             }
@@ -427,66 +434,22 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
             }
             list_h += h.min(g.budget);
         }
-        let x = col * (fw - 8) / cols;
-        let right = (col + 1) * (fw - 8) / cols;
-        cells.push(R::new(4 + x, list_h - h.min(g.budget), right - x, h));
+        let x = col * (fw - 2 * SIDE) / cols;
+        let right = (col + 1) * (fw - 2 * SIDE) / cols;
+        cells.push(R::new(SIDE + x, list_h - h.min(g.budget), right - x, h));
     }
     let shown = cells.len().div_ceil(layout.cols);
     let target = if shown > 0 { list_h + 2 * PAD } else { 0 };
     let (extent, moving) = l.extent_scaled(g, target, animate, now, st.set.anim_speed);
     ui.anim |= moving;
     let fr = g.frame(fw, extent);
-    ui.frame(fr, false);
+    ui.cv.pxbox(fr, &BoxStyle::new(t.glass_bg(), CLEAR).shadow(4).radius(HEAD / 2));
+    ui.zone(fr, Act::Block, Cur::Default);
 
-    // поле запроса: лупа, текст, мигающий курсор
-    ui.cv.icon(
-        "search",
-        16,
-        g.head + (HEAD - 21) / 2,
-        3,
-        if l.field.text().is_empty() {
-            t.text_faint
-        } else {
-            t.red
-        },
-    );
-    let face = font::PX24;
-    let tx = 50;
-    let inner = R::new(tx, g.head, fw - tx - 16, HEAD);
-    let lh = ui.f.line(face);
-    let ty = g.head + (HEAD - lh) / 2;
-    ui.cv.push_clip(inner);
-    let text = l.field.text();
-    if text.is_empty() {
-        // пустое поле: курсор и «поиск», как в dart
-        if ui.blink && !l.leaving {
-            ui.cv.fill(R::new(tx, ty, 3, lh), t.ember);
-        }
-        ui.cv.text_in(
-            ui.f,
-            face,
-            R::new(tx + 6, g.head, inner.w - 6, HEAD),
-            &crate::tf!("Поиск", "Search"),
-            t.text_faint,
-        );
-    } else {
-        let bw = ui.f.width(face, &text[..l.field.cursor()]);
-        let shift = (bw - (inner.w - 8)).max(0);
-        if let Some(sel) = l.field.selection() {
-            let a = ui.f.width(face, &text[..sel.start]);
-            let b = ui.f.width(face, &text[..sel.end]);
-            ui.cv.fill(
-                R::new(tx - shift + a - 1, ty - 1, b - a + 2, lh + 2),
-                t.selection,
-            );
-        }
-        // набранное — как есть, без перевода интерфейса
-        ui.cv.text(ui.f, face, tx - shift, ty, text, t.text);
-        if ui.blink && !l.leaving {
-            ui.cv.fill(R::new(tx - shift + bw, ty, 3, lh), t.ember);
-        }
-    }
-    ui.cv.pop_clip();
+    let field = R::new(PAD, g.head + PAD, fw - 2 * PAD, HEAD - 2 * PAD);
+    blob(ui, field, field.h / 2, t.surface);
+    let what = (l.field.text(), l.field.cursor(), l.field.selection());
+    soft::search(ui, field, what, &crate::tf!("Поиск", "Search"), ui.blink && !l.leaving, 19);
     // шапка — ручка окна: тащить, двойной щелчок — обратно в центр
     ui.zone(R::new(0, g.head, fw, HEAD), Act::LaunchDrag, Cur::Default);
     if shown == 0 || extent <= 2 * PAD {
@@ -495,15 +458,27 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
 
     // список
     let edge = if g.above { g.head } else { g.head + HEAD };
-    ui.cv.fill(R::new(8, edge - 1, fw - 16, 1), t.border);
     let lr = R::new(
-        4,
+        SIDE,
         if g.above { fr.y + PAD } else { edge + PAD },
-        fw - 8,
+        fw - 2 * SIDE,
         extent - 2 * PAD,
     );
     ui.cv.push_clip(lr);
     ui.zone(lr, Act::LaunchList, Cur::Default);
+    // заливка выбранного едет, а не перескакивает
+    if let Some(c) = l.sel.checked_sub(start).and_then(|k| cells.get(k)) {
+        let to = [c.x, c.y, c.w, c.h].map(|v| v as f32);
+        let key = crate::motion::key(1, 0);
+        if !animate || moving {
+            l.glide.put(key, to);
+        }
+        let at = l.glide.rect(ui, st, key, to, to, crate::motion::Feel(34.0, 1.0)).map(|v| v.round() as i32);
+        let armed = l.rows.get(l.sel).is_some_and(|r| l.armed.as_deref() == Some(r.item.id.as_str()));
+        // подтверждение — тревожным цветом: следующий Enter перезагрузит или выключит
+        let fill = if armed { t.alert } else { t.surface_hi };
+        blob(ui, R::new(at[0], lr.y + at[1] + 1, at[2], at[3] - 2), 20, fill);
+    }
     for (k, mut r) in cells.into_iter().enumerate() {
         r.y += lr.y;
         let i = start + k;
@@ -519,7 +494,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     if total > shown {
         let th = (lr.h * shown as i32 / total as i32).max(10).min(lr.h);
         let ty = lr.y + (lr.h - th) * (start / layout.cols) as i32 / (total - shown) as i32;
-        ui.cv.fill(R::new(fw - 6, ty, 2, th), t.text_faint);
+        blob(ui, R::new(fw - 6, ty, 3, th), 1, t.text_faint);
     }
     ui.cv.pop_clip();
     (fr, margin)
@@ -530,24 +505,18 @@ fn row_h(fonts: &mut font::Fonts, r: &Row, fw: i32) -> i32 {
         return ROW;
     }
     let lines = fonts
-        .wrap(PX, &r.item.title, fw - 8 - text_x() - 120, WRAP_LINES)
+        .wrap(PX, &r.item.title, fw - 2 * SIDE - text_x() - 130, WRAP_LINES)
         .len()
         .max(1) as i32;
     ROW + (lines - 1) * fonts.line(PX)
 }
 
 const fn text_x() -> i32 {
-    54
+    60
 }
 
 fn draw_tile(ui: &mut Ui, item: &Item, selected: bool, r: R, descriptions: bool) {
     let t = ui.t;
-    if selected {
-        ui.cv.pxbox(
-            R::new(r.x + 2, r.y + 2, r.w - 4, r.h - 4),
-            &BoxStyle::new(t.surface_hi, t.red),
-        );
-    }
     let icon = R::new(r.x + (r.w - 48) / 2, r.y + 8, 48, 48);
     draw_icon(ui, &item.icon, &item.title, icon, selected);
     let title = R::new(r.x + 7, r.y + 59, r.w - 14, 21);
@@ -577,31 +546,18 @@ fn draw_row(ui: &mut Ui, st: &State, row: &Row, i: usize, r: R, descriptions: bo
     let it = &row.item;
     let sel = i == l.sel;
     let armed = l.armed.as_deref() == Some(it.id.as_str());
-    if sel {
-        // подтверждение — тревожным цветом: следующий Enter перезагрузит или выключит
-        ui.cv.pxbox(
-            R::new(r.x + 2, r.y + 1, r.w - 4, r.h - 2),
-            &BoxStyle::new(
-                if armed { t.blood } else { t.surface_hi },
-                if armed { t.warn } else { t.border },
-            ),
-        );
-        ui.cv.fill(
-            R::new(r.x + 2, r.y + 6, 3, r.h - 12),
-            if armed { t.warn } else { t.red },
-        );
-    }
     // иконка
-    let ic = R::new(r.x + 12, r.y + (ROW - 32) / 2, 32, 32);
+    let ic = R::new(r.x + 12, r.y + (ROW - 36) / 2, 36, 36);
     draw_icon(ui, &it.icon, &it.title, ic, sel);
     // текст: название (с подсветкой совпавших букв) и подпись
     let x = r.x + text_x();
-    let hint_w = if sel { 118 } else { 0 };
+    let hint_w = if sel { 128 } else { 0 };
     let tw = r.right() - x - 10 - hint_w;
     let lh = ui.f.line(PX);
-    let title_c = if sel { t.text_hi } else { t.text };
+    let white = crate::theme::WHITE;
+    let title_c = if armed { white } else if sel { t.text_hi } else { t.text };
     let subtitle = descriptions || !it.id.starts_with("app:");
-    let mut y = r.y + if subtitle { 6 } else { (r.h - lh) / 2 };
+    let mut y = r.y + if subtitle { (ROW - 2 * lh) / 2 } else { (ROW - lh) / 2 };
     if it.wrap {
         let lines = ui.f.wrap(PX, &it.title, tw, WRAP_LINES);
         for ln in &lines {
@@ -633,7 +589,7 @@ fn draw_row(ui: &mut Ui, st: &State, row: &Row, i: usize, r: R, descriptions: bo
                     px,
                     y,
                     &chars[h].to_string(),
-                    if sel { t.ember } else { t.red },
+                    if armed { white } else { t.text_hi },
                 );
             }
         }
@@ -641,20 +597,14 @@ fn draw_row(ui: &mut Ui, st: &State, row: &Row, i: usize, r: R, descriptions: bo
     }
     // подпись: «Нажмите Enter ещё раз…», «✓ скопировано» или от провайдера
     if subtitle {
-        let sub_c = if armed {
-            t.warn
-        } else if sel {
-            t.text_dim
-        } else {
-            t.text_faint
-        };
+        let sub_c = if armed { white.alpha(0.8) } else { t.text_dim };
         let sub = if l.copied.as_deref() == Some(it.id.as_str()) {
             crate::tf!("✓ скопировано", "✓ copied")
         } else {
             it.subtitle.clone()
         };
         let sub = ui.f.elide(PX, &sub, tw);
-        ui.cv.text(ui.f, PX, x, y + 1, &sub, sub_c);
+        ui.cv.text(ui.f, PX, x, y, &sub, sub_c);
     }
     // подсказка у выбранной строки: что сделает Enter
     if sel {
@@ -665,13 +615,12 @@ fn draw_row(ui: &mut Ui, st: &State, row: &Row, i: usize, r: R, descriptions: bo
             Action::Open(_) => crate::tf!("↵ открыть", "↵ open"),
             Action::None => String::new(),
         };
-        ui.cv.text_right(
-            ui.f,
-            PX,
-            R::new(r.x, r.y, r.w - 14, ROW),
-            &hint,
-            if armed { t.warn } else { t.text_faint },
-        );
+        if !hint.is_empty() {
+            let w = ui.f.width(PX, &hint) + 24;
+            let b = R::new(r.right() - 12 - w, r.y + (ROW - 28) / 2, w, 28);
+            blob(ui, b, 14, if armed { white.alpha(0.2) } else { t.dim });
+            ui.cv.text_center(ui.f, PX, b, &hint, if armed { white } else { t.text });
+        }
     }
 }
 
@@ -697,10 +646,7 @@ fn draw_icon(ui: &mut Ui, icon: &Icon, title: &str, r: R, sel: bool) {
         return;
     }
     // плитка: значок шелла, знак (=, валюта, Aa) или первая буква названия
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(if sel { t.surface } else { t.code_bg }, t.border),
-    );
+    blob(ui, r, r.w / 2, if sel { t.dim } else { t.border });
     match icon {
         Icon::Builtin(b) => {
             let name = match *b {
@@ -715,8 +661,7 @@ fn draw_icon(ui: &mut Ui, icon: &Icon, title: &str, r: R, sel: bool) {
                 "timer" => "timer",
                 _ => "dots",
             };
-            ui.cv
-                .icon_in(name, r, 2, if *b == "error" { t.warn } else { t.red });
+            icon_mid(ui, r, name, r.w * 5 / 9, if *b == "error" { t.alert } else { t.text_hi });
         }
         Icon::Glyph(g) => {
             ui.cv.text_center(
@@ -724,11 +669,11 @@ fn draw_icon(ui: &mut Ui, icon: &Icon, title: &str, r: R, sel: bool) {
                 if g.chars().count() > 1 {
                     PX
                 } else {
-                    font::PX24
+                    font::px(19)
                 },
                 r,
                 g,
-                t.red,
+                t.text_hi,
             );
         }
         _ => {
@@ -737,7 +682,7 @@ fn draw_icon(ui: &mut Ui, icon: &Icon, title: &str, r: R, sel: bool) {
                 .next()
                 .map(|c| c.to_uppercase().collect())
                 .unwrap_or_default();
-            ui.cv.text_center(ui.f, font::PX24, r, &c, t.text_dim);
+            ui.cv.text_center(ui.f, font::px(19), r, &c, t.text_dim);
         }
     }
 }
@@ -1700,7 +1645,7 @@ mod tests {
 
     #[test]
     fn header_is_fixed_while_the_frame_unfolds_at_either_edge() {
-        for y in [0, 100, 550, 690, 935, 1010] {
+        for y in [0, 100, 550, 690, 935, 1000] {
             let g = Placement::new(y, 1080, 7);
             assert_eq!(g.top + g.head, y + super::FIELD_INSET);
             for extra in [0, 1, 23, g.budget + 2 * PAD] {
@@ -1714,6 +1659,46 @@ mod tests {
         assert!(Placement::new(930, 1080, 7).above);
     }
 
+    /// список в обеих темах: выбранная строка, ждущая второго Enter, и обычные
+    #[test]
+    fn list_and_confirmation_look() {
+        use super::{draw, Action, Icon, Item, Row};
+        use crate::ui::{Act, Ui};
+        let item = |id: &str, title: &str, sub: &str, icon| Row {
+            item: Item::new(id, title.to_string(), sub.to_string(), icon, Action::Copy("x".into())),
+            highlight: vec![0, 1],
+        };
+        for light in [false, true] {
+            let mut st = crate::app::State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            st.set.animations = false;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            st.launch.placement = Placement::new(20, 700, 7);
+            st.launch.rows = vec![
+                item("power:reboot", "Перезагрузить", "Нажмите Enter ещё раз", Icon::Builtin("reboot")),
+                item("calc:1", "= 18", "Калькулятор", Icon::Glyph("=".into())),
+                item("shell:run", "Запустить команду", "Терминал", Icon::Builtin("run")),
+            ];
+            let (w, h) = super::size(&st);
+            for armed in [false, true] {
+                st.launch.armed = armed.then(|| "power:reboot".to_string());
+                let mut px = vec![0u32; (w * h) as usize];
+                let (mut f, mut ic) = (crate::font::Fonts::new(), crate::icons::Icons::new(""));
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                    ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                let (frame, _) = draw(&mut ui, &st, w);
+                assert!(ui.zones.iter().filter(|z| matches!(z.act, Act::LaunchRow(_))).all(|z| z.r.inter(&frame) == z.r));
+                assert_eq!(ui.zones.iter().filter(|z| matches!(z.act, Act::LaunchRow(_))).count(), 3);
+                drop(ui);
+                let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { continue };
+                let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap()
+                    .save(format!("{dir}/launcher-{}-{armed}.png", if light { "light" } else { "dark" })).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn exact_fit_prefers_down_and_small_outputs_use_the_larger_side() {
         let fit = 1080 - (super::FIELD_INSET + HEAD + 7 * ROW + 2 * PAD + SHADOW);
@@ -1721,10 +1706,10 @@ mod tests {
         assert!(Placement::new(fit + 1, 1080, 7).above);
         let g = Placement::new(200, 400, 12);
         assert!(g.above);
-        assert_eq!(g.budget, 200);
+        assert_eq!(g.budget, 196);
         let g = Placement::new(50, 400, 12);
         assert!(!g.above);
-        assert_eq!(g.budget, 268);
+        assert_eq!(g.budget, 256);
     }
 
     #[test]
@@ -1751,7 +1736,7 @@ mod tests {
     fn crossing_collapses_then_unfolds_and_can_reverse_before_switching() {
         let start = Instant::now();
         let low = Placement::new(710, 1080, 7);
-        let high = Placement::new(640, 1080, 7);
+        let high = Placement::new(600, 1080, 7);
         let mut l = Launcher {
             placement: high,
             ..Launcher::default()

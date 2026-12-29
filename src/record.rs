@@ -3,7 +3,7 @@
 use crate::app::{App, Msg, SKind, State};
 use crate::gfx::{BoxStyle, R};
 use crate::record_opts::{Format, Frame, Prefs};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -550,43 +550,19 @@ impl Dispatch<wl_callback::WlCallback, Barrier> for App {
 }
 
 pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
-    // Красный квадрат и белый круг остаются такими же при любом акценте и FPS.
-    let down = ui.hover(rec) && ui.down && !sn.busy;
-    let d = i32::from(down);
-    let frame = R::new(rec.x + d, rec.y + d, rec.w, rec.h);
-    let style = BoxStyle::new(crate::gfx::C::hex(0xe01d28), crate::gfx::C::hex(0xfa4247))
-        .shadow(2)
-        .pressed(down);
-    ui.cv.pxbox(frame, &style);
-    let diameter = (rec.w / 2).min(14);
-    let x = frame.x + (frame.w - diameter) / 2;
-    let y = frame.y + (frame.h - diameter) / 2;
-    for row in 0..diameter {
-        for col in 0..diameter {
-            let dx = 2 * col + 1 - diameter;
-            let dy = 2 * row + 1 - diameter;
-            if dx * dx + dy * dy <= diameter * diameter {
-                ui.cv
-                    .fill(R::new(x + col, y + row, 1, 1), crate::gfx::C::hex(0xffffff));
-            }
-        }
-    }
+    // красный круг с белой точкой одинаков при любом акценте и FPS
+    let hot = !sn.busy && ui.hover(rec);
+    let red = crate::gfx::C::hex(0xe01d28);
+    let white = crate::theme::WHITE;
+    crate::ctlpanel::blob(ui, rec, rec.w / 2, if hot { red.lerp(white, 0.15) } else { red });
+    let d = rec.w as f32 * 0.38;
+    ui.cv.smooth_dot(rec.x as f32 + (rec.w as f32 - d) / 2.0, rec.y as f32 + (rec.h as f32 - d) / 2.0, d, white);
     if !sn.busy {
         ui.zone(rec, Act::SnapBtn("rec-start"), Cur::Pointer);
     }
-    ui.button(
-        fps,
-        if sn.record_fps == 60 {
-            "60 FPS"
-        } else {
-            "30 FPS"
-        },
-        "",
-        Tone::Plain,
-        false,
-        !sn.busy,
-        Act::SnapBtn("rec-fps"),
-    );
+    let text = if sn.record_fps == 60 { "60 FPS" } else { "30 FPS" };
+    crate::ctlpanel::blob(ui, fps, fps.h / 2, ui.t.surface);
+    crate::soft::word(ui, fps, text, false, !sn.busy, Act::SnapBtn("rec-fps"));
 }
 
 pub fn bar_button_width(ui: &mut Ui, label: &str) -> i32 {

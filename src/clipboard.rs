@@ -15,9 +15,11 @@
 use crate::app::{App, Modal, Msg, SKind, State};
 use crate::clipstore::{self, Entry, Kind, Store};
 use crate::clipwatch::{self, Event, Handle, Shared};
+use crate::ctlpanel::{blob, icon_mid};
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, Img, C, R};
 use crate::i18n::select;
+use crate::soft;
 use crate::ui::{Act, Cur, Tone, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::Anchor;
@@ -28,19 +30,24 @@ use std::time::{Duration, Instant};
 use hikari_launch::editor::LineEditor;
 
 /// ширина колонки и центрального списка (с тенью — SHADOW больше)
-const PANEL_W: i32 = 380;
+const PANEL_W: i32 = 400;
 /// предел высоты центрального списка
 const CENTER_MAX: i32 = 560;
-const STRIP_CARD_W: i32 = 260;
-const STRIP_H: i32 = 180;
+const STRIP_CARD_W: i32 = 270;
+const STRIP_H: i32 = 192;
 /// от края экрана
 const EDGE: i32 = 8;
-const PAD: i32 = 8;
-const CTRL_H: i32 = 28;
+const PAD: i32 = 12;
+const CTRL_H: i32 = 40;
 const GAP: i32 = 8;
 const SHADOW: i32 = 6;
 const EMPTY_H: i32 = 64;
-const HEAD_H: i32 = 20;
+/// скругление панели и поля внутри карточки
+const RAD: i32 = 32;
+const IN: i32 = 14;
+/// от верха карточки до шапки и от содержимого до низа
+const TOP: i32 = 8;
+const HEAD_H: i32 = 28;
 const PREVIEW_LINES: usize = 6;
 const IMG_H: i32 = 120;
 const FILE_ICON: i32 = 48;
@@ -235,9 +242,9 @@ fn parse_gaps(text: &str) -> Option<i32> {
 /// ширина содержимого карточки
 fn body_w(pos: Pos) -> i32 {
     if pos.strip() {
-        STRIP_CARD_W - 16
+        STRIP_CARD_W - 2 * IN
     } else {
-        PANEL_W - 2 * PAD - 16
+        PANEL_W - 2 * PAD - 2 * IN
     }
 }
 
@@ -272,9 +279,9 @@ fn body_h(f: &mut crate::font::Fonts, e: &Entry, w: i32) -> i32 {
                 .count()
                 .clamp(1, PREVIEW_LINES) as i32
                 * lh
-                + 8
+                + 16
         }
-        Kind::Color => 40 + 6 + lh,
+        Kind::Color => 44 + 6 + lh,
         Kind::Char => 56 + lh,
         Kind::Image => IMG_H,
         Kind::Files => match clipstore::file_paths(e).len() {
@@ -289,7 +296,7 @@ fn card_h(f: &mut crate::font::Fonts, e: &Entry, pos: Pos) -> i32 {
     if pos.strip() {
         STRIP_H
     } else {
-        6 + HEAD_H + 6 + body_h(f, e, body_w(pos)) + 8
+        TOP + HEAD_H + 6 + body_h(f, e, body_w(pos)) + IN
     }
 }
 
@@ -491,21 +498,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
         0
     };
     let fr = R::new(0, fy, fw, fh);
-    ui.cv.pxbox(
-        fr,
-        &BoxStyle::new(
-            t.bg.alpha(if st.set.opaque {
-                1.0
-            } else {
-                st.set.clip_opacity.clamp(0.3, 1.0)
-            }),
-            t.border,
-        )
-        .shadow(SHADOW),
-    );
+    let a = if st.set.opaque { 1.0 } else { st.set.clip_opacity.clamp(0.3, 1.0) };
+    ui.cv.pxbox(fr, &BoxStyle::new(t.bg.alpha(a), crate::theme::CLEAR).radius(RAD));
     ui.zone(fr, Act::Block, Cur::Default);
-    if st.set.clip_blur {
-        ui.cv.blur_rect(fr, 0);
+    // размытие — ровно под скруглённой панелью, без уголков
+    if st.set.clip_blur && a < 1.0 {
+        ui.cv.blur_rounded(fr, RAD);
     }
     let lw = fw - 2 * PAD;
     let lh = fh - 2 * PAD - CTRL_H - GAP;
@@ -527,7 +525,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
             (true, true) => select("Нет закреплённых", "No pinned items"),
             (false, true) => select("История пуста", "History is empty"),
         };
-        ui.cv.text_center(ui.f, PX, lr, msg, t.text_faint);
+        ui.cv.text_center(ui.f, PX, lr, msg, t.text_dim);
         return fr;
     }
 
@@ -598,117 +596,51 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
         let th = (view * view / total).max(16);
         let at = (view - th) * scroll / max;
         if strip {
-            ui.cv
-                .fill(R::new(lr.x + at, lr.bottom() + 2, th, 2), t.text_faint);
+            blob(ui, R::new(lr.x + at, lr.bottom() + 4, th, 3), 1, t.text_faint);
         } else {
-            ui.cv.fill(R::new(fw - 5, lr.y + at, 2, th), t.text_faint);
+            blob(ui, R::new(fw - 8, lr.y + at, 3, th), 1, t.text_faint);
         }
     }
     fr
 }
 
+/// шестерёнка, приват режим, поиск с булавкой, очистить
 fn draw_controls(ui: &mut Ui, st: &State, r: R) {
     let t = ui.t;
     let c = &st.clip;
     let b = CTRL_H;
-    ui.button(
-        R::new(r.x, r.y, b, b),
-        "",
-        "gear",
-        Tone::Ghost,
-        false,
-        true,
-        Act::ClipSettings,
-    );
-    // приват режим включён — кнопка горит: запись на паузе
-    ui.button(
-        R::new(r.x + b + 6, r.y, b, b),
-        "",
-        "eye",
-        Tone::Ghost,
-        c.private(),
-        true,
-        Act::ClipPrivate,
-    );
     let armed = c.armed();
-    ui.button(
-        R::new(r.right() - b, r.y, b, b),
-        "",
-        "trash",
-        if armed { Tone::Danger } else { Tone::Ghost },
-        armed,
-        true,
-        Act::ClipClear,
-    );
-
-    // поиск: лупа, запрос, справа — «только закреплённые»
-    let s = R::new(r.x + 2 * (b + 6), r.y, r.w - 3 * (b + 6) - 0, b);
-    let s = R::new(s.x, s.y, r.right() - b - 6 - s.x, b);
-    let q = c.field.text();
-    ui.cv.pxbox(
-        s,
-        &BoxStyle::new(t.code_bg, if q.is_empty() { t.border } else { t.red }),
-    );
-    ui.cv.icon(
-        "search",
-        s.x + 8,
-        s.y + (b - 14) / 2,
-        2,
-        if q.is_empty() { t.text_faint } else { t.red },
-    );
-    let pin = R::new(s.right() - b, s.y, b, b);
-    ui.button(
-        pin,
-        "",
-        "pin",
-        Tone::Ghost,
-        c.pinned_only,
-        true,
-        Act::ClipPinOnly,
-    );
-    let tx = s.x + 30;
-    let inner = R::new(tx, s.y, pin.x - tx - 4, b);
-    let lh = ui.f.line(PX);
-    let ty = s.y + (b - lh) / 2;
-    ui.cv.push_clip(inner);
-    if q.is_empty() {
-        if ui.blink {
-            ui.cv.fill(R::new(tx, ty, 2, lh), t.ember);
-        }
-        let hint = if armed {
-            select(
-                "ещё раз — очистить (закреплённые останутся)",
-                "again to clear (pinned stay)",
-            )
-        } else if c.private() {
-            select("Поиск · запись на паузе", "Search · recording paused")
+    // приват режим включён — кнопка горит: запись на паузе
+    for (x, icon, on, act) in [
+        (r.x, "gear", false, Act::ClipSettings),
+        (r.x + b + 6, "eye_off", c.private(), Act::ClipPrivate),
+        (r.right() - b, "trash", false, Act::ClipClear),
+    ] {
+        let k = R::new(x, r.y, b, b);
+        let danger = armed && icon == "trash";
+        blob(ui, k, b / 2, if danger { t.alert } else { t.surface });
+        if danger {
+            icon_mid(ui, k, icon, 20, crate::theme::WHITE);
+            ui.zone(k, act, Cur::Pointer);
         } else {
-            select("Поиск", "Search")
-        };
-        ui.cv.text_in(
-            ui.f,
-            PX,
-            R::new(tx + 6, s.y, inner.w - 6, b),
-            hint,
-            if armed { t.warn } else { t.text_faint },
-        );
-    } else {
-        let bw = ui.f.width(PX, &q[..c.field.cursor()]);
-        let shift = (bw - (inner.w - 6)).max(0);
-        if let Some(sel) = c.field.selection() {
-            let a = ui.f.width(PX, &q[..sel.start]);
-            let z = ui.f.width(PX, &q[..sel.end]);
-            ui.cv.fill(
-                R::new(tx - shift + a - 1, ty - 1, z - a + 2, lh + 2),
-                t.selection,
-            );
-        }
-        ui.cv.text(ui.f, PX, tx - shift, ty, q, t.text);
-        if ui.blink {
-            ui.cv.fill(R::new(tx - shift + bw, ty, 2, lh), t.ember);
+            soft::key(ui, k, icon, on, true, act);
         }
     }
-    ui.cv.pop_clip();
+    let x = r.x + 2 * (b + 6);
+    let s = R::new(x, r.y, r.right() - b - 6 - x, b);
+    blob(ui, s, b / 2, t.surface);
+    // справа — «только закреплённые»
+    let pin = R::new(s.right() - b + 4, s.y + 4, b - 8, b - 8);
+    soft::key(ui, pin, "pin", c.pinned_only, true, Act::ClipPinOnly);
+    let hint = if armed {
+        select("ещё раз — очистить", "again to clear")
+    } else if c.private() {
+        select("Запись на паузе", "Recording paused")
+    } else {
+        select("Поиск", "Search")
+    };
+    let what = (c.field.text(), c.field.cursor(), c.field.selection());
+    soft::search(ui, R::new(s.x, s.y, pin.x - s.x, s.h), what, hint, ui.blink, 16);
 }
 
 fn draw_card(ui: &mut Ui, st: &State, e: &Entry, i: usize, r: R) {
@@ -716,22 +648,7 @@ fn draw_card(ui: &mut Ui, st: &State, e: &Entry, i: usize, r: R) {
     let c = &st.clip;
     let sel = i == c.sel;
     let hov = ui.hover(r);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(
-            if sel {
-                t.surface_hi
-            } else if hov {
-                t.surface
-            } else {
-                t.panel.alpha(0.6)
-            },
-            if sel { t.red } else { t.border },
-        ),
-    );
-    if sel {
-        ui.cv.fill(R::new(r.x + 1, r.y + 6, 3, r.h - 12), t.red);
-    }
+    blob(ui, r, 22, if sel { t.surface_hi } else if hov { t.surface.lerp(t.surface_hi, 0.5) } else { t.surface });
     ui.zone(r, Act::ClipCard(i), Cur::Pointer);
 
     // шапка: тип, время, удалить, закрепить
@@ -744,52 +661,30 @@ fn draw_card(ui: &mut Ui, st: &State, e: &Entry, i: usize, r: R) {
         [one] => c.files.get(one),
         _ => None,
     };
-    let hy = r.y + 6;
-    ui.cv.icon(
-        kind_icon(e.kind),
-        r.x + 10,
-        hy + 3,
-        2,
-        if sel { t.red } else { t.text_dim },
-    );
+    let head = R::new(r.x + IN, r.y + TOP, r.w - 2 * IN, HEAD_H);
+    ui.cv.icon_px(kind_icon(e.kind), head.x, head.cy() - 9, 18, if sel { t.text_hi } else { t.text_dim });
     let label = kind_label(e, info);
-    let lx = r.x + 30;
+    let lx = head.x + 26;
     let lw = ui.f.width(PX, &label);
-    ui.cv.text_in(
-        ui.f,
-        PX,
-        R::new(lx, hy, lw + 2, HEAD_H),
-        &label,
-        if sel { t.text_hi } else { t.text_dim },
-    );
-    let bx = r.right() - 8 - 2 * 22;
-    let time = relative_time(e.used);
-    ui.cv.text_in(
-        ui.f,
-        PX,
-        R::new(lx + lw + 8, hy, (bx - 4 - lx - lw - 8).max(0), HEAD_H),
-        &time,
-        t.text_faint,
-    );
-    ui.button(
-        R::new(bx, hy, 20, 20),
-        "",
-        "trash",
-        Tone::Ghost,
-        false,
-        true,
-        Act::ClipDel(i),
-    );
-    let pr = R::new(bx + 22, hy, 20, 20);
-    ui.button(pr, "", "pin", Tone::Ghost, false, true, Act::ClipPin(i));
-    if e.pinned {
-        ui.cv.icon("pin", pr.x + 3, pr.y + 3, 2, t.red);
+    ui.cv.text_in(ui.f, PX, R::new(lx, head.y, lw + 2, head.h), &label, if sel { t.text_hi } else { t.text });
+    // удалить и закрепить — у той, что под рукой; закреплённую видно всегда
+    let near = hov || sel;
+    let bx = head.right() + 4 - 2 * HEAD_H;
+    let end = if near { bx } else if e.pinned { bx + HEAD_H } else { head.right() };
+    let tx = lx + lw + 8;
+    ui.cv.text_in(ui.f, PX, R::new(tx, head.y, (end - 4 - tx).max(0), head.h), &relative_time(e.used), t.text_dim);
+    let pr = R::new(bx + HEAD_H, head.y, HEAD_H, HEAD_H);
+    if near {
+        soft::key(ui, R::new(bx, head.y, HEAD_H, HEAD_H), "trash", false, true, Act::ClipDel(i));
+        soft::key(ui, pr, "pin", e.pinned, true, Act::ClipPin(i));
+    } else if e.pinned {
+        icon_mid(ui, pr, "pin", 15, t.text_hi);
     }
 
-    let by = hy + HEAD_H + 6;
-    let body = R::new(r.x + 8, by, r.w - 16, r.bottom() - 8 - by);
+    let by = head.bottom() + 6;
+    let body = R::new(r.x + IN, by, r.w - 2 * IN, r.bottom() - IN - by);
     // приват режим: текст — звёздочками вместо букв, картинки — полем звёздочек их цветов,
-    // пока на карточку не навели; открывается и закрывается пиксельным растворением
+    // пока на карточку не навели; одно мягко переходит в другое
     let k = if c.private() && st.set.clip_blur_private {
         reveal(c, e.id, hov, st.animations())
     } else {
@@ -799,7 +694,7 @@ fn draw_card(ui: &mut Ui, st: &State, e: &Entry, i: usize, r: R) {
     if k >= 1.0 || k <= 0.0 {
         draw_body(ui, st, e, &paths, info, body, k <= 0.0);
     } else {
-        // под карточкой — фон; поверх него обе версии, и по точкам выбирается одна из них
+        // под карточкой — фон; поверх него обе версии, одна проступает сквозь другую
         let br = R::new(body.x + ui.cv.ox, body.y + ui.cv.oy, body.w, body.h)
             .inter(&ui.cv.clip_rect())
             .inter(&R::new(0, 0, ui.cv.w, ui.cv.h));
@@ -866,16 +761,17 @@ fn put(cv: &mut crate::gfx::Canvas, r: R, v: &[u32]) {
     }
 }
 
-/// растворение по матрице Байера клетками 2×2: доля k точек — уже содержимое, остальное — звёздочки
+/// доля k — содержимое, остальное — звёздочки
 fn dissolve_into(cv: &mut crate::gfx::Canvas, r: R, stars: &[u32], k: f32) {
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let k = (k * 256.0) as u32;
+    let mix = |a: u32, b: u32| {
+        [24, 16, 8, 0].iter().fold(0, |c, s| c | (((a >> s & 255) * (256 - k) + (b >> s & 255) * k) >> 8) << s)
+    };
     let w = r.w as usize;
     for (j, y) in (r.y..r.bottom()).enumerate() {
-        for (i, x) in (r.x..r.right()).enumerate() {
-            let th = (BAYER[((y / 2) & 3) as usize][((x / 2) & 3) as usize] as f32 + 0.5) / 16.0;
-            if th > k {
-                cv.buf[(y * cv.w + x) as usize] = stars[j * w + i];
-            }
+        let row = &mut cv.buf[(y * cv.w + r.x) as usize..(y * cv.w + r.right()) as usize];
+        for (p, s) in row.iter_mut().zip(&stars[j * w..]) {
+            *p = mix(*s, *p);
         }
     }
 }
@@ -919,48 +815,43 @@ fn draw_body(
         Kind::Code => {
             let p = preview(text);
             let lines: Vec<&str> = p.lines().take(PREVIEW_LINES).collect();
-            let box_h = (lines.len() as i32 * lh + 8).min(b.h);
-            ui.cv.pxbox(
-                R::new(b.x, b.y, b.w, box_h),
-                &BoxStyle::new(t.code_bg, t.border),
-            );
-            let nw = ui.f.width(PX, &lines.len().to_string()) + 8;
+            let box_h = (lines.len() as i32 * lh + 16).min(b.h);
+            blob(ui, R::new(b.x, b.y, b.w, box_h), 14, t.bg.alpha(0.55));
+            let nw = ui.f.width(PX, &lines.len().to_string()) + 14;
             for (k, l) in lines.iter().enumerate() {
-                let y = b.y + 4 + k as i32 * lh;
+                let y = b.y + 8 + k as i32 * lh;
                 ui.cv.text_right(
                     ui.f,
                     PX,
                     R::new(b.x, y, nw, lh - 2),
                     &(k + 1).to_string(),
-                    t.text_faint,
+                    t.text_dim,
                 );
-                let s = ui.f.elide(PX, &masked(l, mask), b.w - nw - 14);
-                ui.cv.text(ui.f, PX, b.x + nw + 6, y, &s, t.text);
+                let s = ui.f.elide(PX, &masked(l, mask), b.w - nw - 22);
+                ui.cv.text(ui.f, PX, b.x + nw + 10, y, &s, t.text);
             }
         }
         Kind::Color => {
             let v = text.trim();
             let [cr, cg, cb, ca] = clipstore::parse_color(v).unwrap_or([0.0, 0.0, 0.0, 1.0]);
-            let sw = R::new(b.x, b.y, b.w, 40);
-            // шахматка под полупрозрачным цветом показывает прозрачность
-            if ca < 1.0 {
-                for y in (0..sw.h).step_by(8) {
-                    for x in (0..sw.w).step_by(8) {
-                        let light = (x / 8 + y / 8) % 2 == 0;
-                        ui.cv.fill(
-                            R::new(sw.x + x, sw.y + y, 8.min(sw.w - x), 8.min(sw.h - y)),
-                            C::hex(if light { 0xcccccc } else { 0x8c8c8c }),
-                        );
+            let sw = R::new(b.x, b.y, b.w, 44);
+            crate::barpop::picture(ui, sw, 16, |ui| {
+                // шахматка под полупрозрачным цветом показывает прозрачность
+                if ca < 1.0 {
+                    ui.cv.fill(sw, C::hex(0xcccccc));
+                    for i in 0..(sw.h / 11 * (sw.w / 11 + 1)) {
+                        let (x, y) = (i % (sw.w / 11 + 1), i / (sw.w / 11 + 1));
+                        if (x + y) % 2 == 1 {
+                            ui.cv.fill(R::new(sw.x + x * 11, sw.y + y * 11, 11, 11), C::hex(0x8c8c8c));
+                        }
                     }
                 }
-            }
-            ui.cv.fill(sw, C::from_f(cr, cg, cb).alpha(ca));
-            if mask {
-                stars(ui, sw);
-            }
-            ui.cv.outline(sw, t.border, 1);
-            ui.cv
-                .text(ui.f, PX, b.x, b.y + 46, &masked(v, mask), t.text);
+                ui.cv.fill(sw, C::from_f(cr, cg, cb).alpha(ca));
+                if mask {
+                    stars(ui, sw);
+                }
+            });
+            ui.cv.text(ui.f, PX, b.x, b.y + 50, &masked(v, mask), t.text);
         }
         Kind::Char => {
             let ch = text.trim();
@@ -978,7 +869,7 @@ fn draw_body(
                 PX,
                 R::new(b.x, b.y + 56, b.w, lh),
                 &codes,
-                t.text_faint,
+                t.text_dim,
             );
         }
         Kind::Image => {
@@ -991,22 +882,21 @@ fn draw_body(
                         img.w,
                         img.h,
                     );
-                    ui.cv.image(img, ir.x, ir.y, 1.0);
-                    if mask {
-                        stars(ui, ir);
-                    }
+                    crate::barpop::picture(ui, ir, 16, |ui| {
+                        ui.cv.image(img, ir.x, ir.y, 1.0);
+                        if mask {
+                            stars(ui, ir);
+                        }
+                    });
                 }
                 None => {
-                    ui.cv.pxbox(
-                        R::new(b.x, b.y, b.w, IMG_H.min(b.h)),
-                        &BoxStyle::new(t.code_bg, t.border),
-                    );
+                    blob(ui, R::new(b.x, b.y, b.w, IMG_H.min(b.h)), 16, t.bg.alpha(0.55));
                     ui.cv.text_center(
                         ui.f,
                         PX,
                         R::new(b.x, b.y, b.w, IMG_H.min(b.h)),
                         &format!("{} · {}", e.mime, human_size(e.size)),
-                        t.text_faint,
+                        t.text_dim,
                     );
                 }
             }
@@ -1058,7 +948,7 @@ fn draw_body(
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let dir = elide_start(ui.f, &masked(&dir, mask), w);
-                ui.cv.text(ui.f, PX, x, b.y + 2 + lh, &dir, t.text_faint);
+                ui.cv.text(ui.f, PX, x, b.y + 2 + lh, &dir, t.text_dim);
                 let size = match info {
                     Some(FileInfo { exists: false, .. }) => {
                         select("не найден", "not found").to_string()
@@ -1077,9 +967,9 @@ fn draw_body(
                     b.y + 2 + 2 * lh,
                     &size,
                     if info.is_some_and(|i| !i.exists) {
-                        t.warn
+                        t.alert
                     } else {
-                        t.text_faint
+                        t.text_dim
                     },
                 );
             }
@@ -1101,7 +991,7 @@ fn draw_body(
                         b.x,
                         b.y + FILE_ROWS as i32 * 20 + 2,
                         &more,
-                        t.text_faint,
+                        t.text_dim,
                     );
                 }
             }

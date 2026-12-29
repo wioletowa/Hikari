@@ -1,8 +1,7 @@
 use super::*;
 use crate::{
     font::PX,
-    gfx::BoxStyle,
-    ui::{Act, Cur, Tone, Ui},
+    ui::{Act, Cur, Ui},
 };
 
 fn overlap(a: R, b: R) -> bool {
@@ -92,10 +91,8 @@ impl Session {
                 }
             }
         }
-        ui.cv
-            .pxbox(panel, &BoxStyle::new(t.panel, t.border).shadow(2));
-        ui.cv
-            .icon_in("qr", R::new(panel.x + 5, panel.y + 1, 19, 28), 2, t.ember);
+        crate::soft::float(ui, panel, panel.h / 2);
+        crate::ctlpanel::icon_mid(ui, R::new(panel.x + 6, panel.y, 20, panel.h), "qr", 18, t.text_hi);
         let mut right = panel.right() - 3;
         let btn = |end: &mut i32| {
             *end -= 24;
@@ -108,34 +105,10 @@ impl Session {
             Some(false) => "close",
             None => "copy",
         };
-        ui.button(
-            btn(&mut right),
-            "",
-            copy_icon,
-            Tone::Ghost,
-            false,
-            true,
-            Act::SnapBtn("qr-copy"),
-        );
+        crate::soft::key(ui, btn(&mut right), copy_icon, false, true, Act::SnapBtn("qr-copy"));
         if self.hits.len() > 1 {
-            ui.button(
-                btn(&mut right),
-                "",
-                "right",
-                Tone::Ghost,
-                false,
-                true,
-                Act::SnapBtn("qr-next"),
-            );
-            ui.button(
-                btn(&mut right),
-                "",
-                "left",
-                Tone::Ghost,
-                false,
-                true,
-                Act::SnapBtn("qr-prev"),
-            );
+            crate::soft::key(ui, btn(&mut right), "right", false, true, Act::SnapBtn("qr-next"));
+            crate::soft::key(ui, btn(&mut right), "left", false, true, Act::SnapBtn("qr-prev"));
         }
         let x = panel.x + 28;
         let main = R::new(panel.x + 2, panel.y + 1, (right - panel.x - 3).max(0), 28);

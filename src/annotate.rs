@@ -3,7 +3,7 @@
 use crate::app::{App, SKind};
 #[cfg(target_endian = "little")]
 use crate::gfx::tiny_skia as sk;
-use crate::gfx::{BoxStyle, Canvas, C, R};
+use crate::gfx::{Canvas, C, R};
 use crate::snap::{snap45, square, Mark, Snap, Tool};
 use crate::theme::{Theme, WHITE};
 use crate::ui::{Act, Tone, Ui};
@@ -193,7 +193,7 @@ const ACTIONS: [(&str, &str); 10] = [
     ("count", "count"),
     ("color", ""),
     ("size", ""),
-    ("undo", "left"),
+    ("undo", "back"),
     ("clear", "trash"),
     ("toggle", "cursor"),
     ("close", "close"),
@@ -242,19 +242,18 @@ fn toolbar_buttons(w: i32) -> impl Iterator<Item = (R, &'static str, &'static st
 fn swatch(ui: &mut Ui, r: R, c: C) {
     let s = (r.w - 6).clamp(1, 14);
     let chip = R::new(r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, s, s);
-    ui.cv.fill(chip, c);
-    ui.cv.outline(chip, ui.t.border, 1);
+    crate::soft::bead(ui, chip, c, false, false);
 }
 
 fn dot(ui: &mut Ui, r: R, size: i32, col: C) {
     let d = size.min(r.w);
-    ui.cv
-        .fill(R::new(r.x + (r.w - d) / 2, r.y + (r.h - d) / 2, d, d), col);
+    let d = d as f32 + 2.0;
+    ui.cv.smooth_dot(r.x as f32 + (r.w as f32 - d) / 2.0, r.y as f32 + (r.h as f32 - d) / 2.0, d, col);
 }
 
 fn draw_picker(ui: &mut Ui, a: &Overlay, picker: Picker, w: i32) {
     let p = picker.rect(w);
-    ui.cv.pxbox(p, &BoxStyle::new(ui.t.panel, ui.t.border));
+    crate::soft::float(ui, p, p.h / 2);
     match picker {
         Picker::Color => {
             for (i, (act, c)) in COLORS.into_iter().zip(palette(&ui.t)).enumerate() {
@@ -294,7 +293,7 @@ fn draw_picker(ui: &mut Ui, a: &Overlay, picker: Picker, w: i32) {
 
 pub(crate) fn draw_panel(ui: &mut Ui, a: &Overlay, w: i32) {
     let b = toolbar(w);
-    ui.cv.pxbox(b, &BoxStyle::new(ui.t.panel, ui.t.border));
+    crate::soft::float(ui, b, b.h / 2);
     for (r, key, icon) in toolbar_buttons(w) {
         let size_label = if key == "size" && r.w >= 36 {
             format!("{} px", a.size)

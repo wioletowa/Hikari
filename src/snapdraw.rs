@@ -6,7 +6,8 @@ use crate::font::PX;
 use crate::gfx::{BoxStyle, Canvas, Img, C, R};
 use crate::snap::*;
 use crate::snapbar::Cell;
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::soft;
+use crate::ui::{Act, Cur, Ui};
 
 // ── рисование меток (и на экране, и в файле) ───────────────────────────────
 /// квадратная кисть size по линии Брезенхэма
@@ -338,19 +339,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         }
         None => ui.cv.fill(R::new(0, 0, w, h), veil),
     }
-    // строки развёртки по вуали
-    for y in (0..h).step_by(4) {
-        match sel {
-            Some(r) if y >= r.y && y < r.bottom() => {
-                ui.cv.fill(R::new(0, y, r.x, 1), C(0xff000000).alpha(0.16));
-                ui.cv.fill(
-                    R::new(r.right(), y, w - r.right(), 1),
-                    C(0xff000000).alpha(0.16),
-                );
-            }
-            _ => ui.cv.fill(R::new(0, y, w, 1), C(0xff000000).alpha(0.16)),
-        }
-    }
     let ph = (st.started.elapsed().as_millis() / 70) as i32;
     // режим «окно»: окно под курсором
     if sn.mode == Mode::Window && sn.drag.is_none() {
@@ -361,19 +349,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
                 .find(|(o, r, _)| o == out && r.contains(*px as f64, *py as f64))
             {
                 if sel.map(|s| s != *r).unwrap_or(true) {
-                    ui.cv.fill(*r, t.red.alpha(0.12));
-                    ui.cv.ants(*r, t.ember, 4, ph);
-                    let tw = ui.f.width(PX, title).min(r.w - 20) + 20;
-                    let tr = R::new(r.x + 8, r.y + 8, tw, 24);
-                    ui.cv
-                        .pxbox(tr, &BoxStyle::new(t.panel.alpha(0.95), t.red).shadow(2));
-                    ui.cv.text_in(
-                        ui.f,
-                        PX,
-                        R::new(tr.x + 10, tr.y, tr.w - 14, tr.h),
-                        title,
-                        t.text,
-                    );
+                    let white = C(0xffffffff);
+                    ui.cv.smooth_rect(*r, 14.0, white.alpha(0.12), white, 2.0);
+                    let tw = (ui.f.width(PX, title) + 28).min(r.w - 24).max(1);
+                    let tr = R::new(r.x + 12, r.y + 12, tw, 30);
+                    soft::float(ui, tr, 15);
+                    ui.cv.text_in(ui.f, PX, R::new(tr.x + 14, tr.y, tr.w - 26, tr.h), title, t.text_hi);
                 }
             }
         }
@@ -409,23 +390,24 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
                 t.on_accent,
             );
         }
-        ui.cv
-            .ants(R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), t.ember, 4, ph);
+        // белая линия с тёмной каймой видна на любой картинке
+        ui.cv.outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), C(0xff000000).alpha(0.35), 1);
+        ui.cv.outline(R::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4), C(0xffffffff), 2);
         ui.anim |= sn.translation.is_none();
         if sn.tool == Tool::Select || sn.drag.is_some() {
             for hr in handles(r) {
-                ui.cv.fill(hr, C::hex(0x0b0909));
-                ui.cv.fill(hr.inset(1), t.ember);
+                let (x, y) = (hr.x as f32 + 4.0, hr.y as f32 + 4.0);
+                ui.cv.smooth_dot(x - 7.0, y - 7.0, 14.0, C(0xff000000).alpha(0.45));
+                ui.cv.smooth_dot(x - 6.0, y - 6.0, 12.0, C(0xffffffff));
             }
         }
         // размер
         let s = format!("{} × {}", r.w, r.h);
-        let sw = ui.f.width(PX, &s) + 16;
-        let ly = if r.y > 30 { r.y - 28 } else { r.y + 6 };
-        let lr = R::new(r.x, ly, sw, 22);
-        ui.cv
-            .pxbox(lr, &BoxStyle::new(t.panel.alpha(0.95), t.border));
-        ui.cv.text_center(ui.f, PX, lr, &s, t.text);
+        let sw = ui.f.width(PX, &s) + 26;
+        let ly = if r.y > 44 { r.y - 40 } else { r.y + 10 };
+        let lr = R::new(r.x, ly, sw, 28);
+        soft::float(ui, lr, 14);
+        ui.cv.text_center(ui.f, PX, lr, &s, t.text_hi);
         if let Some(panel) = &sn.translation {
             crate::snaptranslate::draw(ui, panel, r, w, h); return;
         }
@@ -440,12 +422,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             .iter()
             .any(|z| matches!(z.act, Act::SnapBtn(_)) && z.r.contains(px as f64, py as f64));
         if sel.is_none() && sn.mode == Mode::Area {
-            for x in (0..w).step_by(6) {
-                ui.cv.fill(R::new(x, py, 3, 1), t.ember.alpha(0.55));
-            }
-            for y in (0..h).step_by(6) {
-                ui.cv.fill(R::new(px, y, 1, 3), t.ember.alpha(0.55));
-            }
+            let ink = t.text.alpha(0.5);
+            ui.cv.fill(R::new(0, py, w, 1), ink);
+            ui.cv.fill(R::new(px, 0, 1, h), ink);
         }
         if st.set.shot_loupe
             && !on_bar
@@ -459,16 +438,18 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         }
     }
     if sel.is_none() && sn.drag.is_none() {
-        let bw = 228.min(w);
-        ui.button(R::new((w-bw)/2, h-54, bw, 30), crate::i18n::select("рисовать поверх окон", "draw on live screen"), "pen", Tone::Plain, false, true, Act::SnapBtn("annotate"));
+        let name = crate::i18n::select("рисовать поверх окон", "draw on live screen");
+        let bw = (ui.w(PX, name) + 66).min(w);
+        let b = R::new((w - bw) / 2, h - 62, bw, 40);
+        soft::float(ui, b, 20);
+        soft::word(ui, b, "", false, true, Act::SnapBtn("annotate"));
+        ui.cv.icon_px("pen", b.x + 18, b.y + 10, 20, t.text_hi);
+        ui.text_in(PX, R::new(b.x + 46, b.y, b.w - 56, b.h), name, t.text);
     }
     if let Some((s, t0)) = &sn.hint {
         if t0.elapsed().as_millis() < 1600 {
-            let sw = ui.w(PX, s) + 32;
-            let r = R::new((w - sw) / 2, h - 80, sw, 30);
-            ui.cv
-                .pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.red).shadow(3));
-            ui.text_center(PX, r, s, t.text);
+            let sw = ui.w(PX, s) + 40;
+            soft::tag(ui, R::new((w - sw) / 2, h - 108, sw, 34), s, false);
             ui.anim = true;
         }
     }
@@ -489,18 +470,18 @@ pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
     let side = n * z;
     let mut x = px + 28;
     let mut y = py + 28;
-    if x + side + 8 > w {
+    if x + side + 12 > w {
         x = px - 28 - side;
     }
-    if y + side + 56 > h {
-        y = py - 28 - side - 46;
+    if y + side + 62 > h {
+        y = py - 28 - side - 56;
     }
-    let fr = R::new(x - 4, y - 4, side + 8, side + 52);
-    ui.cv
-        .pxbox(fr, &BoxStyle::new(t.panel.alpha(0.98), t.red).shadow(4));
+    soft::float(ui, R::new(x - 8, y - 8, side + 16, side + 62), 24);
     // масштаб снимка к экрану (HiDPI)
     let k = img.w as f32 / w.max(1) as f32;
     let (cx, cy) = ((px as f32 * k) as i32, (py as f32 * k) as i32);
+    let view = R::new(x, y, side, side);
+    crate::barpop::picture(ui, view, 16, |ui| {
     for j in 0..n {
         for i in 0..n {
             let sx = cx + i - n / 2;
@@ -520,6 +501,7 @@ pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
         ui.cv
             .fill(R::new(x, y + i * z, side, 1), C(0xff000000).alpha(0.22));
     }
+    });
     let c0 = R::new(x + (n / 2) * z, y + (n / 2) * z, z, z);
     ui.cv.outline(
         R::new(c0.x - 1, c0.y - 1, z + 2, z + 2),
@@ -532,25 +514,24 @@ pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
     } else {
         0
     };
-    ui.cv.fill(R::new(x, y + side + 8, 14, 14), C::hex(col));
-    ui.cv.outline(R::new(x, y + side + 8, 14, 14), t.border, 1);
+    soft::bead(ui, R::new(x + 4, y + side + 9, 16, 16), C::hex(col), false, false);
     ui.cv.text_in(
         ui.f,
         PX,
-        R::new(x + 20, y + side + 4, side - 20, 22),
+        R::new(x + 28, y + side + 6, side - 28, 22),
         &format!("#{col:06x}"),
         t.text,
     );
     ui.cv.text_in(
         ui.f,
         PX,
-        R::new(x, y + side + 24, side, 20),
+        R::new(x + 4, y + side + 28, side - 4, 20),
         &format!("{px}, {py}"),
-        t.text_faint,
+        t.text_dim,
     );
 }
 
-const TOOLBAR_H: i32 = 44;
+const TOOLBAR_H: i32 = 52;
 const TOOLBAR_PAD: i32 = 6;
 /// от верха панели до верха ряда параметров под ней
 const ROW_STEP: i32 = TOOLBAR_H + 6;
@@ -573,14 +554,15 @@ impl Toolbar {
     fn new(w: i32, buttons: i32, dividers: i32, fps: Option<i32>) -> Self {
         let fit = |fps: Option<i32>, button: i32| {
             let gap = match button {
-                22.. => 2,
+                30.. => 4,
+                22..=29 => 2,
                 17..=21 => 1,
                 _ => 0,
             };
             let swatch = (button * 22 / 30).max(10);
             let divider = (button / 3).max(4);
             let grip = (button * 16 / 30).max(10);
-            let photo = 8 + grip + buttons * (button + gap) + dividers * divider;
+            let photo = 14 + grip + buttons * (button + gap) + dividers * divider;
             let record = fps.map_or(0, |f| RECORD_DIV + button + FPS_GAP + f);
             Self {
                 button,
@@ -589,14 +571,14 @@ impl Toolbar {
                 divider,
                 grip,
                 fps,
-                width: photo + record + 4,
+                width: photo + record + 10,
             }
         };
         let available = (w - TOOLBAR_PAD * 2).max(1);
         // В обычном размере остаются прежние размеры фото-кнопок. Если экран узкий,
         // ужимаем всю строку, прежде чем отказываться от необязательного блока записи.
         for pair in [fps, None] {
-            for b in (14..=30).rev() {
+            for b in (14..=36).rev() {
                 let t = fit(pair, b);
                 if t.width <= available {
                     return t;
@@ -671,55 +653,30 @@ pub(crate) fn toolbar(ui: &mut Ui, st: &State, sn: &Snap, recent: &[C], sel: R, 
         }
     }
     sn.bar_rect.set(Some(r));
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4),
-    );
+    soft::float(ui, r, TOOLBAR_H / 2);
     ui.zone(r, Act::SnapBtn("none"), Cur::Default);
-    let by = r.y + 7;
+    let by = r.cy() - bs / 2;
     // Даже у крайне узкого выхода hit-зоны не выходят за видимую плашку.
     ui.cv.push_clip(r);
     let divider = |ui: &mut Ui, x| {
         ui.cv.fill(
-            R::new(x + (layout.divider - 2) / 2, by + 4, 1, 22),
-            t.border,
+            R::new(x + (layout.divider - 2) / 2, r.cy() - 10, 1, 20),
+            t.dim,
         )
     };
     // шеститочие: две колонки по три точки, за него панель тащат
-    let gr = R::new(r.x + 4, by, layout.grip, 30);
-    let dot = if ui.hover(gr) || matches!(sn.drag, Some(Drag::Bar(..))) {
-        t.text
-    } else {
-        t.text_faint
-    };
-    for (cx, cy) in [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)] {
-        ui.cv.fill(
-            R::new(
-                gr.x + (layout.grip - 8) / 2 + cx * 5,
-                gr.y + 8 + cy * 5,
-                3,
-                3,
-            ),
-            dot,
-        );
-    }
+    let gr = R::new(r.x + 8, r.y, layout.grip, r.h);
+    let hot = ui.hover(gr) || matches!(sn.drag, Some(Drag::Bar(..)));
+    soft::grip(ui, gr, hot);
     ui.zone(gr, Act::SnapBtn("grip"), Cur::Grab);
-    let mut bx = r.x + 8 + layout.grip;
+    let mut bx = r.x + 12 + layout.grip;
     let mut tool_x = bx;
     let now = crate::snapbar::act_of(sn.tool);
     for s in &tools {
         if s.act == now {
             tool_x = bx + bs / 2;
         }
-        ui.button(
-            R::new(bx, by, bs, 30),
-            "",
-            &s.icon,
-            Tone::Ghost,
-            s.act == now,
-            true,
-            Act::SnapBtn(s.act),
-        );
+        soft::key(ui, R::new(bx, by, bs, bs), &s.icon, s.act == now, true, Act::SnapBtn(s.act));
         bx += bs + layout.gap;
     }
     divider(ui, bx);
@@ -734,9 +691,9 @@ pub(crate) fn toolbar(ui: &mut Ui, st: &State, sn: &Snap, recent: &[C], sel: R, 
             Cell::Record => {
                 // узкий экран: блоку записи места не нашлось
                 let Some(fps_w) = layout.fps else { continue };
-                ui.cv.fill(R::new(bx + 1, by + 3, 1, 24), t.border);
-                let rec = R::new(bx + RECORD_DIV, by + (30 - bs) / 2, bs, bs);
-                let fps_r = R::new(rec.right() + FPS_GAP, by, fps_w, 30);
+                ui.cv.fill(R::new(bx + 1, r.cy() - 10, 1, 20), t.dim);
+                let rec = R::new(bx + RECORD_DIV, by, bs, bs);
+                let fps_r = R::new(rec.right() + FPS_GAP, r.cy() - 15, fps_w, 30);
                 crate::record::menu(ui, sn, rec, fps_r);
                 bx = fps_r.right();
             }
@@ -750,8 +707,7 @@ pub(crate) fn toolbar(ui: &mut Ui, st: &State, sn: &Snap, recent: &[C], sel: R, 
                     }
                     _ => (false, true),
                 };
-                let tone = if s.act == "save" { Tone::Primary } else { Tone::Ghost };
-                ui.button(R::new(bx, by, bs, 30), "", &s.icon, tone, sel, on && !sn.busy, Act::SnapBtn(s.act));
+                soft::key(ui, R::new(bx, by, bs, bs), &s.icon, sel || s.act == "save", on && !sn.busy, Act::SnapBtn(s.act));
                 bx += bs + layout.gap;
             }
         }
@@ -803,28 +759,22 @@ pub(crate) fn toolbar(ui: &mut Ui, st: &State, sn: &Snap, recent: &[C], sel: R, 
     let idle = err.is_none() && hovered.is_none();
     let err_tip = err.map(|s| (crate::i18n::tr(s).to_string(), r.right(), false));
     if let Some((tip, center, below)) = err_tip.or(hovered).or(hint) {
-        let tip_w = (ui.w(PX, &tip) + 18).min((w - 8).max(1));
+        let tip_w = (ui.w(PX, &tip) + 28).min((w - 8).max(1));
         let x = if err.is_some() {
             center - tip_w
         } else {
             center - tip_w / 2
         };
         // у нижнего ряда — под ним, чтобы не закрывать панель
-        let under = top <= 34 || below && bottom + 28 <= h;
-        let mut y = (if under { bottom + 6 } else { top - 28 }).clamp(0, (h - 22).max(0));
+        let under = top <= 42 || below && bottom + 38 <= h;
+        let mut y = (if under { bottom + 8 } else { top - 38 }).clamp(0, (h - 30).max(0));
         // Отдельная подсказка о режиме («экран») появляется выше панели.
         // Постоянную подсказку записи держим чуть выше, чтобы они не перекрывались.
-        if idle && y < h - 50 && y + 22 > h - 80 {
-            y = (h - 106).max(0);
+        if idle && y < h - 74 && y + 30 > h - 108 {
+            y = (h - 144).max(0);
         }
-        let tr = R::new(x.clamp(4, (w - tip_w - 4).max(4)), y, tip_w, 22);
-        ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
-        ui.text_center(
-            PX,
-            tr.inset(3),
-            &tip,
-            if err.is_some() { t.red } else { t.text },
-        );
+        let tr = R::new(x.clamp(4, (w - tip_w - 4).max(4)), y, tip_w, 30);
+        soft::tag(ui, tr, &tip, err.is_some());
     }
 }
 
@@ -844,10 +794,7 @@ fn params(
     let t = ui.t;
     let plate = |ui: &mut Ui, width: i32| {
         let r = row_rect(bar, tool_x, width, size);
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4),
-        );
+        soft::float(ui, r, TOOLBAR_H / 2);
         ui.zone(r, Act::SnapBtn("none"), Cur::Default);
         r
     };
@@ -865,13 +812,11 @@ fn params(
             };
             let chip = if sn.picked.is_some() { 26 } else { 0 };
             let tw = ui.w(PX, &text);
-            let r = plate(ui, tw + chip + 24);
+            let r = plate(ui, tw + chip + 40);
             if let Some(c) = sn.picked {
-                let cr = R::new(r.x + 12, r.y + 13, 18, 18);
-                ui.cv.fill(cr, c);
-                ui.cv.outline(cr, C::hex(0x0b0909), 1);
+                soft::bead(ui, R::new(r.x + 16, r.cy() - 9, 18, 18), c, false, false);
             }
-            ui.text_in(PX, R::new(r.x + 12 + chip, r.y + 7, tw + 4, 30), &text, t.text_dim);
+            ui.text_in(PX, R::new(r.x + 20 + chip, r.y, tw + 4, r.h), &text, t.text);
             (Some(r), 0)
         }
         Tool::Mosaic => {
@@ -880,74 +825,53 @@ fn params(
                 (4, "b:4", crate::i18n::select("мозаика", "mosaic")),
                 (8, "b:8", crate::i18n::select("крупно", "coarse")),
             ];
-            let ws = kinds.map(|k| ui.w(PX, k.2) + 20);
-            let r = plate(ui, ws.iter().sum::<i32>() + 2 * 4 + 14);
-            let mut x = r.x + 7;
+            let ws = kinds.map(|k| ui.w(PX, k.2) + 28);
+            let r = plate(ui, ws.iter().sum::<i32>() + 2 * 4 + 16);
+            let mut x = r.x + 8;
             for ((v, act, name), bw) in kinds.into_iter().zip(ws) {
-                ui.button(
-                    R::new(x, r.y + 7, bw, 30),
-                    name,
-                    "",
-                    Tone::Ghost,
-                    sn.blur == v,
-                    true,
-                    Act::SnapBtn(act),
-                );
+                soft::word(ui, R::new(x, r.y + 8, bw, r.h - 16), name, sn.blur == v, true, Act::SnapBtn(act));
                 x += bw + 4;
             }
             (Some(r), 0)
         }
         _ => {
-            let (bs, chip) = (l.button, l.swatch - 4);
+            let (bs, chip) = (l.button, l.swatch - 8);
             // у лупы вместо толщины — кратность
             let zooms = [(2, "×2", "z:2"), (3, "×3", "z:3"), (4, "×4", "z:4")];
-            let zw = zooms.iter().map(|z| ui.w(PX, z.1)).max().unwrap_or(0) + 16;
+            let zw = zooms.iter().map(|z| ui.w(PX, z.1)).max().unwrap_or(0) + 24;
             let step = if sn.tool == Tool::Zoom { zw.max(bs) } else { bs } + l.gap;
             let colors = if has.0 { 8 * l.swatch } else { 0 };
             let sizes = if has.1 { 3 * step } else { 0 };
             let div = if has == (true, true) { l.divider } else { 0 };
-            let r = plate(ui, 12 + colors + div + sizes);
-            let by = r.y + 7;
-            let ring = if l.swatch == 22 { 3 } else { 2 };
-            let mut bx = r.x + 6;
+            let r = plate(ui, 28 + colors + div + sizes);
+            let by = r.y + (r.h - 30) / 2;
+            let mut bx = r.x + 14;
             if !has.0 {
                 size_dots(ui, sn, l, bx, by);
                 return (Some(r), 0);
             }
             for (i, c) in Snap::colors(&t).iter().enumerate() {
-                let cr = R::new(bx + 2, by + (30 - chip) / 2, chip, chip);
-                if sn.color == i {
-                    ui.cv.outline(cr.inset(-ring), t.ember, 2);
-                } else if ui.hover(cr) {
-                    ui.cv.outline(cr.inset(-2), t.border, 1);
-                }
-                ui.cv.fill(cr, *c);
-                ui.cv.outline(cr, C::hex(0x0b0909), 1);
+                let cr = R::new(bx + 4, by + (30 - chip) / 2, chip, chip);
+                let hot = ui.hover(cr);
+                soft::bead(ui, cr, *c, sn.color == i, hot);
                 ui.zone(
-                    R::new(cr.x - 2, by + 2, l.swatch, 26),
+                    R::new(cr.x - 4, by + 2, l.swatch, 26),
                     Act::SnapBtn(COLOR_ACTS[i]),
                     Cur::Pointer,
                 );
                 bx += l.swatch;
             }
             // другие цвета: «+», а когда выбран цвет из меню — он сам
-            let mr = R::new(bx + 2, by + (30 - chip) / 2, chip, chip);
+            let mr = R::new(bx + 4, by + (30 - chip) / 2, chip, chip);
             let custom = sn.color == usize::MAX;
-            if custom || sn.menu == Some(Menu::Colors) {
-                ui.cv.outline(mr.inset(-ring), t.ember, 2);
-            } else if ui.hover(mr) {
-                ui.cv.outline(mr.inset(-2), t.border, 1);
-            }
-            if custom {
-                ui.cv.fill(mr, sn.cur);
-                ui.cv.outline(mr, C::hex(0x0b0909), 1);
-            } else {
-                let scale = if chip >= 14 { 2 } else { 1 };
-                let off = (chip - 7 * scale) / 2;
-                ui.cv.icon("plus", mr.x + off, mr.y + off, scale, t.text_dim);
+            let open = custom || sn.menu == Some(Menu::Colors);
+            let hot = ui.hover(mr);
+            soft::bead(ui, mr, if custom { sn.cur } else { t.surface_hi }, open, hot);
+            if !custom {
+                crate::ctlpanel::icon_mid(ui, mr, "plus", chip * 2 / 3, t.text);
             }
             ui.zone(
-                R::new(mr.x - 2, by + 2, l.swatch, 26),
+                R::new(mr.x - 4, by + 2, l.swatch, 26),
                 Act::SnapBtn("more"),
                 Cur::Pointer,
             );
@@ -955,12 +879,12 @@ fn params(
             if !has.1 {
                 return (Some(r), mr.x);
             }
-            ui.cv.fill(R::new(bx + (l.divider - 2) / 2, by + 4, 1, 22), t.border);
+            ui.cv.fill(R::new(bx + (l.divider - 2) / 2, by + 5, 1, 20), t.dim);
             bx += l.divider;
             if sn.tool == Tool::Zoom {
                 for (v, name, act) in zooms {
                     let br = R::new(bx, by, step - l.gap, 30);
-                    ui.button(br, name, "", Tone::Ghost, sn.zoom == v, true, Act::SnapBtn(act));
+                    soft::word(ui, br, name, sn.zoom == v, true, Act::SnapBtn(act));
                     bx += step;
                 }
                 return (Some(r), mr.x);
@@ -975,13 +899,12 @@ fn params(
 fn size_dots(ui: &mut Ui, sn: &Snap, l: &Toolbar, mut bx: i32, by: i32) {
     let (t, bs) = (ui.t, l.button);
     for (sz, act) in [(2, "s:2"), (4, "s:4"), (8, "s:8")] {
-        let br = R::new(bx, by, bs, 30);
+        let br = R::new(bx, by + 15 - bs / 2, bs, bs);
         let on = sn.size == sz;
-        ui.button(br, "", "", Tone::Ghost, on, true, Act::SnapBtn(act));
-        ui.cv.fill(
-            R::new(br.x + (bs - sz) / 2, br.y + (br.h - sz) / 2, sz, sz),
-            if on { C(0xffffffff) } else { t.text_dim },
-        );
+        soft::word(ui, br, "", on, true, Act::SnapBtn(act));
+        let d = sz as f32 + 3.0;
+        let c = |v: i32| v as f32 + bs as f32 / 2.0 - d / 2.0;
+        ui.cv.smooth_dot(c(br.x), c(br.y), d, if on { t.on_accent } else { t.text });
         bx += bs + l.gap;
     }
 }
@@ -1009,25 +932,22 @@ fn extra_menu(ui: &mut Ui, st: &State, sn: &Snap, (top, bottom): (i32, i32), rig
     }
     let label = items.iter().map(|i| ui.w(PX, &i.1)).max().unwrap_or(0);
     let key = items.iter().map(|i| ui.w(PX, i.2)).max().unwrap_or(0);
-    let mw = 8 + 10 + 14 + 10 + label + 24 + key + 10;
-    let mh = 8 + 30 * items.len() as i32;
+    let mw = 16 + 12 + 20 + 10 + label + 28 + key + 14;
+    let mh = 16 + 36 * items.len() as i32;
     let y = if top - mh - 6 >= 0 { top - mh - 6 } else { (bottom + 6).min(h - mh) };
     let r = R::new((right - mw).clamp(0, (w - mw).max(0)), y, mw, mh);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(t.panel.alpha(0.98), t.border.lerp(t.red, 0.5)).shadow(4),
-    );
+    soft::float(ui, r, 24);
     ui.zone(r, Act::SnapBtn("none"), Cur::Default);
     for (i, (icon, name, k, act)) in items.into_iter().enumerate() {
-        let ir = R::new(r.x + 4, r.y + 4 + 30 * i as i32, r.w - 8, 30);
+        let ir = R::new(r.x + 8, r.y + 8 + 36 * i as i32, r.w - 16, 36);
         let hov = ui.hover(ir);
         if hov {
-            ui.cv.fill(ir, t.selection.alpha(0.6));
+            crate::ctlpanel::blob(ui, ir, 16, t.surface_hi);
         }
         let c = if hov { t.text_hi } else { t.text };
-        ui.cv.icon(&icon, ir.x + 10, ir.y + 8, 2, c);
-        ui.text_in(PX, R::new(ir.x + 34, ir.y, label + 4, 30), &name, c);
-        ui.text_right(PX, R::new(ir.x, ir.y, ir.w - 10, 30), k, t.text_dim);
+        ui.cv.icon_px(&icon, ir.x + 12, ir.y + 8, 20, c);
+        ui.text_in(PX, R::new(ir.x + 42, ir.y, label + 4, ir.h), &name, c);
+        ui.text_right(PX, R::new(ir.x, ir.y, ir.w - 14, ir.h), k, t.text_dim);
         ui.zone(ir, Act::SnapBtn(act), Cur::Pointer);
     }
 }
@@ -1035,7 +955,7 @@ fn extra_menu(ui: &mut Ui, st: &State, sn: &Snap, (top, bottom): (i32, i32), rig
 /// меню «другие цвета»: набор 8×2 и полоса недавних; под рядом параметров, если есть место
 fn more_menu(ui: &mut Ui, sn: &Snap, recent: &[C], (top, bottom): (i32, i32), x: i32, (w, h): (i32, i32)) {
     let t = ui.t;
-    let (cell, gap, pad) = (22, 4, 10);
+    let (cell, gap, pad) = (26, 6, 14);
     let mw = pad * 2 + 8 * cell + 7 * gap;
     let mh = pad * 2 + 2 * cell + gap + 26 + cell;
     let mx = (x - mw / 2).clamp(6, (w - mw - 6).max(6));
@@ -1045,22 +965,12 @@ fn more_menu(ui: &mut Ui, sn: &Snap, recent: &[C], (top, bottom): (i32, i32), x:
         (top - mh - 8).max(0)
     };
     let r = R::new(mx, my, mw, mh);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(t.panel.alpha(0.98), t.border.lerp(t.red, 0.5)).shadow(4),
-    );
+    soft::float(ui, r, 24);
     ui.zone(r, Act::SnapBtn("none"), Cur::Default);
     let swatch = |ui: &mut Ui, cr: R, c: C, act: &'static str| {
         let on = sn.cur.0 & 0xffffff == c.0 & 0xffffff;
-        if on {
-            ui.cv
-                .outline(R::new(cr.x - 3, cr.y - 3, cr.w + 6, cr.h + 6), t.ember, 2);
-        } else if ui.hover(cr) {
-            ui.cv
-                .outline(R::new(cr.x - 2, cr.y - 2, cr.w + 4, cr.h + 4), t.border, 1);
-        }
-        ui.cv.fill(cr, c);
-        ui.cv.outline(cr, C::hex(0x0b0909), 1);
+        let hot = ui.hover(cr);
+        soft::bead(ui, cr, c, on, hot);
         ui.zone(cr, Act::SnapBtn(act), Cur::Pointer);
     };
     for (i, c) in MORE.iter().enumerate() {
@@ -1086,7 +996,7 @@ fn more_menu(ui: &mut Ui, sn: &Snap, recent: &[C], (top, bottom): (i32, i32), x:
             PX,
             R::new(r.x + pad, ry, mw - pad * 2, cell),
             "пока пусто",
-            t.text_faint,
+            t.text_dim,
         );
     }
     for (i, c) in recent.iter().take(RECENT_ACTS.len()).enumerate() {
@@ -1128,10 +1038,10 @@ mod tests {
     fn record_toolbar_stays_on_screen_with_its_controls_at_the_end() {
         let selection = R::new(1580, 920, 329, 150);
         let full = Toolbar::new(1920, 16, 2, Some(70));
-        assert_eq!((full.width, full.button, full.fps), (674, 30, Some(70)));
+        assert_eq!((full.width, full.button, full.fps), (827, 36, Some(70)));
         let row = full.place(selection, None, 1920, 1080);
         assert!(row.right() <= 1914 && row.bottom() < selection.y);
-        assert_eq!(row.h, 44);
+        assert_eq!(row.h, TOOLBAR_H);
         let dragged = full.place(selection, Some((1900, 1060)), 1920, 1080);
         assert_eq!((dragged.right(), dragged.bottom()), (1914, 1074));
 
@@ -1140,7 +1050,7 @@ mod tests {
             assert!(compact.width <= w - 12 && compact.button >= 14);
             assert_eq!(compact.fps, Some(70));
             let row = compact.place(selection, Some((w, 0)), w, 600);
-            assert_eq!(row.h, 44);
+            assert_eq!(row.h, TOOLBAR_H);
             assert!(row.right() <= w - 6);
         }
     }
@@ -1205,7 +1115,7 @@ mod tests {
         assert!(!record_row(true, Mode::Screen, part, size));
         assert!(!record_row(true, Mode::Window, full, size));
         assert!(!record_row(false, Mode::Screen, full, size));
-        assert_eq!(Toolbar::new(1920, 16, 2, None).width, 560);
+        assert_eq!(Toolbar::new(1920, 16, 2, None).width, 707);
     }
 
     #[test]

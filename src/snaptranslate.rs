@@ -5,7 +5,7 @@ mod overlay;
 mod selection;
 use crate::app::{App, Msg, SKind};
 use crate::font::PX;
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::R;
 use crate::i18n::select as l;
 use crate::ui::{Act, Cur, Tone, Ui};
 use hikari_launch::translate::{
@@ -919,10 +919,7 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
     };
     let r = panel_rect(place(sel, w, h, toolbar + body_h + 4), p.pos, w, h);
     p.rect.set(Some(r));
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(t.panel, t.border.lerp(t.red, 0.5)).shadow(3),
-    );
+    crate::soft::float(ui, r, 20);
     ui.cv.push_clip(r);
     ui.zone(r, Act::SnapBtn("none"), Cur::Default);
     let button = |ui: &mut Ui,
@@ -943,19 +940,8 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
     let y = r.y + 6;
     let inner = r.w - 12;
     let grip = R::new(x, y, 18, 26);
-    let dot = if ui.hover(grip) || p.gripping() {
-        t.text
-    } else {
-        t.text_dim
-    };
-    for col in 0..2 {
-        for row in 0..3 {
-            ui.cv.fill(
-                R::new(grip.x + 4 + col * 5, grip.y + 7 + row * 5, 3, 3),
-                dot,
-            );
-        }
-    }
+    let hot = ui.hover(grip) || p.gripping();
+    crate::soft::grip(ui, grip, hot);
     ui.zone(grip, Act::SnapBtn("tr-grip"), Cur::Grab);
     let first = grip.right() + 3;
     let langs_width = inner - (first - x);

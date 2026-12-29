@@ -152,8 +152,12 @@ pub(crate) struct Mask {
     pub cov: Vec<u8>,
 }
 
+/// зеркальные пары: своего глифа в шрифте у них нет
+const MIRROR: [(&str, &str); 1] = [("back", "redo")];
+
 fn index(name: &str) -> Option<usize> {
-    NAMES.iter().position(|n| *n == name)
+    let own = |name: &str| NAMES.iter().position(|n| *n == name);
+    own(name).or_else(|| MIRROR.iter().position(|m| m.0 == name).map(|i| NAMES.len() + i))
 }
 
 /// есть ли такой значок (меню, плагины проверяют чужие имена)
@@ -187,6 +191,12 @@ pub(crate) fn mask(name: &str, size: i32) -> Option<Rc<Mask>> {
 }
 
 fn raster(i: usize, size: i32) -> Option<Mask> {
+    if let Some((_, of)) = i.checked_sub(NAMES.len()).and_then(|i| MIRROR.get(i)) {
+        let mut m = raster(index(of)?, size)?;
+        m.cov.chunks_exact_mut(m.w as usize).for_each(|row| row.reverse());
+        m.left = size - m.left - m.w;
+        return Some(m);
+    }
     let font = FontRef::try_from_slice(DATA).ok()?;
     let gid: GlyphId = font.glyph_id(char::from_u32(0xE000 + i as u32)?);
     // высота шрифта равна кеглю: квадрат 960×960 ложится ровно в size
@@ -218,7 +228,7 @@ mod tests {
 
     #[test]
     fn every_icon_draws_inside_its_square() {
-        for n in NAMES {
+        for n in NAMES.iter().copied().chain(MIRROR.map(|m| m.0)) {
             for size in [14, 24, 48] {
                 let m = mask(n, size).unwrap_or_else(|| panic!("{n}: нет глифа"));
                 assert!(m.cov.iter().any(|&c| c > 100), "{n} {size}: пусто");
