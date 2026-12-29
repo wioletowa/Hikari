@@ -982,7 +982,7 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
     match k.key {
         "vol" => {
             let a = &st.audio;
-            let mark = Mark::Sound(waves(ui, st));
+            let mark = Mark::Sound(waves(ui, st, st.ctl_touch.filter(|c| !c.bright).map(|c| c.last)));
             let f = flow(ui, st, false, a.volume as f32, a.muted);
             return level(ui, r, mark, f, Act::CtlVol);
         }
@@ -1135,14 +1135,14 @@ const WAVE_PACE: f32 = 2.2;
 /// столько секунд после последнего сдвига волны ещё идут
 const WAVE_TAIL: f32 = 0.35;
 
-/// На какую долю шага волны отошли от динамика. Громкость меняют — идут, перестали — доходят до
+/// На какую долю шага волны отошли от динамика. last — когда громкость меняли в последний раз. Её меняют — идут, перестали — доходят до
 /// следующего места и встают
-fn waves(ui: &mut Ui, st: &State) -> f32 {
+pub(crate) fn waves(ui: &mut Ui, st: &State, last: Option<Instant>) -> f32 {
     let now = Instant::now();
     if !st.animations() {
         return 0.0;
     }
-    let live = st.ctl_touch.is_some_and(|c| !c.bright && now.saturating_duration_since(c.last).as_secs_f32() < WAVE_TAIL);
+    let live = last.is_some_and(|t| now.saturating_duration_since(t).as_secs_f32() < WAVE_TAIL);
     let (at, seen) = st.ctl_waves.get().unwrap_or((0.0, now));
     if !live && at == 0.0 {
         st.ctl_waves.set(None);
@@ -1229,6 +1229,7 @@ fn wave_seen(p: f32, n: f32) -> f32 {
 /// Динамик громкости: чем громче, тем больше волн; step — на сколько они отошли, off — доля
 /// «выключено» (крестик вместо волн). u — единица рисунка, сам он 24×24
 fn speaker(ui: &mut Ui, r: R, u: f32, (v, off): (f32, f32), step: f32, ink: C) {
+    let v = v.min(1.0);
     let n = v * WAVES;
     // рисунок по середине вместе с волнами: громче — динамик отъезжает влево
     let right = 12.8 + (10.0 * v).max(8.0 * off);
@@ -1251,12 +1252,22 @@ fn speaker(ui: &mut Ui, r: R, u: f32, (v, off): (f32, f32), step: f32, ink: C) {
     }
 }
 
-/// что нарисовано внизу ползунка
+/// живой значок громкости или яркости: внизу ползунка и на OSD
 #[derive(Clone, Copy)]
-enum Mark {
+pub(crate) enum Mark {
     /// динамик; число — на сколько отошли волны (waves)
     Sound(f32),
     Sun,
+}
+
+impl Mark {
+    /// по середине r; side — сторона обычного значка на этом месте
+    pub(crate) fn draw(self, ui: &mut Ui, r: R, side: i32, (v, off): (f32, f32), ink: C) {
+        match self {
+            Mark::Sound(step) => speaker(ui, r, side as f32 * 0.055, (v, off), step, ink),
+            Mark::Sun => sun(ui, r, side as f32 * 0.55, v, ink),
+        }
+    }
 }
 
 /// стоячий ползунок: заливка снизу, внизу живой значок.
@@ -1289,10 +1300,7 @@ fn level(ui: &mut Ui, r: R, mark: Mark, (v, off): (f32, f32), act: Act) {
             continue;
         }
         ui.cv.push_clip(half);
-        match mark {
-            Mark::Sound(step) => speaker(ui, ir, is as f32 * 0.055, (v, off), step, ink),
-            Mark::Sun => sun(ui, ir, is as f32 * 0.55, v, ink),
-        }
+        mark.draw(ui, ir, is, (v, off), ink);
         ui.cv.pop_clip();
     }
     ui.zone(r, act, Cur::Grab);

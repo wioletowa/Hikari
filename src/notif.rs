@@ -5,6 +5,7 @@
 
 use crate::app::{App, SKind, State};
 use crate::clock::local_now;
+use crate::ctlpanel::Mark;
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, Img, C, R};
 use crate::ui::{Act, Cur, Tone, Ui};
@@ -1187,9 +1188,17 @@ fn osd_tall(kind: &str) -> bool {
     matches!(kind, "volume" | "mic" | "bright" | "kbd")
 }
 
+/// значок под столбиком: обычный или живой, как на ползунках панели управления
+#[derive(Clone, Copy)]
+enum Badge {
+    Icon(&'static str),
+    /// второе — выключен ли: крестик проступает, когда столбик почти опустился
+    Live(Mark, bool),
+}
+
 /// Стоячая капсула как на Nothing OS: сплошной столбик снизу, над ним точки до верха, под ним
 /// значок. Громче 100 % — столбик красный; выключено — одни точки.
-fn osd_level(ui: &mut Ui, icon: &str, v: f32, off: bool) {
+fn osd_level(ui: &mut Ui, look: Badge, v: f32, off: bool) {
     const STEP: i32 = 10;
     let t = ui.t;
     let (w, h) = OSD_TALL;
@@ -1220,21 +1229,22 @@ fn osd_level(ui: &mut Ui, icon: &str, v: f32, off: bool) {
         );
     }
     let s = 24;
-    ui.cv.icon_px(
-        icon,
-        (w - s) / 2,
-        206,
-        s,
-        if off { t.text_faint } else { t.text_dim },
-    );
+    let ink = if off { t.text_faint } else { t.text_dim };
+    match look {
+        Badge::Icon(icon) => ui.cv.icon_px(icon, (w - s) / 2, 206, s, ink),
+        Badge::Live(m, mute) => {
+            let cross = if mute { (1.0 - v * 5.0).clamp(0.0, 1.0) } else { 0.0 };
+            m.draw(ui, R::new(0, 206, w, s), 28, (if off { 0.0 } else { v }, cross), ink);
+        }
+    }
 }
 
 pub fn draw_osd(ui: &mut Ui, st: &State, _w: i32, _h: i32) {
     let t = ui.t;
-    let Some((kind, _)) = st.osd else { return };
+    let Some((kind, shown)) = st.osd else { return };
     let a = &st.audio;
     // столбик не прыгает от нажатия к нажатию, а догоняет; выключили — опускается
-    let level = |ui: &mut Ui, icon: &str, v: f32, off: bool| {
+    let level = |ui: &mut Ui, look: Badge, v: f32, off: bool| {
         let to = if off { 0.0 } else { v };
         let v = match st.osd_fill.get().filter(|f| f.0 == kind && st.animations()) {
             Some((_, was, at)) => crate::ctlpanel::follow(was, to, at, 0.06),
@@ -1242,22 +1252,23 @@ pub fn draw_osd(ui: &mut Ui, st: &State, _w: i32, _h: i32) {
         };
         ui.anim |= v != to;
         st.osd_fill.set(Some((kind, v, Instant::now())));
-        osd_level(ui, icon, v, off && v == 0.0);
+        osd_level(ui, look, v, off && v == 0.0);
     };
     match kind {
         "volume" => {
-            let icon = if a.muted { "note_off" } else { "music" };
-            return level(ui, icon, a.volume as f32, a.muted);
+            // каждое нажатие пускает волну
+            let step = crate::ctlpanel::waves(ui, st, Some(shown));
+            return level(ui, Badge::Live(Mark::Sound(step), a.muted), a.volume as f32, a.muted);
         }
         "mic" => {
             let icon = if a.mic_muted { "micx" } else { "mic" };
-            return level(ui, icon, a.mic as f32, a.mic_muted);
+            return level(ui, Badge::Icon(icon), a.mic as f32, a.mic_muted);
         }
         "bright" => {
             let b = st.leds.screen_osd.or(st.leds.bright).unwrap_or(0.0);
-            return level(ui, "sun", b, false);
+            return level(ui, Badge::Live(Mark::Sun, false), b, false);
         }
-        "kbd" => return level(ui, "dev_kbd", st.leds.kbd, false),
+        "kbd" => return level(ui, Badge::Icon("dev_kbd"), st.leds.kbd, false),
         _ => {}
     }
     let fr = R::new(0, 0, OSD_WIDE.0, OSD_WIDE.1);
@@ -1998,7 +2009,7 @@ mod mode_tests {
     #[test]
     fn osd_column_grows_with_the_level_and_dots_fill_the_rest() {
         let (w, h) = OSD_TALL;
-        let paint = |v: f32, off: bool| {
+        let draw = |look: Badge, name: &str, v: f32, off: bool| {
             let mut f = font::Fonts::new();
             let mut icons = crate::icons::Icons::new("hicolor");
             let t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, false);
@@ -2008,19 +2019,26 @@ mod mode_tests {
                 t, zones: vec![], ptr: None, down: false, anim: false, blink: false,
                 tr: crate::i18n::tr,
             };
-            osd_level(&mut ui, "music", v, off);
+            osd_level(&mut ui, look, v, off);
             if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
                 let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
                     let p = px[(y as i32 * w + x as i32) as usize];
                     image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
                 });
-                img.save(format!("{dir}/osd-{}-{off}.png", (v * 100.0) as i32)).unwrap();
+                img.save(format!("{dir}/osd-{name}-{}-{off}.png", (v * 100.0) as i32)).unwrap();
             }
             // сплошная часть: строки, где белая полоса шириной хотя бы 10 px
             (0..200)
                 .filter(|&y| (w / 2 - 5..w / 2 + 5).all(|x| px[(y * w + x) as usize] == t.red.0))
                 .count()
         };
+        let paint = |v: f32, off: bool| draw(Badge::Live(Mark::Sound(0.0), off), "vol", v, off);
+        draw(Badge::Live(Mark::Sound(0.6), false), "wave", 1.0, false);
+        // выключенный звук: столбик уже опустился
+        draw(Badge::Live(Mark::Sound(0.0), true), "mute", 0.0, true);
+        for v in [0.0, 0.4, 0.5, 1.0] {
+            draw(Badge::Live(Mark::Sun, false), "sun", v, false);
+        }
         let (low, half, full) = (paint(0.1, false), paint(0.5, false), paint(1.0, false));
         assert!(0 < low && low < half && half < full, "{low} {half} {full}");
         assert_eq!(paint(0.5, true), 0);
