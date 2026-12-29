@@ -51,7 +51,7 @@ fn bad_dir(dir: &str) -> bool {
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
-    let y = card(ui, st, b.x, b.y, b.w, vec![row("полка", Kind::Toggle(s.shelf, Act::SBool("shelf")))]);
+    let y = card(ui, st, b.x, b.y, b.w, vec![row("карман", Kind::Toggle(s.shelf, Act::SBool("shelf")))]);
     if !s.shelf {
         return;
     }

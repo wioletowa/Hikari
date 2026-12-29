@@ -6,7 +6,7 @@
 
 use crate::app::State;
 use crate::font::px;
-use crate::gfx::{Canvas, Half, Img, Tilt, TiltFill, C, R};
+use crate::gfx::{Canvas, Img, Tilt, TiltFill, C, R};
 use crate::motion::{Feel, CALM, LIVELY, QUICK};
 use crate::shelf::{Kind, Mode, Slide};
 use crate::theme::CLEAR;
@@ -303,24 +303,44 @@ fn ghost(ui: &mut Ui, t: &Tilt, k: f32) {
     ui.cv.tilt_ring(t, 1.5, th.text_faint.alpha(k), 9.0);
 }
 
-/// подпись капсулой поверх обоев
-fn tag(ui: &mut Ui, at: (f32, f32), text: &str, k: f32) {
-    let t = ui.t;
-    let w = (ui.w(px(14), text) + 22).min(220);
-    let x = (at.0 as i32 - w / 2).clamp(2, W - w - 2);
-    let y = (at.1 as i32 - 13).clamp(2, H - 28);
-    let r = R::new(x, y, w, 26);
-    let old = ui.cv.opacity;
-    ui.cv.opacity = old * k;
-    ui.cv.smooth_rect(r, 13.0, t.surface.alpha(0.96), CLEAR, 0.0);
-    let inner = R::new(r.x + 11, r.y, r.w - 22, r.h);
-    // длинное имя обрезается многоточием, короткое стоит посередине
-    if ui.f.width(px(14), text) <= inner.w {
-        ui.cv.text_center(ui.f, px(14), inner, text, t.text);
-    } else {
-        ui.cv.text_in(ui.f, px(14), inner, text, t.text);
+/// капсула с надписью под углом
+fn chip(ui: &mut Ui, at: (f32, f32), ang: f32, text: &str, fill: C, k: f32) {
+    let k = k.clamp(0.0, 1.0);
+    if k <= 0.01 {
+        return;
     }
-    ui.cv.opacity = old;
+    let w = (ui.w(px(28), text) + 44).min(440);
+    // вдвое крупнее: наклон выбирает буквы из этого холста без ступенек
+    let face = offscreen(ui, w, 52, |ui| {
+        ui.cv.fill(R::new(0, 0, w, 52), fill.alpha(1.0));
+        let inner = R::new(22, 0, w - 44, 52);
+        let ink = ui.t.text;
+        // длинное имя обрезается многоточием, короткое стоит посередине
+        if ui.f.width(px(28), text) <= inner.w {
+            ui.cv.text_center(ui.f, px(28), inner, text, ink);
+        } else {
+            ui.cv.text_in(ui.f, px(28), inner, text, ink);
+        }
+    });
+    let t = Tilt::new(at.0, at.1, w as f32 / 2.0, 26.0, 13.0, ang);
+    ui.cv.tilt(&t, TiltFill::Img(&face, 1.0), 0.96 * k, None);
+}
+
+/// подпись веера: наклонена, как карта на этом месте, и не вылезает за край экрана
+fn tag(ui: &mut Ui, c: Corner, th: f32, r: f32, text: &str, k: f32) {
+    let half = (ui.w(px(28), text) + 44).min(440) as f32 / 4.0 + 6.0;
+    let low = half.atan2(r).to_degrees().min(45.0);
+    let th = th.clamp(low, 90.0 - low);
+    let fill = ui.t.surface;
+    chip(ui, c.pos(th, r), c.rot(th), text, fill, k);
+}
+
+/// «+» под углом самой карты
+fn plus(ui: &mut Ui, at: &Tilt, k: f32) {
+    let ink = ui.t.text_dim;
+    for (w, h) in [(24.0, 3.0), (3.0, 24.0)] {
+        ui.cv.tilt(&Tilt { w: w * k, h: h * k, rad: 1.5, ..*at }, TiltFill::Color(ink), k, None);
+    }
 }
 
 /// мягкая тень вокруг угла под раскрытым веером, чтобы карты читались на светлых обоях
@@ -419,10 +439,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
             sheet(ui, &card, &face, 1.0, p.dim);
         }
         if open && i == s.cur {
-            progress(ui, st, &card, c);
+            progress(ui, st, &card);
         }
         ui.cv.opacity = old;
     }
+
+    pages(ui, st, c, open && two_pages(s));
 
     if folding {
         // файл над веером не должен из него выпасть, пока колода меняется
@@ -434,37 +456,39 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
         let gap = tilt(c, 48.0, 144.0, 1.0);
         let k = st.shelf.motion.one(ui, st, spring_key(out, Path::new("room")), 0.0, 1.0, LIVELY);
         ghost(ui, &Tilt { w: CW * k, h: CH * k, ..gap }, k.clamp(0.0, 1.0));
-        ui.cv.icon_px("plus", gap.cx as i32 - 12, gap.cy as i32 - 12, 24, ui.t.text_dim);
+        plus(ui, &gap, k.clamp(0.0, 1.0));
     } else {
         st.shelf.motion.forget(spring_key(out, Path::new("room")));
     }
 
-    if open && n == 0 && !s.room() {
-        let (x, y) = c.pos(45.0, R_FAN);
-        let card = Tilt::new(x, y, 112.0, 130.0, 20.0, 0.0);
-        ghost(ui, &card, 1.0);
-        input.push(card.bounds(0.0));
-        let empty = if s.clips { ["записей", "пока нет", ""] } else { ["перетащи", "сюда", "файлы"] };
-        for (j, line) in empty.iter().enumerate() {
-            let r = R::new(card.bounds(0.0).x, y as i32 - 30 + j as i32 * 20, 112, 20);
-            ui.text_center(px(14), r, line, ui.t.text_dim);
+    // пусто: место под первую карту выезжает из угла и туда же прячется
+    if n == 0 {
+        let show = open && !s.room();
+        let k = st.shelf.motion.one(ui, st, crate::motion::key(0x5e1f, 7), 0.0, if show { 1.0 } else { 0.0 }, LIVELY);
+        if k > 0.01 && !s.room() {
+            let card = tilt(c, 45.0, R_FAN * k, 0.6 + 0.4 * k);
+            ghost(ui, &card, k.clamp(0.0, 1.0));
+            if !s.clips {
+                plus(ui, &card, k.clamp(0.0, 1.0));
+            }
+        }
+        if show {
+            input.push(tilt(c, 45.0, R_FAN, 1.0).bounds(0.0));
         }
     }
 
+    let bin = trash(ui, st, c, out, off, &mut input);
+
     // имя: под курсором, а без него — той, что посередине
-    if open && phase == Phase::Fan && n > 0 && held.is_none() {
+    if open && phase == Phase::Fan && n > 0 && held.is_none() && !bin {
         let i = hover.unwrap_or((off.round().max(0.0) as usize).min(n - 1));
         let name = s.items[i].file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-        let th = (45.0 + (i as f32 - off) * STEP).clamp(14.0, 76.0);
+        let th = 45.0 + (i as f32 - off) * STEP;
         // выехавшей карте имя уступает место
         let far = st.shelf.motion.one(ui, st, crate::motion::key(0x5e1f, 5), 252.0, if hover.is_some() { 282.0 } else { 252.0 }, QUICK);
-        tag(ui, c.pos(th, far), &name, 1.0);
+        tag(ui, c, th, far, &name, 1.0);
     }
 
-    // «файлы / снятое»
-    if open && two_pages(s) {
-        pages(ui, st, c);
-    }
 
     if open {
         input.extend(crate::fan_pop::draw(ui, st, c));
@@ -487,18 +511,104 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     input.iter().map(|r| r.inset(-near).inter(&screen)).filter(|r| !r.empty()).collect()
 }
 
-/// доля конвертации прямо на карте: заливка поднимается от угла
-fn progress(ui: &mut Ui, st: &State, card: &Tilt, c: Corner) {
+/// Доля конвертации — жидкость в карте: карта наклонена, а уровень держится по горизонту и плещется
+fn progress(ui: &mut Ui, st: &State, card: &Tilt) {
     let Mode::Work { k, .. } = &st.shelf.mode else { return };
     let k = st.shelf.motion.one(ui, st, crate::motion::key(0x5e1f, 2), 0.0, *k, QUICK).clamp(0.0, 1.0);
-    let axis = axis(card, c);
-    let limit = axis.0 * card.cx + axis.1 * card.cy - card.h / 2.0 + card.h * k;
-    ui.cv.tilt(card, TiltFill::Color(C(0x46ff_ffff)), 1.0, Some(Half { nx: -axis.0, ny: -axis.1, at: -limit }));
-    let text = format!("{} %", (k * 100.0).round() as i32);
-    let w = ui.w(px(16), &text) + 20;
-    let r = R::new(card.cx as i32 - w / 2, card.cy as i32 - 13, w, 26);
-    ui.cv.smooth_rect(r, 13.0, ui.t.bg.alpha(0.82), CLEAR, 0.0);
-    ui.cv.text_center(ui.f, px(16), r, &text, ui.t.text);
+    let time = st.shelf.since.filter(|_| st.animations()).map_or(0.0, |t| t.elapsed().as_secs_f32());
+    ui.anim |= st.animations();
+    let b = card.bounds(1.0);
+    let top = b.bottom() as f32 - 3.0 - (b.h as f32 - 6.0) * k;
+    // у самого дна и у края волне негде разгуляться
+    let swing = 4.5 * (k * 8.0).min((1.0 - k) * 8.0).clamp(0.0, 1.0);
+    let front = |x: f32| top + swing * ((x * 0.075 + time * 3.1).sin() + 0.5 * (x * 0.14 - time * 4.3).sin());
+    let rear = |x: f32| top - 3.0 * swing / 4.5 + swing * ((x * 0.06 - time * 2.4 + 1.7).sin() + 0.4 * (x * 0.17 + time * 3.6).sin());
+    let (ox, oy) = (ui.cv.ox, ui.cv.oy);
+    let a = ui.cv.opacity;
+    for x in b.x..b.right() {
+        let fx = x as f32 + 0.5;
+        let (f, r) = (front(fx), rear(fx));
+        for y in b.y.max(f.min(r) as i32 - 2)..b.bottom() {
+            let (px, py) = (x + ox, y + oy);
+            if px < 0 || py < 0 || px >= ui.cv.w || py >= ui.cv.h {
+                continue;
+            }
+            let fy = y as f32 + 0.5;
+            let inside = (0.5 - card.dist(fx, fy)).clamp(0.0, 1.0);
+            if inside <= 0.0 {
+                continue;
+            }
+            let wet = |level: f32| (fy - level + 0.5).clamp(0.0, 1.0);
+            // дальняя волна, ближняя и светлая кромка на ней
+            let rim = (1.6 - (fy - f - 0.8).abs()).clamp(0.0, 1.0);
+            let far = 0.26 * wet(r);
+            let near = 0.34 * wet(f);
+            let cover = (1.0 - (1.0 - far) * (1.0 - near)).max(0.85 * rim * (swing / 4.5).max(0.35));
+            if cover > 0.004 {
+                let i = (py * ui.cv.w + px) as usize;
+                ui.cv.buf[i] = crate::gfx::over(ui.cv.buf[i], C(0xffff_ffff).fade(cover * inside * a).premul());
+            }
+        }
+    }
+    let fill = ui.t.bg;
+    chip(ui, (card.cx, card.cy), card.ang, &format!("{} %", (k * 100.0).round() as i32), fill, a);
+}
+
+// ── корзина ─────────────────────────────────────────────────────────────────
+
+/// сколько ждать второго нажатия
+pub const ARM: f32 = 2.5;
+
+/// корзина стоит за последней картой, когда карт хотя бы две
+fn bin(c: Corner, n: usize, off: f32) -> Option<Tilt> {
+    let th = 45.0 + (n as f32 - off) * STEP;
+    (n >= 2 && in_view(th)).then(|| tilt(c, th, R_FAN, 0.86))
+}
+
+/// под точкой ли корзина; выехавшая карта её загораживает
+pub fn bin_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> bool {
+    let n = s.items.len();
+    let front = s.raised().is_some_and(|i| {
+        let p = place(Phase::Fan, i, s.off, s.cur, Some(i));
+        i < n && p.show && tilt(c, p.th, p.r, p.scale).holds(x as f32, y as f32)
+    });
+    s.phase() == Phase::Fan && !front && bin(c, n, s.off).is_some_and(|t| t.holds(x as f32, y as f32))
+}
+
+/// Нарисовать корзину; true — её подпись на экране, имени карты рядом не место
+fn trash(ui: &mut Ui, st: &State, c: Corner, out: &str, off: f32, input: &mut Vec<R>) -> bool {
+    let s = &st.shelf;
+    let n = s.items.len();
+    let show = s.open_on(out) && s.phase() == Phase::Fan && !s.folding() && n >= 2 && s.carried.is_none() && s.pull.is_none();
+    let key = |i: u32| crate::motion::key(0x5e23, i);
+    let k = s.motion.one(ui, st, key(0), 0.0, if show { 1.0 } else { 0.0 }, LIVELY);
+    let th = 45.0 + (n as f32 - off) * STEP;
+    if k <= 0.01 || !in_view(th) {
+        return false;
+    }
+    let over = show && s.ptr.as_ref().is_some_and(|p| p.0 == out && bin_at(c, s, (p.1, p.2)));
+    let armed = show && s.armed();
+    // взведённая ждёт недолго: кадры нужны, чтобы погасла сама
+    ui.anim |= armed;
+    let hot = s.motion.one(ui, st, key(1), 0.0, if over || armed { 1.0 } else { 0.0 }, QUICK).clamp(0.0, 1.0);
+    let red = s.motion.one(ui, st, key(2), 0.0, if armed { 1.0 } else { 0.0 }, QUICK).clamp(0.0, 1.0);
+    let t = ui.t;
+    let back = t.surface.alpha(1.0).lerp(t.surface_hi.alpha(1.0), hot).lerp(t.alert.alpha(1.0), red);
+    let ink = t.text_dim.lerp(t.text_hi, hot).lerp(C(0xffff_ffff), red);
+    let face = offscreen(ui, FACE_W, FACE_H, |ui| {
+        ui.cv.fill(R::new(0, 0, FACE_W, FACE_H), back);
+        ui.cv.icon_px("trash", FACE_W / 2 - 34, FACE_H / 2 - 34, 68, ink);
+    });
+    let card = tilt(c, th, R_FAN * k + 8.0 * hot, 0.86 + 0.04 * hot);
+    let a = k.clamp(0.0, 1.0);
+    sheet(ui, &card, &face, a, 0.0);
+    if show {
+        input.push(tilt(c, th, R_FAN, 0.9).bounds(0.0));
+    }
+    if over || armed {
+        tag(ui, c, th, 252.0, (ui.tr)(if armed { "ещё раз — убрать всё" } else { "убрать всё" }), hot * a);
+    }
+    over || armed
 }
 
 /// есть ли на что переключать
@@ -528,8 +638,14 @@ pub fn page_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> Option
 }
 
 /// переключатель страниц: две дуги у самого угла, открытая — яркая
-fn pages(ui: &mut Ui, st: &State, c: Corner) {
+fn pages(ui: &mut Ui, st: &State, c: Corner, show: bool) {
     let s = &st.shelf;
+    // разбегаются из угла и туда же сворачиваются
+    let k = s.motion.one(ui, st, crate::motion::key(0x5e1f, 6), 0.0, if show { 1.0 } else { 0.0 }, LIVELY);
+    if k <= 0.01 {
+        return;
+    }
+    let fade = k.clamp(0.0, 1.0);
     let over = s.ptr.as_ref().and_then(|p| page_at(c, s, (p.1, p.2)));
     // несут файл — он всё равно ляжет в «файлы»
     let now = s.clips && !s.room();
@@ -537,23 +653,25 @@ fn pages(ui: &mut Ui, st: &State, c: Corner) {
         let n = clips as u32;
         let lit = st.shelf.motion.one(ui, st, crate::motion::key(0x5e21, n), 0.0, if clips == now { 1.0 } else { 0.0 }, CALM);
         let hot = st.shelf.motion.one(ui, st, crate::motion::key(0x5e22, n), 0.0, if over == Some(clips) { 1.0 } else { 0.0 }, QUICK);
-        let ink = ui.t.text_hi.alpha(0.28 + 0.14 * hot + (0.72 - 0.14 * hot) * lit.clamp(0.0, 1.0));
-        arc(ui, c, span(c, clips), THICK + 3.0 * hot, ink);
-        if hot > 0.02 && s.pull.is_none() {
-            let (a, b) = span(c, clips);
-            tag(ui, c.pos((a + b) / 2.0, ARC - 34.0), (ui.tr)(if clips { "снятое" } else { "файлы" }), hot.clamp(0.0, 1.0));
+        let ink = ui.t.text_hi.alpha((0.28 + 0.14 * hot + (0.72 - 0.14 * hot) * lit.clamp(0.0, 1.0)) * fade);
+        let (a, b) = span(c, clips);
+        // из середины своей дуги — в обе стороны
+        let (mid, half) = ((a + b) / 2.0, (b - a) / 2.0 * k);
+        arc(ui, c, (mid - half, mid + half), ARC * (0.45 + 0.55 * k), THICK + 3.0 * hot, ink);
+        if s.pull.is_none() {
+            tag(ui, c, 45.0, ARC - 38.0, (ui.tr)(if clips { "снятое" } else { "файлы" }), hot * fade);
         }
     }
 }
 
 /// дуга вокруг угла с круглыми концами
-fn arc(ui: &mut Ui, c: Corner, (a, b): (f32, f32), thick: f32, ink: C) {
+fn arc(ui: &mut Ui, c: Corner, (a, b): (f32, f32), rad: f32, thick: f32, ink: C) {
     let (cx, cy) = c.at();
-    let end = |th: f32| (ARC * th.to_radians().cos(), ARC * th.to_radians().sin());
+    let end = |th: f32| (rad * th.to_radians().cos(), rad * th.to_radians().sin());
     let (p, q) = (end(a), end(b));
     let (lo, hi) = (a.to_radians(), b.to_radians());
     let (ox, oy) = (ui.cv.ox as f32, ui.cv.oy as f32);
-    let reach = (ARC + thick) as i32 + 2;
+    let reach = (rad + thick) as i32 + 2;
     let area = c.square(reach);
     let k = ui.cv.opacity;
     for y in area.y.max(0)..area.bottom().min(ui.cv.h) {
@@ -565,7 +683,7 @@ fn arc(ui: &mut Ui, c: Corner, (a, b): (f32, f32), thick: f32, ink: C) {
             } else if th > hi {
                 (dx - q.0).hypot(dy - q.1)
             } else {
-                (dx.hypot(dy) - ARC).abs()
+                (dx.hypot(dy) - rad).abs()
             };
             let cover = (thick / 2.0 - d + 0.5).clamp(0.0, 1.0);
             if cover > 0.0 {

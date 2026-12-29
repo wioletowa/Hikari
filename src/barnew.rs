@@ -112,8 +112,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
 
 fn shelf_row() -> Row<'static> {
     Row {
-        name: "полка",
-        sub: "веер карт из угла экрана",
+        name: "карман",
+        sub: "карты с файлами в углу экрана",
         kind: Kind::Press(Act::Ctl(CtlAct::Tab("shelf"))),
         icon: "",
     }

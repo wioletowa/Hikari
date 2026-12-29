@@ -124,7 +124,7 @@ pub const TARGETS: &[Target] = &[
     t("bar.battery.time", "bar", Some("bat"), Some("bat_time"), "бар › батарея › время вместо процентов", "bar › battery › time instead of percent"),
     t("bar.battery", "bar", Some("bat"), None, "бар › батарея", "bar › battery"),
     t("tab.bar", "bar", None, None, "настройки › бар", "settings › bar"),
-    t("bar.shelf", "shelf", None, None, "полка", "shelf"),
+    t("bar.shelf", "shelf", None, None, "карман", "pocket"),
     t("bar.pos", "bar", None, Some("bar_pos"), "бар › край экрана", "bar › screen edge"),
     t("tab.flow", "flow", None, None, "настройки › автоматизация", "settings › automation"),
     t("tab.notif", "notif", None, None, "настройки › уведомления", "settings › notifications"),

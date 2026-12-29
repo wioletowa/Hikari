@@ -2430,7 +2430,7 @@ mod tests {
 
 /// предпросмотр файлов через GNOME Sushi (D-Bus org.gnome.NautilusPreviewer). Нет Sushi — нет и
 /// пункта, и клавиши: ни подсказок, ни ошибок
-mod sushi {
+pub(crate) mod sushi {
     use std::path::Path;
     use std::sync::OnceLock;
 

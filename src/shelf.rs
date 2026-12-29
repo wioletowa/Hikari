@@ -95,6 +95,8 @@ pub enum FanAct {
     Cancel,
     Show,
     Page(bool),
+    /// корзина: первое нажатие взводит, второе убирает всё с этой страницы
+    Clear,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,6 +230,12 @@ pub struct Shelf {
     swap: Option<bool>,
     /// в настройках раскрыт список форматов; его высота в прошлом кадре
     pub(crate) list_open: bool,
+    /// когда нажали корзину в первый раз
+    arm: Option<Instant>,
+    /// колода складывается, чтобы опустеть
+    wipe: bool,
+    /// открыт предпросмотр: клавиши — ему
+    looking: bool,
     pub(crate) list_h: Cell<i32>,
     /// области ввода веера в прошлом кадре: ловец щелчков мимо их обходит
     pub(crate) holes: RefCell<Vec<R>>,
@@ -279,9 +287,21 @@ impl Shelf {
     pub(crate) fn sel_off(&self) -> f32 {
         self.cur as f32
     }
+    /// корзина ждёт второго нажатия
+    pub(crate) fn armed(&self) -> bool {
+        self.arm.is_some_and(|t| t.elapsed().as_secs_f32() < cardfan::ARM)
+    }
+    /// карта, что выехала под курсором в прошлом кадре
+    pub(crate) fn raised(&self) -> Option<usize> {
+        self.was.get()
+    }
     /// карта под курсором
     pub(crate) fn hovered(&self, c: Corner, out: &str) -> Option<usize> {
         let p = self.ptr.as_ref().filter(|p| p.0 == out)?;
+        if cardfan::bin_at(c, self, (p.1, p.2)) {
+            self.was.set(None);
+            return None;
+        }
         let i = cardfan::hit(c, self.phase(), self.items.len(), self.off, self.cur, self.was.get(), (p.1, p.2));
         self.was.set(i);
         i
@@ -308,7 +328,7 @@ impl Shelf {
     /// курсор и перетаскивание больше ни при чём: иначе открытая заново помнила бы прошлый раз
     fn let_go(&mut self) {
         (self.over, self.auto, self.grab, self.hot, self.pull) = (false, false, None, None, None);
-        (self.inside, self.leave) = (false, None);
+        (self.inside, self.leave, self.arm, self.looking) = (false, None, None, false);
     }
     fn set_mode(&mut self, m: Mode) {
         (self.mode, self.since, self.hot, self.chosen) = (m, Some(Instant::now()), None, None);
@@ -765,7 +785,14 @@ impl App {
         for id in self.find(&SKind::Shelf) {
             let Some(s) = self.surfs.get_mut(&id) else { continue };
             let on = self.st.shelf.open_on(&s.output);
-            s.layer.set_keyboard_interactivity(if on { KeyboardInteractivity::OnDemand } else { KeyboardInteractivity::None });
+            // OnDemand композитор даёт только щелчком: Tab и стрелки до него молчали бы. Принесённому файлу
+            // и предпросмотру клавиши не нужны — они остаются у окон
+            let keys = match on {
+                false => KeyboardInteractivity::None,
+                true if self.st.shelf.auto || self.st.shelf.looking => KeyboardInteractivity::OnDemand,
+                true => KeyboardInteractivity::Exclusive,
+            };
+            s.layer.set_keyboard_interactivity(keys);
             s.layer.commit();
             s.dirty = true;
         }
@@ -934,17 +961,62 @@ impl App {
             return;
         }
         // старая колода сперва складывается в угол
-        s.swap = Some(clips);
-        s.set_mode(Mode::Fan);
+        self.shelf_fold(clips);
+        self.shelf_dirty();
+    }
+
+    /// корзина: сами файлы не трогаем — уходят только ссылки
+    fn shelf_clear(&mut self) {
+        let animated = self.st.animations();
+        let s = &mut self.st.shelf;
+        if s.mode != Mode::Fan || s.swap.is_some() || s.items.is_empty() {
+            return;
+        }
+        if !s.armed() {
+            s.arm = Some(Instant::now());
+            return self.shelf_dirty();
+        }
+        (s.arm, s.wipe) = (None, true);
+        let page = s.clips;
+        if animated {
+            self.shelf_fold(page);
+        } else {
+            self.shelf_swap(page);
+        }
+        self.shelf_dirty();
+    }
+
+    /// сложить колоду в угол и тогда показать страницу to
+    fn shelf_fold(&mut self, to: bool) {
+        self.st.shelf.swap = Some(to);
+        self.st.shelf.set_mode(Mode::Fan);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(170));
             let _ = tx.send(Msg::Shelf(ShelfMsg::Swap));
         });
-        self.shelf_dirty();
+    }
+
+    /// правая кнопка: предпросмотр (Sushi), второй раз — закрыть
+    fn shelf_look(&mut self, i: usize) {
+        let Some(p) = self.st.shelf.items.get(i).cloned() else { return };
+        if !crate::desk::sushi::available() {
+            self.toast_note("нечем показать", "для предпросмотра нужен пакет sushi");
+            return;
+        }
+        crate::desk::sushi::toggle(&p);
+        self.st.shelf.looking = true;
+        self.shelf_layers();
     }
 
     fn shelf_swap(&mut self, clips: bool) {
+        if std::mem::take(&mut self.st.shelf.wipe) {
+            let s = &mut self.st.shelf;
+            s.items.clear();
+            (s.cur, s.off) = (0, 0.0);
+            s.set_mode(Mode::Fan);
+            self.shelf_save();
+        }
         let s = &mut self.st.shelf;
         if s.clips == clips {
             return;
@@ -1015,7 +1087,7 @@ impl App {
         let (files, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_file());
         if files.is_empty() {
             if !rest.is_empty() {
-                self.toast_note("на полку не положить", "папки она не берёт, только файлы");
+                self.toast_note("в карман не положить", "папки он не берёт, только файлы");
             }
             // открылась ради этого — сама и закроется
             self.shelf_leave(1500);
@@ -1335,7 +1407,10 @@ impl App {
                 self.shelf_unhold();
                 let c = Corner::of(&self.st.set.shelf_corner);
                 let page = Some(&self.st.shelf).filter(|s| s.open_on(&out)).and_then(|s| cardfan::page_at(c, s, (x, y)));
-                let act = page.map(|p| Act::Fan(FanAct::Page(p))).or_else(|| self.zone_at(sid, x, y).map(|z| z.act));
+                let bin = self.st.shelf.open_on(&out) && cardfan::bin_at(c, &self.st.shelf, (x, y));
+                let slab = self.st.shelf.open_on(&out) && crate::fan_pop::over(c, &self.st.shelf, (x, y));
+                let own = if bin { Some(FanAct::Clear) } else { page.map(FanAct::Page) }.map(Act::Fan);
+                let act = own.or_else(|| self.zone_at(sid, x, y).map(|z| z.act)).or(slab.then_some(Act::Fan(FanAct::Panel)));
                 let s = &mut self.st.shelf;
                 let card = match (&act, s.open_on(&out)) {
                     (None, true) => cardfan::hit(c, s.phase(), s.items.len(), s.off, s.cur, s.was.get(), (x, y)),
@@ -1344,6 +1419,18 @@ impl App {
                 s.grab = Some(Grab { x, y, card, act, way: Way::Undecided, off: s.off });
             }
             PointerEventKind::Release { button: 0x110, .. } => self.shelf_release(&out, x, y),
+            // правая — посмотреть, средняя — убрать одну
+            PointerEventKind::Press { button: b @ (0x111 | 0x112), .. } if self.st.shelf.open_on(&out) => {
+                let c = Corner::of(&self.st.set.shelf_corner);
+                if let Some(i) = self.st.shelf.hovered(c, &out) {
+                    if b == 0x111 {
+                        self.shelf_look(i);
+                    } else if self.st.shelf.mode == Mode::Fan {
+                        let p = self.st.shelf.items[i].clone();
+                        self.shelf_remove(&p);
+                    }
+                }
+            }
             PointerEventKind::Axis { vertical, horizontal, .. } if self.st.shelf.open_on(&out) => {
                 let d = [
                     vertical.discrete as f64,
@@ -1393,7 +1480,7 @@ impl App {
         let c = Corner::of(&self.st.set.shelf_corner);
         let s = &self.st.shelf;
         let over = self.zone_at(sid, x, y).is_some_and(|z| z.act != Act::Fan(FanAct::Panel))
-            || open && (s.hovered(c, &out).is_some() || cardfan::page_at(c, s, (x, y)).is_some())
+            || open && (s.hovered(c, &out).is_some() || cardfan::page_at(c, s, (x, y)).is_some() || cardfan::bin_at(c, s, (x, y)))
             || !open && self.shelf_calls(x, y);
         self.set_cursor(if over { Cur::Pointer } else { Cur::Default });
     }
@@ -1503,6 +1590,7 @@ impl App {
             FanAct::Cancel => self.shelf_cancel(),
             FanAct::Show => self.shelf_show(),
             FanAct::Page(clips) => self.shelf_page(clips),
+            FanAct::Clear => self.shelf_clear(),
         }
     }
 

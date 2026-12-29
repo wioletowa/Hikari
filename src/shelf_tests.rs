@@ -261,6 +261,31 @@ fn a_card_leaves_the_fan_outwards_and_straightens() {
 }
 
 #[test]
+fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
+    for id in ["br", "bl", "tr", "tl"] {
+        let c = Corner::of(id);
+        let mut s = Shelf { open: true, ..Default::default() };
+        let at = |s: &Shelf| {
+            let p = c.pos(45.0 + (s.items.len() as f32 - s.off) * STEP_TEST, 156.0);
+            (p.0 as f64, p.1 as f64)
+        };
+        s.items = samples()[..1].to_vec();
+        assert!(!crate::cardfan::bin_at(c, &s, at(&s)), "{id}: одна карта");
+        s.items = samples()[..2].to_vec();
+        s.off = 1.0;
+        assert!(crate::cardfan::bin_at(c, &s, at(&s)), "{id}");
+        assert!(!s.armed());
+        s.arm = Some(Instant::now());
+        assert!(s.armed());
+        s.arm = Some(Instant::now() - Duration::from_secs(3));
+        assert!(!s.armed(), "взведённая гаснет сама");
+        // открыта всплывашка — корзины нет
+        s.mode = Mode::Pick;
+        assert!(!crate::cardfan::bin_at(c, &s, at(&s)), "{id}");
+    }
+}
+
+#[test]
 fn lower_arc_is_files_and_upper_is_clips() {
     let mut s = Shelf::default();
     s.other = vec![PathBuf::from("/нет/а.mp4")];
@@ -410,6 +435,9 @@ fn fan_looks() {
         let mut st = state("br", light, 8);
         st.shelf.carried = Some(st.shelf.items[3].clone());
         shot(&mut st, "pocket", &none);
+        let mut st = state("br", light, 4);
+        st.shelf.arm = Some(Instant::now());
+        shot(&mut st, "bin", &none);
         let mut st = state("br", light, 8);
         st.shelf.other = vec![PathBuf::from("/нет/запись.mp4")];
         shot(&mut st, "pages", &none);
