@@ -559,10 +559,16 @@ fn progress(ui: &mut Ui, st: &State, card: &Tilt) {
 /// сколько ждать второго нажатия
 pub const ARM: f32 = 2.5;
 
-/// корзина стоит за последней картой, когда карт хотя бы две
+/// кружок корзины
+const BIN: f32 = 34.0;
+
+/// Корзина — маленький кружок сразу за последней картой, когда карт хотя бы две. Видна, только если
+/// до последней долистали
 fn bin(c: Corner, n: usize, off: f32) -> Option<Tilt> {
-    let th = 45.0 + (n as f32 - off) * STEP;
-    (n >= 2 && in_view(th)).then(|| tilt(c, th, R_FAN, 0.86))
+    let last = n as f32 - 1.0 - off;
+    let th = 45.0 + last * STEP + 21.5;
+    let (x, y) = c.pos(th, R_FAN);
+    (n >= 2 && last < 0.6).then(|| Tilt::new(x, y, BIN, BIN, BIN / 2.0, c.rot(th)))
 }
 
 /// под точкой ли корзина; выехавшая карта её загораживает
@@ -572,18 +578,18 @@ pub fn bin_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> bool {
         let p = place(Phase::Fan, i, s.off, s.cur, Some(i));
         i < n && p.show && tilt(c, p.th, p.r, p.scale).holds(x as f32, y as f32)
     });
-    s.phase() == Phase::Fan && !front && bin(c, n, s.off).is_some_and(|t| t.holds(x as f32, y as f32))
+    s.phase() == Phase::Fan && !front && bin(c, n, s.off).map(|t| Tilt { w: BIN + 10.0, h: BIN + 10.0, rad: BIN / 2.0 + 5.0, ..t }).is_some_and(|t| t.holds(x as f32, y as f32))
 }
 
 /// Нарисовать корзину; true — её подпись на экране, имени карты рядом не место
 fn trash(ui: &mut Ui, st: &State, c: Corner, out: &str, off: f32, input: &mut Vec<R>) -> bool {
     let s = &st.shelf;
     let n = s.items.len();
-    let show = s.open_on(out) && s.phase() == Phase::Fan && !s.folding() && n >= 2 && s.carried.is_none() && s.pull.is_none();
+    let show = s.open_on(out) && s.phase() == Phase::Fan && !s.folding() && bin(c, n, s.off).is_some() && s.carried.is_none() && s.pull.is_none();
     let key = |i: u32| crate::motion::key(0x5e23, i);
     let k = s.motion.one(ui, st, key(0), 0.0, if show { 1.0 } else { 0.0 }, LIVELY);
-    let th = 45.0 + (n as f32 - off) * STEP;
-    if k <= 0.01 || !in_view(th) {
+    let th = 45.0 + (n as f32 - 1.0 - off) * STEP + 21.5;
+    if k <= 0.01 || n < 2 {
         return false;
     }
     let over = show && s.ptr.as_ref().is_some_and(|p| p.0 == out && bin_at(c, s, (p.1, p.2)));
@@ -593,20 +599,23 @@ fn trash(ui: &mut Ui, st: &State, c: Corner, out: &str, off: f32, input: &mut Ve
     let hot = s.motion.one(ui, st, key(1), 0.0, if over || armed { 1.0 } else { 0.0 }, QUICK).clamp(0.0, 1.0);
     let red = s.motion.one(ui, st, key(2), 0.0, if armed { 1.0 } else { 0.0 }, QUICK).clamp(0.0, 1.0);
     let t = ui.t;
-    let back = t.surface.alpha(1.0).lerp(t.surface_hi.alpha(1.0), hot).lerp(t.alert.alpha(1.0), red);
-    let ink = t.text_dim.lerp(t.text_hi, hot).lerp(C(0xffff_ffff), red);
-    let face = offscreen(ui, FACE_W, FACE_H, |ui| {
-        ui.cv.fill(R::new(0, 0, FACE_W, FACE_H), back);
-        ui.cv.icon_px("trash", FACE_W / 2 - 34, FACE_H / 2 - 34, 68, ink);
+    let back = t.surface.alpha(1.0).lerp(t.alert.alpha(1.0), red);
+    let ink = t.text.lerp(C(0xffff_ffff), red);
+    let side = BIN as i32 * 2;
+    let face = offscreen(ui, side, side, |ui| {
+        ui.cv.fill(R::new(0, 0, side, side), back);
+        ui.cv.icon_px("trash", side / 2 - 17, side / 2 - 17, 34, ink);
     });
-    let card = tilt(c, th, R_FAN * k + 8.0 * hot, 0.86 + 0.04 * hot);
+    let (x, y) = c.pos(th, R_FAN * k);
+    let size = BIN * (0.6 + 0.4 * k) + 3.0 * hot;
+    // пока не нужна — едва видна и без тени
     let a = k.clamp(0.0, 1.0);
-    sheet(ui, &card, &face, a, 0.0);
+    ui.cv.tilt(&Tilt::new(x, y, size, size, size / 2.0, c.rot(th)), TiltFill::Img(&face, 1.0), a * (0.45 + 0.55 * hot), None);
     if show {
-        input.push(tilt(c, th, R_FAN, 0.9).bounds(0.0));
+        input.push(Tilt::new(x, y, BIN + 10.0, BIN + 10.0, 5.0, 0.0).bounds(0.0));
     }
     if over || armed {
-        tag(ui, c, th, 252.0, (ui.tr)(if armed { "ещё раз — убрать всё" } else { "убрать всё" }), hot * a);
+        tag(ui, c, th, 212.0, (ui.tr)(if armed { "ещё раз — убрать всё" } else { "убрать всё" }), hot * a);
     }
     over || armed
 }

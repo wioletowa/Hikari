@@ -266,7 +266,7 @@ fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
         let c = Corner::of(id);
         let mut s = Shelf { open: true, ..Default::default() };
         let at = |s: &Shelf| {
-            let p = c.pos(45.0 + (s.items.len() as f32 - s.off) * STEP_TEST, 156.0);
+            let p = c.pos(45.0 + (s.items.len() as f32 - 1.0 - s.off) * STEP_TEST + 21.5, 156.0);
             (p.0 as f64, p.1 as f64)
         };
         s.items = samples()[..1].to_vec();
@@ -274,6 +274,9 @@ fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
         s.items = samples()[..2].to_vec();
         s.off = 1.0;
         assert!(crate::cardfan::bin_at(c, &s, at(&s)), "{id}");
+        s.off = 0.0;
+        assert!(!crate::cardfan::bin_at(c, &s, at(&s)), "{id}: до последней не долистали");
+        s.off = 1.0;
         assert!(!s.armed());
         s.arm = Some(Instant::now());
         assert!(s.armed());
@@ -436,6 +439,7 @@ fn fan_looks() {
         st.shelf.carried = Some(st.shelf.items[3].clone());
         shot(&mut st, "pocket", &none);
         let mut st = state("br", light, 4);
+        shot(&mut st, "bin-quiet", &none);
         st.shelf.arm = Some(Instant::now());
         shot(&mut st, "bin", &none);
         let mut st = state("br", light, 8);
