@@ -181,7 +181,12 @@ impl App {
                 });
             }
             Msg::Media(m) => {
+                let was = self.st.media.title.is_empty();
                 self.media_got(m);
+                // плашка музыки в шторке появилась или пропала — окно меняет высоту
+                if was != self.st.media.title.is_empty() {
+                    self.resize_popup();
+                }
             },
             Msg::MediaWidgetControls(inst, caps) => self.media_widget_controls(&inst, caps),
             Msg::Players(l) => self.media_players(l),

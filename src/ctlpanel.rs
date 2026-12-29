@@ -291,12 +291,21 @@ fn grid_h(cell: i32, rows: i32) -> i32 {
     (rows * (cell + GAP) - GAP).max(0)
 }
 
+/// место под музыку вместе с зазором; ничего не играет — плашки нет совсем
+fn music_h(st: &State) -> i32 {
+    if st.media.title.is_empty() {
+        0
+    } else {
+        MUSIC + GAP
+    }
+}
+
 /// на низком экране клетки мельчают
 fn layout(st: &State) -> Layout {
     let rows = pack(&tiles(st)).1;
     let room = if st.ctl_room > 0 { st.ctl_room } else { 1000 };
     // музыка считается и в правке: клетки в ней того же размера
-    let fixed = 2 * PAD + HEAD + GAP + MUSIC + GAP;
+    let fixed = 2 * PAD + HEAD + GAP + music_h(st);
     let cell = if rows > 0 {
         ((room - fixed + GAP) / rows - GAP).clamp(48, CELL)
     } else {
@@ -327,7 +336,7 @@ pub fn size(st: &State) -> (i32, i32) {
             h += all;
         }
         None => {
-            h += MUSIC + GAP + grid_h(l.cell, l.rows);
+            h += music_h(st) + grid_h(l.cell, l.rows);
         }
     }
     if let Some(sheet) = sheet_h(st) {
@@ -490,8 +499,10 @@ fn content(ui: &mut Ui, st: &State, fr: R) {
         return;
     }
     head(ui, st, R::new(b.x, b.y, b.w, HEAD));
-    music(ui, st, R::new(b.x, y, b.w, MUSIC));
-    y += MUSIC + GAP;
+    if music_h(st) > 0 {
+        music(ui, st, R::new(b.x, y, b.w, MUSIC));
+        y += music_h(st);
+    }
     grid(ui, st, b.x, y, &l);
     crate::btsheet::draw(ui, st, fr);
     crate::quick::draw(ui, st, fr);
@@ -577,13 +588,8 @@ fn music(ui: &mut Ui, st: &State, r: R) {
         blob(ui, a, 20, t.surface_hi);
         icon_mid(ui, a, "music", 30, t.text_dim);
     }
-    let live = !m.title.is_empty();
-    let bx = r.right() - if live { 92 } else { 12 };
+    let bx = r.right() - 92;
     let tr = R::new(a.right() + 14, r.y, bx - a.right() - 18, r.h);
-    if !live {
-        ui.text_in(px(18), tr, "ничего не играет", t.text_dim);
-        return;
-    }
     // названия — как есть, без перевода интерфейса
     ui.cv
         .text_in(ui.f, px(18), R::new(tr.x, r.y + 20, tr.w, 24), &m.title, t.text_hi);
