@@ -1513,10 +1513,10 @@ fn page_at(x: f64, y: f64) -> Option<bool> {
 }
 
 /// Настройки → бар → полка: страница на месте вкладки (кнопка — island::mode_row)
-pub fn tab(ui: &mut Ui, st: &State, b: R, y: i32) {
+pub fn tab(ui: &mut Ui, st: &State, b: R) {
     use crate::ui::{Act, Field, Tone};
     let s = &st.set;
-    let y = crate::shelf_demo::draw(ui, st, b, y);
+    let y = crate::shelf_demo::draw(ui, st, b, b.y);
     let mut y = crate::settings::title(ui, b.x, y, b.w, "полка");
     let row = |ui: &mut Ui, y: &mut i32, text, on, key| {
         ui.toggle(R::new(b.x, *y, b.w, 26), text, "", on, Act::SBool(key));

@@ -1744,7 +1744,7 @@ mod tests {
             }
         }
         // кнопку несут: под неё просвет, сама она в руке
-        st.snap_ed.drag = Some(crate::snapbar::Grab { act: "t:arrow", x: 400, y: 190, off: (10, 10), target: Some(4) });
+        st.snap_ed.drag = Some(crate::snapbar::Grab { act: "t:arrow", x: 400, y: 190, target: Some(4) });
         assert!(!zones(&st, 932, 900).contains(&Act::SnapSlot("t:arrow")));
     }
 

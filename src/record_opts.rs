@@ -1,9 +1,6 @@
 // Настройки записи: на диске вместе с остальными, в поток уходит копия на старте.
-use crate::app::{App, Msg, SKind, State};
-use crate::font::PX;
+use crate::app::{App, Msg, SKind};
 use crate::gfx::R;
-use crate::settings::{opt_btn, title};
-use crate::ui::{Act, Tone, Ui};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -210,91 +207,6 @@ pub const QUALITY: &[(&str, &str)] = &[
 ];
 pub const FORMATS: &[(&str, &str)] = &[("webm", "WebM"), ("mp4", "MP4 (H.264)"), ("mkv", "MKV")];
 pub const SIZES: &[(&str, &str)] = &[("original", "Исходный"), ("hd1080", "До 1080p")];
-
-pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    if !crate::features::NIRI {
-        return;
-    }
-    let p = &st.set.record_settings;
-    let h = (b.w - 20) / 2;
-    let right = b.x + h + 20;
-    let y = title(ui, b.x, b.y, b.w, crate::i18n::tr("Запись экрана")) + 8;
-    let name = crate::widgets::name_of;
-    opt_btn(
-        ui,
-        R::new(b.x, y, h, 26),
-        "качество",
-        name(QUALITY, p.quality.key()),
-        Act::Drop("record_quality"),
-    );
-    opt_btn(
-        ui,
-        R::new(right, y, h, 26),
-        "формат",
-        name(FORMATS, p.format.key()),
-        Act::Drop("record_format"),
-    );
-    let y = y + 34;
-    ui.toggle(
-        R::new(b.x, y + 1, h, 26),
-        "Показывать курсор",
-        "",
-        p.show_cursor,
-        Act::SBool("record_cursor"),
-    );
-    opt_btn(
-        ui,
-        R::new(right, y, h, 26),
-        "размер видео",
-        name(SIZES, p.size.key()),
-        Act::Drop("record_size"),
-    );
-
-    let y = y + 34;
-    ui.toggle(
-        R::new(b.x, y + 1, b.w, 26),
-        "Запомнить выбор монитора",
-        "Первый раз нужно подтвердить. Дальше решает портал.",
-        p.remember_monitor,
-        Act::SBool("record_remember"),
-    );
-    let y = y + 43;
-    let t = ui.t;
-    let label = if p.directory.is_empty() {
-        crate::i18n::tr("Видео/Hikari (XDG)").into()
-    } else {
-        hikari_px::paths::pretty(&p.configured_dir())
-    };
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), "Папка сохранения", t.text);
-    ui.text_in(PX, R::new(b.x, y + 23, b.w, 24), &label, t.text_dim);
-    let enabled = !st.record_dir_picking;
-    let choose = 190.min(h);
-    let reset = 150.min(h);
-    ui.button(
-        R::new(b.x, y + 51, choose, 27),
-        "выбрать папку…",
-        "folder",
-        Tone::Plain,
-        false,
-        enabled,
-        Act::SCycle("record_dir_choose"),
-    );
-    ui.button(
-        R::new(b.x + choose + 8, y + 51, reset, 27),
-        "по умолчанию",
-        "",
-        Tone::Plain,
-        false,
-        enabled && !p.directory.is_empty(),
-        Act::SCycle("record_dir_reset"),
-    );
-    ui.text_in(
-        PX,
-        R::new(b.x, y + 84, b.w, 20),
-        "Применяется со следующей записи · без звука",
-        t.text_faint,
-    );
-}
 
 #[derive(Clone, Copy, Debug)]
 pub enum PickError {

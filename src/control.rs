@@ -132,61 +132,8 @@ pub(crate) fn uptime() -> String {
     }
 }
 
-/// значок и подпись плитки: у темы — по тому, какая сейчас
-fn face_of(
-    st: &State,
-    k: &str,
-    name: &'static str,
-    icon: &'static str,
-) -> (&'static str, &'static str) {
-    match k {
-        "theme" if st.set.light => ("sun", "светлая тема"),
-        "theme" => ("moon", "тёмная тема"),
-        "dnd" if !st.quiet() => ("bell", name),
-        "mute" if st.audio.muted => ("mute", name),
-        _ => (icon, name),
-    }
-}
-
 /// плиток в полосе внизу: столько квадратов влезает по ширине вкладки
 pub const MAX_TILES: usize = 5;
-
-/// плитка панели: квадрат со значком, горящая — на акценте (и для образца в настройках)
-pub fn tile_face(ui: &mut Ui, st: &State, rr: R, k: &str, name: &'static str, icon: &'static str) {
-    let t = ui.t;
-    let (icon, _) = face_of(st, k, name, icon);
-    let lit = on(st, k);
-    let hov = ui.hover(rr);
-    ui.cv.pxbox(
-        rr,
-        &BoxStyle::new(
-            if lit {
-                t.red
-            } else if hov {
-                t.surface_hi
-            } else {
-                t.surface
-            },
-            if lit {
-                t.ember
-            } else if hov {
-                t.red
-            } else {
-                t.border
-            },
-        )
-        .bevel(true),
-    );
-    let k_icon = if rr.w >= 44 { 4 } else { 2 };
-    let isz = 7 * k_icon;
-    ui.cv.icon(
-        icon,
-        rr.x + (rr.w - isz) / 2,
-        rr.y + (rr.h - isz) / 2,
-        k_icon,
-        if lit { t.on_accent } else { t.text },
-    );
-}
 
 impl App {
     /// ползунок громкости: на экране сразу, системе — следом

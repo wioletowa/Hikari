@@ -2,15 +2,15 @@
 // (about.rs); пока последний релиз не прочитан — у кнопки страницы дышит точка.
 //
 // Слова-ссылки в строках журнала ([батарея](bar.battery.time)) ведут прямо к настройке: вкладка,
-// окошко модуля бара, прокрутка к строке и мигающая рамка вокруг неё (settings::draw). Куда
+// строка модуля бара; в прежнем окне ещё прокрутка к строке и мигающая рамка (settings::draw). Куда
 // ведёт адрес — таблица TARGETS; нужного модуля нет в баре — сперва спросить, добавить ли.
 //
 // Вид вкладки (кнопки релизов, счётчики, строки по видам) — как «что нового» в yami.
 
 use crate::app::{App, State};
 use crate::font::PX;
-use crate::gfx::{BoxStyle, C, R};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::gfx::{C, R};
+use crate::ui::{Act, Cur, Ui};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -124,7 +124,7 @@ pub const TARGETS: &[Target] = &[
     t("bar.battery.time", "bar", Some("bat"), Some("bat_time"), "бар › батарея › время вместо процентов", "bar › battery › time instead of percent"),
     t("bar.battery", "bar", Some("bat"), None, "бар › батарея", "bar › battery"),
     t("tab.bar", "bar", None, None, "настройки › бар", "settings › bar"),
-    t("bar.shelf", "bar", None, None, "бар › полка", "bar › shelf"),
+    t("bar.shelf", "shelf", None, None, "бар › полка", "bar › shelf"),
     t("bar.pos", "bar", None, Some("bar_pos"), "бар › край экрана", "bar › screen edge"),
     t("tab.flow", "flow", None, None, "настройки › автоматизация", "settings › automation"),
     t("tab.notif", "notif", None, None, "настройки › уведомления", "settings › notifications"),
@@ -155,13 +155,13 @@ pub const TARGETS: &[Target] = &[
     t("launcher.emoji", "launcher", None, None, "лаунчер › эмодзи", "launcher › emoji"),
     t("tab.clipboard", "clipboard", None, None, "настройки › буфер обмена", "settings › clipboard"),
     t("tab.snap", "snap", None, None, "настройки › скриншоты", "settings › screenshots"),
-    t("tab.smartpause", "media", None, Some("smart_pause"), "звук и плееры › умная пауза", "sound and players › smart pause"),
-    t("tab.pip", "media", None, Some("pip_follow"), "звук и плееры › картинка в картинке", "sound and players › picture-in-picture"),
+    t("tab.smartpause", "sound", None, Some("smart_pause"), "звук › плееры › умная пауза", "sound › players › smart pause"),
+    t("tab.pip", "sound", None, Some("pip_follow"), "звук › плееры › картинка в картинке", "sound › players › picture-in-picture"),
     t("tab.sound", "sound", None, None, "настройки › звук", "settings › sound"),
     t("tab.plugins", "plugins", None, None, "настройки › плагины", "settings › plugins"),
     t("tab.update", "update", None, None, "о шелле › обновление", "about shell › update"),
     t("tab.backups", "config", None, None, "о шелле › конфигурация", "about shell › configuration"),
-    t("tab.osd", "notif", None, Some("osd_pos"), "настройки › уведомления", "settings › notifications"),
+    t("tab.osd", "osd", None, None, "настройки › OSD", "settings › OSD"),
     t("tab.lock", "system", None, None, "настройки › блокировка", "settings › lock"),
     t("lock.layout", "system", None, None, "настройки › блокировка", "settings › lock"),
     t("tab.fonts", "look", None, None, "настройки › шрифты и значки", "settings › fonts and icons"),
@@ -311,132 +311,6 @@ pub fn act_key(a: &Act) -> Option<&'static str> {
     }
 }
 
-/// вкладка «что нового»: кнопки релизов, шапка выбранного со счётчиками-фильтрами и строки по видам
-pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    let t = ui.t;
-    let en = crate::i18n::en();
-    let all = log();
-    let pick = st.news_pick.min(all.len().saturating_sub(1));
-    let Some(rel) = all.get(pick) else {
-        ui.text_in(PX, R::new(b.x, b.y, b.w, 20), "журнал пуст", t.text_faint);
-        return;
-    };
-    let mut y = chips(ui, b, all, pick);
-    y = head(ui, st, b, y, rel);
-    let mut tip: Option<(&'static Target, R)> = None;
-    for k in Kind::ALL {
-        if st.news_kind.is_some_and(|f| f != k) {
-            continue;
-        }
-        for it in rel.items.iter().filter(|i| i.kind == k) {
-            y = item(ui, b, y, k, if en { &it.en } else { &it.ru }, &mut tip);
-        }
-    }
-    // зона до низа: прокрутка знает, где конец
-    ui.zone(R::new(b.x, y, b.w, 1), Act::Block, Cur::Default);
-    if let Some((tg, r)) = tip.filter(|_| st.news_ask.is_none()) {
-        tooltip(ui, b, r, if en { tg.en } else { tg.ru });
-    }
-    if let Some(addr) = st.news_ask {
-        ask(ui, st, b, addr);
-    }
-}
-
-/// кнопки релизов рядами с переносом, новые впереди; отдаёт y под ними
-fn chips(ui: &mut Ui, b: R, all: &[Release], pick: usize) -> i32 {
-    const H: i32 = 26;
-    const GAP: i32 = 8;
-    let t = ui.t;
-    let (mut x, mut y) = (b.x, b.y);
-    for (i, r) in all.iter().enumerate() {
-        let s = r.version();
-        let w = ui.w(PX, s) + 20;
-        if x + w > b.right() && x > b.x {
-            x = b.x;
-            y += H + GAP;
-        }
-        let c = R::new(x, y, w, H);
-        let (sel, hov) = (i == pick, ui.hover(c));
-        let fill = if sel {
-            t.selection
-        } else if hov {
-            t.surface_hi
-        } else {
-            t.surface
-        };
-        let border = if sel { t.red } else { t.border.alpha(0.5) };
-        ui.cv.pxbox(c, &BoxStyle::new(fill, border));
-        let fg = if sel {
-            t.text_hi
-        } else if hov {
-            t.text
-        } else {
-            t.text_dim
-        };
-        ui.text_center(PX, c, s, fg);
-        ui.zone(c, Act::NewsPick(i), Cur::Pointer);
-        x += w + GAP;
-    }
-    y + H + 18
-}
-
-/// версия с датой; справа — сколько чего, щелчок оставляет только этот вид (второй — снова всё)
-fn head(ui: &mut Ui, st: &State, b: R, mut y: i32, rel: &Release) -> i32 {
-    const H: i32 = 26;
-    let t = ui.t;
-    let face = crate::font::px(24);
-    let name = format!("v{}", rel.version());
-    let mut left = ui.cv.text_in(ui.f, face, R::new(b.x, y, b.w, H), &name, t.text_hi);
-    if let Some((_, date)) = rel.head.split_once('—') {
-        let r = R::new(b.x + left + 12, y + 2, 120, H);
-        left += 12 + ui.cv.text_in(ui.f, PX, r, date.trim(), t.text_faint);
-    }
-    let tags: Vec<(Kind, String, i32)> = Kind::ALL
-        .into_iter()
-        .filter(|k| rel.count(*k) > 0)
-        .map(|k| {
-            let s = format!("{} {}", (ui.tr)(k.label()), rel.count(k));
-            let w = ui.f.width(PX, &s) + 14 + 6 + 12;
-            (k, s, w)
-        })
-        .collect();
-    let total: i32 = tags.iter().map(|t| t.2 + 6).sum::<i32>() - 6;
-    let mut x = b.right() - total;
-    if x < b.x + left + 16 {
-        // рядом с версией не встали — своим рядом
-        y += H + 6;
-        x = b.x;
-    }
-    for (k, s, w) in tags {
-        let r = R::new(x, y, w, H);
-        let (sel, hov) = (st.news_kind == Some(k), ui.hover(r));
-        if sel {
-            ui.cv.pxbox(r, &BoxStyle::new(t.selection, t.red));
-        } else if hov {
-            ui.cv.fill(r, t.selection.alpha(0.5));
-        }
-        // выбран один вид — остальные гаснут
-        let off = st.news_kind.is_some() && !sel && !hov;
-        let fg = if sel {
-            t.text_hi
-        } else if hov {
-            t.text
-        } else if off {
-            t.text_faint
-        } else {
-            t.text_dim
-        };
-        let ic = if off { t.text_faint } else { k.color(t) };
-        ui.cv.icon(k.icon(), r.x + 6, r.y + (H - 14) / 2, 2, ic);
-        ui.cv
-            .text_in(ui.f, PX, R::new(r.x + 26, r.y, w - 26, H), &s, fg);
-        ui.zone(r, Act::NewsKind(k), Cur::Pointer);
-        x += w + 6;
-    }
-    ui.cv.fill(R::new(b.x, y + H + 10, b.w, 1), t.border);
-    y + H + 24
-}
-
 /// строка журнала: значок вида и слова с переносом; начало жирное, ссылки подчёркнуты акцентом
 pub fn item(
     ui: &mut Ui,
@@ -513,73 +387,6 @@ pub fn item(
     y + lh + 12
 }
 
-/// подсказка «куда ведёт» под словом
-fn tooltip(ui: &mut Ui, b: R, at: R, s: &str) {
-    let t = ui.t;
-    let w = ui.f.width(PX, s) + 16;
-    let x = at.x.min(b.right() - w).max(b.x);
-    let r = R::new(x, at.bottom() + 4, w, 22);
-    ui.cv
-        .pxbox(r, &BoxStyle::new(t.glass_panel(), t.border).shadow(3));
-    ui.cv
-        .text_in(ui.f, PX, R::new(r.x + 8, r.y + 1, r.w - 12, 20), s, t.text);
-}
-
-/// «модуля нет в баре — добавить?»
-fn ask(ui: &mut Ui, st: &State, b: R, addr: &'static str) {
-    let t = ui.t;
-    let Some(tg) = target(addr) else { return };
-    let m = tg.module.unwrap_or("");
-    ui.zone(
-        R::new(b.x - 40, b.y - 40, b.w + 80, b.h + 400),
-        Act::NewsAsk(false),
-        Cur::Default,
-    );
-    let w = 380.min(b.w);
-    let d = R::new(
-        b.x + (b.w - w) / 2,
-        b.y + crate::settings::scroll_of(st) + 60,
-        w,
-        112,
-    );
-    ui.cv
-        .pxbox(d, &BoxStyle::new(t.glass_panel(), t.red).shadow(6));
-    ui.zone(d, Act::Block, Cur::Default);
-    let name = (ui.tr)(crate::bartab::mod_name(m)).to_string();
-    let q = crate::tf!(
-        "модуля «{}» нет в баре — добавить?",
-        "«{}» is not on the bar — add it?",
-        name
-    );
-    ui.cv.text_wrap(
-        ui.f,
-        PX,
-        R::new(d.x + 14, d.y + 14, d.w - 28, 40),
-        &q,
-        t.text,
-        2,
-    );
-    let bw = (d.w - 28 - 8) / 2;
-    ui.button(
-        R::new(d.x + 14, d.bottom() - 40, bw, 26),
-        "добавить",
-        "plus",
-        Tone::Primary,
-        false,
-        true,
-        Act::NewsAsk(true),
-    );
-    ui.button(
-        R::new(d.x + 14 + bw + 8, d.bottom() - 40, bw, 26),
-        "отмена",
-        "close",
-        Tone::Plain,
-        false,
-        true,
-        Act::NewsAsk(false),
-    );
-}
-
 impl App {
     /// вкладку «что нового» открыли — релиз прочитан, точка гаснет
     pub fn news_seen(&mut self) {
@@ -612,19 +419,27 @@ impl App {
         self.st.search_focus = None;
         self.st.search_seek.set(false);
         self.st.stab = tg.tab;
-        // вкладка уже переделана и искать в ней строку не надо — остаёмся в новом окне
-        let own = tg.key.is_none() && tg.module.is_none() && crate::setnew::has(tg.tab);
-        self.st.set_new &= own;
+        // чего в новом окне ещё нет, открывается в прежнем
+        let own = crate::setnew::has(tg.tab);
+        self.st.set_new = own;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
-        // у полки своя страница на месте вкладки «бар»
-        self.st.bar_ed.shelf = addr == "bar.shelf";
-        self.st.bar_ed.gear = tg.module.map(String::from);
-        self.st.bar_ed.gear_at = None;
+        if let Some(m) = tg.module {
+            // настройки модуля раскрыты под его строкой
+            let s = &self.st.set;
+            let at = [&s.bar_left, &s.bar_center, &s.bar_right]
+                .iter()
+                .enumerate()
+                .find_map(|(zone, l)| Some((zone, l.iter().position(|x| x == m)?)));
+            if let Some((zone, i)) = at {
+                self.st.bar_ed.zone = zone;
+                self.st.bar_ed.open = Some(crate::barnew::row_id(m, zone, i));
+            }
+        }
         self.st.sscroll = (0, tg.tab);
-        self.st.flash = tg.key.map(|k| (k, Instant::now()));
-        // строка внутри вкладки — долистать до неё (окошко модуля и так сверху)
-        self.st.flash_seek.set(tg.key.is_some() && tg.module.is_none());
+        self.st.flash = tg.key.filter(|_| !own).map(|k| (k, Instant::now()));
+        // строка внутри вкладки — долистать до неё 
+        self.st.flash_seek.set(self.st.flash.is_some());
         self.tab_probe();
         self.dirty_panels();
     }

@@ -20,7 +20,7 @@ use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, Img, C, R};
 use crate::i18n::select;
 use crate::soft;
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::Anchor;
 use std::cell::Cell;
@@ -1123,7 +1123,6 @@ fn file_thumb(p: &str) -> Option<Img> {
 
 // ── поведение ───────────────────────────────────────────────────────────────
 
-
 /// очередь превью истории: её задание (сменилось — нить бросает очередь)
 static CLIP_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1743,78 +1742,6 @@ pub fn clear_offline(all: bool) -> i32 {
         return 1;
     }
     0
-}
-
-// ── вкладка настроек ────────────────────────────────────────────────────────
-
-pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    use crate::settings::{opt_btn, title};
-    let s = &st.set;
-    let half = (b.w - 20) / 2;
-    let (lx, rx) = (b.x, b.x + half + 20);
-    let mut y = title(ui, b.x, b.y, b.w, select("панель", "panel"));
-    opt_btn(
-        ui,
-        R::new(lx, y + 8, half, 26),
-        select("положение", "position"),
-        crate::widgets::name_of(POSITIONS, &s.clip_pos),
-        Act::Drop("clip_pos"),
-    );
-    ui.slider(
-        R::new(rx, y, half, 40),
-        select("непрозрачность фона", "background opacity"),
-        (s.clip_opacity - 0.5) / 0.5,
-        &format!("{:.0}%", s.clip_opacity * 100.0),
-        10,
-        Act::SSlider("clip_opacity", 0.5, 1.0, 10),
-    );
-    y += 48;
-    ui.toggle(
-        R::new(lx, y, b.w, 26),
-        select("размытие под панелью", "blur behind the panel"),
-        "",
-        s.clip_blur,
-        Act::SBool("clip_blur"),
-    );
-    y += 36;
-    y = title(ui, b.x, y, b.w, select("история", "history"));
-    opt_btn(
-        ui,
-        R::new(lx, y, half, 26),
-        select("сколько хранить", "items to keep"),
-        &s.clip_limit.to_string(),
-        Act::Drop("clip_limit"),
-    );
-    let armed = st.clip.armed();
-    ui.button(
-        R::new(rx, y, half, 26),
-        if armed {
-            select("ещё раз — очистить", "again to clear")
-        } else {
-            select("очистить историю", "clear history")
-        },
-        "trash",
-        if armed { Tone::Danger } else { Tone::Plain },
-        armed,
-        true,
-        Act::SCycle("clip_clear"),
-    );
-    y += 36;
-    y = title(ui, b.x, y, b.w, select("приватность", "privacy"));
-    ui.toggle(
-        R::new(lx, y, half, 40),
-        select("приват режим", "private mode"),
-        select("буфер не записывается", "nothing is recorded"),
-        st.clip.private(),
-        Act::SCycle("clip_private"),
-    );
-    ui.toggle(
-        R::new(rx, y, half, 40),
-        select("звёздочки в приват режиме", "stars in private mode"),
-        "",
-        s.clip_blur_private,
-        Act::SBool("clip_blur_private"),
-    );
 }
 
 #[cfg(test)]

@@ -72,9 +72,6 @@ pub enum Act {
     /// замок, сон из плитки островка (power.rs sys_action)
     ISys(&'static str),
     // островок (island.rs): режим бара и вид; редактор — плитки, фишки свёрнутого, события
-    SIsland(bool),
-    /// пресет формы бара (bartab::SHAPES)
-    BarShape(usize),
     /// шестерёнка раскрытого островка: настройки на вкладке «бар»
     IslSettings,
     /// плитка на весь островок и обратно
@@ -182,7 +179,6 @@ pub enum Act {
     SModGear(String, usize),
     SBarReset(usize),
     SBarAdd(usize),
-    SBarClose,
     NightToggle,
     Caffeine,
     PowerProfile(&'static str),
@@ -258,9 +254,6 @@ pub enum Act {
     WhTune,
     /// настройки → бар: плитка панели управления вкл/выкл
     /// плитка панели во вкладке: (номер места или с полки, ключ)
-    SCtlDrag(Option<usize>, &'static str),
-    SCtlPage(&'static str),
-    SCtlSlider(&'static str),
     /// индикатор приватности в баре: «mic», «screen», «cam» (наведение — кто)
     Privacy(&'static str),
     ReplySend,
@@ -352,7 +345,6 @@ pub enum Act {
     NotifDel(u32),
     NotifAct(u32, String),
     NotifClick(u32),
-    Pavu,
     /// всплывашка звука: вкладка «звук»
     SoundTab,
     SysMon,
@@ -415,7 +407,6 @@ impl Act {
                 | Act::SModDrag(..)
                 | Act::SModNew(_)
                 | Act::SnapSlot(_)
-                | Act::SCtlDrag(..)
                 | Act::IslVol
                 | Act::IslBright
                 | Act::IslTile(_)

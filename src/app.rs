@@ -452,7 +452,6 @@ pub struct State {
     pub bar_ed: crate::settings::BarEd,
     /// редактор тулбара скриншотилки (snapbar.rs)
     pub snap_ed: crate::snapbar::Editor,
-    pub ctl_ed: crate::ctltab::CtlEd,
     pub sel_widget: u32,
     pub editing: bool,
     /// картинки и прокрутка экрана редактора
@@ -987,7 +986,6 @@ impl State {
             field_focus: None,
             bar_ed: Default::default(),
             snap_ed: Default::default(),
-            ctl_ed: Default::default(),
             sel_widget: 0,
             widget_frames: HashMap::new(),
             widget_grids: HashMap::new(),

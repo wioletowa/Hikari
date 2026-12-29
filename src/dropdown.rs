@@ -421,7 +421,6 @@ impl App {
             if set_shape(&mut self.st.set, &v) {
                 if self.st.set.bar_island != was {
                     // прежний бар уходит, новый проявляется, а не перекраивается на месте
-                    self.st.bar_ed.shelf = false;
                     self.close_kind(&SKind::Bar);
                 }
                 self.settings_changed();

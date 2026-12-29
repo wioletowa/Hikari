@@ -2120,18 +2120,6 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     reach(ui, true, len, top_vis > pad_t, start_vis < len - pad_b);
 }
 
-/// длина столбца бокового бара по его модулям (окна — все), с полями: для предпросмотра в настройках
-pub fn natural_len(ui: &mut Ui, st: &State, out: &str) -> i32 {
-    let set = &st.set;
-    let tasks = vtasks_h(st, out, i32::MAX);
-    let mut sum = 0;
-    for l in [&set.bar_left, &set.bar_center, &set.bar_right] {
-        let th = if l.iter().any(|m| m == "tasks") { tasks } else { 0 };
-        sum += col(ui, st, out, &mut l.iter(), 0, 1, false, th);
-    }
-    sum + set.num("bar_pad_l") + set.num("bar_pad_r") + 2 * set.num("bar_mid")
-}
-
 /// высота кнопки «стоп» записи экрана в боковом баре
 const VSTOP: i32 = 24;
 

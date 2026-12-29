@@ -4,8 +4,7 @@
 use crate::app::{App, SKind, State};
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
-use crate::settings::title;
-use crate::ui::{Act, Tone, Ui};
+use crate::ui::{Act, Ui};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 static SLOW: AtomicBool = AtomicBool::new(false);
@@ -49,102 +48,16 @@ const OSD: &[(&str, &str, &str)] = &[
 ];
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    // образец стиля есть только в новом окне: он про его вид
-    let b = if st.set_new {
-        let on = st.demo.page;
-        let b = crate::setnew::top_tabs(ui, st, "debug", b, &[
-            ("проверка", !on, Act::Upd("dbg_check")),
-            ("образец стиля", on, Act::Upd("dbg_style")),
-        ]);
-        if on {
-            return crate::style::tab(ui, st, b);
-        }
-        return checks(ui, st, b);
+    let on = st.demo.page;
+    let b = crate::setnew::top_tabs(ui, st, "debug", b, &[
+        ("проверка", !on, Act::Upd("dbg_check")),
+        ("образец стиля", on, Act::Upd("dbg_style")),
+    ]);
+    if on {
+        crate::style::tab(ui, st, b);
     } else {
-        b
-    };
-    let half = (b.w - 12) / 2;
-    let row = |ui: &mut Ui, y: i32, items: &[(&str, &str, &'static str)]| {
-        let n = items.len() as i32;
-        let w = (b.w - 8 * (n - 1)) / n;
-        for (i, (name, icon, act)) in items.iter().enumerate() {
-            ui.button(
-                R::new(b.x + i as i32 * (w + 8), y, w, 30),
-                name,
-                icon,
-                Tone::Plain,
-                false,
-                true,
-                Act::Upd(act),
-            );
-        }
-    };
-    let mut y = title(ui, b.x, b.y, b.w, "тема");
-    row(
-        ui,
-        y,
-        &[
-            ("светлая или тёмная", "shade", "dbg_light"),
-            ("следующий цвет", "drop", "dbg_tone"),
-        ],
-    );
-    y += 46;
-    y = title(ui, b.x, y, b.w, "показать OSD");
-    let items: Vec<_> = OSD.iter().map(|(a, n, i)| (*n, *i, *a)).collect();
-    row(ui, y, &items);
-    y += 46;
-    y = title(ui, b.x, y, b.w, "показать уведомление");
-    row(
-        ui,
-        y,
-        &[
-            ("обычное", "bell", "dbg_note"),
-            ("длинное с кнопками", "text", "dbg_note_long"),
-            ("срочное", "bolt", "dbg_note_crit"),
-        ],
-    );
-    y += 46;
-    y = title(ui, b.x, y, b.w, "рисование");
-    for (i, (name, on, act)) in [
-        ("анимации в 6 раз медленнее", &SLOW, "dbg_slow"),
-        ("границы нажимаемых зон", &ZONES, "dbg_zones"),
-        ("время рисования кадра", &TIMES, "dbg_times"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ui.toggle(
-            R::new(b.x, y + i as i32 * 32, b.w, 26),
-            name,
-            "",
-            on.load(Relaxed),
-            Act::Upd(act),
-        );
+        checks(ui, st, b);
     }
-    y += 3 * 32 + 14;
-    y = title(ui, b.x, y, b.w, "шелл");
-    ui.button(
-        R::new(b.x, y, half, 30),
-        "перезапустить",
-        "reboot",
-        Tone::Plain,
-        false,
-        true,
-        Act::Upd("dbg_restart"),
-    );
-    let info = crate::tf!(
-        "сборка {} · поверхностей {}",
-        "Build {} · surfaces {}",
-        crate::update::COMMIT.get(..7).unwrap_or("?"),
-        st.dbg_surfaces
-    );
-    ui.cv.text_in(
-        ui.f,
-        PX,
-        R::new(b.x + half + 12, y + 5, half, 20),
-        &info,
-        ui.t.text_dim,
-    );
 }
 
 /// «проверка» в новом окне: те же кнопки строками
@@ -211,6 +124,10 @@ impl App {
             "dbg_note_crit" => self.debug_note(2, false),
             "dbg_set_old" | "dbg_set_new" => {
                 self.st.set_new = act == "dbg_set_new";
+                // вкладки здесь нет — первая из тех, что есть
+                if !self.st.set_new && crate::settings::find(self.st.stab).is_none() {
+                    self.st.stab = crate::settings::GROUPS[0].1[0].id;
+                }
                 self.st.field_focus = None;
                 self.st.drop = None;
                 self.st.set_search.set("");

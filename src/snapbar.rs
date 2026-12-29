@@ -8,11 +8,10 @@
 
 use crate::app::{App, State};
 use crate::config::Settings;
-use crate::font::PX;
-use crate::gfx::{BoxStyle, C, R};
+use crate::gfx::R;
 use crate::i18n::select;
 use crate::snap::{Tool, TOOLS};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::Act;
 
 pub const DEF_TOOLS: [&str; 8] =
     ["t:pen", "t:rect", "t:arrow", "t:marker", "t:mosaic", "t:count", "t:pick", "t:zoom"];
@@ -197,14 +196,11 @@ pub fn arrange(list: &mut Vec<String>, visible: &[&str], act: &str, at: Option<u
 }
 
 // ── редактор во вкладке «скриншоты» ─────────────────────────────────────────
-const CHIP: i32 = 30;
-const STEP: i32 = CHIP + 4;
 
 pub struct Grab {
     pub act: &'static str,
     pub x: i32,
     pub y: i32,
-    pub off: (i32, i32),
     /// место среди видимых своего ряда; None — отпустят мимо
     pub target: Option<usize>,
 }
@@ -215,168 +211,6 @@ pub struct Editor {
     /// из последнего кадра: ряды (инструменты, кнопки) и их фишки без той, что в руке
     pub rows: std::cell::Cell<[R; 2]>,
     pub chips: std::cell::RefCell<Vec<(usize, R)>>,
-}
-
-fn chip(ui: &mut Ui, r: R, s: &Slot, look: Look) {
-    let t = ui.t;
-    let hov = ui.hover(r) && look != Look::Fixed;
-    let (fill, line) = match look {
-        Look::Held => (t.surface_hi, t.ember),
-        Look::Out => (t.code_bg, if hov { t.red } else { t.border }),
-        _ if hov => (t.surface_hi, t.red),
-        _ => (t.surface, t.border),
-    };
-    ui.cv.pxbox(r, &BoxStyle::new(fill, line).bevel(look != Look::Out));
-    let c = match look {
-        Look::Fixed | Look::Out if !hov => t.text_dim,
-        _ if s.act == "record" => C::hex(0xe02424),
-        _ => t.text,
-    };
-    ui.cv.icon_in(&s.icon, r, 2, c);
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Look {
-    In,
-    /// закреплено
-    Fixed,
-    /// убрано из тулбара
-    Out,
-    Held,
-}
-
-/// ряд фишек с переносом; возвращает нижний край
-#[allow(clippy::too_many_arguments)]
-fn row(ui: &mut Ui, ed: &Editor, k: usize, list: &[Slot], x: i32, y: i32, w: i32, tip: &mut Option<(R, String)>) -> i32 {
-    let t = ui.t;
-    let digits = k == 0;
-    let line_h = if digits { CHIP + 20 } else { CHIP + 6 };
-    let held = ed.drag.as_ref().filter(|d| is_tool(d.act) == digits);
-    let per = (w / STEP).max(1);
-    let at = |i: i32| R::new(x + i % per * STEP, y + i / per * line_h, CHIP, CHIP);
-    let shown: Vec<&Slot> = list.iter().filter(|s| held.is_none_or(|d| d.act != s.act)).collect();
-    // «выделение» стоит первым всегда: место 0 — сразу за ним
-    let base = digits as usize;
-    let gap = held.and_then(|d| d.target).map(|g| g + base);
-    let n = shown.len() + gap.is_some() as usize;
-    let mut rest = shown.into_iter();
-    let mut chips = ed.chips.borrow_mut();
-    for i in 0..n {
-        let r = at(i as i32);
-        if digits && i < 9 {
-            let num = (i + 1).to_string();
-            ui.text_center(PX, R::new(r.x, r.bottom() + 1, r.w, 16), &num, t.text_faint);
-        }
-        if gap == Some(i) {
-            ui.cv.ants(r, t.ember, 2, 0);
-            continue;
-        }
-        let Some(s) = rest.next() else { break };
-        let fixed = s.act == "t:select";
-        chip(ui, r, s, if fixed { Look::Fixed } else { Look::In });
-        if ui.hover(r) && ed.drag.is_none() {
-            let name = if digits { tool_tip(s, i) } else { s.name.clone() };
-            *tip = Some((r, if fixed {
-                format!("{name} · {}", select("всегда первое", "always first"))
-            } else {
-                name
-            }));
-        }
-        if !fixed {
-            chips.push((k, r));
-            ui.zone(r, Act::SnapSlot(s.act), Cur::Grab);
-        }
-    }
-    let lines = (n.max(1) as i32 + per - 1) / per;
-    y + lines * line_h
-}
-
-/// редактор; возвращает нижний край. Фишку в руке рисует held — последней, поверх вкладки
-pub fn editor(ui: &mut Ui, st: &State, b: R) -> i32 {
-    let t = ui.t;
-    let ed = &st.snap_ed;
-    ed.chips.borrow_mut().clear();
-    let mut tip = None;
-    let mut y = crate::settings::title(ui, b.x, b.y, b.w, select("тулбар", "toolbar"));
-    let hint = select(
-        "тащи, чтобы переставить; за край или правой кнопкой — убрать",
-        "drag to reorder; drag out or right-click to remove",
-    );
-    ui.text_in(PX, R::new(b.x, y, b.w - 110, 20), hint, t.text_dim);
-    ui.button(
-        R::new(b.right() - 100, y - 3, 100, 24),
-        select("сбросить", "reset"),
-        "",
-        Tone::Ghost,
-        false,
-        st.set.shot_tools != DEF_TOOLS || st.set.shot_acts != DEF_ACTS,
-        Act::SnapSlotReset,
-    );
-    y += 28;
-    // рамка по высоте рядов: рисуем её первой, поэтому высоту считаем заранее
-    let (tl, al) = (tools(st), acts(st));
-    let names = [select("инструменты", "tools"), select("кнопки", "buttons")];
-    let (pad, label) = (10, names.iter().map(|n| ui.w(PX, n)).max().unwrap_or(0) + 16);
-    let w = b.w - 2 * pad - label;
-    let per = (w / STEP).max(1);
-    // место под фишку из запаса: во время переноса рамка не прыгает
-    let grow = |act: bool| ed.drag.as_ref().is_some_and(|d| is_tool(d.act) != act) as i32;
-    let lines = |n: usize, act: bool| ((n as i32 + grow(act)).max(1) + per - 1) / per;
-    let th = lines(tl.len(), false) * (CHIP + 20);
-    let ah = lines(al.len(), true) * (CHIP + 6);
-    let frame = R::new(b.x, y, b.w, pad + th + 6 + ah + pad - 6);
-    ui.cv.pxbox(frame, &BoxStyle::new(t.panel, t.border.lerp(t.red, 0.5)));
-    let (x, ty) = (b.x + pad + label, y + pad);
-    let ay = ty + th + 6;
-    ui.text_in(PX, R::new(b.x + pad, ty, label - 8, CHIP), names[0], t.text_dim);
-    ui.text_in(PX, R::new(b.x + pad, ay, label - 8, CHIP), names[1], t.text_dim);
-    row(ui, ed, 0, &tl, x, ty, w, &mut tip);
-    row(ui, ed, 1, &al, x, ay, w, &mut tip);
-    ed.rows.set([
-        R::new(b.x, ty - pad, b.w, th + pad),
-        R::new(b.x, ay - 3, b.w, ah + pad),
-    ]);
-    y = frame.bottom() + 10;
-    // убранное и то, что предлагают плагины
-    let out = pool(st);
-    if !out.is_empty() {
-        ui.text_in(
-            PX,
-            R::new(b.x, y, b.w, 18),
-            select("не в тулбаре — щёлкни, чтобы добавить", "not in the toolbar — click to add"),
-            t.text_dim,
-        );
-        y += 24;
-        let per = (b.w / STEP).max(1);
-        for (i, s) in out.iter().enumerate() {
-            let i = i as i32;
-            let r = R::new(b.x + i % per * STEP, y + i / per * STEP, CHIP, CHIP);
-            if ed.drag.as_ref().is_some_and(|d| d.act == s.act) {
-                continue;
-            }
-            chip(ui, r, s, Look::Out);
-            if ui.hover(r) && ed.drag.is_none() {
-                tip = Some((r, s.name.clone()));
-            }
-            ui.zone(r, Act::SnapSlot(s.act), Cur::Grab);
-        }
-        y += (out.len() as i32 + per - 1) / per * STEP + 4;
-    }
-    if let Some((r, s)) = tip {
-        let tw = ui.w(PX, &s) + 18;
-        let tr = R::new(((r.x + r.w / 2) - tw / 2).clamp(b.x, (b.right() - tw).max(b.x)), r.y - 26, tw, 22);
-        ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
-        ui.text_center(PX, tr.inset(3), &s, t.text);
-    }
-    y + 8
-}
-
-pub fn held(ui: &mut Ui, st: &State) {
-    if let Some(d) = &st.snap_ed.drag {
-        if let Some(s) = slot(st, d.act) {
-            chip(ui, R::new(d.x - d.off.0, d.y - d.off.1, CHIP, CHIP), &s, Look::Held);
-        }
-    }
 }
 
 impl App {
@@ -437,7 +271,7 @@ impl App {
         self.snapbar_set(act, Some(at));
     }
 
-    pub fn snapbar_drag(&mut self, a: &Act, zone: R, press: (f64, f64), x: f64, y: f64) {
+    pub fn snapbar_drag(&mut self, a: &Act, zone: R, x: f64, y: f64) {
         let Act::SnapSlot(act) = a else { return };
         let (x, y) = (x as i32, y as i32);
         let k = !is_tool(act) as usize;
@@ -459,7 +293,6 @@ impl App {
             act,
             x,
             y,
-            off: (press.0 as i32 - zone.x, press.1 as i32 - zone.y),
             target: target.map(|n| n - own as usize),
         });
         self.dirty_panels();

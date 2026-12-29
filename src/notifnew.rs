@@ -167,6 +167,39 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
+/// стрелки: место и вид, если фокус на них
+pub(crate) fn key_action(
+    s: &Settings,
+    focus: u8,
+    key: smithay_client_toolkit::seat::keyboard::Keysym,
+) -> Option<Act> {
+    use smithay_client_toolkit::seat::keyboard::Keysym as K;
+    match focus {
+        1 => {
+            let i = notif::POSITIONS
+                .iter()
+                .position(|&p| p == s.notif_pos)
+                .unwrap_or(2);
+            let row = i / 3;
+            let col = i % 3;
+            let j = match key {
+                K::Left => row * 3 + (col + 2) % 3,
+                K::Right => row * 3 + (col + 1) % 3,
+                K::Up | K::Down => (1 - row) * 3 + col,
+                _ => return None,
+            };
+            Some(Act::SNotifPos(notif::POSITIONS[j]))
+        }
+        2 => {
+            if !matches!(key, K::Left | K::Up | K::Right | K::Down) {
+                return None;
+            }
+            Mode::ALL.into_iter().find(|&m| m != Mode::get(s)).map(Act::SNotifMode)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

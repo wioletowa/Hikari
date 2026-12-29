@@ -643,10 +643,6 @@ impl App {
                 self.close_popup();
                 self.open_settings_tab("sound");
             }
-            Act::Pavu => {
-                self.close_all();
-                App::spawn(&["pavucontrol".into()]);
-            }
             Act::SysMon => {
                 self.close_all();
                 self.open_sysmon();

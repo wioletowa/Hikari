@@ -4,11 +4,7 @@
 // Копии — папки ~/.local/share/hikari/backups/<дата_время>-<вид> (0700); вид: manual, daily, before.
 // Свои (manual) живут, пока их не удалишь; daily и before — последние backupKeep штук каждого вида.
 
-use crate::app::{App, State};
-use crate::font::PX;
-use crate::gfx::R;
-use crate::settings::title;
-use crate::ui::{Act, Tone, Ui};
+use crate::app::App;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -201,84 +197,6 @@ pub fn kind_label(k: &str) -> &'static str {
         "daily" => "сама, раз в сутки",
         "before" => "до возврата",
         _ => "своя",
-    }
-}
-
-pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    let t = ui.t;
-    let s = &st.set;
-    let half = (b.w - 20) / 2;
-    let x2 = b.x + half + 20;
-    let mut y = title(ui, b.x, b.y, b.w, "копии настроек");
-    ui.toggle(
-        R::new(b.x, y, half, 40),
-        "копия раз в сутки",
-        "",
-        s.backup_daily,
-        Act::SBool("backup_daily"),
-    );
-    ui.button(
-        R::new(x2, y + 6, 160, 28),
-        &crate::tf!("хранить {}", "keep {}", s.backup_keep),
-        "",
-        Tone::Plain,
-        false,
-        true,
-        Act::SCycle("bak_keep"),
-    );
-    y += 48;
-    ui.button(
-        R::new(b.x, y, 220, 28),
-        "сохранить сейчас",
-        "save",
-        Tone::Plain,
-        false,
-        !st.bak_busy,
-        Act::SCycle("bak_make"),
-    );
-    if !st.bak_msg.is_empty() {
-        ui.text_in(PX, R::new(b.x + 232, y, b.w - 232, 28), &st.bak_msg, t.text_dim);
-    }
-    y += 40;
-    ui.wrap(
-        PX,
-        R::new(b.x, y, b.w, 40),
-        "копия — вся папка ~/.config/hikari. «вернуть» сперва сохраняет то, что сейчас, так что возврат можно отменить",
-        t.text_faint,
-        2,
-    );
-    y += 44;
-    y = title(ui, b.x, y, b.w, "сохранённые");
-    let list = &st.backups;
-    if list.is_empty() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), "пока ни одной", t.text_faint);
-        return;
-    }
-    for e in list.iter().take(40) {
-        let r = R::new(b.x, y, b.w, 36);
-        ui.cv.fill(r, t.surface);
-        ui.text_in(PX, R::new(r.x + 10, r.y, 150, r.h), &e.when, t.text);
-        ui.text_in(PX, R::new(r.x + 160, r.y, 200, r.h), kind_label(&e.kind), t.text_dim);
-        ui.text_in(PX, R::new(r.x + 360, r.y, 80, r.h), &human(e.size), t.text_faint);
-        ui.button(
-            R::new(r.right() - 160, r.y + 4, 116, r.h - 8),
-            "вернуть",
-            "",
-            Tone::Plain,
-            false,
-            !st.bak_busy,
-            Act::BakRestore(e.name.clone()),
-        );
-        ui.button(
-            R::new(r.right() - 38, r.y + 4, 34, r.h - 8),
-            "",
-            "trash",
-            Tone::Ghost,
-            false,
-            !st.bak_busy,
-            Act::BakDel(e.name.clone()),
-        );
-        y += 40;
     }
 }
 

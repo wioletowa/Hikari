@@ -58,9 +58,7 @@ impl App {
                 self.st.flash_off.set(None);
                 self.st.stab = id;
                 self.st.field_focus = None;
-                self.st.bar_ed.gear = None;
                 self.st.bar_ed.add = None;
-                self.st.bar_ed.shelf = false;
                 self.tab_probe();
                 self.st.news_ask = None;
                 if *id == "news" {
@@ -133,40 +131,6 @@ impl App {
                     self.templates_refresh(true);
                 }
                 return true;
-            }
-            Act::SCtlDrag(from, k) => {
-                // щелчок без перетаскивания: с полки — в первое свободное место
-                if from.is_none()
-                    && s.control_tiles.len() < crate::control::MAX_TILES
-                    && !s.control_tiles.iter().any(|x| x == k)
-                {
-                    s.control_tiles.push(k.to_string());
-                    self.settings_changed();
-                }
-            }
-            Act::SCtlPage(k) => {
-                match s.control_pages.iter().position(|x| x == k) {
-                    Some(i) => {
-                        s.control_pages.remove(i);
-                    }
-                    None => s.control_pages.push(k.to_string()),
-                }
-                self.settings_changed();
-            }
-            Act::SCtlSlider(k) => {
-                match s.control_sliders.iter().position(|x| x == k) {
-                    Some(i) => {
-                        s.control_sliders.remove(i);
-                    }
-                    None => {
-                        // по порядку SLIDERS, а не по порядку включения
-                        s.control_sliders.push(k.to_string());
-                        s.control_sliders.sort_by_key(|x| {
-                            crate::control::SLIDERS.iter().position(|t| t.0 == x)
-                        });
-                    }
-                }
-                self.settings_changed();
             }
             Act::LaunchOpt(..)
             | Act::LaunchTab(_)
@@ -395,15 +359,6 @@ impl App {
                     self.settings_changed();
                 }
                 "record_dir_choose" => self.record_choose_dir(),
-                // настройки полки на месте вкладки «бар» и обратно
-                "shelf_page" => {
-                    self.st.bar_ed.shelf = !self.st.bar_ed.shelf;
-                    self.st.bar_ed.gear = None;
-                    self.st.bar_ed.add = None;
-                    self.st.field_focus = None;
-                    self.st.sscroll = (0, "bar");
-                    self.shelf_demo_sync();
-                }
                 "record_dir_reset" if !self.st.record_dir_picking => {
                     self.st.set.record_settings.directory.clear();
                     self.settings_changed();
@@ -515,9 +470,8 @@ impl App {
                 // клик в списке «добавить»: в конец своей колонки (без списка — в привычное место)
                 s.migrate_hidden_separators();
                 let m = crate::config::bar_module_kind(m).to_owned();
-                // в новом окне список остаётся открытым: добавляют и по нескольку
-                let add = if self.st.set_new { self.st.bar_ed.add } else { self.st.bar_ed.add.take() };
-                match add {
+                // список остаётся открытым: добавляют и по нескольку
+                match self.st.bar_ed.add {
                     Some(si) => s.side_mut(si).push(m),
                     None if m == "tasks" => s.bar_center.push(m),
                     None if matches!(m.as_str(), "launcher" | "workspaces") => s.bar_left.push(m),
@@ -537,28 +491,17 @@ impl App {
                     self.settings_changed();
                 }
             }
-            Act::SModGear(m, i) if self.st.set_new => {
+            Act::SModGear(m, i) => {
                 let id = crate::barnew::row_id(m, self.st.bar_ed.zone.min(2), *i);
                 let o = &mut self.st.bar_ed.open;
                 *o = if o.as_ref() == Some(&id) { None } else { Some(id) };
             }
-            Act::SModGear(m, i) => {
-                self.st.bar_ed.gear_at = Some(*i);
-                self.st.bar_ed.add = None;
-                self.st.bar_ed.gear = Some(m.clone());
-            }
             Act::SBarAdd(si) => {
-                self.st.bar_ed.gear = None;
                 self.st.bar_ed.add = if self.st.bar_ed.add == Some(*si) {
                     None
                 } else {
                     Some(*si)
                 };
-            }
-            Act::SBarClose => {
-                self.st.bar_ed.add = None;
-                self.st.bar_ed.gear = None;
-                self.st.field_focus = None;
             }
             Act::SBarZone(z) => {
                 self.st.bar_ed.zone = (*z).min(2);

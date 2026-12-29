@@ -1,25 +1,11 @@
-// Настройки дока: одинаковые вырезки на штатном пиксельном фоне и общий образец.
+// Картинки настроек дока и вариантов: образец дока и маленькие схемы.
 use crate::app::State;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, Canvas, Img, C, R};
-use crate::settings::title;
 use crate::theme::Theme;
-use crate::ui::{Act, Cur, Ui};
+use crate::ui::Ui;
 use std::cell::RefCell;
 use std::rc::Rc;
-
-const CORNERS: [(&str, &str); 4] = [
-    ("pixel", "фаска"),
-    ("steps", "ступени"),
-    ("round", "гладкие"),
-    ("straight", "прямые"),
-];
-const MARKS: [(Option<&str>, &str); 4] = [
-    (Some("line"), "полоска"),
-    (Some("dot"), "точка"),
-    (Some("squares"), "квадратики"),
-    (None, "без метки"),
-];
 
 /// У прямых углов уже есть представление в конфиге: гладкая форма с радиусом 0.
 pub(crate) fn corner(key: &'static str, radius: i32) -> (&'static str, i32) {
@@ -64,13 +50,6 @@ fn backdrop(t: Theme) -> Rc<Backdrop> {
     })
 }
 
-#[derive(Clone, Copy)]
-enum Sample {
-    Corner(&'static str),
-    Mark(Option<&'static str>),
-    Dock,
-}
-
 fn app_icon(cv: &mut Canvas, img: &Img, x: i32, y: i32, side: i32) {
     let (w, h) = if img.w >= img.h {
         (side, (side * img.h / img.w.max(1)).max(1))
@@ -81,7 +60,7 @@ fn app_icon(cv: &mut Canvas, img: &Img, x: i32, y: i32, side: i32) {
     cv.image_smooth(img, r, 1.0);
 }
 
-fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>) {
+fn paint(ui: &mut Ui, st: &State, frame: R, bg: Option<&Backdrop>) {
     let clip = ui.cv.clip_rect();
     if frame.empty()
         || R::new(frame.x + ui.cv.ox, frame.y + ui.cv.oy, frame.w, frame.h)
@@ -92,96 +71,49 @@ fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>
     }
     let s = &st.set;
     let t = ui.t;
-    // Кадр угла увеличиваем целыми пикселями, а док и метки показываем в обычном масштабе.
-    let zoom = if matches!(which, Sample::Corner(_)) {
-        2
-    } else {
-        1
-    };
-    let (w, h) = ((frame.w + zoom - 1) / zoom, (frame.h + zoom - 1) / zoom);
+    let (w, h) = (frame.w, frame.h);
     let mut px = vec![0; w as usize * h as usize];
     let mut layer = Canvas::new(&mut px, w, h);
-    match which {
-        Sample::Corner(shape) => {
-            let (shape, rad) = corner(shape, s.dock_radius);
-            let rad = (rad + 1) / 2;
-            // Верхний и левый края панели уходят за вырезку: сравнивается только правый нижний угол.
-            let p = R::new(-16, -24, w * 3 / 4 + 16, h * 2 / 3 + 24);
-            // Контур только для сравнения формы. В общем образце рамка строго по настройке.
-            crate::dock::panel_bg(&mut layer, &t, s, p, shape, rad, Some(t.red.fade(0.75)));
+    let size = s.dock_size.clamp(24, 56).min((frame.w / 5).max(12));
+    let pad = s.dock_pad.min(20);
+    let cell = size + s.dock_gap.min(24);
+    let count = ((frame.w - 24 - 2 * pad + s.dock_gap.min(24)) / cell).clamp(3, 7);
+    let long = (count - 1) * cell + size + 2 * pad;
+    let p = R::new(
+        (frame.w - long) / 2,
+        frame.h - size - 2 * pad - 14,
+        long,
+        size + 2 * pad + 5,
+    );
+    crate::dock::panel_bg(&mut layer, &t, s, p, &s.dock_shape, s.dock_radius, None);
+    let fallback = ["utilities-terminal", "web-browser", "system-file-manager"];
+    for i in 0..count {
+        let name = st
+            .dock_items
+            .iter()
+            .filter(|it| !it.icon.is_empty())
+            .nth(i as usize)
+            .map_or(fallback[(i % 3) as usize], |it| it.icon.as_str());
+        let x = p.x + pad + size / 2 + i * cell;
+        if let Some(img) = ui.ic.app(name, size) {
+            app_icon(&mut layer, &img, x, p.y + pad + size, size);
         }
-        Sample::Mark(mark) => {
-            let sample = st
-                .dock_items
-                .iter()
-                .find(|it| !it.icon.is_empty())
-                .map_or("utilities-terminal", |it| it.icon.as_str());
-            let p = R::new(-12, -16, frame.w + 24, frame.h + 4);
-            crate::dock::panel_bg(&mut layer, &t, s, p, &s.dock_shape, s.dock_radius, None);
-            let mid = frame.w / 2;
-            let edge = (s.dock_pad / 2 - 2).max(2);
-            // значок целиком: от низа панели до верха кадра
-            let icon = (frame.h - edge - 30).clamp(24, 64);
-            if let Some(img) = ui.ic.app(sample, icon) {
-                app_icon(
-                    &mut layer,
-                    &img,
-                    mid,
-                    p.bottom() - edge - 10,
-                    icon,
-                );
-            }
-            if let Some(style) = mark {
-                // Три окна, но ни одно не в фокусе: квадраты не перетекают в черту.
-                crate::dock::dots(
-                    &mut layer, &t, style, "bottom", s.dock_pad, p, mid, 3, 0.0, false, false,
-                    false,
-                );
-            }
-        }
-        Sample::Dock => {
-            let size = s.dock_size.clamp(24, 56).min((frame.w / 5).max(12));
-            let pad = s.dock_pad.min(20);
-            let cell = size + s.dock_gap.min(24);
-            let count = ((frame.w - 24 - 2 * pad + s.dock_gap.min(24)) / cell).clamp(3, 7);
-            let w = (count - 1) * cell + size + 2 * pad;
-            let p = R::new(
-                (frame.w - w) / 2,
-                frame.h - size - 2 * pad - 14,
-                w,
-                size + 2 * pad + 5,
+        // Три окна, активное окно и закреплённый значок без открытых окон.
+        if s.dock_dots && i < 2 {
+            crate::dock::dots(
+                &mut layer,
+                &t,
+                &s.dock_dot_style,
+                "bottom",
+                s.dock_pad,
+                p,
+                x,
+                if i == 0 { 3 } else { 1 },
+                if i == 1 { 1.0 } else { 0.0 },
+                false,
+                false,
+                false,
             );
-            crate::dock::panel_bg(&mut layer, &t, s, p, &s.dock_shape, s.dock_radius, None);
-            let fallback = ["utilities-terminal", "web-browser", "system-file-manager"];
-            for i in 0..count {
-                let name = st
-                    .dock_items
-                    .iter()
-                    .filter(|it| !it.icon.is_empty())
-                    .nth(i as usize)
-                    .map_or(fallback[(i % 3) as usize], |it| it.icon.as_str());
-                let x = p.x + pad + size / 2 + i * cell;
-                if let Some(img) = ui.ic.app(name, size) {
-                    app_icon(&mut layer, &img, x, p.y + pad + size, size);
-                }
-                // Три окна, активное окно и закреплённый значок без открытых окон.
-                if s.dock_dots && i < 2 {
-                    crate::dock::dots(
-                        &mut layer,
-                        &t,
-                        &s.dock_dot_style,
-                        "bottom",
-                        s.dock_pad,
-                        p,
-                        x,
-                        if i == 0 { 3 } else { 1 },
-                        if i == 1 { 1.0 } else { 0.0 },
-                        false,
-                        false,
-                        false,
-                    );
-                }
-            }
         }
     }
 
@@ -196,12 +128,7 @@ fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>
         // Композитор не может размыть пиксели внутри окна: мягкий фон рисуем только
         // под теми же областями, которые выделяет штатный рендер дока.
         for r in blur {
-            ui.cv.push_clip(R::new(
-                frame.x + r.x * zoom,
-                frame.y + r.y * zoom,
-                r.w * zoom,
-                r.h * zoom,
-            ));
+            ui.cv.push_clip(R::new(frame.x + r.x, frame.y + r.y, r.w, r.h));
             ui.cv.image_smooth(&bg.blur, dest, 1.0);
             ui.cv.pop_clip();
         }
@@ -210,241 +137,11 @@ fn paint(ui: &mut Ui, st: &State, frame: R, which: Sample, bg: Option<&Backdrop>
     ui.cv.pop_clip();
 }
 
-fn tile(ui: &mut Ui, r: R, label: &str, active: bool, action: Act) {
-    let t = ui.t;
-    let hot = ui.hover(r);
-    ui.cv.outline(
-        R::new(r.x, r.y, r.w, r.h - 18),
-        if active || hot { t.red } else { t.border },
-        1,
-    );
-    ui.text_center(
-        PX,
-        R::new(r.x, r.bottom() - 17, r.w, 17),
-        label,
-        if active { t.text_hi } else { t.text_dim },
-    );
-    ui.zone(r, action, Cur::Pointer);
-}
-
-/// образец для плитки выбора: (ключ настройки, значение)
-fn sample(ui: &mut Ui, r: R, key: &str, v: &str, bg: Option<&Backdrop>) {
-    let t = ui.t;
-    ui.cv.push_clip(r);
-    ui.cv.fill(r, t.bg);
-    if let Some(bg) = bg {
-        let (bw, bh) = ((bg.sharp.w * 4).max(r.w), (bg.sharp.h * 4).max(r.h));
-        ui.cv
-            .image_scaled(&bg.sharp, R::new(r.right() - bw, r.bottom() - bh, bw, bh), 1.0);
-    }
-    let dock_c = t.red.fade(0.7);
-    match key {
-        // маленький экран и док у нужного края
-        "dock_side" | "dock_hide" => {
-            let scr = r.inset(8);
-            ui.cv.outline(scr, t.border, 1);
-            let side = if key == "dock_side" { v } else { "bottom" };
-            let (l, th) = ((scr.w.min(scr.h) * 3 / 5).max(8), 4);
-            let d = match side {
-                "top" => R::new(scr.x + (scr.w - l) / 2, scr.y + 3, l, th),
-                "left" => R::new(scr.x + 3, scr.y + (scr.h - l) / 2, th, l),
-                "right" => R::new(scr.right() - 3 - th, scr.y + (scr.h - l) / 2, th, l),
-                _ => R::new(scr.x + (scr.w - l) / 2, scr.bottom() - 3 - th, l, th),
-            };
-            if key == "dock_hide" {
-                // окно: «никогда» — окно над доком, «умно» — пустой стол, «всегда» — док спрятан
-                let win = R::new(scr.x + 6, scr.y + 5, scr.w - 12, scr.h - 16);
-                match v {
-                    "never" => {
-                        ui.cv.fill(R::new(win.x, win.y, win.w, d.y - win.y - 3), t.surface);
-                        ui.cv.fill(d, dock_c);
-                    }
-                    "always" => {
-                        ui.cv.fill(win, t.surface);
-                        ui.cv.fill(R::new(d.x, scr.bottom() - 2, d.w, 1), dock_c);
-                    }
-                    _ => ui.cv.fill(d, dock_c),
-                }
-            } else {
-                ui.cv.fill(d, dock_c);
-            }
-        }
-        // бар: маленький экран, полоса у верхнего или нижнего края; у автоскрытия — окно
-        "bar_pos" | "bar_hide" => {
-            let scr = r.inset(8);
-            ui.cv.outline(scr, t.border, 1);
-            let low = if key == "bar_pos" { v == "bottom" } else { false };
-            let bar = |y: i32| R::new(scr.x + 2, y, scr.w - 4, 3);
-            let top_bar = bar(scr.y + 2);
-            let bot_bar = bar(scr.bottom() - 5);
-            if key == "bar_pos" {
-                let side = |x: i32| R::new(x, scr.y + 2, 3, scr.h - 4);
-                let bar = match v {
-                    "left" => side(scr.x + 2),
-                    "right" => side(scr.right() - 5),
-                    _ if low => bot_bar,
-                    _ => top_bar,
-                };
-                ui.cv.fill(bar, dock_c);
-            } else {
-                let win = R::new(scr.x + 6, scr.y + 8, scr.w - 12, scr.h - 12);
-                match v {
-                    "never" => {
-                        ui.cv.fill(top_bar, dock_c);
-                        ui.cv.fill(win, t.surface);
-                    }
-                    "always" => {
-                        ui.cv.fill(R::new(win.x, scr.y + 3, win.w, win.bottom() - scr.y - 3), t.surface);
-                        ui.cv.fill(R::new(top_bar.x, scr.y + 1, top_bar.w, 1), dock_c);
-                    }
-                    _ => ui.cv.fill(top_bar, dock_c),
-                }
-            }
-        }
-        // середина бара: где встают её модули (часы — светлый квадрат, прочее — тусклые)
-        "bar_center_align" => {
-            let bar = R::new(r.x + 8, r.y + (r.h - 10) / 2, r.w - 16, 10);
-            ui.cv.fill(bar, t.panel);
-            ui.cv.outline(bar, t.border, 1);
-            let cell = |ui: &mut Ui, x: i32, c| ui.cv.fill(R::new(x, bar.y + 3, 4, 4), c);
-            // начало
-            cell(ui, bar.x + 3, t.text_faint);
-            cell(ui, bar.x + 9, t.text_faint);
-            let mid = bar.x + bar.w / 2;
-            let (clock, extra) = match v {
-                "clock" => (mid - 2, mid + 4),
-                _ => (mid - 5, mid + 1),
-            };
-            cell(ui, clock, dock_c);
-            cell(ui, extra, t.text_dim);
-            // середина экрана — пунктир
-            for y in (r.y + 4..r.bottom() - 4).step_by(3) {
-                ui.cv.fill(R::new(mid, y, 1, 1), t.border);
-            }
-        }
-        // фон панели: стекло, сплошной, без фона; на нём три значка
-        "dock_bg" => {
-            let p = R::new(r.x + 10, r.bottom() - 26, r.w - 20, 18);
-            match v {
-                "glass" => {
-                    if let Some(bg) = bg {
-                        ui.cv.push_clip(p);
-                        let (bw, bh) = ((bg.blur.w * 4).max(r.w), (bg.blur.h * 4).max(r.h));
-                        ui.cv.image_smooth(
-                            &bg.blur,
-                            R::new(r.right() - bw, r.bottom() - bh, bw, bh),
-                            1.0,
-                        );
-                        ui.cv.pop_clip();
-                    }
-                    ui.cv.fill(p, t.panel.alpha(0.45));
-                    ui.cv.outline(p, t.border, 1);
-                }
-                "solid" => {
-                    ui.cv.fill(p, t.panel);
-                    ui.cv.outline(p, t.border, 1);
-                }
-                _ => {}
-            }
-            let n = 3;
-            let s = 10;
-            let gap = (p.w - n * s) / (n + 1);
-            for i in 0..n {
-                ui.cv
-                    .fill(R::new(p.x + gap + i * (s + gap), p.y + 4, s, s), t.text_dim);
-            }
-        }
-        // подпись над значком
-        "dock_label_style" => {
-            let w = 52.min(r.w - 8);
-            let lr = R::new(r.x + (r.w - w) / 2, r.y + (r.h - 22) / 2, w, 22);
-            crate::dock::label_in(ui, v, lr, "kitty", 1.0);
-        }
-        _ => {}
-    }
-    ui.cv.pop_clip();
-}
-
-/// ряд плиток выбора: подпись группы сверху, плитки с образцом и названием; низ ряда
-pub(crate) fn pick_row(
-    ui: &mut Ui,
-    r: R,
-    caption: &str,
-    key: &'static str,
-    cur: &str,
-    items: &[(&'static str, &'static str)],
-) -> i32 {
-    let t = ui.t;
-    ui.text_in(PX, R::new(r.x, r.y, r.w, 16), caption, t.text_dim);
-    let y = r.y + 20;
-    let gap = 6;
-    let n = items.len() as i32;
-    let w = (r.w - (n - 1) * gap).max(0);
-    let bg = (!ui.cv.clip_rect().empty()).then(|| backdrop(ui.t));
-    for (i, (v, label)) in items.iter().enumerate() {
-        let i = i as i32;
-        let x = r.x + i * w / n + i * gap;
-        let tw = (i + 1) * w / n - i * w / n;
-        let tr = R::new(x, y, tw, r.h + 18);
-        sample(ui, R::new(x, y, tw, r.h).inset(1), key, v, bg.as_deref());
-        tile(ui, tr, label, cur == *v, Act::SPick(key, v));
-    }
-    y + r.h + 18
-}
-
-pub(crate) fn draw(ui: &mut Ui, st: &State, b: R) -> i32 {
-    let s = &st.set;
-    let mut y = b.y + 4;
-    let gap = 8;
-    let w = (b.w - 3 * gap).max(0);
-    let h = 88;
-    let slot = |i: i32, y| {
-        let x = i * w / 4;
-        R::new(b.x + x + i * gap, y, (i + 1) * w / 4 - x, h + 18)
-    };
-    let bg = (!ui.cv.clip_rect().empty()).then(|| backdrop(ui.t));
-    let active_corner = if s.dock_shape == "round" && s.dock_radius == 0 {
-        "straight"
-    } else {
-        &s.dock_shape
-    };
-    y = title(ui, b.x, y - 4, b.w, "углы");
-    for (i, (key, label)) in CORNERS.into_iter().enumerate() {
-        let r = slot(i as i32, y);
-        paint(
-            ui,
-            st,
-            R::new(r.x, r.y, r.w, h).inset(1),
-            Sample::Corner(key),
-            bg.as_deref(),
-        );
-        tile(ui, r, label, active_corner == key, Act::SDockShape(key));
-    }
-    y = title(ui, b.x, y + h + 27, b.w, "метки под окнами");
-    let active_mark = s.dock_dots.then_some(s.dock_dot_style.as_str());
-    for (i, (key, label)) in MARKS.into_iter().enumerate() {
-        let r = slot(i as i32, y);
-        paint(
-            ui,
-            st,
-            R::new(r.x, r.y, r.w, h).inset(1),
-            Sample::Mark(key),
-            bg.as_deref(),
-        );
-        tile(ui, r, label, active_mark == key, Act::SDockMark(key));
-    }
-    y = title(ui, b.x, y + h + 27, b.w, "предпросмотр");
-    let frame = R::new(b.x, y, b.w, 102);
-    paint(ui, st, frame.inset(1), Sample::Dock, bg.as_deref());
-    ui.cv.outline(frame, ui.t.border, 1);
-    frame.bottom()
-}
-
 /// Пример дока для нового окна: тот же, что в прежнем, на гладком фоне со скруглёнными углами
 pub(crate) fn stage(ui: &mut Ui, st: &State, r: R) {
     let under = ui.cv.snap(r);
     let bg = (!ui.cv.clip_rect().empty()).then(|| backdrop(ui.t));
-    paint(ui, st, r, Sample::Dock, bg.as_deref());
+    paint(ui, st, r, bg.as_deref());
     ui.cv.unsnap_corners(&under, r, 26);
 }
 

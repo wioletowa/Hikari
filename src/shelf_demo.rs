@@ -544,7 +544,7 @@ fn pointer(ui: &mut Ui, r: R, w: i32, z: i32, t: f32) {
 
 impl App {
     fn shelf_demo_visible(&self) -> bool {
-        self.st.settings_shown && self.st.stab == "bar" && self.st.bar_ed.shelf && self.st.animations()
+        self.st.settings_shown && self.st.stab == "shelf" && self.st.animations()
     }
 
     /// пустить сценку с начала, если страница полки открыта; остановится таймер сам

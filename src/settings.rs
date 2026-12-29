@@ -10,10 +10,7 @@ use crate::app::{App, SKind, State};
 pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
-use crate::settabs::{
-    tab_anim, tab_color, tab_dock, tab_look, tab_media, tab_notif,
-    tab_place, tab_svc, tab_system,
-};
+use crate::settabs::{tab_anim, tab_media, tab_osd, tab_place, tab_svc, tab_system};
 use crate::setsearch;
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
@@ -63,44 +60,31 @@ pub(crate) const fn tab(
     }
 }
 
-// Вкладка стола общая, но эти слова относятся только к модулю значков файлов.
-const DESKTOP_KEYS: &[&str] = &["значки файлов", "скрытые файлы", "миниатюры", "строк в подписи"];
-
-/// группы по смыслу: как выглядит, что на экране, звук, отдельные инструменты, система, сам шелл
+/// Прежнее окно: только то, чего в новом (setnew.rs) ещё нет. Перенёс вкладку — убери её отсюда
 pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "внешний вид",
         &[
-            tab("color", "тема и цвет", "drop", tab_color, "палитра, акцент, свой цвет, светлая тема, тёмная тема, оттенки, насыщенность фона, плотность панелей, без прозрачности, прозрачность, размытие, программы в цветах палитры, свои шаблоны, Ghostty, Hyprland, рамки окон, палитра из обоев"),
-            tab("look", "шрифты и значки", "eye", tab_look, "шрифт шелла, размер шрифта, значки в цвет палитры, стиль значков, плитки, стекло, кольцо, курсор, размер курсора"),
-            tab("anim", "анимации", "reboot", tab_anim, "анимации, анимация закрытия, скорость анимаций, появление, размер клеток, размытие под панелями, строки развёртки"),
-            tab("wall", "обои", "image", crate::wall::tab, "обои, монитор, общие обои, картинка, папка обоев, подгонка, окраска, затемнение, пиксельные клетки, смена обоев, wallhaven, ключ"),
+            tab("anim", "анимации", "reboot", tab_anim, "размытие под панелями"),
             tab("wallfx", "эффекты обоев", "snow", crate::wallfx::tab, "монитор, общие эффекты, осадки, снег, дождь, гроза, листья, сакура, туман, свет, объекты на обоях, вырезка, глубина, ореол, кадров в секунду"),
         ],
     ),
     (
         "экран",
         &[
-            tab("bar", "бар", "menu", crate::bartab::tab_bar, "бар, модули бара, телефон в баре, gpu, видеокарта, видеопамять, островок, форма бара, ширина, отступ, скругление, край экрана, карта экрана, бар слева, бар справа, бар сбоку, боковой бар, вертикальный бар, автоскрытие, поверх полноэкранного, полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
-            tab("control", "панель управления", "faders", crate::ctltab::tab_control, "панель управления, правый щелчок по бару, плитки, перетаскивание, страницы, лента, ползунки, звук, яркость, микрофон, секунды, дата, uptime, кофеин, шестерёнка"),
-            tab("dock", "док", "tile", tab_dock, "док, закреплённые, открытые программы, прыжок при запуске, подписи, кнопка лаунчера, корзина, прятать, при наведении, размер значков"),
-            tab("desk", "рабочий стол", "screen", crate::desk::tab, "рабочий стол, виджеты, плотность сетки, редактор виджетов, часы, график, сеть, музыка, календарь, таймер, заметки, часы за объектом, подложка, расставить, шрифт виджетов"),
-            tab("notif", "уведомления", "bell", tab_notif, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, место, картинки, osd, громкость, микрофон, яркость, подсветка клавиш, kbd, раскладка, caps lock, num lock, тачпад, touchpad, отступ"),
+            tab("shelf", "полка", "menu", crate::shelf::tab, "полка, файлы, конвертер, конвертация, картинки из браузера, снятое"),
+            tab("osd", "OSD", "bell", tab_osd, "osd, отступ"),
         ],
     ),
     (
         "звук и музыка",
         &[
-            tab("sound", "звук", "speaker", crate::soundtab::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth"),
-            tab("media", "плееры", "play", tab_media, "плеер в обзоре, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки, обложки из сети, умная пауза, плееры, микшер, музыка, картинка в картинке, pip"),
+            tab("media", "плееры", "play", tab_media, "плеер в обзоре, перемотка, громкость, выбор плеера, на пустом столе, ширина плашки"),
         ],
     ),
     (
         "инструменты",
         &[
-            tab("launcher", "лаунчер", "search", crate::launchset::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
-            tab("clipboard", "буфер обмена", "copy", crate::clipboard::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
-            tab("snap", "скриншоты", "camera", crate::snap::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
             tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, расписание, Schedule, запуск программы"),
             tab("plugins", "плагины", "puzzle", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
         ],
@@ -119,7 +103,7 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     ),
 ];
 
-/// все вкладки групп подряд (страница «о шелле» — отдельно, about::TABS)
+/// все вкладки групп подряд
 pub fn tabs() -> impl Iterator<Item = &'static Tab> {
     GROUPS
         .iter()
@@ -129,9 +113,7 @@ pub fn tabs() -> impl Iterator<Item = &'static Tab> {
 
 /// вкладка модуля, что не собран (features.rs), — не показывать
 pub fn tab_on(id: &str) -> bool {
-    // плитки, страницы и ползунки прежней панели управления: её больше нет
-    (id != "control" || crate::control::OLD_PAGES)
-        && (id != "launcher" || crate::features::LAUNCHER)
+    (id != "launcher" || crate::features::LAUNCHER)
         && (id != "clipboard" || crate::features::CLIPBOARD)
         && (id != "snap" || crate::features::SNAP)
         && (id != "wallfx" || crate::features::WEATHER)
@@ -145,12 +127,8 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
     if t.name.to_lowercase().contains(q) || crate::i18n::tr(t.name).to_lowercase().contains(q) {
         return Some("");
     }
-    let keys = t.keys.split(", ");
-    let file_keys = DESKTOP_KEYS
-        .iter()
-        .copied()
-        .filter(|_| t.id == "desk" && crate::features::DESKTOP);
-    keys.chain(file_keys)
+    t.keys
+        .split(", ")
         .find(|k| k.to_lowercase().contains(q) || crate::i18n::tr(k).to_lowercase().contains(q))
 }
 
@@ -163,28 +141,20 @@ pub fn visible(st: &State) -> Vec<&'static Tab> {
             .collect();
     }
     tabs()
-        .chain(crate::about::TABS)
         .filter(|t| search_hit(t, &q).is_some())
         .collect()
 }
 
 /// вкладка по ключу (из IPC)
 pub fn find(id: &str) -> Option<&'static Tab> {
-    // вкладки, что влились в другие: старые имена из биндов и скриптов работают
-    let id = match id {
-        "ovm" => "media",
-        "osd" => "notif",
-        "backups" => "config",
-        _ => id,
-    };
-    tabs().chain(crate::about::TABS).find(|t| t.id == id)
+    // вкладка, что влилась в другую: старое имя из биндов и скриптов работает
+    let id = if id == "ovm" { "media" } else { id };
+    tabs().find(|t| t.id == id)
 }
 
 /// где рисовать содержимое (видимая часть) — общее для рисования и колеса
-fn body_rect(w: i32, h: i32, stab: &str) -> R {
-    // над вкладками «о шелле» — полоса корешков, она не листается
-    let top = if crate::about::has(stab) { crate::about::STRIP_H } else { 0 };
-    R::new(1 + SIDE_W + 20, 48 + top, w - SIDE_W - 1 - 48, h - 64 - top)
+fn body_rect(w: i32, h: i32) -> R {
+    R::new(1 + SIDE_W + 20, 48, w - SIDE_W - 1 - 48, h - 64)
 }
 
 fn side_rect(h: i32) -> R {
@@ -194,13 +164,10 @@ fn side_rect(h: i32) -> R {
 /// поле поиска над списком вкладок
 const SEARCH_H: i32 = 42;
 
-/// кнопка «о шелле» под списком
-const NEWS_H: i32 = 38;
-
 /// список вкладок под полем поиска (листается)
 fn list_rect(h: i32) -> R {
     let s = side_rect(h);
-    R::new(s.x, s.y + SEARCH_H, s.w, s.h - SEARCH_H - NEWS_H)
+    R::new(s.x, s.y + SEARCH_H, s.w, s.h - SEARCH_H)
 }
 
 /// прокрутка открытой вкладки (сдвиг запомнен для неё; другая вкладка начинается сверху)
@@ -230,7 +197,7 @@ pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
 }
 
 /// вкладки с красным значком «эксперимент»
-pub(crate) const EXPERIMENTAL: &[&str] = &["flow", "config", "plugins", "sound"];
+pub(crate) const EXPERIMENTAL: &[&str] = &["flow", "plugins"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
 const ALERT: C = C(0xffd21a31);
 const WHITE: C = C(0xffffffff);
@@ -319,10 +286,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         }
         y += 8;
     }
-    // «о шелле» стоит под списком своей кнопкой, но поиск находит и её вкладки
-    let found = [("о шелле", crate::about::TABS)];
-    let extra = if q.is_empty() { &[][..] } else { &found[..] };
-    for (gname, tabs) in GROUPS.iter().chain(extra) {
+    for (gname, tabs) in GROUPS {
         let hits: Vec<(&Tab, &str)> = tabs
             .iter()
             .filter(|t| tab_on(t.id))
@@ -410,12 +374,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         side_full,
         st.stab_scroll.get(),
     );
-    // «о шелле» — под списком, отделена чертой
-    let nb = R::new(side.x, list.bottom(), side.w, NEWS_H);
-    ui.cv.fill(R::new(nb.x, nb.y, nb.w, 1), t.border);
-    crate::about::side_button(ui, st, R::new(nb.x + 8, nb.y + 6, nb.w - 16, ROW_H));
     // содержимое: фон-зона для колеса, вкладка со сдвигом, полоса прокрутки справа
-    let body = body_rect(w, h, st.stab);
+    let body = body_rect(w, h);
     let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
     let flash = st.flash.filter(|_| crate::news::flashing(st)).map(|f| f.0);
     let focus = st.search_focus.and_then(|f| f.entry(st).map(|e| (f, e)));
@@ -459,9 +419,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         Act::SScroll,
         Cur::Default,
     );
-    if crate::about::has(st.stab) {
-        alert = alert.or(crate::about::strip(ui, st, R::new(body.x, 42, body.w, 0)));
-    }
     ui.cv
         .push_clip(R::new(body.x - 4, body.y - 4, body.w + 8, body.h + 8));
     ui.cv.reach = i32::MIN;
@@ -512,7 +469,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             "Экспериментальная функция. Об ошибках сообщать на GitHub",
             "Experimental feature. Report bugs on GitHub",
         );
-        // справа от значка; у вкладок «о шелле» места там нет — под ним
+        // справа от значка, а нет места — под ним
         let tw = ui.f.width(PX, s) + 18;
         let r = if m.right() + 8 + tw <= w {
             R::new(m.right() + 8, m.cy() - 12, tw, 24)
@@ -615,7 +572,6 @@ impl App {
         self.st.field_focus = None;
         self.st.drop = None;
         // окошки поверх вкладки закрываются вместе с окном; вкладка, зона и прокрутка остаются
-        self.st.bar_ed.gear = None;
         self.st.bar_ed.add = None;
         self.st.isl_ed.gear = None;
         self.st.isl_ed.add = false;
@@ -632,7 +588,7 @@ impl App {
         let view = if self.st.set_new {
             crate::setnew::body_rect(w, h).h
         } else {
-            body_rect(w, h, self.st.stab).h
+            body_rect(w, h).h
         };
         let max = (self.st.sscroll_h.get() - view).max(0);
         if max == 0 || !self.st.set_new && find(self.st.stab).is_some_and(|t| t.own_scroll) {
@@ -940,7 +896,7 @@ impl App {
                     return;
                 }
                 _ => {
-                    if let Some(act) = crate::notif_settings::key_action(&self.st.set, f, e.keysym) {
+                    if let Some(act) = crate::notifnew::key_action(&self.st.set, f, e.keysym) {
                         self.settings_click(&act);
                         return;
                     }
@@ -981,7 +937,7 @@ impl App {
             // листать вкладку: страница, начало, конец
             Keysym::Page_Down | Keysym::Page_Up => {
                 let (w, h) = self.settings_size();
-                let page = (body_rect(w, h, self.st.stab).h - 40) / WHEEL;
+                let page = (body_rect(w, h).h - 40) / WHEEL;
                 self.settings_scroll(if e.keysym == Keysym::Page_Down {
                     page
                 } else {
@@ -1018,7 +974,7 @@ mod umbriel_window_tests {
             let (w, h) = umbriel_window_size(output, reserved);
             assert_eq!((w, h), expected);
             assert!(w < output.0 - reserved.0 && h < output.1 - reserved.1);
-            assert!(body_rect(w, h, "news").h > WHEEL && list_rect(h).h > WHEEL);
+            assert!(body_rect(w, h).h > WHEEL && list_rect(h).h > WHEEL);
         }
         assert_eq!(umbriel_window_size((1920, 1080), (0, 32)), SIZE);
     }
@@ -1029,24 +985,46 @@ mod merged_tab_tests {
     use super::*;
 
     #[test]
-    fn about_page_tabs_open_by_name_and_are_not_in_the_list() {
-        for id in ["about", "update", "news", "config"] {
-            assert_eq!(find(id).map(|t| t.id), Some(id));
-            assert!(tabs().all(|t| t.id != id));
-        }
-        assert!(crate::about::TABS.iter().any(|t| search_hit(t, "бэкап").is_some()));
+    fn old_names_open_the_tab_they_moved_to() {
+        assert_eq!(find("ovm").map(|t| t.id), Some("media"));
+        assert!(tabs().all(|t| t.id != "ovm"));
     }
 
+    /// целиком перенесённого в прежнем окне нет: видно, что ещё осталось
     #[test]
-    fn old_names_open_the_tab_they_moved_to() {
-        for (old, new, word) in [
-            ("ovm", "media", "плеер в обзоре"),
-            ("osd", "notif", "caps lock"),
-            ("backups", "config", "бэкап"),
-        ] {
-            assert_eq!(find(old).map(|t| t.id), Some(new));
-            assert!(tabs().all(|t| t.id != old));
-            assert!(tabs().chain(crate::about::TABS).any(|t| t.id == new && search_hit(t, word).is_some()), "{word}");
+    fn moved_tabs_are_gone_from_the_old_window() {
+        for id in ["color", "look", "wall", "bar", "dock", "desk", "notif", "sound", "launcher", "clipboard", "snap",
+            "about", "update", "news", "config", "debug"] {
+            assert!(find(id).is_none(), "{id}");
+            assert!(crate::setnew::TABS.iter().chain(crate::setnew::ABOUT).any(|t| t.id == id), "{id}");
+        }
+    }
+
+    /// в списке прежнего окна — только то, что осталось перенести, и каждая вкладка рисуется
+    #[test]
+    fn leftovers() {
+        let mut st = State::new(Default::default(), crate::wm::Wm::default());
+        for tb in tabs() {
+            st.stab = tb.id;
+            let (w, h) = SIZE;
+            let mut px = vec![0; (w * h) as usize];
+            let mut f = crate::font::Fonts::new();
+            let mut icons = crate::icons::Icons::new("hicolor");
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut icons, t: st.t,
+                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            draw(&mut ui, &st, w, h);
+            for t in tabs() {
+                assert!(ui.zones.iter().any(|z| z.act == Act::STab(t.id)), "{}", t.id);
+            }
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                    let p = px[(y as i32 * w + x as i32) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
+                });
+                img.save(format!("{dir}/old-{}.png", tb.id)).unwrap();
+            }
         }
     }
 }
