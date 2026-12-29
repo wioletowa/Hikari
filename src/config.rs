@@ -223,14 +223,6 @@ impl Widget {
     }
 }
 
-/// своё окно «картинка в картинке», пойманное прицелом (pip.rs)
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default, rename_all = "camelCase")]
-pub struct PipWin {
-    pub app_id: String,
-    pub title: String,
-}
-
 /// плитка раскрытого островка: что, где и сколько клеток занимает
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -666,8 +658,6 @@ pub struct Settings {
     /// копия настроек раз в сутки (backups.rs) и сколько хранить суточных
     pub backup_daily: bool,
     pub backup_keep: u32,
-    /// приватность: приложения (app-id), спрятанные из трансляции экрана (hide.rs)
-    pub hide_apps: Vec<String>,
     /// рабочий стол (desk.rs): значки файлов из папки стола, их размер, скрытые файлы
     pub desk: bool,
     pub desk_size: i32,
@@ -716,8 +706,6 @@ pub struct Settings {
     pub shelf_quality: String,
     /// куда складывать картинки, брошенные из браузера; пусто — «Загрузки»
     pub shelf_dir: String,
-    /// свои окна PiP, пойманные прицелом: app-id и заголовок
-    pub pip_windows: Vec<PipWin>,
     /// эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или "off" (#13)
     pub media_viz: String,
     /// свои имена звуковых устройств: имя PipeWire (`pactl list sinks`) → как показывать
@@ -810,7 +798,6 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("privacy_mic", "микрофон занят"),
     ("privacy_screen", "показ экрана"),
     ("privacy_cam", "камера занята"),
-    ("privacy_hidden", "скрытые окна"),
     ("cast", "цель трансляции"),
     ("clock", "часы"),
     ("jobs", "задачи"),
@@ -1124,7 +1111,6 @@ impl Default for Settings {
             bt_connect_on: true,
             backup_daily: true,
             backup_keep: 7,
-            hide_apps: vec![],
             desk: true,
             desk_size: 56,
             desk_hidden: false,
@@ -1153,7 +1139,6 @@ impl Default for Settings {
             shelf_hover: false,
             shelf_quality: "mid".into(),
             shelf_dir: String::new(),
-            pip_windows: vec![],
             media_viz: "bars".into(),
             audio_names: Default::default(),
             audio_routes: Default::default(),

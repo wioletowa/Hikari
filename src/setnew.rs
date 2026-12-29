@@ -26,7 +26,7 @@ pub const TABS: &[Tab] = &[
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
-    tab("sound", "звук", "faders", crate::soundnew::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth, плееры, обложки из сети, умная пауза, продолжить прошлый, картинка в картинке, на всех рабочих столах, поймать окно"),
+    tab("sound", "звук", "faders", crate::soundnew::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth, плееры, обложки из сети, умная пауза, продолжить прошлый, картинка в картинке, на всех рабочих столах"),
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
@@ -1739,7 +1739,7 @@ mod tests {
                 }
                 for a in [Act::Drop("record_quality"), Act::Drop("record_format"), Act::Drop("record_size"), Act::SBool("record_cursor"),
                     Act::SBool("record_remember"), Act::SCycle("record_dir_choose")] {
-                    assert_eq!(z.contains(&a), crate::features::NIRI, "{a:?}");
+                    assert_eq!(z.contains(&a), crate::features::RECORD, "{a:?}");
                 }
             }
         }
@@ -1782,7 +1782,6 @@ mod tests {
         st.sound.page = "players";
         st.set.smart_pause = true;
         st.set.pip_follow = true;
-        st.set.pip_windows = vec![crate::config::PipWin { app_id: "mpv".into(), ..Default::default() }];
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
@@ -1791,7 +1790,7 @@ mod tests {
                 assert!(["media_art_net", "smart_pause"].iter().all(|k| z.contains(&Act::SBool(k))));
                 assert!(z.iter().any(|a| matches!(a, Act::SSlider("smart_pause_delay", ..))));
                 if h > 420 {
-                    assert!([Act::SBool("pip_follow"), Act::SCycle("pip_pick"), Act::SPipForget(0)].iter().all(|a| z.contains(a)));
+                    assert!(z.contains(&Act::SBool("pip_follow")));
                 }
             }
         }

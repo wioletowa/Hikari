@@ -335,10 +335,6 @@ pub enum Msg {
     EmojiCopy(&'static str),
     /// значки папок перекрашены (recolor.rs): кеш значков — заново
     IconsRecolored,
-    /// прицелом niri выбрали окно: app-id (hide.rs)
-    HidePicked(String),
-    /// прицелом выбрали окно PiP: app-id и заголовок (pip.rs)
-    PipPicked(String, String),
     /// буфер обмена (clipwatch.rs): скопировали, опустел, нить умерла
     Clip(crate::clipwatch::Event),
     /// превью для карточек буфера: номер открытия, ключ, картинка; файл: путь, что о нём, миниатюра
@@ -442,6 +438,9 @@ pub struct State {
     pub news_all: bool,
     pub news_kind: Option<crate::news::Kind>,
     pub news_ask: Option<&'static str>,
+    /// окна «картинка в картинке», уже закреплённые на всех столах
+    #[cfg(feature = "umbriel")]
+    pub pip_pinned: Vec<u64>,
     /// подсветка настройки после перехода по ссылке: ключ и когда началась
     pub flash: Option<(&'static str, std::time::Instant)>,
     /// найти подсвеченную строку и долистать до неё (следующий кадр); куда долистали
@@ -979,6 +978,8 @@ impl State {
             news_all: false,
             news_kind: None,
             news_ask: None,
+            #[cfg(feature = "umbriel")]
+            pip_pinned: vec![],
             flash: None,
             flash_seek: Default::default(),
             flash_off: Default::default(),
@@ -1419,9 +1420,6 @@ pub fn run() {
     net::spawn_bt(tx.clone());
     crate::profiles::spawn_watch(tx.clone());
     app.sleep_ack = Some(crate::sleep::spawn(tx.clone()));
-    if crate::features::PRIVACY {
-        app.hide_init();
-    }
     crate::leds::spawn(tx.clone());
     crate::camera::spawn(tx.clone());
     app.write_palette();

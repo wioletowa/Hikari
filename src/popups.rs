@@ -26,7 +26,6 @@ pub const KINDS: &[&str] = &[
     "weather",
     "calc",
     "clock",
-    "hidden",
     "jobs",
     crate::screen_time_ui::KIND,
 ];
@@ -119,10 +118,6 @@ fn base_size(kind: &str, st: &State) -> (i32, i32) {
             },
         ),
         "fan" => (crate::fan::SIZE.0 + 38, crate::fan::SIZE.1 + 30),
-        "hidden" => {
-            let (w, h) = crate::hide::size(st);
-            (w + 38, h + 30)
-        }
         _ => (300, 200),
     }
 }
@@ -166,7 +161,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "calc" => crate::calc::draw(ui, st, body),
         "clock" => crate::watch::draw(ui, st, body),
         "fan" => crate::fan::draw(ui, st, body),
-        "hidden" => crate::hide::draw(ui, st, body),
         "jobs" => crate::jobs::draw(ui, st, body),
         "flow" => flow_quick(ui, st, body),
         _ => {}

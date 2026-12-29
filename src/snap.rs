@@ -981,7 +981,7 @@ impl App {
             .copied()
         {
             // окно в фокусе сразу, без оверлея (как screenshot-window)
-            Some("window") if crate::features::NIRI => self.window_shot(None),
+            Some("window") if crate::features::WINDOWS => self.window_shot(None),
             Some("window") => self.snap_start(Mode::Window, delay, false),
             Some("screen") => self.snap_start(Mode::Screen, delay, true),
             _ => self.snap_start(Mode::Area, delay, false),
@@ -1384,7 +1384,7 @@ impl App {
                     let m = if a == "more" { Menu::Colors } else { Menu::Extra };
                     sn.menu = if sn.menu == Some(m) { None } else { Some(m) };
                 }
-                "rec-fps" if !sn.busy && sn.mode != Mode::Window && crate::features::NIRI => {
+                "rec-fps" if !sn.busy && sn.mode != Mode::Window && crate::features::RECORD => {
                     sn.record_fps = if sn.record_fps == 60 { 30 } else { 60 };
                     sn.record_error = None;
                 }

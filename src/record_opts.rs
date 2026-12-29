@@ -252,7 +252,7 @@ fn pick_dir(start: &Path) -> Result<Option<String>, PickError> {
 
 impl App {
     pub fn record_choose_dir(&mut self) {
-        if self.st.record_dir_picking || !crate::features::NIRI {
+        if self.st.record_dir_picking || !crate::features::RECORD {
             return;
         }
         self.st.record_dir_picking = true;

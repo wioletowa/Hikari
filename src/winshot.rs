@@ -5,12 +5,17 @@
 // niri по умолчанию: без неё снимок не похож на окно. Всё считается в пикселях снимка (HiDPI).
 //
 // Конфиг читается маленьким разбором KDL (узлы, аргументы, свойства, блоки, комментарии,
-// include): только то, что нужно — layout { border focus-ring shadow } и window-rule (match /
+// include). Под umbriel окно целиком отдаёт сам компоновщик (wincap.rs), украшения — из его
+// настроек. Из KDL берётся только то, что нужно — layout { border focus-ring shadow } и window-rule (match /
 // exclude по app-id и title, geometry-corner-radius и те же три блока).
 
 use crate::app::{App, Msg};
 use crate::gfx::{Img, R};
-use std::path::{Path, PathBuf};
+#[cfg(not(feature = "umbriel"))]
+use std::path::Path;
+#[cfg(not(feature = "umbriel"))]
+use std::path::PathBuf;
+#[cfg(not(feature = "umbriel"))]
 use std::time::{Duration, Instant};
 
 pub struct Win {
@@ -31,10 +36,12 @@ fn win_of(v: &serde_json::Value) -> Option<Win> {
 }
 
 /// окно в фокусе niri
+#[cfg(not(feature = "umbriel"))]
 pub fn focused() -> Option<Win> {
     win_of(&crate::snapniri::request("FocusedWindow"))
 }
 
+#[cfg(not(feature = "umbriel"))]
 fn by_id(id: u64) -> Option<Win> {
     crate::snapniri::request("Windows")
         .as_array()?
@@ -298,6 +305,7 @@ pub(crate) fn parse(src: &str) -> Vec<Node> {
 }
 
 /// узлы файла с раскрытыми include (на их месте, как у niri: позже — сильнее)
+#[cfg(not(feature = "umbriel"))]
 fn load(p: &Path, depth: u32) -> Vec<Node> {
     let Ok(src) = std::fs::read_to_string(p) else {
         return vec![];
@@ -496,6 +504,29 @@ impl Deco {
         d
     }
 
+    /// украшения umbriel: рамка, углы и тень из действующих настроек
+    #[cfg(feature = "umbriel")]
+    pub fn load(_: &Win) -> Deco {
+        use crate::wm::backend::config_get;
+        let num = |k: &str| config_get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+        let color = |k: &str| config_get(k).and_then(|v| rgba(v.as_str()?));
+        let mut d = Deco::default();
+        d.ring.on = false;
+        let width = num("appearance.border_width").unwrap_or(2.0);
+        d.border = Line {
+            on: width > 0.0,
+            width,
+            color: color("colors.border.focused").unwrap_or(d.border.color),
+            grad: None,
+        };
+        // у umbriel радиус — по наружному краю рамки, здесь — самого окна
+        d.radius = (num("appearance.corner_radius").unwrap_or(10.0) - width).max(0.0);
+        // его тень мала для снимка: размер — как у niri по умолчанию, цвет — его
+        d.shadow.color = color("colors.shadow").unwrap_or(d.shadow.color);
+        d
+    }
+
+    #[cfg(not(feature = "umbriel"))]
     pub fn load(w: &Win) -> Deco {
         let p = std::env::var_os("NIRI_CONFIG")
             .map(PathBuf::from)
@@ -607,8 +638,20 @@ pub fn compose(win: &image::RgbaImage, d: &Deco, k: f32) -> image::RgbaImage {
 }
 
 // ── снимок ─────────────────────────────────────────────────────────────────
+/// окно в фокусе целиком, даже перекрытое или ушедшее за край
+#[cfg(feature = "umbriel")]
+pub fn capture(id: Option<u64>, pointer: bool) -> Result<Vec<u8>, String> {
+    let (sid, win) = crate::wm::backend::shot_target(id)
+        .ok_or_else(|| crate::tf!("нет окна в фокусе", "no focused window"))?;
+    let img = crate::wincap::window(&sid, pointer)
+        .ok_or_else(|| crate::tf!("umbriel не отдал окно", "umbriel did not give the window"))?;
+    let k = if win.w > 0.0 { img.width() as f32 / win.w as f32 } else { 1.0 };
+    finish(&img, &win, k)
+}
+
 /// окно id (или в фокусе) с украшениями через niri screenshot-window — PNG (запасной путь: niri
 /// показывает своё уведомление). pointer — курсор на снимке (niri кладёт его, только если он над окном)
+#[cfg(not(feature = "umbriel"))]
 pub fn capture(id: Option<u64>, pointer: bool) -> Result<Vec<u8>, String> {
     let win = id
         .and_then(by_id)
@@ -672,7 +715,8 @@ impl App {
     /// снимка своего монитора (capture.rs → window_cut), иначе — через niri
     pub fn window_shot(&mut self, id: Option<u64>) {
         if !self.capture_allowed() { return; }
-        let Some(v) = visible(id) else {
+        let seen = if crate::features::UMBRIEL { None } else { visible(id) };
+        let Some(v) = seen else {
             return self.window_send(Source::Niri(id));
         };
         let out = v.out.clone();
@@ -710,7 +754,7 @@ impl App {
         let (dir, name) = crate::snap::target(&self.st.set);
         // niri о своём снимке окна уже сообщает сам («Screenshot captured») — второе не нужно;
         // об ошибке шелл скажет всё равно (on_snap_done)
-        let notify = self.st.set.shot_notify && !matches!(src, Source::Niri(_));
+        let notify = self.st.set.shot_notify && (crate::features::UMBRIEL || !matches!(src, Source::Niri(_)));
         let pointer = self.st.set.shot_pointer;
         self.st.snap_wait = false;
         let guard = self.st.window_capture.clone();

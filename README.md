@@ -46,7 +46,6 @@ Telegram, Firefox, Ghostty и другие.
 | `--weather` | эффекты обоев: погода, часы за объектом (нужен onnxruntime) |
 | `--wallhaven` | поиск и загрузка обоев с wallhaven.cc |
 | `--recolor` | значки папок цвета акцента (Papirus, Neuwaita) |
-| `--privacy` | приватность окон при показе экрана (niri, umbriel) |
 | `--fan` | вентилятор ThinkPad через thfn-gtk, в `--all` не входит |
 
 ## Установка

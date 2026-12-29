@@ -25,8 +25,13 @@ pub fn users(st: &State, kind: &str) -> Vec<String> {
                 .casts
                 .iter()
                 .filter_map(|c| c.pid)
-                .filter_map(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).ok())
-                .map(|s| s.trim().to_string())
+                .filter_map(|p| {
+                    if ours(p) {
+                        return Some("hikari".into());
+                    }
+                    let s = std::fs::read_to_string(format!("/proc/{p}/comm")).ok()?;
+                    Some(s.trim().to_string())
+                })
                 .collect();
             if named.is_empty() {
                 vec![crate::i18n::tr("через портал").to_string()]
@@ -35,6 +40,13 @@ pub fn users(st: &State, kind: &str) -> Vec<String> {
             }
         }
     }
+}
+
+/// своя запись экрана: поток читает дочерний gst-launch
+fn ours(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|s| {
+        s.lines().find_map(|l| l.strip_prefix("PPid:")).and_then(|p| p.trim().parse().ok()) == Some(std::process::id())
+    })
 }
 
 fn title(kind: &str) -> &'static str {

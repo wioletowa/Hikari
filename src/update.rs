@@ -39,7 +39,6 @@ pub const MODS: &[(&str, &str)] = &[
     ("desktop", "значки на столе"),
     ("weather", "эффекты обоев"),
     ("wallhaven", "Wallhaven"),
-    ("privacy", "приватность окон"),
     ("recolor", "цвет папок"),
     ("fan", "вентилятор"),
 ];
@@ -61,7 +60,6 @@ fn built_mods() -> Vec<&'static str> {
         ("desktop", cfg!(feature = "desktop")),
         ("weather", cfg!(feature = "weather")),
         ("wallhaven", cfg!(feature = "wallhaven")),
-        ("privacy", cfg!(feature = "privacy")),
         ("recolor", cfg!(feature = "recolor")),
         ("fan", cfg!(feature = "fan")),
     ]

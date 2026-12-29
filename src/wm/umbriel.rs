@@ -1,11 +1,14 @@
 // umbriel по IPC-сокету ($UMBRIEL_SOCKET): запрос — строка JSON {"cmd": …}, ответ — {"ok": …} или
 // {"err": …}. Поток событий (`subscribe`) шлёт каждый раз весь список: окна, столы, раскладки,
-// обзор, цель трансляции — как у sway и Hyprland, только сразу готовым срезом.
+// обзор, цель изменяемого показа — как у sway и Hyprland, только сразу готовым срезом.
 //
 // id окна у umbriel — 32 hex-знака, стола — «ws-N»: шелл держит их числами (первые 16 hex-знаков
 // и N), а для действий помнит строку. Свёрнутое окно — родное свёрнутое umbriel: он сворачивает
 // только плавающие, поэтому плитку сначала делаем плавающей, а при возврате — обратно плиткой.
 // Действия «окно на стол» umbriel делает только с окном в фокусе: сперва фокус, потом перенос.
+
+#[path = "umbriel_cast.rs"]
+mod cast;
 
 use super::{Cast, CastTarget, Do, Ev, Kb, Layout, Win, Wm, Ws};
 use serde_json::{json, Value};
@@ -35,9 +38,12 @@ pub enum Raw {
     },
     Kb(Vec<String>, usize),
     Overview(bool),
-    /// цель трансляции; None — трансляции нет
+    /// показ с изменяемой целью; None — такого нет
     Cast(Option<(u64, CastTarget)>),
-    CastUnknown,
+    /// все показы экрана (umbriel_cast.rs); None — неизвестно
+    Shares(Option<cast::Shares>),
+    /// связь с umbriel оборвалась
+    Gone,
 }
 
 /// что нужно нити действий: строковые id и свежие мелочи состояния
@@ -48,6 +54,10 @@ struct Shared {
     /// стол: номер, монитор, активен, в фокусе
     ws: HashMap<u64, (u32, String, bool, bool)>,
     kb: (usize, usize),
+    /// плитка: колонка и одна ли она в ней
+    cols: HashMap<u64, (u32, bool)>,
+    /// свёрнутые плитки: в какую колонку вернуть
+    back: HashMap<u64, u32>,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -463,6 +473,19 @@ impl Wm {
 
 /// нить: читает поток событий, при обрыве переподключается
 pub(super) fn spawn_stream(focus: Weak<Mutex<FocusPolicy>>, send: impl Fn(Raw) + Send + 'static) {
+    let to = std::sync::Arc::new(Mutex::new(send));
+    let send = {
+        let to = to.clone();
+        move |r| to.lock().unwrap_or_else(|e| e.into_inner())(r)
+    };
+    let alive = focus.clone();
+    std::thread::Builder::new()
+        .name("umbriel-shares".into())
+        .spawn(move || cast::watch(
+            || alive.strong_count() != 0,
+            |s| to.lock().unwrap_or_else(|e| e.into_inner())(Raw::Shares(s)),
+        ))
+        .ok();
     std::thread::Builder::new()
         .name("umbriel-events".into())
         .spawn(move || while focus.strong_count() != 0 {
@@ -551,6 +574,14 @@ pub(super) fn spawn_stream(focus: Weak<Mutex<FocusPolicy>>, send: impl Fn(Raw) +
                                 let wins: Vec<Win> = arr.iter().map(parse_win).collect();
                                 let minimized: Vec<u64> = arr.iter().zip(&wins).filter(|(v, _)| v["minimized"] == true).map(|(_, w)| w.id).collect();
                                 shared(|s| {
+                                    s.cols = wins
+                                        .iter()
+                                        .filter_map(|w| {
+                                            let col = w.layout.col?.0;
+                                            let alone = wins.iter().filter(|o| o.ws == w.ws && o.layout.col.is_some_and(|c| c.0 == col)).count() == 1;
+                                            Some((w.id, (col, alone)))
+                                        })
+                                        .collect();
                                     s.wins = arr.iter().zip(&wins).map(|(v, w)| (w.id, (v["id"].as_str().unwrap_or("").to_string(), w.ws, w.floating, w.focused))).collect();
                                 });
                                 let key: Vec<Key> = wins.iter().map(|w| (w.id, w.title.clone(), w.app_id.clone(), w.ws, w.floating, w.focused, w.urgent, minimized.contains(&w.id))).collect();
@@ -575,12 +606,11 @@ pub(super) fn spawn_stream(focus: Weak<Mutex<FocusPolicy>>, send: impl Fn(Raw) +
                             }
                             "overview" => Raw::Overview(d["open"].as_bool().unwrap_or(false)),
                             "screencast" if d["kind"].is_string() => Raw::Cast(parse_cast(d)),
-                            "screencast" => Raw::CastUnknown,
                             _ => continue,
                         };
                         send(raw);
                     }
-                    send(Raw::CastUnknown);
+                    send(Raw::Gone);
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
@@ -693,13 +723,6 @@ pub fn set_cursor(theme: &str, size: i32) {
     write_include("hikari-cursor.toml", &format!("# hikari: cursor theme from the shell; rewritten on every change\n[input.cursor]\ntheme = {}\nsize = {size}\n", toml_str(theme)));
 }
 
-/// app-id окна в фокусе — для «скрыть из трансляции» (прицела, как у niri, у umbriel нет)
-pub fn focused_app() -> Option<String> {
-    query("focused-window")
-        .and_then(|w| w["app_id"].as_str().map(String::from))
-        .filter(|a| !a.is_empty())
-}
-
 // ── действия ────────────────────────────────────────────────────────────────
 
 fn focus(sid: &str) {
@@ -714,6 +737,27 @@ fn ws_ref(idx: u32, output: &str) -> Value {
 /// стол в фокусе: номер и монитор
 fn focused_ws() -> Option<(u32, String)> {
     shared(|s| s.ws.values().find(|w| w.3).map(|w| (w.0, w.1.clone())))
+}
+
+/// окно для снимка: строковый id и что о нём нужно знать
+pub fn shot_target(id: Option<u64>) -> Option<(String, crate::winshot::Win)> {
+    let all = query("windows")?;
+    let v = all.as_array()?.iter().find(|w| match id {
+        Some(id) => w["id"].as_str().map(win_num) == Some(id),
+        None => w["active"] == true,
+    })?;
+    let w = parse_win(v);
+    Some((
+        v["id"].as_str()?.to_string(),
+        crate::winshot::Win { id: w.id, app_id: w.app_id, title: w.title, w: w.layout.size.0 },
+    ))
+}
+
+/// колонка окна сейчас
+fn column_of(sid: &str) -> Option<u32> {
+    let all = query("windows")?;
+    let w = all.as_array()?.iter().find(|w| w["id"] == sid)?;
+    parse_win(w).layout.col.map(|c| c.0)
 }
 
 /// действие шелла — действиями umbriel (зовётся из нити действий)
@@ -747,14 +791,17 @@ pub fn exec(a: &Do) {
         ),
         Do::MoveToWs(id, ws) => {
             let Some(s) = sid(id) else { return };
-            // переносит только окно в фокусе; потом — обратно на стол, где были
+            // переносит только окно в фокусе; потом — обратно к окну и столу, где были
             let back = focused_ws();
+            let was = shared(|x| x.wins.values().find(|w| w.3).map(|w| w.0.clone())).filter(|w| *w != s);
             focus(&s);
             action(
                 "window-move-to-workspace-silent",
                 ws_ref(ws.idx, &ws.output),
             );
-            if let Some((idx, out)) = back {
+            if let Some(w) = was {
+                focus(&w);
+            } else if let Some((idx, out)) = back {
                 if focused_ws().is_none_or(|f| f != (idx, out.clone())) {
                     action("workspace-switch", ws_ref(idx, &out));
                 }
@@ -764,6 +811,10 @@ pub fn exec(a: &Do) {
             let Some(s) = sid(id) else { return };
             let floating = shared(|x| x.wins.get(id).map(|w| w.2)).unwrap_or(false);
             if !floating {
+                shared(|x| match x.cols.get(id).copied() {
+                    Some((col, true)) => x.back.insert(*id, col),
+                    _ => x.back.remove(id),
+                });
                 action("window-toggle-floating", json!({"window": s}));
             }
             action("window-minimize", json!({"window": s}));
@@ -779,6 +830,15 @@ pub fn exec(a: &Do) {
             if let Some(ws) = ws {
                 if at != Some(ws.id) {
                     action("window-move-to-workspace", ws_ref(ws.idx, &ws.output));
+                    return;
+                }
+            }
+            // плитка встала рядом с соседом: вернуть её в свою колонку
+            let back = shared(|x| x.back.remove(id)).filter(|_| !*floating);
+            if let (Some(to), Some(now)) = (back, column_of(&s)) {
+                let dir = if to < now { "column-move-left" } else { "column-move-right" };
+                for _ in 0..to.abs_diff(now).min(32) {
+                    action(dir, json!({}));
                 }
             }
         }
@@ -830,6 +890,22 @@ pub fn exec(a: &Do) {
         Do::Quit => action("session-quit", json!({"skip_confirmation": true})),
         Do::MonitorsOff => action("dpms-off", json!({})),
         Do::MonitorsOn => action("dpms-on", json!({})),
+        // закреплено — видно на всех столах монитора; у umbriel это переключатель окна в фокусе
+        Do::Pin(id) => {
+            let Some(s) = sid(id) else { return };
+            let pinned = query("windows").is_some_and(|v| {
+                v.as_array().is_some_and(|a| a.iter().any(|w| w["id"] == s.as_str() && w["pinned"] == true))
+            });
+            if pinned {
+                return;
+            }
+            let was = shared(|x| x.wins.values().find(|w| w.3).map(|w| w.0.clone())).filter(|w| *w != s);
+            focus(&s);
+            action("window-toggle-pinned", json!({}));
+            if let Some(w) = was {
+                focus(&w);
+            }
+        }
         Do::CloseOverview => action("overview-close", json!({})),
     }
 }
@@ -839,6 +915,26 @@ pub fn exec(a: &Do) {
 static WAS_MIN: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 
 impl Wm {
+    /// показы экрана: все — от PipeWire, цель изменяемого — от самого umbriel
+    fn casts_sync(&mut self) {
+        self.cast_known = self.shares.is_some();
+        self.casts = self
+            .shares
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, pid)| Cast { id: i as u64, pid: *pid, target: CastTarget::Nothing, dynamic: false })
+            .collect();
+        if let Some((id, target)) = &self.cast_target {
+            if self.casts.is_empty() {
+                self.casts.push(Cast::default());
+            }
+            let c = &mut self.casts[0];
+            (c.id, c.target, c.dynamic) = (*id, target.clone(), true);
+        }
+        self.casting = !self.casts.is_empty();
+    }
+
     // ── поток событий ───────────────────────────────────────────────────────
     pub fn handle(&mut self, r: Raw) -> Vec<Ev> {
         let mut out = vec![Ev::Changed];
@@ -848,6 +944,7 @@ impl Wm {
             } => {
                 let first = !self.synced;
                 self.synced = true;
+                self.windows_ready = true;
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs_f64())
@@ -921,20 +1018,18 @@ impl Wm {
                 self.kb_idx = idx;
             }
             Raw::Overview(open) => self.overview = open,
-            Raw::CastUnknown => self.cast_known = false,
+            Raw::Gone => {
+                self.windows_ready = false;
+                self.cast_target = None;
+                self.casts_sync();
+            }
             Raw::Cast(c) => {
-                self.cast_known = true;
-                self.casts = c
-                    .map(|(id, target)| {
-                        vec![Cast {
-                            id,
-                            pid: None,
-                            target,
-                            dynamic: true,
-                        }]
-                    })
-                    .unwrap_or_default();
-                self.casting = !self.casts.is_empty();
+                self.cast_target = c;
+                self.casts_sync();
+            }
+            Raw::Shares(s) => {
+                self.shares = s;
+                self.casts_sync();
             }
         }
         out
@@ -1227,5 +1322,52 @@ mod tests {
             none.ends_with("[include.optional]\nfiles = [\"a.toml\"]\n"),
             "{none}"
         );
+    }
+
+    /// Против отдельного umbriel с тремя плитками на одном столе (UMBRIEL_SOCKET=… cargo test … live_windows
+    /// -- --ignored). Настоящий сеанс — сокет в /run/user — не трогает.
+    #[test]
+    #[ignore]
+    fn live_windows_keep_their_place_and_focus() {
+        let sock = std::env::var("UMBRIEL_SOCKET").unwrap_or_default();
+        assert!(!sock.is_empty() && !sock.starts_with("/run/user/"), "только отдельный umbriel");
+        let mut wm = Wm::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        wm.watch(move |r| {
+            let _ = tx.send(r);
+        });
+        let settle = |wm: &mut Wm| {
+            while let Ok(r) = rx.recv_timeout(Duration::from_millis(1200)) {
+                wm.handle(r);
+            }
+        };
+        settle(&mut wm);
+        assert!(wm.windows_ready && wm.cast_known);
+        let cols = |wm: &Wm| {
+            let mut v: Vec<_> = wm.wins.iter().filter_map(|w| Some((w.layout.col?.0, w.id))).collect();
+            v.sort_unstable();
+            v
+        };
+        let before = cols(&wm);
+        assert_eq!(before.len(), 3, "нужны три плитки");
+        let mid = before[1].1;
+        wm.act(Do::Minimize { id: mid, last: 0 });
+        settle(&mut wm);
+        assert_eq!(cols(&wm).len(), 2);
+        let ws = wm.ws.iter().find(|w| w.focused).cloned();
+        wm.act(Do::Restore { id: mid, ws, floating: false });
+        settle(&mut wm);
+        assert_eq!(cols(&wm), before, "плитка вернулась в свою колонку");
+
+        // чужое окно уходит на другой стол, а фокус и стол — на месте
+        wm.act(Do::Focus(before[0].1));
+        settle(&mut wm);
+        let here = wm.ws.iter().find(|w| w.focused).cloned().unwrap();
+        let there = Ws { idx: here.idx + 1, ..here.clone() };
+        wm.act(Do::MoveToWs(before[2].1, there));
+        settle(&mut wm);
+        assert_ne!(wm.win(before[2].1).unwrap().ws, Some(here.id));
+        assert_eq!(wm.focused_win().map(|w| w.id), Some(before[0].1));
+        assert_eq!(wm.ws.iter().find(|w| w.focused).map(|w| w.id), Some(here.id));
     }
 }

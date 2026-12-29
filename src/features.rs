@@ -16,9 +16,10 @@ pub const HYPRLAND: bool = cfg!(feature = "hyprland");
 pub const UMBRIEL: bool = cfg!(feature = "umbriel");
 pub const LABWC: bool = cfg!(feature = "labwc");
 pub const NIRI: bool = !SWAY && !HYPRLAND && !UMBRIEL && !LABWC;
-/// приватность окон: скрытие из трансляции экрана — правилами окон компоновщика (block-out-from у
-/// niri, block_capture у umbriel)
-pub const PRIVACY: bool = cfg!(feature = "privacy") && (NIRI || UMBRIEL);
+/// компоновщик присылает окна целиком: фокус, размеры, полный экран
+pub const WINDOWS: bool = NIRI || UMBRIEL;
+/// запись экрана (record.rs): скриншотилка и портал, который называет монитор
+pub const RECORD: bool = SNAP && (NIRI || UMBRIEL);
 /// эффекты обоев (wallfx.rs): осадки, туман, свет, часы за объектом, вырезка нейросетью (onnxruntime)
 pub const WEATHER: bool = cfg!(feature = "weather");
 /// встроенный лаунчер (launcher.rs): приложения, калькулятор, курсы, перевод
@@ -33,7 +34,6 @@ pub fn module_on(id: &str) -> bool {
     match id {
         "fan" => FAN,
         "wallhaven" => WALLHAVEN,
-        "privacy_hidden" => PRIVACY,
         _ => true,
     }
 }
@@ -43,7 +43,6 @@ pub fn popup_on(kind: &str) -> bool {
     match kind {
         "fan" => FAN,
         "wallhaven" => WALLHAVEN,
-        "hidden" => PRIVACY,
         _ => true,
     }
 }
@@ -59,7 +58,6 @@ pub fn list() -> Vec<&'static str> {
         ("wallhaven", WALLHAVEN),
         ("desktop", DESKTOP),
         ("recolor", RECOLOR),
-        ("privacy", PRIVACY),
         ("weather", WEATHER),
         ("launcher", LAUNCHER),
         ("clipboard", CLIPBOARD),

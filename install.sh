@@ -17,7 +17,6 @@ hikari installer
   --wallhaven   Wallhaven wallpaper search and download
   --desktop     desktop icons from ~/Desktop, drag and drop, file clipboard
   --recolor     recolor folder icons to the accent (Papirus, Neuwaita)
-  --privacy     hide app windows from screencasts (bar lock)
   --weather     wallpaper effects: weather (snow, rain, fog, light), clock behind
                 an object, AI object cutout (needs onnxruntime)
   --launcher    built-in launcher: apps, calculator, currency, translation (curl, wl-copy)
@@ -29,7 +28,6 @@ hikari installer
   --hyprland    build for Hyprland instead of niri
   --umbriel     build for umbriel instead of niri
   --labwc       build for labwc instead of niri
-                (privacy needs niri or umbriel: it is left out of sway, Hyprland and labwc builds)
 
   --prefix DIR  install into DIR (default ~/.local/bin)
   --rename      move settings from the old name yami-lite (on by itself while traces remain)
@@ -46,7 +44,7 @@ add() { features="${features:+$features,}$1"; }
 
 # меню без флагов: модули, компоновщик, потоки сборки, ставить ли. С флагами и без терминала
 # (обновлялка шелла) не открывается.
-modules="wallhaven desktop recolor privacy weather launcher clipboard snap fan"
+modules="wallhaven desktop recolor weather launcher clipboard snap fan"
 
 # описание модуля — в $text (не через $(…): подпроцесс на каждую строку тормозит кадр)
 about() {
@@ -54,7 +52,6 @@ about() {
         wallhaven) text="wallpaper search and download" ;;
         desktop) text="desktop icons, drag and drop, file clipboard" ;;
         recolor) text="folder icons in the accent color" ;;
-        privacy) text="hide windows from screencasts (niri, umbriel)" ;;
         weather) text="wallpaper effects, AI cutout (onnxruntime)" ;;
         launcher) text="apps, calculator, currency, translation" ;;
         clipboard) text="clipboard history" ;;
@@ -244,7 +241,8 @@ while [ $# -gt 0 ]; do
         --wallhaven) add wallhaven ;;
         --desktop) add desktop ;;
         --recolor) add recolor ;;
-        --privacy) add privacy ;;
+        # модуля больше нет, но обновление из старой версии просит его
+        --privacy) ;;
         --weather | --walldepth) add weather ;;
         --launcher) add launcher ;;
         --clipboard) add clipboard ;;

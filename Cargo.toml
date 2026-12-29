@@ -57,7 +57,6 @@ fan = []
 wallhaven = []
 desktop = []
 recolor = []
-privacy = []
 # эффекты обоев: погода (осадки, туман, свет), часы за объектом, вырезка нейросетью
 weather = ["dep:ort"]
 launcher = []
@@ -68,7 +67,7 @@ connect-preview = ["dep:hikari-connect-core", "hikari-connect-core/linux-lan"]
 # переезд со старого имени yami-lite: install.sh включает сам, пока есть следы (или --rename)
 rename = []
 # fan (вентилятор ThinkPad) в full не входит — только отдельно, --fan
-full = ["wallhaven", "desktop", "recolor", "privacy", "weather", "launcher", "clipboard", "snap"]
+full = ["wallhaven", "desktop", "recolor", "weather", "launcher", "clipboard", "snap"]
 # компоновщик (install.sh --sway / --hyprland / --umbriel / --labwc); без них — niri. Вместе нельзя
 sway = []
 hyprland = []

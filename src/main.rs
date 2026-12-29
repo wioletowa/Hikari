@@ -82,7 +82,6 @@ mod flow_power;
 mod flow_brightness;
 mod flow_volume;
 mod games;
-mod hide;
 mod pip;
 mod i18n;
 mod icontheme;
@@ -137,6 +136,8 @@ mod proc;
 #[cfg(feature = "rename")]
 mod rename;
 mod profiles;
+// конфиг niri разбирает только его сборка
+#[cfg_attr(feature = "umbriel", allow(dead_code))]
 mod re;
 mod recolor;
 mod render;
@@ -197,6 +198,10 @@ mod widget_runtime;
 mod widget_editor;
 mod widget_folder;
 mod widgets;
+#[cfg(feature = "umbriel")]
+mod wincap;
+// конфиг niri разбирает только его сборка
+#[cfg_attr(feature = "umbriel", allow(dead_code))]
 mod winshot;
 mod wm;
 mod wpanel;

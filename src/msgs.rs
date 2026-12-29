@@ -22,8 +22,6 @@ impl App {
                     | Msg::DeskDropped(..)
                     | Msg::DeskPlaced(..)
                     | Msg::DeskPasted(..)
-                    | Msg::HidePicked(..)
-                    | Msg::PipPicked(..)
                     | Msg::PhotoImported(..)
                     | Msg::PrepareSleep
             )
@@ -367,8 +365,6 @@ impl App {
                 self.st.screen_time.suspended = false;
                 self.screen_time_reset_input();
             }
-            Msg::HidePicked(app) => self.hide_toggle(app),
-            Msg::PipPicked(app, title) => self.pip_picked(app, title),
             Msg::IconsRecolored => {
                 self.res.icons.drop_cache();
                 self.dirty_all();

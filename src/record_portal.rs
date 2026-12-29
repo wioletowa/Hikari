@@ -1,5 +1,6 @@
 // Захват только через ScreenCast-портал: обычный Wayland screenshot target niri
-// не применяет правила block-out-from "screencast".
+// не применяет правила block-out-from "screencast". Под umbriel поток даёт его портал: какой это
+// монитор, сказано в самом ответе (mapping_id).
 use super::record::{Capture, Error, Stop};
 use futures_lite::{StreamExt, future};
 use std::collections::HashMap;
@@ -14,7 +15,12 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 const CAST: &str = "org.freedesktop.portal.ScreenCast";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
-const NIRI_CAST: &str = "org.gnome.Mutter.ScreenCast";
+/// кто даёт поток: niri сам, у umbriel — его портал
+const BACKEND: &str = if crate::features::UMBRIEL {
+    "org.freedesktop.impl.portal.desktop.umbriel"
+} else {
+    "org.gnome.Mutter.ScreenCast"
+};
 type Dict = HashMap<String, OwnedValue>;
 type Options<'a> = HashMap<&'a str, Value<'a>>;
 
@@ -187,21 +193,22 @@ impl Portal {
         let d = zbus::fdo::DBusProxy::new(&conn)
             .await
             .map_err(|_| Error::Portal)?;
-        let name = zbus::names::BusName::try_from(NIRI_CAST).map_err(|_| Error::Backend)?;
+        let cursor = cap.prefs.cursor_mode();
+        // первый вопрос порталу ещё и поднимает его: до ответа имени umbriel на шине может не быть
+        let available: u32 = p
+            .get_property("AvailableCursorModes")
+            .await
+            .map_err(|_| if crate::features::UMBRIEL { Error::Backend } else { Error::Cursor })?;
+        let name = zbus::names::BusName::try_from(BACKEND).map_err(|_| Error::Backend)?;
         let owner = d.get_name_owner(name).await.map_err(|_| Error::Backend)?;
         let pid = d
             .get_connection_unix_process_id(owner.clone().into())
             .await
             .map_err(|_| Error::Backend)?;
-        if niri_peer().map(|(p, _)| p) != Some(pid) {
+        if !crate::features::UMBRIEL && niri_peer().map(|(p, _)| p) != Some(pid) {
             return Err(Error::Backend);
         }
 
-        let cursor = cap.prefs.cursor_mode();
-        let available: u32 = p
-            .get_property("AvailableCursorModes")
-            .await
-            .map_err(|_| Error::Cursor)?;
         if available & cursor == 0 {
             return Err(Error::Cursor);
         }
@@ -282,6 +289,8 @@ impl Portal {
                 || details.value::<u32>("source_type") != Some(1)
                 || pair(details, "position") != Some(cap.output.pos)
                 || pair(details, "size") != Some(cap.output.logical)
+                || crate::features::UMBRIEL
+                    && details.value::<String>("mapping_id").as_deref() != Some(cap.output.name.as_str())
             {
                 return Err(Error::WrongMonitor);
             }
@@ -289,7 +298,7 @@ impl Portal {
             // Номер узла и целевой монитор должны совпасть с собственным списком
             // PipeWire-трансляций niri. Fallback на wlr не применяет screencast-приватность.
             let until = Instant::now() + Duration::from_secs(2);
-            while !niri_node(node, &cap.output.name, pid) {
+            while !crate::features::UMBRIEL && !niri_node(node, &cap.output.name, pid) {
                 if stop.requested() {
                     return Err(Error::Cancelled);
                 }

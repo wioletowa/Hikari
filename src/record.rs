@@ -1,4 +1,4 @@
-// Запись области: niri + ScreenCast portal → PipeWire → GStreamer, только видео.
+// Запись области: niri или umbriel + ScreenCast portal → PipeWire → GStreamer, только видео.
 // Ни временный файл, ни уведомление не появляются до явного выбора и проверки монитора.
 use crate::app::{App, Msg, SKind, State};
 use crate::gfx::{BoxStyle, R};
@@ -61,6 +61,7 @@ impl Error {
         match self {
             Self::Cancelled => "запись отменена",
             Self::Portal => "не удалось открыть портал записи экрана",
+            Self::Backend if crate::features::UMBRIEL => "нужен портал umbriel: xdg-desktop-portal-umbriel",
             Self::Backend => "нужны свежий niri и портал GNOME с защитой окон",
             Self::WrongMonitor => "выбери в портале тот же монитор, что и при выделении",
             Self::Tool => "нужны GStreamer с PipeWire и ffprobe",
@@ -263,7 +264,7 @@ impl App {
     /// выбрать зону и сразу писать: без панели снималки
     pub fn record_pick(&mut self) {
         self.drop_popup();
-        if !crate::features::SNAP || !crate::features::NIRI {
+        if !crate::features::RECORD {
             return;
         }
         if self.st.annotate.as_ref().is_some_and(|a| a.drawing) {
@@ -298,8 +299,7 @@ impl App {
         if self.quit || self.restart {
             return;
         }
-        if !crate::features::NIRI
-            || !crate::features::SNAP
+        if !crate::features::RECORD
             || self.st.locked
             || self.st.record.is_some()
         {

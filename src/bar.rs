@@ -402,7 +402,6 @@ fn hot_of(m: &str) -> Option<(i32, &'static str)> {
         "clock" => (6, "cal"),
         "notif" => (8, "cal"),
         "kb" | "night" | "caffeine" | "walls" | "wallhaven" => (8, ""),
-        "privacy_hidden" => (8, "hidden"),
         _ => return None,
     })
 }
@@ -1833,26 +1832,6 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 }
             }
             w
-        }
-        // замок приватности (hide.rs): виден всегда — тусклый, пока ничего не спрятано из
-        // трансляции, акцентом — когда спрятано
-        "privacy_hidden" => {
-            if !crate::features::PRIVACY {
-                return 0;
-            }
-            if !measure {
-                let r = R::new(x - 2, 0, 18, H - 1);
-                let c = if st.popup_is("hidden") || ui.hover(r) {
-                    t.text_hi
-                } else if st.set.hide_apps.is_empty() {
-                    t.text_dim
-                } else {
-                    t.red
-                };
-                ui.cv.icon_px("lock", x - 1, cy - 8, 16, c);
-                ui.zone(r, Act::Popup("hidden"), Cur::Pointer);
-            }
-            14
         }
         "notif" => {
             let n = st.notifs.history.len();

@@ -199,7 +199,6 @@ impl crate::app::App {
             }
             "lock" => self.lock_now(),
             // приватность окна: прицел niri, щелчок прячет приложение из трансляции (или возвращает)
-            "hide" if crate::features::PRIVACY => self.hide_pick(),
             "bar" => self.toggle_bar(),
             // проверка без мыши: как будто курсор продержали у края над полноэкранным (peek.rs)
             "peek" => self.peek_edge(true),
@@ -428,7 +427,6 @@ mod tests {
             "night",
             "wallpaper",
             "wallpaper /tmp/example.png",
-            "hide",
             "edit",
             "click 5 5",
             "launcher center",

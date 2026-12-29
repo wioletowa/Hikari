@@ -304,9 +304,7 @@ impl App {
             Act::SCycle(k) if k.starts_with("cut_") => {
                 self.cut_click(k);
             }
-            Act::SPipForget(i) => self.pip_forget(*i),
             Act::SCycle(k) => match *k {
-                "pip_pick" => self.pip_pick(),
                 "clip_clear" => self.clip_clear_click(),
                 "bak_make" => self.bak_make(),
                 "bak_keep" => {

@@ -239,16 +239,16 @@ pub(crate) fn window_of(apps: &[crate::icons::App], id: &str, app_id: &str) -> b
 pub(crate) fn cond(st: &State, c: &Cond, clock: Option<&crate::flow_time::Clock>) -> Option<bool> {
     let f = &st.flow_when_facts;
     let bat = st.sys.bat;
-    let windows = (crate::features::NIRI || crate::features::UMBRIEL) && st.wm.windows_ready;
+    let windows = crate::features::WINDOWS && st.wm.windows_ready;
     match c {
         Cond::Time { from, to, days } => {
             let c = clock?;
             Some(crate::flow_when::in_range(*from, *to, *days, c.dow, c.minute))
         }
         Cond::Dark => crate::flow_time::dark(st),
-        Cond::Game => (crate::features::NIRI && st.wm.windows_ready)
+        Cond::Game => windows
             .then(|| game_open(st.runtime_settings(), &st.apps, &st.wm.wins)),
-        Cond::Fullscreen => (crate::features::NIRI && st.wm.windows_ready).then_some(st.game.fullscreen),
+        Cond::Fullscreen => windows.then_some(st.game.fullscreen),
         Cond::App { app } => windows.then(|| st.wm.wins.iter().any(|w| window_of(&st.apps, app, &w.app_id))),
         Cond::Headphones => headphones(&st.bt),
         Cond::Wifi { uuid, .. } => {

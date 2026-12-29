@@ -272,7 +272,7 @@ pub(crate) fn draw_settings(ui: &mut Ui, st: &State, b: R) {
         if h.available {
             "только на этом устройстве, 30 дней"
         } else {
-            "доступно в niri с поддержкой отслеживания простоя"
+            "доступно в niri и umbriel с поддержкой отслеживания простоя"
         },
         h.enabled(),
         if h.available || h.enabled() {
@@ -374,7 +374,7 @@ impl App {
             seats.next().filter(|_| seats.next().is_none())
         };
         let manager = self.idle.as_ref().filter(|i| i.version() >= 2).cloned();
-        let available = crate::wm::NAME == "niri" && seat.is_some() && manager.is_some();
+        let available = crate::features::WINDOWS && seat.is_some() && manager.is_some();
         let last = self.st.screen_time.available;
         self.st.screen_time.available = available;
         if !self.st.screen_time.enabled() {

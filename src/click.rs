@@ -178,13 +178,6 @@ impl App {
             }
             _ => {}
         }
-        if a == Act::HidePick {
-            self.close_popup();
-            return self.hide_pick();
-        }
-        if let Act::HideShow(app) = &a {
-            return self.hide_show(&app.clone());
-        }
         if a == Act::InfoClose {
             return self.desk_info_close();
         }
@@ -384,8 +377,6 @@ impl App {
                     self.settings_changed();
                 }
                 ("sys", RMB) => self.open_sysmon(),
-                // замок приватности: ЛКМ — выбрать окно, ПКМ — список скрытых
-                ("hidden", LMB) => self.hide_pick(),
                 // шторку открывает только её кнопка; свои окошки у часов, сети и других модулей ещё
                 // не переделаны
                 _ if kind == Some(SKind::Bar)

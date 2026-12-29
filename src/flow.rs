@@ -494,7 +494,7 @@ impl Flow {
         let (name, when, only, holds, once): (&str, Trigger, Vec<Cond>, Vec<Hold>, Vec<Once>) = match i {
             0 => (
                 "Игра",
-                Trigger::State(if crate::features::NIRI { Cond::Game } else { Cond::Sharing }),
+                Trigger::State(if crate::features::WINDOWS { Cond::Game } else { Cond::Sharing }),
                 vec![],
                 vec![Hold::HideBar, Hold::HideDock, Hold::Quiet, Hold::PauseWallpaper],
                 vec![],

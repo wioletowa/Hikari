@@ -202,19 +202,6 @@ fn help_msg(y: &Sty) {
             "run an enabled manual Flow rule",
         ),
         (
-            "hide",
-            if crate::features::UMBRIEL {
-                "скрыть окно в фокусе из трансляции"
-            } else {
-                "скрыть окно из трансляции (прицел niri)"
-            },
-            if crate::features::UMBRIEL {
-                "hide the focused window from screencasts"
-            } else {
-                "hide a window from screencasts (niri picker)"
-            },
-        ),
-        (
             &format!("popup {}", crate::popups::KINDS.join("|")),
             "всплывашка бара",
             "a bar popup",
@@ -316,7 +303,6 @@ pub fn msg_ok(cmd: &str) -> bool {
     match head {
         "touchpad" => matches!(cmd.trim(), "touchpad on" | "touchpad off"),
         "flow-run" => crate::ipc::flow_manual_id(cmd.trim()).is_some(),
-        "hide" => crate::features::PRIVACY && one(&mut w),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
         | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),
         // полка (прототип); проверка без мыши: shelf add ПУТЬ, shelf next, shelf tap

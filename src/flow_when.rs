@@ -90,7 +90,7 @@ impl Cond {
     pub(crate) fn catalog() -> Vec<Cond> {
         use Cond::*;
         let mut all = vec![Time { from: 23 * 60, to: 7 * 60, days: EVERY_DAY }, Dark];
-        if crate::features::NIRI {
+        if crate::features::WINDOWS {
             all.extend([Game, Fullscreen]);
         }
         all.extend([
@@ -101,7 +101,7 @@ impl Cond {
             OnPower,
             BatteryBelow { pct: 20 },
         ]);
-        if crate::features::NIRI || crate::features::UMBRIEL {
+        if crate::features::WINDOWS {
             all.push(Sharing);
         }
         all.extend([Idle { min: 10 }, Music]);

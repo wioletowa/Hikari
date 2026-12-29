@@ -230,25 +230,12 @@ fn players(ui: &mut Ui, st: &State, b: R) {
     let y = card(ui, st, b.x, b.y, b.w, rows);
 
     let y = caption(ui, b.x, y, b.w, "картинка в картинке");
-    let mut rows = vec![Row {
+    let rows = vec![Row {
         name: "на всех рабочих столах",
         sub: "едет за тобой по столам",
         icon: "",
         kind: Kind::Toggle(s.pip_follow, Act::SBool("pip_follow")),
     }];
-    // браузеры ловятся по заголовку сами; прицел и пойманные — для остальных окон
-    let names: Vec<String> = s.pip_windows.iter().map(|p| match (p.app_id.is_empty(), p.title.is_empty()) {
-        (false, false) => format!("{} — {}", p.app_id, p.title),
-        (true, _) => p.title.clone(),
-        (_, true) => p.app_id.clone(),
-    }).collect();
-    if s.pip_follow {
-        rows.push(row("поймать окно", Kind::Press(Act::SCycle("pip_pick"))));
-        for (i, name) in names.iter().enumerate() {
-            let forget = crate::i18n::tr_cap("забыть").to_string();
-            rows.push(row(name, Kind::Pills(vec![(forget, false, true, Act::SPipForget(i))])));
-        }
-    }
     card(ui, st, b.x, y, b.w, rows);
 }
 

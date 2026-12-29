@@ -78,6 +78,13 @@ pub(crate) fn screen_time_event(raw: &Raw) -> FocusUpdate {
             return FocusUpdate::Changed;
         }
     }
+    // у umbriel каждый срез полный: сменился ли фокус, видно по окну до и после
+    #[cfg(feature = "umbriel")]
+    match raw {
+        Raw::Wins { layout: false, .. } => return FocusUpdate::Changed,
+        Raw::Gone => return FocusUpdate::Disconnected,
+        _ => {}
+    }
     let _ = raw;
     FocusUpdate::Unrelated
 }
@@ -191,7 +198,10 @@ pub enum Do {
     MonitorsOff,
     /// после простоя: niri будит мониторы сам, sway и Hyprland — нет
     MonitorsOn,
-    /// закрыть обзор (только niri)
+    /// показывать окно на всех столах
+    #[cfg(feature = "umbriel")]
+    Pin(u64),
+    /// закрыть обзор (niri и umbriel)
     CloseOverview,
 }
 
@@ -200,6 +210,11 @@ pub struct Wm {
     pub ws: Vec<Ws>,
     #[cfg(feature = "umbriel")]
     output_focus: Option<String>,
+    /// показ с изменяемой целью и все показы от PipeWire
+    #[cfg(feature = "umbriel")]
+    cast_target: Option<(u64, CastTarget)>,
+    #[cfg(feature = "umbriel")]
+    shares: Option<Vec<Option<u32>>>,
     #[cfg(feature = "umbriel")]
     umbriel_focus: std::sync::Arc<std::sync::Mutex<backend::FocusPolicy>>,
     pub wins: Vec<Win>,

@@ -183,7 +183,7 @@ fn available(st: &State, key: &str) -> bool {
         "bright" => st.leds.bright.is_some(),
         "profile" => st.profiles.is_some(),
         "snap" => crate::features::SNAP,
-        "rec" => crate::features::SNAP && crate::features::NIRI,
+        "rec" => crate::features::RECORD,
         _ => true,
     }
 }

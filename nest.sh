@@ -9,7 +9,7 @@
 #   ./nest.sh stop           — закрыть
 # Всё своё: XDG-папки в target/nest (настройки при первом запуске копируются из ~/.config),
 # отдельная сессия D-Bus — уведомления и трей настоящего шелла не трогаются.
-# FEATURES=desktop,privacy ./nest.sh start — другие модули (по умолчанию full).
+# FEATURES=desktop,recolor ./nest.sh start — другие модули (по умолчанию full).
 # WM=umbriel ./nest.sh start — вложенный umbriel и сборка под него (./nest.sh umbriel … — его команды);
 # остальные команды сами видят, какой компоновщик поднят.
 set -eu

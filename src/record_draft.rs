@@ -577,7 +577,7 @@ fn perform(id: &str, recover: bool) -> Action {
 
 impl App {
     pub(crate) fn record_find_drafts(&self) {
-        if !crate::features::NIRI || !crate::features::SNAP {
+        if !crate::features::RECORD {
             return;
         }
         let tx = self.tx.clone();

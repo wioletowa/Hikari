@@ -632,7 +632,7 @@ fn record_row(niri_snap: bool, mode: Mode, sel: R, size: (i32, i32)) -> bool {
 pub(crate) fn toolbar(ui: &mut Ui, st: &State, sn: &Snap, recent: &[C], sel: R, w: i32, h: i32) {
     let t = ui.t;
     let tools = crate::snapbar::tools(st);
-    let can_record = record_row(crate::features::NIRI && crate::features::SNAP, sn.mode, sel, (w, h));
+    let can_record = record_row(crate::features::RECORD, sn.mode, sel, (w, h));
     let cells = crate::snapbar::cells(crate::snapbar::acts(st), sn.ocr, can_record);
     let count = |f: fn(&Cell) -> bool| cells.iter().filter(|c| f(c)).count() as i32;
     let buttons = tools.len() as i32 + count(|c| matches!(c, Cell::Btn(_)));

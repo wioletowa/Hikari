@@ -176,7 +176,7 @@ fn pick(name: &'static str, list: &[(&'static str, &'static str)], now: &'static
 }
 
 fn record(ui: &mut Ui, st: &State, b: R) {
-    if !crate::features::NIRI {
+    if !crate::features::RECORD {
         return;
     }
     let p = &st.set.record_settings;

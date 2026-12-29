@@ -35,7 +35,6 @@ pub const MODS: &[&str] = &[
     "privacy_mic",
     "privacy_screen",
     "privacy_cam",
-    "privacy_hidden",
     "vol",
     "net",
     "bt",
@@ -54,7 +53,6 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("wallhaven", "cloud"),
     ("tray", "dots"),
     ("power", "power"),
-    ("privacy_hidden", "lock"),
     ("night", "moon"),
     ("kb", "keys"),
     ("notif", "bell"),
@@ -860,7 +858,7 @@ fn content_modules(ui: &mut Ui, st: &State, out: &str, r: R) {
                     | Act::Kb
                     | Act::NightToggle
                     | Act::Caffeine
-                    | Act::Popup("net" | "bt" | "sound" | "bat" | "hidden")
+                    | Act::Popup("net" | "bt" | "sound" | "bat")
             ) {
                 z.act = Act::Popup("island");
             }
