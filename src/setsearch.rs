@@ -7,22 +7,21 @@ use crate::ui::{Act, Ui};
 #[derive(Clone, Copy)]
 pub struct Entry {
     pub tab: &'static str,
-    pub sub: &'static str,
     pub key: &'static str,
     ru: &'static str,
     en: &'static str,
 }
 
 macro_rules! entries {
-    ($($tab:literal / $sub:literal { $($key:literal => $ru:literal ; $en:literal ,)* })*) => {
+    ($($tab:literal { $($key:literal => $ru:literal ; $en:literal ,)* })*) => {
         pub const ENTRIES: &[Entry] = &[$($(Entry {
-            tab: $tab, sub: $sub, key: $key, ru: $ru, en: $en
+            tab: $tab, key: $key, ru: $ru, en: $en
         },)*)*];
     };
 }
 
 entries! {
-    "anim"/"" {
+    "anim" {
         "blur_shell" => "размытие под панелями" ; "blur behind shell panels",
     }
 }
@@ -267,11 +266,11 @@ mod tests {
         let mut buf = vec![0; 800 * 600];
         let mut groups = std::collections::BTreeSet::new();
         for e in ENTRIES {
-            groups.insert((e.tab, e.sub));
+            groups.insert(e.tab);
         }
         let mut missing = vec![];
         let mut verified = std::collections::BTreeSet::new();
-        for &(tab, sub) in &groups {
+        for &tab in &groups {
             let Some(t) = crate::settings::find(tab) else {
                 continue;
             };
@@ -294,12 +293,12 @@ mod tests {
             for e in ENTRIES
                 .iter()
                 .copied()
-                .filter(|e| e.tab == tab && e.sub == sub && e.available(&st))
+                .filter(|e| e.tab == tab && e.available(&st))
             {
                 if e.rect(&ui.zones).is_none() {
-                    missing.push((tab, sub, e.key));
+                    missing.push((tab, e.key));
                 } else {
-                    verified.insert((tab, sub, e.key));
+                    verified.insert((tab, e.key));
                 }
             }
         }
@@ -316,7 +315,7 @@ mod tests {
     fn all_ids_are_unique_on_their_page() {
         let mut seen = std::collections::BTreeSet::new();
         for e in ENTRIES {
-            assert!(seen.insert((e.tab, e.sub, e.key)), "{}", e.key);
+            assert!(seen.insert((e.tab, e.key)), "{}", e.key);
         }
     }
 }
