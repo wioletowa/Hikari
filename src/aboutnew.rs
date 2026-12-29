@@ -8,7 +8,7 @@ use crate::font::{px, PX};
 use crate::gfx::{BoxStyle, C, R};
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Ui};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::Instant;
 
@@ -19,11 +19,18 @@ const CELL: i32 = 3;
 const DOTS: i32 = 31;
 /// за сколько свет доходит до края
 const SPREAD: f32 = 1.1;
+/// сколько живёт волна от щелчка и сколько их разом
+const RIPPLE: f32 = 0.9;
+const RIPPLES: usize = 8;
 
 #[derive(Default)]
 pub struct About {
     /// когда загорелся логотип; None — загорится в первом же кадре
     pub lit: Cell<Option<Instant>>,
+    /// волны от щелчков: когда и из какой точки матрицы
+    ripples: RefCell<Vec<(Instant, f32, f32)>>,
+    /// точка матрицы под курсором
+    at: Cell<Option<(f32, f32)>>,
     loading: bool,
     pub specs: Vec<Spec>,
     /// модель компьютера
@@ -185,6 +192,7 @@ impl App {
     /// страницу открыли: логотип загорится заново
     pub(crate) fn about_opened(&mut self) {
         self.st.about.lit.set(None);
+        self.st.about.ripples.borrow_mut().clear();
         self.about_load();
     }
 }
@@ -242,6 +250,29 @@ fn dotted(ui: &mut Ui, x: i32, y: i32, step: f32, s: &str, c: C) -> i32 {
     (7.0 * step) as i32
 }
 
+impl About {
+    /// щелчок по матрице: ещё одна волна из-под курсора поверх уже бегущих, знак не гаснет
+    pub fn ripple(&self) {
+        let mid = (DOTS - 1) as f32 / 2.0;
+        let (x, y) = self.at.get().unwrap_or((mid, mid));
+        let mut v = self.ripples.borrow_mut();
+        if v.len() >= RIPPLES {
+            v.remove(0);
+        }
+        v.push((Instant::now(), x, y));
+    }
+}
+
+/// высота волн в точке, 0..1; ages — сколько идёт каждая и откуда
+fn swell(x: i32, y: i32, ages: &[(f32, f32, f32)]) -> f32 {
+    let one = |&(t, ox, oy): &(f32, f32, f32)| {
+        let far = ((x as f32 - ox).powi(2) + (y as f32 - oy).powi(2)).sqrt();
+        let crest = (1.0 - (t / RIPPLE * DOTS as f32 - far).abs() / 3.0).max(0.0);
+        crest * (1.0 - t / RIPPLE).max(0.0)
+    };
+    ages.iter().map(one).sum::<f32>().min(1.0)
+}
+
 /// яркость точки (x, y) матрицы: 0 — погашена. t — сколько свет уже идёт из середины
 fn glow(x: i32, y: i32, t: f32) -> f32 {
     let mid = (DOTS - 1) as f32 / 2.0;
@@ -268,19 +299,29 @@ fn matrix(ui: &mut Ui, st: &State, r: R) {
     ui.anim |= at < SPREAD;
     let mid = (DOTS - 1) as f32 / 2.0;
     let off = t.surface_hi.alpha(1.0);
+    st.about.at.set(ui.ptr.filter(|_| ui.hover(r)).map(|(px, py)| {
+        let at = |p: f64, o: i32, z: f32| (p as f32 - o as f32 - z) / step - 0.5;
+        (at(px, ui.cv.ox, x0), at(py, ui.cv.oy, y0))
+    }));
+    let mut ripples = st.about.ripples.borrow_mut();
+    ripples.retain(|w| st.animations() && w.0.elapsed().as_secs_f32() < RIPPLE);
+    ui.anim |= !ripples.is_empty();
+    let ages: Vec<_> = ripples.iter().map(|w| (w.0.elapsed().as_secs_f32(), w.1, w.2)).collect();
+    drop(ripples);
     for y in 0..DOTS {
         for x in 0..DOTS {
             if (x as f32 - mid).powi(2) + (y as f32 - mid).powi(2) > (mid + 0.4).powi(2) {
                 continue;
             }
             let k = glow(x, y, at);
-            let size = step * (0.62 + 0.2 * k);
+            let w = swell(x, y, &ages);
+            let size = step * (0.62 + 0.2 * k + 0.25 * w);
             let pad = (step - size) / 2.0;
-            let c = off.lerp(t.text_hi, k);
+            let c = off.lerp(t.text_hi, k.max(w * 0.6));
             dot(ui, x0 + x as f32 * step + pad, y0 + y as f32 * step + pad, size, c);
         }
     }
-    // нажать — зажечь ещё раз
+    // нажать — пустить волну
     ui.zone(r, Act::SCycle("about_light"), Cur::Pointer);
 }
 

@@ -370,7 +370,7 @@ impl App {
                 "tmpl_add" => self.template_add(),
                 "tmpl_keep" => self.template_ask(None),
                 "hex_apply" => self.apply_hex(),
-                "about_light" => self.st.about.lit.set(None),
+                "about_light" => self.st.about.ripple(),
                 "theme_dark" | "theme_light" => {
                     s.light = *k == "theme_light";
                     self.settings_changed();

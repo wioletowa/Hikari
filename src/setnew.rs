@@ -1432,6 +1432,9 @@ mod tests {
             assert!(z.contains(&Act::STab(tb.id)));
         }
         st.about.lit.set(Some(std::time::Instant::now() - std::time::Duration::from_millis(330)));
+        for _ in 0..20 {
+            st.about.ripple();
+        }
         zones(&st, 640, 900);
     }
 
