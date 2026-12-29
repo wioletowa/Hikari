@@ -7,7 +7,7 @@ use crate::proc::reap_inherited;
 use std::time::{Duration, Instant};
 
 /// сколько держать пустой стол, чтобы открылся редактор виджетов
-const HOLD: Duration = Duration::from_millis(700);
+const HOLD: Duration = Duration::from_millis(500);
 
 impl App {
     /// нажали пустой стол: если через HOLD кнопку не отпустили и не повели — открыть редактор
