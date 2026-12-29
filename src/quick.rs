@@ -23,7 +23,7 @@ const BAR: i32 = 54;
 const ROW: i32 = 62;
 pub const SWITCH: i32 = 58;
 const TIME: i32 = 52;
-const PASS: i32 = 104;
+pub(crate) const PASS: i32 = 104;
 /// столько держат значок до его настроек
 const HOLD: std::time::Duration = std::time::Duration::from_millis(500);
 /// теплота ночного света: подпись и кельвины
@@ -663,7 +663,7 @@ fn theme_body(ui: &mut Ui, st: &State, r: R) {
 }
 
 /// сети: подключённая первой, остальные как пришли — по силе сигнала
-fn nets(st: &State) -> Vec<&crate::net::WifiNet> {
+pub(crate) fn nets(st: &State) -> Vec<&crate::net::WifiNet> {
     let mut v: Vec<_> = st.net.nets.iter().filter(|n| !n.ssid.is_empty()).collect();
     v.sort_by_key(|n| !n.active);
     v
@@ -687,13 +687,7 @@ fn wifi_body(ui: &mut Ui, st: &State, r: R) {
         let c = R::new(r.x, y, r.w, PASS);
         blob(ui, c, 22, card);
         let s = crate::tf!("пароль от {}", "password for {}", st.wifi_target);
-        ui.cv.text_in(ui.f, PX, R::new(c.x + 18, c.y + 12, c.w - 36, 22), &s, t.text_hi);
-        let bw = ui.w(PX, "войти") + 32;
-        let f = R::new(c.x + 14, c.y + 48, c.w - 36 - bw, 40);
-        ui.field(f, &st.wifi_pass, "пароль", st.field_focus == Some("wifi"), true, Act::SField("wifi"));
-        let live = !st.net.busy && !st.wifi_pass.text.is_empty();
-        let b = R::new(f.right() + 8, f.y, bw, 40);
-        crate::setnew::pill(ui, b, "войти", live, live, Act::WifiNet(st.wifi_target.clone()));
+        pass_card(ui, st, c, &s);
         y += PASS + GAP;
     }
     let list = nets(st);
@@ -725,6 +719,18 @@ fn wifi_body(ui: &mut Ui, st: &State, r: R) {
         })
         .collect();
     rows(ui, st, "nets", R::new(r.x, y, r.w, 0), picks);
+}
+
+/// поле пароля и «войти» на готовой подложке c высотой PASS: в окошке панели и в настройках
+pub(crate) fn pass_card(ui: &mut Ui, st: &State, c: R, title: &str) {
+    let ink = ui.t.text_hi;
+    ui.cv.text_in(ui.f, PX, R::new(c.x + 18, c.y + 12, c.w - 36, 22), title, ink);
+    let bw = ui.w(PX, "войти") + 32;
+    let f = R::new(c.x + 14, c.y + 48, c.w - 36 - bw, 40);
+    ui.field(f, &st.wifi_pass, "пароль", st.field_focus == Some("wifi"), true, Act::SField("wifi"));
+    let live = !st.net.busy && !st.wifi_pass.text.is_empty();
+    let b = R::new(f.right() + 8, f.y, bw, 40);
+    crate::setnew::pill(ui, b, "войти", live, live, Act::WifiNet(st.wifi_target.clone()));
 }
 
 /// строки устройств; карточка выбранного переезжает на новое. Возвращает низ
@@ -847,12 +853,7 @@ impl App {
             self.st.wifi_pass.clear();
             self.st.field_focus = None;
             if open && self.st.net.wifi_on {
-                // сперва то, что система уже знает, следом свежий поиск
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(crate::app::Msg::Net(crate::net::query_wifi(false)));
-                    let _ = tx.send(crate::app::Msg::Net(crate::net::query_wifi(true)));
-                });
+                self.wifi_look();
             }
         }
         if what == What::Battery && open {

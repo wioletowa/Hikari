@@ -1,15 +1,17 @@
-// Вкладки «система» нового окна: Bluetooth, блокировка, место и погода, игры, язык и службы.
+// Вкладки «система» нового окна: Wi-Fi, Bluetooth, блокировка, место и погода, игры, язык и службы.
 // Здесь только рисунок; действия — в setclick.rs, click.rs и net.rs.
 
 use crate::app::State;
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::PX;
 use crate::gfx::R;
-use crate::net::BtDev;
+use crate::net::{BtDev, WifiNet};
 use crate::setnew::{caption, card, flag, hint, note, pill, plate, row, switch, Kind, Row, LINE};
 use crate::ui::{Act, Cur, Field, Ui};
 
 const TALL: i32 = 54;
+/// высота поля пароля — как в окошке панели (quick.rs)
+const PASS: i32 = crate::quick::PASS;
 
 /// строка с полем справа; Enter сохраняет. Не в фокусе — в подсказке то, что сейчас
 fn entry(ui: &mut Ui, st: &State, r: R, ends: (bool, bool), name: &str, (f, key): (&Field, &'static str), ph: &str) {
@@ -18,6 +20,95 @@ fn entry(ui: &mut Ui, st: &State, r: R, ends: (bool, bool), name: &str, (f, key)
     let w = (r.w * 3 / 5).min(360);
     ui.text_in(PX, R::new(r.x + 16, r.y, r.w - w - 34, r.h), name, t.text);
     ui.field(R::new(r.right() - 10 - w, r.cy() - 16, w, 32), f, ph, st.field_focus == Some(key), false, Act::SField(key));
+}
+
+// ── Wi-Fi ───────────────────────────────────────────────────────────────────
+
+pub fn wifi(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.net;
+    if s.loaded && !s.wifi_present {
+        hint(ui, b, "Wi-Fi не найден: в машине нет адаптера или не запущен NetworkManager");
+        return;
+    }
+    let mut rows = vec![row("Wi-Fi", Kind::Toggle(s.wifi_on, Act::Wifi(!s.wifi_on)))];
+    if s.wifi_on {
+        rows.push(row("искать сети", Kind::Press(Act::WifiRescan)));
+    }
+    rows.push(row("все подключения", Kind::Press(Act::NetEditor)));
+    let mut y = card(ui, st, b.x, b.y, b.w, rows);
+    if !s.msg.is_empty() {
+        // пока идёт подключение — это ход дела, потом — причина отказа
+        let ink = if s.busy { ui.t.text_dim } else { ui.t.alert };
+        ui.text_in(PX, R::new(b.x + 16, y - 4, b.w - 32, 20), &s.msg, ink);
+        y += 26;
+    }
+    if !s.wifi_on {
+        if s.loaded {
+            note(ui, b, y, "выключен: сети появятся, когда включишь");
+        } else {
+            note(ui, b, y, "ищу сети…");
+        }
+        return;
+    }
+    // имена сетей скрыты настройкой — видно только то, что под мышью
+    let hide = st.auto_quiet();
+    if !st.wifi_target.is_empty() {
+        let c = R::new(b.x, y, b.w, PASS);
+        let fill = ui.t.surface;
+        plate(ui, c, true, true, fill);
+        let title = if hide {
+            crate::i18n::tr_cap("пароль").to_string()
+        } else {
+            crate::tf!("Пароль от {}", "Password for {}", st.wifi_target)
+        };
+        crate::quick::pass_card(ui, st, c, &title);
+        y += PASS + 12;
+    }
+    let list = crate::quick::nets(st);
+    if list.is_empty() {
+        hint(ui, R::new(b.x, y, b.w, b.h), if s.loaded { "сетей не видно" } else { "ищу сети…" });
+        return;
+    }
+    for (name, active) in [("подключена", true), ("сети", false)] {
+        let group: Vec<&WifiNet> = list.iter().copied().filter(|n| n.active == active).collect();
+        if group.is_empty() {
+            continue;
+        }
+        y = caption(ui, b.x, y, b.w, name);
+        let n = group.len();
+        for (i, net) in group.into_iter().enumerate() {
+            let r = R::new(b.x, y, b.w, TALL);
+            network(ui, st, net, r, (i == 0, i + 1 == n), !hide || ui.hover(r));
+            y += TALL + 2;
+        }
+        y += 10;
+    }
+    ui.cv.reach = ui.cv.reach.max(y);
+}
+
+/// строка сети: значок (замок — нужен пароль), имя, под ним состояние и сигнал; справа — кнопка
+fn network(ui: &mut Ui, st: &State, net: &WifiNet, r: R, ends: (bool, bool), seen: bool) {
+    let t = ui.t;
+    plate(ui, r, ends.0, ends.1, t.surface);
+    let k = R::new(r.x + 12, r.cy() - 16, 32, 32);
+    blob(ui, k, 16, if net.active { t.red } else { t.surface_hi });
+    let icon = if net.secure && !net.known { "lock" } else { "wifi" };
+    icon_mid(ui, k, icon, 18, if net.active { t.on_accent } else { t.text_hi });
+    let what = if net.active { "отключить" } else { "подключить" };
+    let w = ui.w(PX, what) + 28;
+    let right = r.right() - 12;
+    pill(ui, R::new(right - w, r.cy() - 15, w, 30), what, false, !st.net.busy, Act::WifiNet(net.ssid.clone()));
+    let (x, tw) = (k.right() + 12, right - w - 12 - k.right() - 12);
+    // имя сети — как есть
+    let name = if seen { net.ssid.as_str() } else { "••••••••" };
+    ui.cv.text_in(ui.f, PX, R::new(x, r.y + 7, tw, 20), name, t.text);
+    let sub = match (net.active, net.known, net.secure) {
+        (true, ..) => crate::tf!("подключено · {} %", "connected · {} %", net.signal),
+        (_, true, _) => crate::tf!("сохранена · {} %", "saved · {} %", net.signal),
+        (_, _, true) => crate::tf!("с паролем · {} %", "password · {} %", net.signal),
+        _ => crate::tf!("открытая · {} %", "open · {} %", net.signal),
+    };
+    ui.cv.text_in(ui.f, PX, R::new(x, r.y + 27, tw, 20), &crate::i18n::cap(&sub), t.text_dim);
 }
 
 // ── Bluetooth ───────────────────────────────────────────────────────────────

@@ -524,6 +524,10 @@ impl App {
             self.destroy(id);
         }
         self.st.settings_shown = false;
+        // набранный пароль не храним; поле открытого окошка панели не трогаем
+        if !crate::quick::wifi_open(&self.st) {
+            self.wifi_forget();
+        }
         // прежнее окно открывают на раз: в следующий раз снова новое
         self.st.set_new = true;
         self.sound_sync();
@@ -682,12 +686,21 @@ impl App {
         if self.st.stab == "games" {
             self.st.game_field.set(&self.st.set.game_apps);
         }
+        if self.st.stab == "wifi" {
+            self.wifi_look();
+        } else if !crate::quick::wifi_open(&self.st) {
+            self.wifi_forget();
+        }
     }
 
     pub fn settings_key(&mut self, e: &KeyEvent) {
         if self.flow_key(e) { return; }
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
+        }
+        if self.wifi_key(e) {
+            self.dirty_panels();
+            return;
         }
         if let Some(f) = self.st.field_focus {
             match e.keysym {

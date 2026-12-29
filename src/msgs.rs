@@ -228,14 +228,21 @@ impl App {
             Msg::TrayMenu(svc, items) => self.open_tray_menu(&svc, items),
             Msg::Net(n) => {
                 // сети не хватило пароля — поле под ней, курсор в нём
-                if !n.ask.is_empty() && (self.st.popup_is("net") || crate::quick::wifi_open(&self.st)) {
+                let tab = self.st.settings_shown && self.st.stab == "wifi";
+                if !n.ask.is_empty() && (tab || self.st.popup_is("net") || crate::quick::wifi_open(&self.st)) {
                     self.st.wifi_target = n.ask.clone();
                     self.st.wifi_pass.clear();
                     self.st.field_focus = Some("wifi");
+                    if tab {
+                        self.st.sscroll = (0, "wifi");
+                    }
                 }
                 self.st.net = n;
                 self.wifi_qr_sync();
                 self.dirty(&SKind::Popup);
+                if tab {
+                    self.dirty(&SKind::Settings);
+                }
             }
             Msg::WifiQr(token, event) => self.wifi_qr_update(token, event),
             Msg::Bt(mut b) => {

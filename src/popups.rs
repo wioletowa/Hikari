@@ -1907,22 +1907,7 @@ impl App {
         if self.wh_key(e) || self.calc_key_event(e) || self.watch_key_event(e) {
             return;
         }
-        if self.st.field_focus == Some("wifi") {
-            match e.keysym {
-                Keysym::Escape => {
-                    self.st.field_focus = None;
-                    self.st.wifi_target.clear();
-                    self.resize_popup();
-                }
-                Keysym::Return | Keysym::KP_Enter => {
-                    let ssid = self.st.wifi_target.clone();
-                    self.wifi_connect(&ssid);
-                }
-                _ => {
-                    let mods = self.mods;
-                    App::edit_field(&mut self.st.wifi_pass, e, &mods);
-                }
-            }
+        if self.wifi_key(e) {
             self.dirty(&SKind::Popup);
             return;
         }
@@ -1934,6 +1919,50 @@ impl App {
             }
             self.close_popup();
         }
+    }
+
+    /// клавиши в поле пароля Wi-Fi (окошко и настройки); false — поле не в фокусе
+    pub fn wifi_key(&mut self, e: &KeyEvent) -> bool {
+        if self.st.field_focus != Some("wifi") {
+            return false;
+        }
+        match e.keysym {
+            Keysym::Escape => {
+                self.wifi_forget();
+                self.resize_popup();
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                let ssid = self.st.wifi_target.clone();
+                self.wifi_connect(&ssid);
+            }
+            _ => {
+                let mods = self.mods;
+                App::edit_field(&mut self.st.wifi_pass, e, &mods);
+            }
+        }
+        true
+    }
+
+    /// убрать поле пароля и набранное
+    pub fn wifi_forget(&mut self) {
+        self.st.wifi_target.clear();
+        self.st.wifi_pass.clear();
+        if self.st.field_focus == Some("wifi") {
+            self.st.field_focus = None;
+        }
+    }
+
+    /// сперва то, что система уже знает, следом свежий поиск (если радио включено)
+    pub fn wifi_look(&self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let known = crate::net::query_wifi(false);
+            let on = known.wifi_on;
+            let _ = tx.send(crate::app::Msg::Net(known));
+            if on {
+                let _ = tx.send(crate::app::Msg::Net(crate::net::query_wifi(true)));
+            }
+        });
     }
 
     /// щелчок по сети. Подключённая — отключить; новая с паролем — сначала поле; иначе пробуем,
@@ -1969,6 +1998,11 @@ impl App {
             self.st.wifi_target = ssid.to_string();
             self.st.wifi_pass.clear();
             self.st.field_focus = Some("wifi");
+            // в настройках поле вверху вкладки: к нему не листать
+            if self.st.stab == "wifi" {
+                self.st.sscroll = (0, "wifi");
+                self.dirty(&SKind::Settings);
+            }
             self.resize_popup();
             self.dirty(&SKind::Popup);
             return;

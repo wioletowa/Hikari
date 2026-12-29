@@ -30,6 +30,7 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
+    tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
     tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
     tab("system", "блокировка", "lock", crate::sysnew::lock, "заблокировать через, погасить экран, простой, блокировка, процессы, перечитать"),
     tab("time", "экранное время", "chart", crate::timenew::tab, "экранное время, screen time, учёт, статистика, календарь, день, по часам, программы, история, приватность"),
@@ -48,7 +49,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[4, 6, 3, 6];
+const GROUPS: &[usize] = &[4, 6, 3, 7];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -1372,6 +1373,62 @@ mod tests {
             img.save(format!("{dir}/set-{}-{w}-{mode}.png", st.stab)).unwrap();
         }
         acts
+    }
+
+    #[test]
+    fn wifi_tab_shows_switch_networks_and_password() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set_new = true;
+        st.stab = "wifi";
+        let net = |ssid: &str, signal, secure, active, known| crate::net::WifiNet {
+            ssid: ssid.into(),
+            signal,
+            secure,
+            active,
+            known,
+            ..Default::default()
+        };
+        (st.net.loaded, st.net.wifi_present) = (true, true);
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            for (w, h) in [(1240, 848), (640, 420)] {
+                // снимок каждого состояния — под своим именем
+                let shot = |st: &State, name: &str| {
+                    let z = zones(st, w, h);
+                    if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                        let mode = if light { "light" } else { "dark" };
+                        std::fs::rename(format!("{dir}/set-wifi-{w}-{mode}.png"), format!("{dir}/set-wifi-{name}-{w}-{mode}.png")).unwrap();
+                    }
+                    z
+                };
+                st.net.wifi_on = false;
+                st.net.nets.clear();
+                st.wifi_target.clear();
+                st.field_focus = None;
+                let z = shot(&st, "off");
+                assert!(z.contains(&Act::Wifi(true)) && !z.contains(&Act::WifiRescan));
+
+                st.net.wifi_on = true;
+                st.net.nets = vec![
+                    net("Дом", 82, true, true, true),
+                    net("Соседи с очень длинным названием сети, которое не помещается в строку", 61, true, false, false),
+                    net("Кафе", 40, false, false, false),
+                    net("Работа", 33, true, false, true),
+                ];
+                let z = shot(&st, "list");
+                assert!(z.contains(&Act::Wifi(false)) && z.contains(&Act::WifiRescan) && z.contains(&Act::NetEditor));
+                if h > 600 {
+                    assert!(z.contains(&Act::WifiNet("Дом".into())) && z.contains(&Act::WifiNet("Кафе".into())));
+                }
+
+                st.wifi_target = "Кафе".into();
+                st.wifi_pass.set("12345678");
+                st.field_focus = Some("wifi");
+                let z = shot(&st, "password");
+                assert!(z.contains(&Act::SField("wifi")) && z.contains(&Act::WifiNet("Кафе".into())));
+            }
+        }
     }
 
     #[test]
