@@ -464,7 +464,6 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
             let mode = Mode::ALL.into_iter().find(|m| m.id() == v).unwrap_or(Mode::Normal);
             let w = (r.w - 24).min(112);
             let h = match mode {
-                Mode::Minimal => 20,
                 Mode::Sender => 30,
                 Mode::Normal => 48,
             };

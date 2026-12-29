@@ -86,7 +86,7 @@ entries! {
         "cast_dnd" => "тихо при демонстрации экрана" ; "do not disturb during screen sharing",
         "notif_timeout" => "время уведомлений на экране" ; "notification timeout",
         "notif_pos" => "место уведомлений (углы или по центру)" ; "notification position (corners or center)",
-        "notif_mode" => "вид уведомлений (минимальный, только имя, обычный)" ; "notification display (minimal, sender only, normal)",
+        "notif_mode" => "вид уведомлений (только имя, обычный)" ; "notification display (sender only, normal)",
         "notif_offset" => "отступ уведомлений" ; "notification offset",
         "notif_hover_pause" => "пауза уведомления под курсором" ; "pause notifications on hover",
         "notif_max" => "сколько карточек уведомлений" ; "maximum notification cards",

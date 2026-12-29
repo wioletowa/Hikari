@@ -8,7 +8,7 @@ use crate::clock::local_now;
 use crate::ctlpanel::Mark;
 use crate::font::{self, PX};
 use crate::gfx::{BoxStyle, Img, C, R};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -21,17 +21,15 @@ pub const POSITIONS: [&str; 6] = ["top-left", "top", "top-right", "bottom-left",
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Mode {
-    Minimal,
     Sender,
     Normal,
 }
 
 impl Mode {
-    pub const ALL: [Self; 3] = [Self::Minimal, Self::Sender, Self::Normal];
+    pub const ALL: [Self; 2] = [Self::Sender, Self::Normal];
 
     pub fn get(set: &crate::config::Settings) -> Self {
         match set.notif_mode.as_str() {
-            "minimal" => Self::Minimal,
             "sender" => Self::Sender,
             _ => Self::Normal,
         }
@@ -39,7 +37,6 @@ impl Mode {
 
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Minimal => "minimal",
             Self::Sender => "sender",
             Self::Normal => "normal",
         }
@@ -47,7 +44,6 @@ impl Mode {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Minimal => "минимальный",
             Self::Sender => "только имя",
             Self::Normal => "обычный",
         }
@@ -122,15 +118,20 @@ impl Note {
     /// Разговор: пишет человек, а не программа. Как на телефоне, разговоры стоят своей стопкой, всё
     /// прочее — другой, от скольких бы программ ни пришло
     pub fn is_talk(&self) -> bool {
+        self.from_messenger() || self.sender.is_some() || self.actions.iter().any(|a| a.0 == "inline-reply")
+    }
+
+    /// Прислал мессенджер: заголовок у него — имя собеседника или чата
+    fn from_messenger(&self) -> bool {
         const TALKERS: &[&str] = &[
-            "telegram", "ayugram", "64gram", "discord", "vesktop", "signal", "element", "whatsapp",
+            "telegram", "materialgram", "ayugram", "64gram", "discord", "vesktop", "signal", "element", "whatsapp",
             "zapzap", "slack", "viber", "fluffychat", "nheko", "dino", "gajim", "teams", "skype",
         ];
         let known = || {
             let key = self.app_key.to_lowercase();
             TALKERS.iter().any(|t| key.contains(t))
         };
-        self.talk || self.sender.is_some() || self.actions.iter().any(|a| a.0 == "inline-reply") || known()
+        self.talk || known()
     }
 
     pub fn when(&self) -> String {
@@ -607,22 +608,23 @@ pub(crate) fn act_labels(n: &Note) -> Vec<(&str, &str)> {
         .collect()
 }
 
-// Для компактных режимов рендер получает отдельный срез: в нём нет summary, body,
-// вложения, времени, действий и срочности. Аватар относится только к явно указанному имени.
+// Для режима «только имя» рендер получает отдельный срез: в нём нет текста, вложения, времени,
+// действий и срочности. Аватар относится только к явно указанному имени.
 struct Compact<'a> {
     app: &'a str,
     icon: &'a str,
     sender: Option<(&'a str, Option<&'a Img>)>,
 }
 
-fn compact(n: &Note, mode: Mode) -> Compact<'_> {
-    Compact {
-        app: &n.app,
-        icon: &n.icon,
-        sender: (mode == Mode::Sender)
-            .then(|| n.sender.as_ref().map(|(name, avatar)| (name.as_str(), avatar.as_deref())))
-            .flatten(),
-    }
+/// named — показать, кто пишет; иначе только программа (показ экрана)
+fn compact(n: &Note, named: bool) -> Compact<'_> {
+    let sender = match &n.sender {
+        Some((name, avatar)) => Some((name.as_str(), avatar.as_deref())),
+        // мессенджеры пишут имя в заголовок; у прочих программ там тема, её не показываем
+        None if n.from_messenger() => Some((n.summary.as_str(), None)),
+        None => None,
+    };
+    Compact { app: &n.app, icon: &n.icon, sender: sender.filter(|s| named && !s.0.is_empty() && s.0 != n.app) }
 }
 
 pub(crate) fn app_name(app: &str) -> &str {
@@ -636,12 +638,9 @@ pub(crate) fn draw_app_icon(ui: &mut Ui, app: &str, icon: &str, x: i32, y: i32) 
     }
 }
 
-pub(crate) fn draw_compact(ui: &mut Ui, n: &Note, mode: Mode, r: R) {
-    draw_compact_insets(ui, n, mode, r, 0);
-}
-
-pub(crate) fn draw_compact_insets(ui: &mut Ui, n: &Note, mode: Mode, r: R, right_inset: i32) {
-    let view = compact(n, mode);
+/// строка списка без текста: программа, под ней — кто пишет
+pub(crate) fn draw_compact(ui: &mut Ui, n: &Note, named: bool, r: R, right_inset: i32) {
+    let view = compact(n, named);
     draw_app_icon(ui, view.app, view.icon, r.x, r.y + 1);
     ui.text_in(PX, R::new(r.x + 22, r.y, (r.w - 22 - right_inset).max(0), 18), app_name(view.app), ui.t.text);
     if let Some((name, avatar)) = view.sender {
@@ -649,20 +648,41 @@ pub(crate) fn draw_compact_insets(ui: &mut Ui, n: &Note, mode: Mode, r: R, right
     }
 }
 
-fn draw_compact_stack(ui: &mut Ui, n: &Note, mode: Mode, r: R, count: usize) {
-    if count <= 1 {
-        draw_compact(ui, n, mode, r);
-        return;
-    }
-    // В компактном режиме только число и действие «открыть историю», без
-    // скрытого времени, заголовка, картинки или действий приложения.
-    let badge = format!("×{count}");
-    let bw = ui.w(PX, &badge) + 12;
-    draw_compact_insets(ui, n, mode, r, bw + 2);
-    ui.button(R::new(r.right() - bw, r.y, bw, 18), &badge, "",
-        Tone::Ghost, false, true, Act::NotifStackOpen(n.app_key.clone()));
-}
+/// карточка «только имя»: значок, имя, под ним программа; снизу место под полоску времени
+const SLIM_H: i32 = 66;
+const SLIM_ICON: i32 = 34;
+const SLIM_X: i32 = IN_L + SLIM_ICON + 12;
 
+fn draw_slim(ui: &mut Ui, n: &Note, r: R, count: usize) {
+    let t = ui.t;
+    let v = compact(n, true);
+    // полоска времени занимает низ: всё остальное — посередине того, что над ней
+    let mid = r.y + (SLIM_H - 12) / 2;
+    let face = R::new(r.x + IN_L, mid - SLIM_ICON / 2, SLIM_ICON, SLIM_ICON);
+    avatar(ui, n, face, false, card_fill(ui, false));
+    let x = r.x + SLIM_X;
+    let mut right = r.right() - IN_R;
+    if count > 1 {
+        // только число: нажатие открывает историю
+        let badge = format!("×{count}");
+        let w = ui.w(PX, &badge) + 12;
+        let b = R::new(right - w, mid - 13, w, 26);
+        let ink = if ui.hover(b) { t.text_hi } else { t.text_dim };
+        ui.text_center(PX, b, &badge, ink);
+        ui.zone(b, Act::NotifStackOpen(n.app_key.clone()), Cur::Pointer);
+        right = b.x - 4;
+    }
+    let line = |y: i32| R::new(x, y, (right - x).max(0), 20);
+    match v.sender {
+        Some((name, _)) => {
+            ui.cv.text_in(ui.f, PX, line(mid - 20), name, t.text_hi);
+            ui.cv.text_in(ui.f, PX, line(mid), app_name(v.app), t.text_dim);
+        }
+        None => {
+            ui.cv.text_in(ui.f, PX, line(mid - 10), app_name(v.app), t.text_hi);
+        }
+    }
+}
 
 pub(crate) fn draw_sender(ui: &mut Ui, name: &str, avatar: Option<&Img>, r: R) {
     if let Some(img) = avatar {
@@ -672,25 +692,24 @@ pub(crate) fn draw_sender(ui: &mut Ui, name: &str, avatar: Option<&Img>, r: R) {
     ui.text_in(PX, R::new(r.x + indent, r.y, r.w - indent, 18), name, ui.t.text);
 }
 
-pub(crate) fn compact_h(n: &Note, mode: Mode) -> i32 {
-    if compact(n, mode).sender.is_some() { 38 } else { 18 }
+pub(crate) fn compact_h(n: &Note, named: bool) -> i32 {
+    if compact(n, named).sender.is_some() { 38 } else { 18 }
 }
 
 fn card_dims(f: &mut font::Fonts, n: &Note, mode: Mode, images: bool) -> (i32, i32) {
     if mode.full() {
         return (W, card_h(f, n, images));
     }
-    let v = compact(n, mode);
-    let name_w = f.width(PX, app_name(v.app)) + 22;
-    let sender_w = v.sender.map_or(0, |(name, img)| f.width(PX, name) + if img.is_some() { 22 } else { 0 });
-    ((name_w.max(sender_w) + IN_L + IN_R).clamp(94, W), compact_h(n, mode) + IN_T + 8)
+    let v = compact(n, true);
+    let text = f.width(PX, app_name(v.app)).max(v.sender.map_or(0, |s| f.width(PX, s.0)));
+    ((SLIM_X + text + IN_R + 6).clamp(150, W), SLIM_H)
 }
 
 fn live_card_dims(f: &mut font::Fonts, n: &Note, mode: Mode, images: bool) -> (i32, i32) {
     let (w,h) = card_dims(f, n, mode, images);
     // Резервируем место для счётчика заранее, не растягивая слот на втором
     // уведомлении. Автопроба по-прежнему использует только card_dims.
-    let extra = if mode.full() { 0 } else { f.width(PX, "×500") + 14 };
+    let extra = if mode.full() { 0 } else { f.width(PX, "×500") + 20 };
     ((w + extra).min(W), h)
 }
 
@@ -814,7 +833,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32, lane: u32) -> Option<R> {
         .and_then(|s| all.iter().position(|c| c.1.is_none() && c.0.id == s.id).map(|i| (s, i)));
     for (i, &(n, gone, p, count)) in all.iter().enumerate() {
         // Урезается немедленно даже давно пришедшая. При возврате к обычному старый
-        // минимальный слот не расширяется и не начинает выдавать скрытый ранее контент.
+        // короткий слот не расширяется и не начинает выдавать скрытый ранее контент.
         let mode = p.map_or(setting, |p| setting.min(p.mode));
         let (cw,ch) = p.map_or_else(|| card_dims(ui.f,n,mode,st.set.notif_images), |p| p.dims);
         // Старую карточку не двигаем даже на несколько пикселей: её рамка остаётся целой,
@@ -890,7 +909,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32, lane: u32) -> Option<R> {
         if mode.full() {
             draw_card(ui, n, body, true, st.set.notif_images, count);
         } else {
-            draw_compact_stack(ui, n, mode, body, count);
+            draw_slim(ui, n, r, count);
         }
         ui.cv.pop_clip();
         if gone {
@@ -959,7 +978,7 @@ pub(crate) fn draw_test(ui: &mut Ui, st: &State, w: i32, h: i32, now: Instant) {
     progress(ui, r, ui.t.seed, left.as_secs_f32() / TEST_LIFE.as_secs_f32());
     let body = R::new(r.x + IN_L, r.y + IN_T, r.w - IN_L - IN_R, r.h - IN_T - IN_B);
     if mode.full() { draw_card(ui, &test.note, body, false, false, 1); }
-    else { draw_compact(ui, &test.note, mode, body); }
+    else { draw_slim(ui, &test.note, r, 1); }
     ui.cv.opacity = 1.0;
     // Кадры композитора нужны только для финального затухания, не для движения.
     ui.anim = st.animations() && left <= TEST_FADE;
@@ -1008,18 +1027,19 @@ pub(crate) fn avatar(ui: &mut Ui, n: &Note, face: R, images: bool, fill: C) {
     if let Some(img) = img {
         let under = ui.cv.snap(face);
         ui.cv.image_smooth(img, face, 1.0);
-        ui.cv.unsnap_corners(&under, face, FACE / 2);
+        ui.cv.unsnap_corners(&under, face, face.w / 2);
         if known {
-            let b = R::new(face.right() - 17, face.bottom() - 17, 20, 20);
-            let ring = R::new(b.x - 3, b.y - 3, 26, 26);
-            ui.cv.pxbox(ring, &BoxStyle::new(fill, C(0)).radius(13));
-            ui.app_icon(app, b.x, b.y, 20, 1.0);
+            let d = face.w * 5 / 11;
+            let b = R::new(face.right() - d + 3, face.bottom() - d + 3, d, d);
+            let ring = R::new(b.x - 3, b.y - 3, d + 6, d + 6);
+            ui.cv.pxbox(ring, &BoxStyle::new(fill, C(0)).radius(ring.w / 2));
+            ui.app_icon(app, b.x, b.y, d, 1.0);
         }
     } else if known {
         // значок темы сам со своими полями и формой
-        ui.app_icon(app, face.x, face.y, FACE, 1.0);
+        ui.app_icon(app, face.x, face.y, face.w, 1.0);
     } else {
-        ui.cv.icon_px("bell", face.x + 8, face.y + 8, FACE - 16, t.text_hi);
+        ui.cv.icon_px("bell", face.x + 8, face.y + 8, face.w - 16, t.text_hi);
     }
 }
 
@@ -1170,17 +1190,14 @@ pub(crate) fn spring(t: f32) -> f32 {
 
 /// сдвиг холста OSD: side — «osd-край:отступ», surface — вместе с полем до края экрана. live —
 /// рисуется сама капсула, а не снимок всей поверхности
-pub(crate) fn osd_place(side: &str, w: i32, h: i32, k: f32, live: bool) -> (i32, i32) {
+pub(crate) fn osd_place(side: &str, w: i32, k: f32, live: bool) -> i32 {
     let (edge, gap) = side.trim_start_matches("osd-").split_once(':').unwrap_or(("right", "0"));
     let gap: i32 = gap.parse().unwrap_or(0);
-    let flat = matches!(edge, "left" | "right");
     // путь — от места до полного ухода за край
-    let way = if flat { w } else { h } - OSD_ROOM;
-    let out = ((1.0 - k) * way as f32).round() as i32;
-    let near = matches!(edge, "left" | "top");
+    let out = ((1.0 - k) * (w - OSD_ROOM) as f32).round() as i32;
+    let near = edge == "left";
     let base = if !live { 0 } else if near { gap } else { OSD_ROOM };
-    let d = base + if near { -out } else { out };
-    if flat { (d, 0) } else { (0, d) }
+    base + if near { -out } else { out }
 }
 
 /// шкалы — стоячей капсулой, переключатели — лежачей плашкой
@@ -1841,21 +1858,18 @@ pub const POS: &[(&str, &str)] = &[
     ("bottom", "снизу по центру"),
 ];
 /// места OSD, как они лежат на экране: ряды сверху вниз
-pub const OSD_GRID: [[&str; 3]; 3] = [
-    ["top-left", "top", "top-right"],
-    ["left", "center", "right"],
-    ["bottom-left", "bottom", "bottom-right"],
+pub const OSD_GRID: [[&str; 2]; 3] = [
+    ["top-left", "top-right"],
+    ["left", "right"],
+    ["bottom-left", "bottom-right"],
 ];
 pub const OSD_POS: &[(&str, &str)] = &[
     ("right", "справа"),
     ("left", "слева"),
-    ("bottom", "снизу по центру"),
     ("bottom-left", "слева снизу"),
     ("bottom-right", "справа снизу"),
-    ("top", "сверху по центру"),
     ("top-left", "слева сверху"),
     ("top-right", "справа сверху"),
-    ("center", "в центре экрана"),
 ];
 /// на что OSD может отвечать: ключ, подпись в настройках
 pub const OSD_KINDS: &[(&str, &str)] = &[
@@ -1917,33 +1931,24 @@ impl App {
             let side = off.max(12);
             let (left, right) = (bl + side, br + side);
             let (anchor, margin) = match pos.as_str() {
-                "center" => (Anchor::empty(), (0, 0, 0, 0)),
-                "right" => (Anchor::RIGHT, (0, right, 0, 0)),
                 "left" => (Anchor::LEFT, (0, 0, 0, left)),
-                "top" => (Anchor::TOP, (top, 0, 0, 0)),
                 "top-left" => (Anchor::TOP | Anchor::LEFT, (top, 0, 0, left)),
                 "top-right" => (Anchor::TOP | Anchor::RIGHT, (top, right, 0, 0)),
                 "bottom-left" => (Anchor::BOTTOM | Anchor::LEFT, (0, 0, bottom, left)),
                 "bottom-right" => (Anchor::BOTTOM | Anchor::RIGHT, (0, right, bottom, 0)),
-                _ => (Anchor::BOTTOM, (0, 0, bottom, 0)),
+                _ => (Anchor::RIGHT, (0, right, 0, 0)),
             };
             // поверхность тянется до своего края экрана: капсула въезжает из-за него целиком
             let (w, h) = if osd_tall(kind) { OSD_TALL } else { OSD_WIDE };
             let (mt, mr, mb, ml) = margin;
-            let (edge, gap, size, margin) = match pos.as_str() {
-                "center" => ("", 0, (w, h + 8), margin),
-                p if p.contains("right") => ("right", mr, (w + mr + OSD_ROOM, h), (mt, 0, mb, 0)),
-                p if p.contains("left") => ("left", ml, (w + ml + OSD_ROOM, h), (mt, 0, mb, 0)),
-                "top" => ("top", mt, (w, h + mt + OSD_ROOM), (0, 0, 0, 0)),
-                _ => ("bottom", mb, (w, h + mb + OSD_ROOM), (0, 0, 0, 0)),
-            };
+            let (edge, gap) = if pos.contains("left") { ("left", ml) } else { ("right", mr) };
+            let (size, margin) = ((w + gap + OSD_ROOM, h), (mt, 0, mb, 0));
             let id = self.mk(
                 SKind::Osd,
                 &out,
                 Layer::Overlay,
                 "hikari-osd",
                 anchor,
-                // в центре — прежнее всплытие, +8 — запас на него (render.rs)
                 size,
                 margin,
                 -1,
@@ -1951,9 +1956,7 @@ impl App {
             );
             if let Some(s) = self.surfs.get_mut(&id) {
                 s.pass_through(&self.compositor);
-                if !edge.is_empty() {
-                    s.anchor_side = format!("osd-{edge}:{gap}");
-                }
+                s.anchor_side = format!("osd-{edge}:{gap}");
             }
         }
         self.dirty(&SKind::Osd);
@@ -1993,17 +1996,16 @@ mod mode_tests {
         assert!((1.03..1.09).contains(&top), "лёгкая пружинка: {top}");
         assert!((all[99] - 1.0).abs() < 0.005, "в конце не дёргается");
         // справа: поле 12, запас 10; сперва капсулы не видно, потом — у своего отступа
-        let (w, h) = (60 + 12 + OSD_ROOM, 250);
-        assert_eq!(osd_place("osd-right:12", w, h, 0.0, true), (w, 0));
-        assert_eq!(osd_place("osd-right:12", w, h, 1.0, true), (OSD_ROOM, 0));
-        assert_eq!(osd_place("osd-left:12", w, h, 0.0, true), (-60, 0));
-        assert_eq!(osd_place("osd-left:12", w, h, 1.0, true), (12, 0));
+        let w = 60 + 12 + OSD_ROOM;
+        assert_eq!(osd_place("osd-right:12", w, 0.0, true), w);
+        assert_eq!(osd_place("osd-right:12", w, 1.0, true), OSD_ROOM);
+        assert_eq!(osd_place("osd-left:12", w, 0.0, true), -60);
+        assert_eq!(osd_place("osd-left:12", w, 1.0, true), 12);
         // проскочив место, из поверхности не выходит
-        assert!(osd_place("osd-right:12", w, h, top, true).0 >= 0);
-        assert!(osd_place("osd-left:12", w, h, top, true).0 + 60 <= w);
+        assert!(osd_place("osd-right:12", w, top, true) >= 0);
+        assert!(osd_place("osd-left:12", w, top, true) + 60 <= w);
         // снимок при уходе уже стоит на месте
-        assert_eq!(osd_place("osd-bottom:40", 300, 106, 1.0, false), (0, 0));
-        assert_eq!(osd_place("osd-bottom:40", 300, 106, 0.0, true), (0, 106));
+        assert_eq!(osd_place("osd-right:12", w, 1.0, false), 0);
     }
 
     #[test]
@@ -2149,6 +2151,57 @@ mod mode_tests {
         }
     }
 
+    /// «только имя»: у мессенджера — кто пишет, у прочих — программа; полоска времени текста не касается
+    #[test]
+    fn name_only_card_keeps_the_timer_clear_of_the_text() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set.notif_mode = "sender".into();
+        let mut n = Note {
+            app_key: "desktop:io.github.materialgram".into(), app: "materialgram".into(), icon: "materialgram".into(),
+            summary: "Аня".into(), actions: vec![], life: 5.0, left: 5.0, ..sample()
+        };
+        assert_eq!(compact(&n, true).sender.unwrap().0, "Аня");
+        assert!(compact(&n, false).sender.is_none(), "при показе экрана имени нет");
+        let face = Img { w: 64, h: 64, px: vec![0xff40_7090; 64 * 64] };
+        st.notifs.history.push(n.clone());
+        n.id = 21;
+        n.sender = Some(("Очень длинное имя чата, которое не помещается в карточку целиком никак".into(), Some(Rc::new(face))));
+        st.notifs.history.push(n.clone());
+        n.id = 22;
+        (n.sender, n.app_key, n.app) = (None, "desktop:build".into(), "Сборка".into());
+        assert!(compact(&n, true).sender.is_none(), "тему письма или сборки не показываем");
+        st.notifs.history.push(n);
+        st.notifs.popups = vec![20, 21, 22];
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            let mut f = font::Fonts::new();
+            let (w, h) = size(&st, &mut f, 0);
+            let (px, _) = raster(&st, 0);
+            // между текстом и полоской — чистая карточка: строка одного цвета
+            let y = PAD + SLIM_H - 11;
+            let mid = |x: i32| px[(y * w + x) as usize];
+            let x = w - PAD - 4 - 60;
+            assert!((x - 40..x).all(|i| mid(i) == mid(x)), "полоска задевает текст");
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                    let p = px[(y as i32 * w + x as i32) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
+                });
+                img.save(format!("{dir}/note-name-{light}.png")).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn removed_choices_move_to_the_nearest_ones() {
+        for (old, new) in [("top", "top-right"), ("center", "right"), ("bottom", "bottom-right"), ("left", "left")] {
+            let mut s = Settings { osd_pos: old.into(), notif_mode: "minimal".into(), ..Settings::default() };
+            s.sanitize();
+            assert_eq!((s.osd_pos.as_str(), s.notif_mode.as_str()), (new, "sender"));
+        }
+    }
+
     #[test]
     fn hidden_inputs_cannot_change_pixels_or_add_reply_actions() {
         let mut base = State::new(Settings::default(),Wm::default());
@@ -2179,7 +2232,7 @@ mod mode_tests {
                 }
             }
         }
-        let redacted = compact(&changed.notifs.history[0], Mode::Sender);
+        let redacted = compact(&changed.notifs.history[0], true);
         assert!(redacted.sender.is_none(),"summary must not serve as a sender");
         assert_eq!(changed.notifs.history[0].summary,"Different sensitive subject");
     }
@@ -2201,7 +2254,7 @@ mod mode_tests {
         st.notifs.store(n, 50);
         st.notifs.show(1, PopupLayout { lane:a, dims:(370,82), mode:Mode::Normal, reveal });
         st.notifs.store(stack_note(2,"desktop:Mail"), 50);
-        st.notifs.show(2, PopupLayout { lane:b, dims:(230,42), mode:Mode::Minimal, reveal });
+        st.notifs.show(2, PopupLayout { lane:b, dims:(230,42), mode:Mode::Sender, reveal });
         let mut f = font::Fonts::new();
         let geometry = (size(&st,&mut f,a),size(&st,&mut f,b));
         let mut latest = stack_note(3,"desktop:Chat");
@@ -2292,13 +2345,13 @@ mod mode_tests {
         let mut n = sample();
         let img = Rc::new(Img { w: 1, h: 1, px: vec![0xffcc7733] });
         n.image = Some(img.clone());
-        assert!(compact(&n,Mode::Sender).sender.is_none());
+        assert!(compact(&n,true).sender.is_none());
         n.sender = Some(("Actual sender".into(),None));
-        assert!(compact(&n,Mode::Minimal).sender.is_none());
-        assert_eq!(compact(&n,Mode::Sender).sender.unwrap().0,"Actual sender");
-        assert!(compact(&n,Mode::Sender).sender.unwrap().1.is_none());
+        assert!(compact(&n,false).sender.is_none());
+        assert_eq!(compact(&n,true).sender.unwrap().0,"Actual sender");
+        assert!(compact(&n,true).sender.unwrap().1.is_none());
         n.sender = Some(("Actual sender".into(),Some(img)));
-        assert!(compact(&n,Mode::Sender).sender.unwrap().1.is_some());
+        assert!(compact(&n,true).sender.unwrap().1.is_some());
     }
 
     #[test]
@@ -2469,7 +2522,7 @@ mod mode_tests {
         let initial = st.notifs.lanes[&lane].placement.rect(work,(w,h),0);
         // Старый расчёт в центре экрана, так же, как при смене настроек, читал текущий режим
         // и заново мерил все три карточки. Длинная средняя особенно сильно двигала соседей.
-        let old_compact_height: i32 = st.notifs.history.iter().map(|n|card_dims(&mut fonts,n,Mode::Minimal,true).1+8).sum::<i32>()
+        let old_compact_height: i32 = st.notifs.history.iter().map(|n|card_dims(&mut fonts,n,Mode::Sender,true).1+8).sum::<i32>()
             + PAD*2+4-8;
         assert!(h > old_compact_height + 50, "fixture reproduces old relayout");
         let hit_geometry = |st: &State| {
@@ -2487,7 +2540,7 @@ mod mode_tests {
             (rects,acts)
         };
         let (rects,_) = hit_geometry(&st);
-        st.set.notif_mode = "minimal".into();
+        st.set.notif_mode = "sender".into();
         st.set.notif_pos = "top".into();
         st.set.notif_offset += 46;
         st.set.notif_offset_x += 32;
@@ -2503,8 +2556,8 @@ mod mode_tests {
         let new = st.notifs.allocate_lane(Placement::new(&st.set,"QA".into()),0);
         let mut n = sample();
         n.id = 42;
-        let small = card_dims(&mut fonts,&n,Mode::Minimal,true);
-        st.notifs.show(n.id, PopupLayout { lane:new, dims:small, mode:Mode::Minimal, reveal: n.born });
+        let small = card_dims(&mut fonts,&n,Mode::Sender,true);
+        st.notifs.show(n.id, PopupLayout { lane:new, dims:small, mode:Mode::Sender, reveal: n.born });
         st.notifs.history.push(n);
         assert_eq!(lane_pos(&st,new),"top");
         assert_eq!(cards(&st,lane).len(),3);
@@ -2651,7 +2704,7 @@ mod mode_tests {
                 }
             }
         }
-        assert_eq!(stamps,36);
+        assert_eq!(stamps as usize,2 * Mode::ALL.len() * POSITIONS.len());
         let expires=st.notifs.test.as_ref().unwrap().until;
         assert!(!st.notifs.expire_test(expires-Duration::from_millis(1)));
         assert!(st.notifs.expire_test(expires));
@@ -2666,7 +2719,7 @@ mod mode_tests {
         let mut cnf = Settings::default();
         cnf.accent = "#77cabe".into();
         cnf.notif_pos = "top".into();
-        cnf.notif_mode = Mode::Minimal.id().into();
+        cnf.notif_mode = Mode::Sender.id().into();
         let mut st = State::new(cnf, Wm::default());
         st.settings_shown = true;
         st.stab = "notif";

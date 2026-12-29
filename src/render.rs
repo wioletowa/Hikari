@@ -440,7 +440,7 @@ impl App {
                 ui.cv.oy = rise;
             }
             if slides {
-                (ui.cv.ox, ui.cv.oy) = crate::notif::osd_place(&s.anchor_side, w, h, k, snap.is_none());
+                (ui.cv.ox, ui.cv.oy) = (crate::notif::osd_place(&s.anchor_side, w, k, snap.is_none()), 0);
             }
             match &s.kind {
                 _ if snap.is_some() => {

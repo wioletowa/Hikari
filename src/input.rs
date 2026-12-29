@@ -569,8 +569,8 @@ impl App {
             }
             Act::Ctl(CtlAct::OsdPlace) => {
                 if button == 0x110 {
-                    let third = |v: f64, from: i32, len: i32| ((v - f64::from(from)) * 3.0 / f64::from(len.max(1))).clamp(0.0, 2.0) as usize;
-                    let pos = crate::notif::OSD_GRID[third(y, zone.y, zone.h)][third(x, zone.x, zone.w)];
+                    let part = |v: f64, from: i32, len: i32, n: f64| ((v - f64::from(from)) * n / f64::from(len.max(1))).clamp(0.0, n - 1.0) as usize;
+                    let pos = crate::notif::OSD_GRID[part(y, zone.y, zone.h, 3.0)][part(x, zone.x, zone.w, 2.0)];
                     if self.st.set.osd_pos != pos {
                         self.on_click(Act::SPick("osd_pos", pos), 0x110, sid, zone);
                         // настоящий покажется на новом месте

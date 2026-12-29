@@ -15,7 +15,6 @@ use crate::ui::{Act, Cur, Ui};
 /// карточка на мини-экране, у которого ширина 420
 fn dims(mode: Mode) -> (i32, i32) {
     match mode {
-        Mode::Minimal => (78, 20),
         Mode::Sender => (94, 30),
         Mode::Normal => (112, 48),
     }
@@ -24,20 +23,12 @@ fn dims(mode: Mode) -> (i32, i32) {
 /// схема карточки: аватар, строки и картинка — сколько их в этом виде
 pub(crate) fn sketch(ui: &mut Ui, r: R, mode: Mode, image: bool, ink: C) {
     let pad = r.h.min(24) / 4 + 1;
-    let head = match mode {
-        Mode::Minimal => r.h,
-        Mode::Sender => r.h,
-        Mode::Normal => r.h * 5 / 9,
-    };
+    let head = if mode.full() { r.h * 5 / 9 } else { r.h };
     // по дороге к другому виду карточка бывает выше своего размера
     let d = (head - 2 * pad).min(18);
     blob(ui, R::new(r.x + pad, r.y + (head - d) / 2, d, d), d / 2, ink);
     let x = r.x + 2 * pad + d;
     let w = r.right() - pad - x;
-    if mode == Mode::Minimal {
-        blob(ui, R::new(x, r.cy() - 2, w * 3 / 4, 4), 2, ink);
-        return;
-    }
     let mid = r.y + head / 2;
     blob(ui, R::new(x, mid - 6, w * 3 / 5, 4), 2, ink);
     blob(ui, R::new(x, mid + 2, w * 2 / 5, 4), 2, ink.fade(0.55));
@@ -92,7 +83,7 @@ fn place(ui: &mut Ui, st: &State, b: R) -> i32 {
         let cell = R::new(p.x + col * p.w / 3, p.y + line * p.h / 2, p.w / 3, p.h / 2);
         if s.notif_pos != pos {
             let k = if ui.hover(cell) { 0.55 } else { 0.25 };
-            let q = spot(s, pos, p, small(dims(Mode::Minimal)));
+            let q = spot(s, pos, p, small((78, 20)));
             ui.cv.smooth_rect(q, q.h as f32 / 2.0, t.surface.alpha(k), t.text.alpha(k), 1.0);
         }
         ui.zone(cell, Act::SNotifPos(pos), Cur::Pointer);
@@ -116,7 +107,7 @@ fn place(ui: &mut Ui, st: &State, b: R) -> i32 {
     blob(ui, r, (r.h / 2).min(14), t.surface.alpha(1.0));
     sketch(ui, r, mode, s.notif_images, t.text_hi);
     ui.cv.pop_clip();
-    let name = crate::widgets::name_of(notif::OSD_POS, &s.notif_pos);
+    let name = crate::widgets::name_of(notif::POS, &s.notif_pos);
     ui.text_center(PX, R::new(c.x, p.bottom() + 10, c.w, 24), name, t.text_dim);
     c.bottom() + 12
 }

@@ -1455,6 +1455,10 @@ impl Settings {
         {
             self.media_viz = "bars".into();
         }
+        // «минимального» вида больше нет: ближайший — «только имя»
+        if self.notif_mode == "minimal" {
+            self.notif_mode = "sender".into();
+        }
         if !crate::notif::Mode::ALL.iter().any(|mode| mode.id() == self.notif_mode) {
             self.notif_mode = "normal".into();
         }
@@ -1464,6 +1468,12 @@ impl Settings {
         self.osd_kinds
             .retain(|k| crate::notif::OSD_KINDS.iter().any(|x| x.0 == k));
         self.osd_time = self.osd_time.clamp(0.5, 5.0);
+        // средней колонки у OSD больше нет: на той же высоте, но справа
+        match self.osd_pos.as_str() {
+            "top" => self.osd_pos = "top-right".into(),
+            "bottom" => self.osd_pos = "bottom-right".into(),
+            _ => {}
+        }
         if !crate::notif::OSD_POS
             .iter()
             .any(|(k, _)| *k == self.osd_pos)

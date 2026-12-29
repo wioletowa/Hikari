@@ -2506,14 +2506,13 @@ pub(crate) fn notifs(ui: &mut Ui, st: &State, b: R) {
             break;
         }
         if !mode.full() {
-            let mode = if hide { crate::notif::Mode::Minimal } else { mode };
-            let h = crate::notif::compact_h(n, mode);
+            let h = crate::notif::compact_h(n, !hide);
             if y + h > b.bottom() {
                 break;
             }
             let badge = (count > 1).then(|| format!("×{count}"));
             let extra = badge.as_ref().map_or(0, |s| ui.w(PX, s) + 8);
-            crate::notif::draw_compact_insets(ui, n, mode, R::new(b.x, y, b.w, h), extra);
+            crate::notif::draw_compact(ui, n, !hide, R::new(b.x, y, b.w, h), extra);
             if let Some(badge) = badge {
                 ui.text_right(PX, R::new(b.x, y, b.w, 18), &badge, t.text_faint);
             }

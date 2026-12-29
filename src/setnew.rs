@@ -26,7 +26,7 @@ pub const TABS: &[Tab] = &[
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
     tab("osd", "OSD", "speaker", osd, "OSD, громкость, микрофон, яркость, раскладка, Caps Lock, место, время на экране"),
-    tab("sound", "звук", "faders", crate::soundnew::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth"),
+    tab("sound", "звук", "faders", crate::soundnew::tab, "звук, громкость программ, выход программы, микшер, pavucontrol, устройства, колонки, наушники, разъём, режим карты, HDMI, микрофон, уровень микрофона, слышать себя, запрет менять громкость микрофона, автоусиление, эквалайзер, басы, пресет, перезапустить звук, PipeWire, WirePlumber, перезапустить bluetooth, плееры, обложки из сети, умная пауза, продолжить прошлый, картинка в картинке, на всех рабочих столах, поймать окно"),
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
@@ -1291,11 +1291,11 @@ fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
     let (ow, oh) = ((60 * w / 1920).max(16), (250 * w / 1920).max(56));
     let edge = 12;
     let spot = |col: i32, line: i32| {
-        let x = [p.x + edge, p.x + (p.w - ow) / 2, p.right() - edge - ow][col as usize];
+        let x = [p.x + edge, p.right() - edge - ow][col as usize];
         let y = [p.y + edge, p.y + (p.h - oh) / 2, p.bottom() - edge - oh][line as usize];
         R::new(x, y, ow, oh)
     };
-    let mut to = spot(2, 1);
+    let mut to = spot(1, 1);
     for (line, l) in crate::notif::OSD_GRID.iter().enumerate() {
         for (col, pos) in l.iter().enumerate() {
             let q = spot(col as i32, line as i32);
@@ -1303,7 +1303,7 @@ fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
                 to = q;
                 continue;
             }
-            let cell = R::new(p.x + col as i32 * p.w / 3, p.y + line as i32 * p.h / 3, p.w / 3, p.h / 3);
+            let cell = R::new(p.x + col as i32 * p.w / 2, p.y + line as i32 * p.h / 3, p.w / 2, p.h / 3);
             let k = if ui.hover(cell) { 0.55 } else { 0.25 };
             ui.cv.smooth_rect(q, ow as f32 / 2.0, t.surface.alpha(k), t.text.alpha(k), 1.0);
         }
@@ -1778,15 +1778,35 @@ mod tests {
                 }
             }
         }
+        // плееры: обложки, умная пауза, картинка в картинке
+        st.sound.page = "players";
+        st.set.smart_pause = true;
+        st.set.pip_follow = true;
+        st.set.pip_windows = vec![crate::config::PipWin { app_id: "mpv".into(), ..Default::default() }];
+        for light in [false, true] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            for (w, h) in [(905, 700), (640, 420)] {
+                let z = zones(&st, w, h);
+                assert!(["media_art_net", "smart_pause"].iter().all(|k| z.contains(&Act::SBool(k))));
+                assert!(z.iter().any(|a| matches!(a, Act::SSlider("smart_pause_delay", ..))));
+                if h > 420 {
+                    assert!([Act::SBool("pip_follow"), Act::SCycle("pip_pick"), Act::SPipForget(0)].iter().all(|a| z.contains(a)));
+                }
+            }
+        }
+        st.sound.page = "eq";
         // свой набор полос можно сохранить, сохранённый — удалить
         st.set.audio_eq.get_mut("card#spk").unwrap().gains[3] = 5.0;
         let gains = st.set.audio_eq["card#spk"].gains;
         assert!(has(&zones(&st, 910, 900), &A::EqSave));
         st.set.audio_eq_presets.insert("свой 1".into(), gains);
         assert!(has(&zones(&st, 910, 900), &A::EqDel));
-        // сервер молчит: остаётся перезапуск
+        // сервер молчит: остаётся перезапуск, а плееры от него не зависят
         st.audio.ready = false;
         assert!(has(&zones(&st, 911, 700), &A::Restart(false)));
+        st.sound.page = "players";
+        assert!(zones(&st, 911, 700).contains(&Act::SBool("smart_pause")));
     }
 
     #[test]

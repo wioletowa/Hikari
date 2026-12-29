@@ -325,7 +325,7 @@ fn notif_action_h(n: &crate::notif::Note, visible: bool) -> i32 {
 /// Скрытый режим никогда не считает размер по телу, вложению или действиям.
 fn card_h(st: &State, n: &crate::notif::Note, mode: crate::notif::Mode) -> i32 {
     if !mode.full() {
-        return crate::notif::compact_h(n, mode) + 10;
+        return crate::notif::compact_h(n, true) + 10;
     }
     let base = if n.body.is_empty() { 52 } else { 70 };
     let base = base + if n.sender.is_some() { 20 } else { 0 };
@@ -411,7 +411,7 @@ pub(crate) fn notif_cards(ui: &mut Ui, st: &State, nr: R, top: i32, skip: usize,
         let right = notif_header_controls(ui, st, r, count, mode, note);
         if !mode.full() {
             let body = R::new(r.x + 8, r.y + 5, r.w - 16, ch - 10);
-            crate::notif::draw_compact_insets(ui, note, mode, body, (body.right() - right).max(0));
+            crate::notif::draw_compact(ui, note, true, body, (body.right() - right).max(0));
             // Авто-тихий режим скрывает и явное имя отправителя так же, как обычный текст.
             if hide && ch > 28 {
                 spoiler(ui, st, R::new(body.x, body.y + 19, body.w, 19), note.id, hov);

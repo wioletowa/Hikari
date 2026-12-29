@@ -939,15 +939,13 @@ fn osd(ui: &mut Ui, st: &State, b: R) {
         true,
         Act::SCycle("osd_test"),
     );
-    if s.osd_pos != "center" {
-        num_btn(
-            ui,
-            R::new(rx, y, half, 26),
-            "отступ",
-            s.num("osd_offset"),
-            "osd_offset",
-        );
-    }
+    num_btn(
+        ui,
+        R::new(rx, y, half, 26),
+        "отступ",
+        s.num("osd_offset"),
+        "osd_offset",
+    );
 }
 
 pub(crate) fn tab_dock(ui: &mut Ui, st: &State, b: R) {

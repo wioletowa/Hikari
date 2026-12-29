@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(rest, ["Запись", "Почта"]);
         assert_eq!(lines(&g[0][1]), ["первое", "второе", "третье"]);
         // короткий показ не выдаёт, что чаты разные
-        st.set.notif_mode = Mode::Minimal.id().into();
+        st.set.notif_mode = Mode::Sender.id().into();
         let g = groups(&st);
         assert_eq!((g.len(), g[0].len()), (1, 3));
     }

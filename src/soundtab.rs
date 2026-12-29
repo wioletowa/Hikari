@@ -12,7 +12,7 @@ use crate::ui::{Act, Cur, Tone, Ui};
 
 pub const DROP: &str = "sound_pick";
 pub(crate) const PAGES: &[(&str, &str)] =
-    &[("apps", "программы"), ("devs", "устройства"), ("mic", "микрофон"), ("eq", "эквалайзер")];
+    &[("apps", "программы"), ("devs", "устройства"), ("mic", "микрофон"), ("eq", "эквалайзер"), ("players", "плееры")];
 
 /// какой список открыт: программа, устройство или карта — по имени
 #[derive(Clone, Debug, PartialEq)]
@@ -154,10 +154,12 @@ pub(crate) fn short(name: &str) -> &str {
 // ── рисование ───────────────────────────────────────────────────────────────
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
-    let (n, gap) = (PAGES.len() as i32, 6);
+    // «плееры» здесь отдельной вкладкой окна
+    let pages = &PAGES[..PAGES.len() - 1];
+    let (n, gap) = (pages.len() as i32, 6);
     let bw = (b.w - gap * (n - 1)) / n;
     let cur = page(st);
-    for (i, (id, name)) in PAGES.iter().enumerate() {
+    for (i, (id, name)) in pages.iter().enumerate() {
         let r = R::new(b.x + i as i32 * (bw + gap), b.y, bw, 26);
         let tone = if cur == *id { Tone::Primary } else { Tone::Plain };
         ui.button(r, name, "", tone, false, true, act(SndAct::Page(id)));

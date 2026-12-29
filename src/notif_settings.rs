@@ -16,10 +16,8 @@ fn silhouette(ui: &mut Ui, r: R, mode: Mode, ink: C, image: bool) {
     let w = (r.w - 24).max(10);
     ui.cv.fill(R::new(x, y, 7, 7), ink);
     ui.cv.fill(R::new(x + 11, y + 2, w * 3 / 5, 3), ink);
-    if mode != Mode::Minimal {
-        ui.cv.fill(R::new(x + 1, y + 11, 5, 5), ink.fade(0.84));
-        ui.cv.fill(R::new(x + 11, y + 12, w / 2, 3), ink.fade(0.84));
-    }
+    ui.cv.fill(R::new(x + 1, y + 11, 5, 5), ink.fade(0.84));
+    ui.cv.fill(R::new(x + 11, y + 12, w / 2, 3), ink.fade(0.84));
     if mode.full() {
         let tx = x + if image { 19 } else { 0 };
         let tw = (w - if image { 8 } else { 0 }).max(8);
@@ -62,12 +60,10 @@ fn preview(ui: &mut Ui, s: &Settings, r: R, focused: bool) {
     let base_w = (r.w / 5).clamp(72, 112);
     let base_h = 26;
     let card_w = match mode {
-        Mode::Minimal => base_w * 4 / 5,
         Mode::Sender => base_w,
         Mode::Normal => base_w + 14,
     };
     let card_h = match mode {
-        Mode::Minimal => 22,
         Mode::Sender => 31,
         Mode::Normal => 45,
     };
@@ -147,7 +143,7 @@ pub(crate) fn draw(ui: &mut Ui, st: &State, b: R) -> i32 {
 
     let row = crate::settings::title(ui, b.x, r.bottom() + 10, b.w, "вид уведомлений");
     let gap = 8;
-    let w = (b.w - 2 * gap) / 3;
+    let w = (b.w - gap) / 2;
     let actual = Mode::get(&st.set);
     for (i, mode) in Mode::ALL.into_iter().enumerate() {
         let q = R::new(b.x + i as i32 * (w + gap), row - 2, w, MODES_H);
@@ -243,16 +239,10 @@ pub(crate) fn key_action(
             Some(Act::SNotifPos(notif::POSITIONS[j]))
         }
         2 => {
-            let i = Mode::ALL
-                .iter()
-                .position(|&m| m == Mode::get(s))
-                .unwrap_or(2);
-            let j = match key {
-                K::Left | K::Up => (i + 2) % 3,
-                K::Right | K::Down => (i + 1) % 3,
-                _ => return None,
-            };
-            Some(Act::SNotifMode(Mode::ALL[j]))
+            if !matches!(key, K::Left | K::Up | K::Right | K::Down) {
+                return None;
+            }
+            Mode::ALL.into_iter().find(|&m| m != Mode::get(s)).map(Act::SNotifMode)
         }
         _ => None,
     }
@@ -308,7 +298,7 @@ mod tests {
             }
         }
         st.set.notif_pos = "top-right".into();
-        st.set.notif_mode = "minimal".into();
+        st.set.notif_mode = "normal".into();
         assert_eq!(
             key_action(&st.set, 1, K::Down),
             Some(Act::SNotifPos("bottom-right"))

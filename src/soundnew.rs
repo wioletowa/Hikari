@@ -1,4 +1,4 @@
-// Вкладка «звук» нового окна: программы, устройства, микрофон, эквалайзер.
+// Вкладка «звук» нового окна: программы, устройства, микрофон, эквалайзер, плееры.
 // Здесь только рисунок; действия, состояние и списки — в soundtab.rs.
 
 use crate::app::State;
@@ -6,10 +6,10 @@ use crate::audio::{self, Dev, Stream};
 use crate::ctlpanel::{blob, icon_mid};
 use crate::font::PX;
 use crate::gfx::{C, R};
-use crate::setnew::{caption, card, hint, note, pick, plate, row, top_tabs, Kind, Row, LINE};
+use crate::setnew::{caption, card, flag, hint, note, pick, plate, row, top_tabs, Kind, Row, LINE};
 use crate::soundfx::{Eq, BANDS, FREQS, LEVEL_CELLS, MAX_DB};
 use crate::soundtab::{act, dev_label, eq_dev, eq_of, freq, level_source, page, percent, preset_of, short, whence, Pick, SndAct, PAGES};
-use crate::ui::{Cur, Ui};
+use crate::ui::{Act, Cur, Ui};
 
 /// подпись, под ней ползунок
 const DEV: i32 = LINE + 40;
@@ -20,6 +20,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let now = page(st);
     let tabs: Vec<_> = PAGES.iter().map(|(id, name)| (*name, now == *id, act(SndAct::Page(id)))).collect();
     let mut b = top_tabs(ui, st, "sound", b, &tabs);
+    if now == "players" {
+        // звуковой сервер тут не нужен
+        return players(ui, st, b);
+    }
     if !st.audio.ready || (st.audio.sinks.is_empty() && st.audio.sources.is_empty()) {
         let y = hint(ui, b, "звуковой сервер не отвечает");
         rescue(ui, st, R::new(b.x, y, b.w, b.h));
@@ -203,6 +207,49 @@ fn dev_rows(ui: &mut Ui, st: &State, b: R, y: i32, mic: bool) -> i32 {
         y += 10;
     }
     y
+}
+
+/// обложки, умная пауза и картинка в картинке
+fn players(ui: &mut Ui, st: &State, b: R) {
+    use crate::smartpause::Run;
+    let s = &st.set;
+    let busy = match (s.smart_pause, st.spause) {
+        (true, Run::Busy) => "занята: работает другой шелл или демон",
+        (true, Run::NoBus) => "нет сессионной шины",
+        _ => "",
+    };
+    let mut rows = vec![
+        flag("обложки из сети", s.media_art_net, "media_art_net"),
+        Row { name: "умная пауза", sub: busy, icon: "", kind: Kind::Toggle(s.smart_pause, Act::SBool("smart_pause")) },
+    ];
+    if s.smart_pause {
+        let d = s.smart_pause_delay;
+        let text = if d <= 0.0 { crate::tf!("сразу", "at once") } else { crate::tf!("{d:.1} с", "{d:.1} s") };
+        rows.push(row("продолжить прошлый через", Kind::Slider(d / 5.0, text, Act::SSlider("smart_pause_delay", 0.0, 5.0, 50))));
+    }
+    let y = card(ui, st, b.x, b.y, b.w, rows);
+
+    let y = caption(ui, b.x, y, b.w, "картинка в картинке");
+    let mut rows = vec![Row {
+        name: "на всех рабочих столах",
+        sub: "едет за тобой по столам",
+        icon: "",
+        kind: Kind::Toggle(s.pip_follow, Act::SBool("pip_follow")),
+    }];
+    // браузеры ловятся по заголовку сами; прицел и пойманные — для остальных окон
+    let names: Vec<String> = s.pip_windows.iter().map(|p| match (p.app_id.is_empty(), p.title.is_empty()) {
+        (false, false) => format!("{} — {}", p.app_id, p.title),
+        (true, _) => p.title.clone(),
+        (_, true) => p.app_id.clone(),
+    }).collect();
+    if s.pip_follow {
+        rows.push(row("поймать окно", Kind::Press(Act::SCycle("pip_pick"))));
+        for (i, name) in names.iter().enumerate() {
+            let forget = crate::i18n::tr_cap("забыть").to_string();
+            rows.push(row(name, Kind::Pills(vec![(forget, false, true, Act::SPipForget(i))])));
+        }
+    }
+    card(ui, st, b.x, y, b.w, rows);
 }
 
 fn kind_icon(d: &Dev, mic: bool) -> &'static str {
