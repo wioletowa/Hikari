@@ -12,6 +12,7 @@ use crate::app::{App, SKind, State};
 use crate::font::PX;
 use crate::gfx::{BoxStyle, R};
 use crate::ui::{Act, Cur, Ui};
+use std::cell::{Cell, RefCell};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -114,8 +115,30 @@ pub struct Upd {
     pub job: Option<crate::jobs::Job>,
     compiled: u32,
     total: u32,
-    /// листание лога вверх от хвоста, строк
-    pub scroll: i32,
+    /// листание лога вверх от хвоста, строк на экране
+    pub scroll: Cell<i32>,
+    /// сколько раз лог менялся: по нему видно, что строки пора разложить заново
+    said: u64,
+    laid: RefCell<Laid>,
+}
+
+/// лог, разложенный по ширине окошка
+#[derive(Default)]
+struct Laid {
+    said: u64,
+    w: i32,
+    /// текст, отступ и чья это запись
+    lines: Vec<(String, i32, usize)>,
+}
+
+impl Upd {
+    fn say(&mut self, line: String) {
+        self.said += 1;
+        self.log.push(line);
+        if self.log.len() > LOG_MAX {
+            self.log.drain(..self.log.len() - LOG_MAX);
+        }
+    }
 }
 
 impl Default for Upd {
@@ -137,7 +160,9 @@ impl Default for Upd {
             job: None,
             compiled: 0,
             total: 0,
-            scroll: 0,
+            scroll: Cell::new(0),
+            said: 0,
+            laid: Default::default(),
         }
     }
 }
@@ -411,7 +436,7 @@ impl App {
         cmd.process_group(0);
         let u = &mut self.st.upd;
         u.log.clear();
-        u.scroll = 0;
+        u.scroll.set(0);
         u.result = None;
         u.restart_at = None;
         u.took = None;
@@ -421,7 +446,7 @@ impl App {
             .map(|t| t.matches("[[package]]").count() as u32)
             .unwrap_or(0);
         u.built = src.join(if fast { "target/debug/hikari" } else { "target/release/hikari" });
-        u.log.push(if fast {
+        u.say(if fast {
             format!("$ cargo build --features {features}   ({})", src.display())
         } else { format!(
             "$ install.sh --no-install {}   ({}, {})",
@@ -577,10 +602,7 @@ impl App {
                         if l.trim_start().starts_with("Compiling") {
                             u.compiled += 1;
                         }
-                        u.log.push(l.trim_start().to_string());
-                        if u.log.len() > LOG_MAX {
-                            u.log.drain(..u.log.len() - LOG_MAX);
-                        }
+                        u.say(l.trim_start().to_string());
                         dirty = true;
                     }
                     Ok(Line::Exit(c)) => {
@@ -654,7 +676,7 @@ impl App {
         let ok = r.is_ok();
         match &r {
             Ok(p) => {
-                self.st.upd.log.push(crate::tf!("установлено: {}", "installed: {}", p.display()));
+                self.st.upd.say(crate::tf!("установлено: {}", "installed: {}", p.display()));
                 // из папки можно собирать снова и снова
                 if self.st.set.upd_channel != "local" {
                     self.st.upd.avail = None;
@@ -672,7 +694,7 @@ impl App {
                 );
             }
             Err(e) => {
-                self.st.upd.log.push(e.clone());
+                self.st.upd.say(e.clone());
                 self.toast_note(crate::i18n::select("сборка не удалась", "build failed"), e);
             }
         }
@@ -748,10 +770,15 @@ impl App {
         true
     }
 
-    /// колесо над логом
+    /// колесо над логом; листать нечего — листается страница
     pub fn upd_log_scroll(&mut self, d: i32) {
-        let u = &mut self.st.upd;
-        u.scroll = (u.scroll - d * 3).clamp(0, u.log.len() as i32);
+        let max = self.log_max();
+        if max == 0 {
+            self.settings_scroll(d);
+            return;
+        }
+        let u = &self.st.upd;
+        u.scroll.set((u.scroll.get() - d * 3).clamp(0, max));
         self.dirty_panels();
     }
 }
@@ -779,13 +806,37 @@ pub fn log_box(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
     ui.cv
         .pxbox(box_r, &BoxStyle::new(t.bg.alpha(0.85), t.border).radius(18));
     ui.zone(box_r, Act::UpdLog, Cur::Default);
-    let n = u.log.len() as i32;
-    let end = (n - u.scroll).max(0);
-    // длинная строка переносится; от последней видимой вверх, пока не заполнится окошко
     let (pad, hang) = (12, 14);
-    let mut lines: Vec<(String, i32, crate::gfx::C)> = vec![];
-    for l in u.log[..end as usize].iter().rev() {
-        let lo = l.to_lowercase();
+    // длинная строка переносится; раскладывается только новый лог или новая ширина
+    let mut laid = u.laid.borrow_mut();
+    if (laid.said, laid.w) != (u.said, box_r.w) {
+        let was = laid.lines.len() as i32;
+        let fresh = laid.w != box_r.w;
+        let max = box_r.w - 2 * pad - 8;
+        laid.lines = u
+            .log
+            .iter()
+            .enumerate()
+            .flat_map(|(k, l)| {
+                let parts = log_wrap(l, max, hang, |s| ui.f.width(PX, s));
+                parts.into_iter().enumerate().map(move |(i, s)| (s, if i > 0 { hang } else { 0 }, k))
+            })
+            .collect();
+        (laid.said, laid.w) = (u.said, box_r.w);
+        // читают то, что выше, — новые строки снизу его не сдвигают
+        let more = laid.lines.len() as i32 - was;
+        if !fresh && more > 0 && u.scroll.get() > 0 {
+            u.scroll.set(u.scroll.get() + more);
+        }
+    }
+    let n = laid.lines.len() as i32;
+    let up = u.scroll.get().clamp(0, (n - rows).max(0));
+    u.scroll.set(up);
+    let to = (n - rows - up).max(0) as usize;
+    let (first, dy, at) = crate::bars::glide_rows(ui, st, crate::bars::Bar::Log, 0, to, lh);
+    ui.cv.push_clip(R::new(box_r.x + 6, box_r.y + 4, box_r.w - 12, box_r.h - 8));
+    for (i, (s, dx, k)) in laid.lines.iter().skip(first).take(rows as usize + 1).enumerate() {
+        let lo = u.log.get(*k).map_or(String::new(), |l| l.to_lowercase());
         let c = if lo.starts_with("error") || lo.contains("не найден") || lo.contains("упала") {
             t.alert
         } else if lo.trim_start().starts_with("compiling") {
@@ -793,20 +844,11 @@ pub fn log_box(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
         } else {
             t.text_dim
         };
-        let parts = log_wrap(l, box_r.w - 2 * pad, hang, |s| ui.f.width(PX, s));
-        for (i, s) in parts.into_iter().enumerate().rev() {
-            lines.push((s, if i > 0 { hang } else { 0 }, c));
-        }
-        if lines.len() as i32 >= rows {
-            break;
-        }
-    }
-    lines.truncate(rows as usize);
-    ui.cv.push_clip(R::new(box_r.x + 6, box_r.y + 4, box_r.w - 12, box_r.h - 8));
-    for (i, (s, dx, c)) in lines.iter().rev().enumerate() {
         ui.cv
-            .text(ui.f, PX, box_r.x + pad + dx, box_r.y + 6 + i as i32 * lh, s, *c);
+            .text(ui.f, PX, box_r.x + pad + dx, box_r.y + 6 + i as i32 * lh - dy, s, c);
     }
+    let track = R::new(box_r.right() - 12, box_r.y + 14, 4, box_r.h - 28);
+    crate::bars::bar(ui, st, crate::bars::Bar::Log, track, (rows, n), at, t.text_dim);
     ui.cv.pop_clip();
     box_r.bottom() + 8
 }
@@ -850,6 +892,46 @@ mod tests {
         let v = log_wrap(&long, 300, 20, w);
         assert!(v.iter().all(|l| w(l) <= 300) && v.concat() == long);
         assert_eq!(log_wrap("", 300, 20, w), [""]);
+    }
+
+    #[test]
+    fn log_never_scrolls_past_its_first_line() {
+        use crate::{config::Settings, font::Fonts, gfx::Canvas, wm::Wm};
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set.animations = false;
+        let draw = |st: &State| {
+            let (w, h) = (600, 400);
+            let mut px = vec![0; (w * h) as usize];
+            let (mut f, mut icons) = (Fonts::new(), crate::icons::Icons::new("hicolor"));
+            let mut ui = Ui {
+                cv: Canvas::new(&mut px, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            log_box(&mut ui, st, R::new(10, 0, 560, 400), 10);
+            let bar = ui.zones.iter().any(|z| z.act == Act::Roll(crate::bars::Bar::Log));
+            drop(ui);
+            (px, bar)
+        };
+        // пара строк: сколько ни крути вверх, они на месте, полосы нет
+        st.upd.say("$ cargo build".into());
+        st.upd.say("Compiling hikari".into());
+        let (still, bar) = draw(&st);
+        st.upd.scroll.set(500);
+        assert!(!bar && draw(&st).0 == still && st.upd.scroll.get() == 0);
+        for i in 0..40 {
+            st.upd.say(format!("Compiling crate-{i}"));
+        }
+        assert!(draw(&st).1, "длинному логу нужна полоса");
+        st.upd.scroll.set(500);
+        let (top, _) = draw(&st);
+        assert_eq!(st.upd.scroll.get(), 42 - 12);
+        assert_eq!(st.bars.thumb(crate::bars::Bar::Log).unwrap().0, 0.0, "бегунок наверху");
+        // пока читают начало, новые строки снизу его не сдвигают
+        st.upd.say("Finished".into());
+        assert_eq!(st.upd.scroll.get(), 30);
+        draw(&st);
+        assert_eq!(st.upd.scroll.get(), 31);
+        assert_ne!(top, still);
     }
 
     #[test]

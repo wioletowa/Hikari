@@ -247,7 +247,8 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
     if n.editing {
         draw_edit(ui, n, r, c);
     } else {
-        let mut y = r.y - n.scroll;
+        let seen = crate::bars::glide(ui, st, crate::bars::Bar::Notes(id), 0, n.scroll as f32).round() as i32;
+        let mut y = r.y - seen;
         for (i, line) in n.text.lines().enumerate() {
             let (indent, b) = block(line);
             let x = r.x + indent as i32 * 14;
@@ -348,14 +349,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
             };
             y += dh;
         }
-        n.height.set(y + n.scroll - r.y);
+        n.height.set(y + seen - r.y);
         // полоса прокрутки
-        let total = n.height.get();
-        if total > r.h {
-            let th = (r.h * r.h / total).max(16);
-            let ty = r.y + (r.h - th) * n.scroll / (total - r.h).max(1);
-            ui.cv.fill(R::new(r.right() - 2, ty, 2, th), c.fade(0.6));
-        }
+        crate::bars::bar(ui, st, crate::bars::Bar::Notes(id), R::new(r.right() - 4, r.y, 2, r.h), (r.h, n.height.get()), seen as f32, c.fade(0.6));
     }
     ui.cv.pop_clip();
     // тело: двойной щелчок — правка, колесо — листать (галочки — поверх)

@@ -29,6 +29,10 @@ impl App {
     }
 
     pub fn on_click(&mut self, a: Act, button: u32, sid: u32, zone: R) {
+        // полоса прокрутки всё сделала, пока её держали
+        if matches!(a, Act::Roll(_)) {
+            return;
+        }
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if let Act::Connect(action) = a {
             if button == LMB && self.surf_kind(sid) == Some(SKind::Settings) {

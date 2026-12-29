@@ -440,14 +440,8 @@ fn mine(ui: &mut Ui, st: &State, fr: R) {
         ui.text_center(PX, mid, "здесь нет картинок и папок", t.text_dim);
     }
     // полоса прокрутки, если строк больше, чем видно
-    let rows = wl.tiles.len().div_ceil(COLS);
-    if rows > ROWS {
-        let tr = R::new(area.right() + 7, area.y, 4, area.h);
-        blob(ui, tr, 2, t.dim.fade(0.5));
-        let th = (tr.h * ROWS as i32 / rows as i32).max(24);
-        let ty = tr.y + ((tr.h - th) as f32 * at / (rows - ROWS) as f32).round() as i32;
-        blob(ui, R::new(tr.x, ty, 4, th), 2, t.text_dim);
-    }
+    let rows = wl.tiles.len().div_ceil(COLS) as i32;
+    crate::bars::bar(ui, st, crate::bars::Bar::Walls, R::new(area.right() + 7, area.y, 4, area.h), (ROWS as i32, rows), at, t.text_dim);
     // низ: слева окраска, справа папка вверх, порядок и (выбор папки) «эта папка»
     let b = foot(fr);
     let mut x = b.right();
@@ -696,8 +690,13 @@ impl App {
     pub fn walls_scroll(&mut self, d: i32) {
         let wl = &mut self.st.walls;
         let max = wl.tiles.len().div_ceil(COLS).saturating_sub(ROWS);
-        let top = (wl.top as i32 + d).clamp(0, max as i32) as usize;
+        let top = row.clamp(0, max as i32) as usize;
         if top != wl.top {
+        self.walls_to(self.st.walls.top as i32 + d);
+    }
+
+    /// верхний видимый ряд
+    pub(crate) fn walls_to(&mut self, row: i32) {
             wl.top = top;
             self.walls_sync();
         }

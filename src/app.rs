@@ -509,6 +509,8 @@ pub struct State {
     pub pop: crate::barpop::Pop,
     /// «не беспокоить» в прошлом тике и его остаток в минутах
     pub dnd_seen: Option<(bool, Option<u64>)>,
+    /// полосы прокрутки: где бегунки и какой в руке
+    pub bars: crate::bars::Bars,
     /// где в поверхности панели сама панель: верх и высота (для шторки)
     pub ctl_shade: std::cell::Cell<(i32, i32)>,
     pub glide: crate::glide::Glide,
@@ -1022,6 +1024,7 @@ impl State {
             pop: Default::default(),
             dnd_seen: None,
             ctl_shade: Default::default(),
+            bars: Default::default(),
             glide: Default::default(),
             lights: vec![],
             ctl_anim: Default::default(),

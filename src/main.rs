@@ -18,6 +18,7 @@ mod barnew;
 mod status;
 mod loadmod;
 mod barpop;
+mod bars;
 mod wallnew;
 mod glide;
 mod style;

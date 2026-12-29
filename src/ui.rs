@@ -8,6 +8,8 @@ pub type Zone = hikari_px::ui::Zone<Act>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    /// полоса прокрутки (bars.rs)
+    Roll(crate::bars::Bar),
     #[cfg(all(feature = "connect-preview", target_os = "linux"))]
     Connect(crate::connect_ui::Action),
     OpenFlow,
@@ -390,6 +392,7 @@ impl Act {
             Act::SSlider(..)
                 | Act::Ctl(crate::ctlpanel::CtlAct::Move(_) | crate::ctlpanel::CtlAct::Slide(_) | crate::ctlpanel::CtlAct::OsdPlace)
                 | Act::CtlVol
+                | Act::Roll(_)
                 | Act::CtlBright
                 | Act::FanLevel
                 | Act::VolSlider

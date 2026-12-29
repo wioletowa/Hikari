@@ -466,9 +466,40 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     );
     ui.cv.push_clip(lr);
     ui.zone(lr, Act::LaunchList, Cur::Default);
-    // заливка выбранного едет, а не перескакивает
+    // Список доезжает до своей строки: рисуется с той, что сейчас сверху, и с запасом на одну. Размер
+    // окна при этом — уже от конечного места
+    let top = start / layout.cols;
+    let at = crate::bars::glide(ui, st, crate::bars::Bar::Launch, crate::bars::tag(l.field.text()), top as f32).max(0.0);
+    let from = if at == top as f32 { start } else { at.floor() as usize * layout.cols };
+    let last = cells.clone();
+    if from != start || at != top as f32 {
+        cells.clear();
+        let mut y = 0;
+        for (k, row) in l.rows.iter().skip(from).enumerate() {
+            let col = k as i32 % cols;
+            let h = if cols == 1 { row_h(ui.f, row, fw) } else { layout.height };
+            if k == 0 {
+                y = -((at - at.floor()) * h as f32).round() as i32;
+            }
+            if col == 0 && y >= lr.h {
+                break;
+            }
+            let (x, right) = (col * (fw - 2 * SIDE) / cols, (col + 1) * (fw - 2 * SIDE) / cols);
+            cells.push(R::new(SIDE + x, y, right - x, h));
+            if col + 1 == cols {
+                y += h;
+            }
+        }
+    }
+    // заливка выбранного едет, а не перескакивает; уехала вместе со строкой — держится за неё
     let mut picked = None;
-    if let Some(c) = l.sel.checked_sub(start).and_then(|k| cells.get(k)) {
+    let away = l.sel.checked_sub(start).and_then(|k| last.get(k)).is_none();
+    if let Some(c) = l.sel.checked_sub(from).and_then(|k| cells.get(k)).filter(|_| away) {
+        let r = [c.x, c.y, c.w, c.h].map(|v| v as f32);
+        l.glide.put(crate::motion::key(1, 0), r);
+        blob(ui, R::new(c.x, lr.y + c.y + 1, c.w, c.h - 2), 20, t.surface_hi);
+    }
+    if let Some(c) = l.sel.checked_sub(start).and_then(|k| last.get(k)) {
         let to = [c.x, c.y, c.w, c.h].map(|v| v as f32);
         let key = crate::motion::key(1, 0);
         if !animate || moving {
@@ -483,26 +514,23 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     }
     for (k, mut r) in cells.into_iter().enumerate() {
         r.y += lr.y;
-        let i = start + k;
+        let i = from + k;
         let row = &l.rows[i];
         if cols > 1 {
             draw_tile(ui, &row.item, i == l.sel, r, v.descriptions);
         } else {
             draw_row(ui, st, row, i, r, v.descriptions);
         }
-        ui.zone(r, Act::LaunchRow(row.item.id.clone()), Cur::Pointer);
+        ui.zone(r.inter(&lr), Act::LaunchRow(row.item.id.clone()), Cur::Pointer);
     }
     // подсказка едет вместе с заливкой
     if let Some(r) = picked.filter(|_| cols == 1) {
         draw_hint(ui, st, r);
     }
     let total = l.rows.len().div_ceil(layout.cols);
-    if total > shown {
-        let th = (lr.h * shown as i32 / total as i32).max(10).min(lr.h);
-        let ty = lr.y + (lr.h - th) * (start / layout.cols) as i32 / (total - shown) as i32;
-        blob(ui, R::new(fw - 6, ty, 3, th), 1, t.text_faint);
-    }
+    // полоса — на поле справа от списка
     ui.cv.pop_clip();
+    crate::bars::bar(ui, st, crate::bars::Bar::Launch, R::new(fw - 7, lr.y, 3, lr.h), (shown as i32, total as i32), at, t.text_faint);
     (fr, margin)
 }
 
@@ -1233,6 +1261,16 @@ impl App {
             (l.scroll + layout.cols).min(max)
         };
         self.dirty(&SKind::Modal);
+    }
+
+    /// бегунок полосы: верхний видимый ряд
+    pub(crate) fn launcher_to(&mut self, row: usize) {
+        let v = view(&self.st);
+        let fw = v.width - SHADOW;
+        let budget = self.st.launch.input_budget();
+        let layout = Layout::new(&v, &self.st.launch.rows, budget);
+        let l = &mut self.st.launch;
+        l.scroll = (row * layout.cols).min(layout.last_page(l, &mut self.res.fonts, fw, budget));
     }
 
     pub fn launcher_hover(&mut self, i: usize) {

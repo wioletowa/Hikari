@@ -7,6 +7,7 @@
 // нарисовала (Canvas::reach), так что новая строка настроек сама удлиняет прокрутку.
 
 use crate::app::{App, SKind, State};
+use crate::bars::{bar, Bar};
 pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
@@ -21,7 +22,7 @@ const SIDE_W: i32 = 184;
 const ROW_H: i32 = 26;
 const HEAD_H: i32 = 22;
 /// шаг колеса, пикселей
-const WHEEL: i32 = 48;
+pub(crate) const WHEEL: i32 = 48;
 
 /// Umbriel не уменьшает окно ниже заявленного минимума. Оставить место под рамку и
 /// зазоры, а на невысоком экране пользоваться штатной прокруткой вкладок и списка.
@@ -183,19 +184,6 @@ pub fn scroll_of(st: &State) -> i32 {
     }
 }
 
-/// полоса прокрутки: клетки дорожки и бегунок
-pub(crate) fn scrollbar(ui: &mut Ui, r: R, view: i32, full: i32, at: i32) {
-    let t = ui.t;
-    if full <= view {
-        return;
-    }
-    ui.cv
-        .fill(R::new(r.x + 1, r.y, 2, r.h), t.border.alpha(0.5));
-    let th = (r.h * view / full).max(18);
-    let ty = r.y + (r.h - th) * at / (full - view).max(1);
-    ui.cv.fill(R::new(r.x, ty, 4, th), t.red);
-}
-
 /// вкладки с красным значком «эксперимент»
 pub(crate) const EXPERIMENTAL: &[&str] = &["flow", "plugins"];
 /// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
@@ -258,7 +246,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let list = list_rect(h);
     let q = st.set_search.text.trim().to_lowercase();
     ui.cv.push_clip(list);
-    let mut y = list.y + 2 - st.stab_scroll.get();
+    let seen = crate::bars::glide(ui, st, Bar::Side, 0, st.stab_scroll.get() as f32).round() as i32;
+    let mut y = list.y + 2 - seen;
     let mut any = false;
     let mut alert = None;
     let hits = setsearch::hits(st, &q);
@@ -364,16 +353,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         );
         y += 24;
     }
-    let side_full = y + st.stab_scroll.get() - list.y;
+    let side_full = y + seen - list.y;
     st.stab_h.set(side_full);
     ui.cv.pop_clip();
-    scrollbar(
-        ui,
-        R::new(list.right() - 5, list.y + 2, 4, list.h - 4),
-        list.h,
-        side_full,
-        st.stab_scroll.get(),
-    );
+    bar(ui, st, Bar::Side, R::new(list.right() - 5, list.y + 2, 4, list.h - 4), (list.h, side_full), seen as f32, t.red);
     // содержимое: фон-зона для колеса, вкладка со сдвигом, полоса прокрутки справа
     let body = body_rect(w, h);
     let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
@@ -408,7 +391,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             st.flash_off.set(Some(full - body.h));
         }
     }
-    let off = if tb.own_scroll { 0 } else { scroll_of(st) };
+    let to = if tb.own_scroll { 0 } else { scroll_of(st) } as f32;
+    let off = crate::bars::glide(ui, st, Bar::Page, crate::bars::tag(st.stab), to).round() as i32;
     ui.zone(
         R::new(
             side.right() + 1,
@@ -455,13 +439,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             setsearch::glow(ui, st, f, r, body);
         }
     }
-    scrollbar(
-        ui,
-        R::new(body.right() + 18, body.y, 4, body.h),
-        body.h,
-        full,
-        off,
-    );
+    bar(ui, st, Bar::Page, R::new(body.right() + 18, body.y, 4, body.h), (body.h, full), off as f32, t.red);
     crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
     // подсказка красного значка — справа от него, поверх вкладки
     if let Some(m) = alert {
@@ -583,6 +561,11 @@ impl App {
 
     /// колесо над вкладкой: листать, если есть куда (true — пролистали)
     pub fn settings_scroll(&mut self, d: i32) -> bool {
+        self.settings_scroll_by(d * WHEEL)
+    }
+
+    /// то же в пикселях: быстрое колесо и тачпад листают ровно на сколько крутнули
+    pub fn settings_scroll_by(&mut self, px: i32) -> bool {
         self.drop_close();
         let (w, h) = self.settings_size();
         let view = if self.st.set_new {
@@ -594,7 +577,7 @@ impl App {
         if max == 0 || !self.st.set_new && find(self.st.stab).is_some_and(|t| t.own_scroll) {
             return false;
         }
-        let at = (scroll_of(&self.st) + d * WHEEL).clamp(0, max);
+        let at = (scroll_of(&self.st) + px).clamp(0, max);
         self.st.flash_off.set(None);
         self.st.sscroll = (at, self.st.stab);
         self.dirty_panels();
@@ -635,11 +618,11 @@ impl App {
     }
 
     /// колесо над списком вкладок
-    pub fn settings_side_scroll(&mut self, d: i32) {
+    pub fn settings_side_scroll(&mut self, px: i32) {
         let (w, h) = self.settings_size();
         let list = if self.st.set_new { crate::setnew::list_rect(w, h) } else { list_rect(h) };
         let max = (self.st.stab_h.get() - list.h).max(0);
-        self.st.stab_scroll.set((self.st.stab_scroll.get() + d * WHEEL).clamp(0, max));
+        self.st.stab_scroll.set((self.st.stab_scroll.get() + px).clamp(0, max));
         self.dirty_panels();
     }
 }

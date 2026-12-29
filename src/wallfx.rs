@@ -84,7 +84,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let bottom = panel(ui, st, R::new(sx, py, sw, b.h));
     // широко: превью держится у верха видимой части, пока параметры листаются
     let top = if wide {
-        let vis = b.y + crate::settings::scroll_of(st) + 4;
+        let vis = b.y + crate::bars::page_at(st) + 4;
         vis.max(y).min((bottom - sh).max(y))
     } else {
         y

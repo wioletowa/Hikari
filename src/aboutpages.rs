@@ -345,7 +345,7 @@ pub fn whats_new(ui: &mut Ui, st: &State, b: R) {
 fn ask(ui: &mut Ui, st: &State, b: R, addr: &'static str) {
     let Some(tg) = news::target(addr) else { return };
     let t = ui.t;
-    let y = b.y + crate::settings::scroll_of(st);
+    let y = b.y + crate::bars::page_at(st);
     let veil = R::new(b.x - 4, y - 60, b.w + 8, b.h + 120);
     ui.cv.fill(veil, C::hex(0x000000).alpha(0.6));
     ui.zone(veil, Act::NewsAsk(false), Cur::Default);

@@ -295,7 +295,7 @@ impl App {
                         self.on_drag(x, y);
                     }
                     // рука — у ползунков и окон; значки стола тянутся обычным курсором
-                    if z.act.is_drag() && !matches!(z.act, Act::DeskItem(_) | Act::DeskBg | Act::DockItem(_)) {
+                    if z.act.is_drag() && !matches!(z.act, Act::DeskItem(_) | Act::DeskBg | Act::DockItem(_) | Act::Roll(_)) {
                         self.set_cursor(if matches!(z.act,Act::WResize(..)) {Cur::Resize} else {Cur::Grab});
                     }
                 } else {
@@ -470,13 +470,24 @@ impl App {
                 if d.abs() < 0.01 {
                     return;
                 }
-                if let Some(z) = zone {
+                if let Some(mut z) = zone {
+                    // над полосой прокрутки колесо листает её список
+                    if let Act::Roll(who) = z.act {
+                        z.act = who.list();
+                    }
                     if self.surfs.get(&sid).is_some_and(|s|s.kind==SKind::Menu) {
                     if let Some(m)=self.st.menu.as_ref().filter(|m|m.panel.is_some()) {
                         if let Some(step)=crate::wpanel::page_step(m,if d<0.0{-1}else{1}){self.widget_panel_go(step);}
                         return;
                     }
                 }
+                // страницы листаются на столько, на сколько крутнули; у тачпада это пиксели
+                let px = if vertical.discrete != 0 || vertical.value120 != 0 {
+                    d * f64::from(crate::settings::WHEEL)
+                } else {
+                    vertical.absolute * 1.5
+                };
+                let px = if px.abs() < 1.0 { px.signum() } else { px.round() } as i32;
                 let d = if d > 0.0 { 1 } else { -1 };
                     // окно настроек: колесо листает вкладку, если есть куда (ползунки и числа под
                     // курсором не меняются сами, пока листаешь); листать нечего — как раньше
@@ -491,8 +502,8 @@ impl App {
                     } else if settings && z.act == Act::UpdLog {
                         self.upd_log_scroll(d);
                     } else if settings && matches!(z.act, Act::SSideScroll | Act::STab(_) | Act::SSearchHit(_)) {
-                        self.settings_side_scroll(d);
-                    } else if !(settings && self.settings_scroll(d)) {
+                        self.settings_side_scroll(px);
+                    } else if !(settings && self.settings_scroll_by(px)) {
                         self.on_wheel(z.act, d);
                     }
                 }
@@ -540,6 +551,12 @@ impl App {
         // вертикальные ползунки панели управления: снизу вверх
         let vfrac = (1.0 - (y - zone.y as f64) / zone.h.max(1) as f64).clamp(0.0, 1.0);
         match act {
+            Act::Roll(who) => {
+                if button == 0x110 {
+                    self.roll_drag(who, zone, press, (x, y));
+                }
+                return;
+            }
             Act::Ctl(crate::ctlpanel::CtlAct::Move(k)) => {
                 if p.moved {
                     self.ctl_tile_drag(k, press, x, y);
@@ -742,6 +759,9 @@ impl App {
         }
         if matches!(p.act, Act::DeskItem(_) | Act::DeskBg) {
             self.desk_drag_end();
+        }
+        if let Act::Roll(_) = p.act {
+            self.roll_drop();
         }
         if let Act::MDrag = p.act {
             self.mdrag = None;

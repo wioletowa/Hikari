@@ -335,12 +335,15 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     let all = all();
     let gr = R::new(8, GRID_Y, COLS as i32 * CELL, ROWS as i32 * CELL);
     ui.zone(gr, Act::EmojiGrid, Cur::Default);
-    let first = p.scroll * COLS;
-    for (k, &i) in p.hits.iter().skip(first).take(ROWS * COLS).enumerate() {
+    let what = crate::bars::tag(&format!("{}/{}", p.cat, p.hits.len()));
+    let (row, dy, at) = crate::bars::glide_rows(ui, st, crate::bars::Bar::Emoji, what, p.scroll, CELL);
+    let first = row * COLS;
+    ui.cv.push_clip(gr);
+    for (k, &i) in p.hits.iter().skip(first).take((ROWS + 1) * COLS).enumerate() {
         let n = first + k;
         let c = R::new(
             gr.x + (k % COLS) as i32 * CELL,
-            gr.y + (k / COLS) as i32 * CELL,
+            gr.y + (k / COLS) as i32 * CELL - dy,
             CELL,
             CELL,
         );
@@ -351,8 +354,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
             );
         }
         ui.cv.text_center(ui.f, font::PX24, c, all[i].ch, t.text);
-        ui.zone(c, Act::EmojiCell(n), Cur::Pointer);
+        ui.zone(c.inter(&gr), Act::EmojiCell(n), Cur::Pointer);
     }
+    ui.cv.pop_clip();
     if p.hits.is_empty() {
         ui.cv.text_center(
             ui.f,
@@ -363,12 +367,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
         );
     }
     // полоса прокрутки
-    let rows_total = p.hits.len().div_ceil(COLS);
-    if rows_total > ROWS {
-        let th = (gr.h * ROWS as i32 / rows_total as i32).max(10);
-        let y = gr.y + (gr.h - th) * p.scroll as i32 / (rows_total - ROWS) as i32;
-        ui.cv.fill(R::new(fw - 6, y, 2, th), t.text_faint);
-    }
+    let rows = p.hits.len().div_ceil(COLS) as i32;
+    crate::bars::bar(ui, st, crate::bars::Bar::Emoji, R::new(fw - 7, gr.y, 3, gr.h), (ROWS as i32, rows), at, t.text_faint);
     // имя выбранного
     let cur = match p.rsel {
         Some(k) => p.recent.get(k).and_then(|ch| find(ch)),

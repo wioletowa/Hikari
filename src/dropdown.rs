@@ -305,8 +305,11 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &SKind, w: i32, h: i32) {
         .pxbox(r, &BoxStyle::new(t.surface_hi.alpha(1.0), crate::theme::CLEAR).shadow(4).radius(22));
     ui.zone(r, Act::DropScroll, Cur::Default);
     let top = d.top.min(opts.len().saturating_sub(SHOWN));
-    for (i, (v, name)) in opts.iter().enumerate().skip(top).take(SHOWN) {
-        let rr = R::new(r.x + 6, r.y + 6 + (i - top) as i32 * ROW, r.w - 12, ROW);
+    let (first, dy, at) = crate::bars::glide_rows(ui, st, crate::bars::Bar::Drop, crate::bars::tag(d.key), top, ROW);
+    let area = R::new(r.x + 6, r.y + 6, r.w - 12, r.h - 12);
+    ui.cv.push_clip(area);
+    for (i, (v, name)) in opts.iter().enumerate().skip(first).take(SHOWN + 1) {
+        let rr = R::new(area.x, area.y + (i - first) as i32 * ROW - dy, area.w, ROW);
         let on = *v == cur;
         if on || ui.hover(rr) {
             crate::ctlpanel::blob(ui, rr, ROW / 2, if on { t.red } else { t.dim });
@@ -320,13 +323,11 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &SKind, w: i32, h: i32) {
             name,
             if on { t.on_accent } else { t.text },
         );
-        ui.zone(rr, Act::DropPick(v.clone()), Cur::Pointer);
+        ui.zone(rr.inter(&area), Act::DropPick(v.clone()), Cur::Pointer);
     }
-    if opts.len() > SHOWN {
-        let th = (r.h - 8) * SHOWN as i32 / opts.len() as i32;
-        let ty = r.y + 4 + (r.h - 8 - th) * top as i32 / (opts.len() - SHOWN) as i32;
-        crate::ctlpanel::blob(ui, R::new(r.right() - 5, ty, 3, th), 1, t.text_dim);
-    }
+    ui.cv.pop_clip();
+    let track = R::new(r.right() - 6, r.y + 14, 3, r.h - 28);
+    crate::bars::bar(ui, st, crate::bars::Bar::Drop, track, (SHOWN as i32, opts.len() as i32), at, t.text_dim);
 }
 
 /// вид бара: strip, float, split или island; false — здесь такого не бывает
@@ -377,6 +378,7 @@ impl App {
             kind,
             top: 0,
         });
+        self.st.bars.fresh(crate::bars::Bar::Drop);
         self.st.field_focus = None;
         self.dirty_where(|k| matches!(k, SKind::Settings | SKind::Popup | SKind::Modal));
     }

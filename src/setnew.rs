@@ -5,7 +5,7 @@
 use crate::app::{SKind, State};
 use crate::font::{px, PX};
 use crate::gfx::{BoxStyle, RoundBox, C, R};
-use crate::settings::{scroll_of, scrollbar, tab, Tab};
+use crate::settings::{scroll_of, tab, Tab};
 use crate::theme::{CLEAR, PRESETS};
 use crate::ui::{Act, Cur, Ui};
 
@@ -133,7 +133,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         .icon_px("close", close.x + 8, close.y + 8, 20, t.text_hi);
     ui.zone(close, Act::Settings, Cur::Pointer);
 
-    let off = scroll_of(st);
+    let to = scroll_of(st) as f32;
+    let off = crate::bars::glide(ui, st, crate::bars::Bar::Page, crate::bars::tag(st.stab), to).round() as i32;
     ui.zone(
         R::new(body.x, body.y, w - body.x, h - body.y),
         Act::SScroll,
@@ -154,13 +155,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     };
     st.sscroll_h.set(full);
     ui.cv.pop_clip();
-    scrollbar(
-        ui,
-        R::new(body.right() + 12, body.y, 4, body.h),
-        body.h,
-        full,
-        off,
-    );
+    crate::bars::bar(ui, st, crate::bars::Bar::Page, R::new(body.right() + 12, body.y, 4, body.h), (body.h, full), off as f32, t.red);
     crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
 }
 
@@ -222,12 +217,17 @@ fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
             y -= by;
         }
     }
+    // строки — там, куда список успел доехать
+    let to = st.stab_scroll.get();
+    let seen = crate::bars::glide(ui, st, crate::bars::Bar::Side, 0, to as f32).round() as i32;
+    rail.iter_mut().for_each(|r| r.0.y += to - seen);
+    y += to - seen;
     // заливка перетекает и между карточками, и вниз, к «о шелле»
     let low = R::new(x, h - 14 - LINE, cw, LINE);
     let about = ABOUT.iter().any(|x| x.id == st.stab);
     let spans: Vec<(i32, i32)> = rail.iter().map(|r| (r.0.y, r.0.bottom())).chain([(low.y, low.bottom())]).collect();
     let now = if about { Some(rail.len()) } else { now };
-    let band = crate::glide::band(ui, st, "side", list.y - st.stab_scroll.get(), &spans, now);
+    let band = crate::glide::band(ui, st, "side", list.y - seen, &spans, now);
     for (r, ends, tb) in &rail {
         item(ui, *r, *ends, tb.icon, tb.name, band, Act::STab(tb.id));
     }
@@ -235,7 +235,7 @@ fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ui.text_in(PX, R::new(x + 12, y, cw - 12, 30), "ничего не нашлось", t.text_dim);
     }
     ui.cv.pop_clip();
-    st.stab_h.set(y + st.stab_scroll.get() - list.y);
+    st.stab_h.set(y + seen - list.y);
     // внизу всегда: прежнее окно и «о шелле». При поиске строка ведёт к найденной вкладке
     let old = R::new(x, h - 14 - 2 * LINE - 2, cw, LINE);
     item(ui, old, (true, false), "gear", "старые настройки", None, Act::Upd("dbg_set_old"));
@@ -1051,8 +1051,12 @@ pub(crate) fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
         Act::SField("font_search"),
     );
     let top = st.font_scroll.min(list.len().saturating_sub(ROWS));
-    for (i, name) in list.iter().enumerate().skip(top).take(ROWS) {
-        let r = R::new(all.x + 10, all.y + 52 + (i - top) as i32 * H, all.w - 28, H - 2);
+    let what = crate::bars::tag(&format!("{key}/{}", st.font_search.text));
+    let (first, dy, at) = crate::bars::glide_rows(ui, st, crate::bars::Bar::Fonts, what, top, H);
+    let area = R::new(all.x + 10, all.y + 52, all.w - 28, ROWS as i32 * H);
+    ui.cv.push_clip(area);
+    for (i, name) in list.iter().enumerate().skip(first).take(ROWS + 1) {
+        let r = R::new(area.x, area.y + (i - first) as i32 * H - dy, area.w, H - 2);
         let on = name.eq_ignore_ascii_case(value(st, key));
         if on || ui.hover(r) {
             ui.cv
@@ -1062,18 +1066,14 @@ pub(crate) fn fonts(ui: &mut Ui, st: &State, b: R, key: &'static str) -> i32 {
         // имена семейств — как есть
         ui.cv
             .text_in(ui.f, PX, R::new(r.x + 14, r.y, r.w - 28, r.h), crate::i18n::tr_cap(&shown(key, name)), ink);
-        ui.zone(r, Act::SFont(name.clone()), Cur::Pointer);
+        ui.zone(r.inter(&area), Act::SFont(name.clone()), Cur::Pointer);
     }
+    ui.cv.pop_clip();
     if list.is_empty() {
         ui.text_in(PX, R::new(all.x + 24, all.y + 54, all.w - 48, 24), "ничего не нашлось", t.text_dim);
     }
-    if list.len() > ROWS {
-        let h = ROWS as i32 * H;
-        let th = (h * ROWS as i32 / list.len() as i32).max(20);
-        let ty = all.y + 52 + (h - th) * top as i32 / (list.len() - ROWS) as i32;
-        ui.cv
-            .pxbox(R::new(all.right() - 12, ty, 4, th), &BoxStyle::new(t.dim, CLEAR).radius(2));
-    }
+    let track = R::new(all.right() - 12, all.y + 52, 4, ROWS as i32 * H);
+    crate::bars::bar(ui, st, crate::bars::Bar::Fonts, track, (ROWS as i32, list.len() as i32), at, t.text_dim);
     all.bottom() + 12
 }
 
@@ -1673,7 +1673,14 @@ mod tests {
         assert_eq!(st.stab_scroll.get(), 0);
         st.stab = "color";
         st.stab_scroll.set(at);
-        assert!(zones(&st, 646, 500).contains(&Act::STab("color")) && st.stab_scroll.get() < at);
+        // место списка меняется сразу, а строка доезжает плавно
+        zones(&st, 646, 500);
+        assert!(st.stab_scroll.get() < at);
+        let came = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            zones(&st, 646, 500).contains(&Act::STab("color"))
+        });
+        assert!(came);
     }
 
     #[test]

@@ -561,6 +561,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
         }
     }
     c.scroll.set(scroll);
+    let what = crate::bars::tag(&format!("{strip}/{}/{}", c.pinned_only, c.field.text()));
 
     ui.zone(lr, Act::ClipList, Cur::Default);
     // видимые карточки: по ним грузятся превью (clip_request_previews)
@@ -573,6 +574,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
         .position(|&o| o > scroll + view)
         .unwrap_or(offs.len());
     c.vis.set((first, last));
+    // превью грузятся для места, куда едем, а карточки рисуются там, где список сейчас
+    let scroll = crate::bars::glide(ui, st, crate::bars::Bar::Clip, what, scroll as f32).round() as i32;
     ui.cv.push_clip(lr);
     for (i, e) in entries.iter().enumerate() {
         let r = if strip {
@@ -592,15 +595,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> R {
     ui.cv.pop_clip();
 
     // полоса прокрутки
-    if max > 0 {
-        let th = (view * view / total).max(16);
-        let at = (view - th) * scroll / max;
-        if strip {
-            blob(ui, R::new(lr.x + at, lr.bottom() + 4, th, 3), 1, t.text_faint);
-        } else {
-            blob(ui, R::new(fw - 8, lr.y + at, 3, th), 1, t.text_faint);
-        }
-    }
+    let track = if strip { R::new(lr.x, lr.bottom() + 4, lr.w, 3) } else { R::new(fw - 8, lr.y, 3, lr.h) };
+    crate::bars::bar(ui, st, crate::bars::Bar::Clip, track, (view, view + max), scroll as f32, t.text_faint);
     fr
 }
 
@@ -1530,10 +1526,20 @@ impl App {
         self.open_settings_tab("clipboard");
     }
 
+    /// бегунок полосы: превью — по карточкам последнего кадра
+    pub(crate) fn clip_to(&mut self, at: i32) {
+        let up = at < self.st.clip.scroll.get();
+        self.clip_moved(at, up);
+    }
+
     pub fn clip_scroll(&mut self, up: bool) {
+        let at = self.st.clip.scroll.get() + if up { -60 } else { 60 };
+        self.clip_moved(at, up);
+    }
+
+    fn clip_moved(&mut self, at: i32, up: bool) {
         let c = &self.st.clip;
-        c.scroll
-            .set((c.scroll.get() + if up { -60 } else { 60 }).max(0));
+        c.scroll.set(at.max(0));
         c.follow.set(false);
         // видимое сдвигается: превью наперёд — на пару карточек в сторону прокрутки
         let (a, b) = c.vis.get();

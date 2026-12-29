@@ -297,15 +297,16 @@ pub(crate) fn cal(ui: &mut Ui, st: &State, b: R) {
         .map(|(n, count)| notif_row_h(st, n, count) + 6).sum::<i32>() - 6;
     let max = (full - view).max(0);
     st.notif_scroll_max.set(max);
-    let off = st.notif_scroll.min(max);
+    let off = crate::bars::glide(ui, st, crate::bars::Bar::Notifs, 0, st.notif_scroll.min(max) as f32).round() as i32;
     let lr = if max > 0 {
-        crate::settings::scrollbar(ui, R::new(nr.right() - 4, y, 4, view), view, full, off);
         R::new(nr.x, nr.y, nr.w - 10, nr.h)
     } else {
         nr
     };
     ui.zone(R::new(lr.x, y, lr.w, view), Act::NotifList, Cur::Default);
     notif_cards(ui, st, lr, y, 0, off);
+    let ink = ui.t.text_dim;
+    crate::bars::bar(ui, st, crate::bars::Bar::Notifs, R::new(nr.right() - 5, y, 4, view), (view, full), off as f32, ink);
 }
 
 fn notif_actions(n: &crate::notif::Note) -> impl Iterator<Item = &(String, String)> {

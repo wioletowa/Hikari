@@ -128,6 +128,10 @@ impl App {
         if self.st.modal.is_none() {
             return;
         }
+        {
+            use crate::bars::Bar;
+            [Bar::Walls, Bar::Emoji, Bar::Clip, Bar::Launch].into_iter().for_each(|b| self.st.bars.fresh(b));
+        }
         self.st.drop = None;
         // следующее окно снова откроется по центру
         self.modal_at = None;
@@ -355,6 +359,7 @@ impl App {
                 self.st.cal_month = 0;
                 self.st.pop = Default::default();
                 self.st.notif_scroll = 0;
+                self.st.bars.fresh(crate::bars::Bar::Notifs);
                 self.st.cal_pick = None;
             }
             "fan" => self.st.fan.sample(),
