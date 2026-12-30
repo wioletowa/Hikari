@@ -2005,11 +2005,11 @@ pub fn calendar(ui: &mut Ui, st: &State, r: R, month_shift: i32, c: C, nav: bool
         let day = first + d as i64 - 1;
         let picked = nav && st.cal_pick == Some(day);
         if today {
-            ui.cv.pxbox(rr, &BoxStyle::new(c, t.ember).bevel(true));
+            crate::ctlpanel::blob(ui, rr, rr.w.min(rr.h) / 2, c);
         } else if picked {
-            ui.cv.pxbox(rr, &BoxStyle::new(t.surface_hi, c));
+            ui.cv.pxbox(rr, &BoxStyle::new(t.surface_hi, c).radius(rr.w.min(rr.h) / 2));
         } else if nav && ui.hover(rr) {
-            ui.cv.fill(rr, t.surface_hi);
+            crate::ctlpanel::blob(ui, rr, rr.w.min(rr.h) / 2, t.surface_hi);
         }
         let col = if today {
             t.on_accent

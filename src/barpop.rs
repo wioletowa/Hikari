@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 /// виды всплывашек, у которых есть новое окошко
-pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug"];
+pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray"];
 
 const W: i32 = 396;
 const PAD: i32 = 20;
@@ -66,6 +66,37 @@ fn room(st: &State) -> i32 {
     if st.ctl_room > 0 { st.ctl_room } else { 1000 }
 }
 
+const TRAY: i32 = 48;
+
+/// программы трея, которых нет в самом баре
+fn tray(st: &State) -> Vec<&crate::dbus::TrayItem> {
+    crate::popups::tray_items(st).filter(|it| !crate::popups::tray_in_bar(st, it)).collect()
+}
+
+fn tray_list(ui: &mut Ui, st: &State, head: R, b: R) {
+    let t = ui.t;
+    let list = tray(st);
+    title(ui, head, "трей", "", 0);
+    if list.is_empty() {
+        ui.text_center(PX, R::new(b.x, b.y, b.w, TRAY), "в трее никого", t.text_dim);
+        return;
+    }
+    ui.cv.push_clip(b);
+    for (i, it) in list.iter().enumerate() {
+        let r = R::new(b.x, b.y + i as i32 * (TRAY + 6), b.w, TRAY);
+        let tile = pal(ui).tile;
+        blob(ui, r, 22, if ui.hover(r) { t.surface_hi.alpha(1.0) } else { tile });
+        crate::bar::tray_icon(ui, it, r.x + 18, r.cy() - 8, st.set.tray_pixel);
+        let name = crate::popups::tray_name(st, it);
+        ui.cv.text_in(ui.f, PX, R::new(r.x + 48, r.y, r.w - 84, r.h), &name, t.text);
+        if it.status == "NeedsAttention" {
+            blob(ui, R::new(r.right() - 26, r.cy() - 4, 8, 8), 4, t.alert);
+        }
+        ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
+    }
+    ui.cv.pop_clip();
+}
+
 /// открытое окошко плагина: его имя и содержимое
 fn plug(st: &State) -> Option<(&str, std::borrow::Cow<'_, crate::plugins::Out>)> {
     let (pid, mid) = st.plug.popup.as_ref()?;
@@ -92,6 +123,8 @@ fn full(st: &State, kind: &str) -> i32 {
         "cal" => CAL,
         "media" => media_h(st),
         "sys" => sys_h(st, procs(st)),
+        "jobs" => crate::jobs::high(st),
+        "tray" => tray(st).len().max(1) as i32 * (TRAY + 6) - 6,
         "plug" => plug(st).map_or(60, |o| crate::plugui::height(&o.1.ui).max(60)),
         "sound" => crate::quick::body_h(st, crate::quick::What::Sound) + apps_h(st),
         "net" => crate::quick::body_h(st, crate::quick::What::Wifi),
@@ -142,6 +175,16 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
         }
         "media" => media(ui, st, head, area),
         "sys" => system(ui, st, head, area),
+        "jobs" => {
+            let n = crate::jobs::active(st).len();
+            let clear = !st.jobs.done.is_empty();
+            title(ui, head, "задачи", &if n > 0 { crate::tf!("идёт: {}", "running: {}", n) } else { String::new() }, if clear { 48 } else { 0 });
+            if clear {
+                round(ui, R::new(head.right() - 40, head.y + 2, 40, 40), "trash", 22, false, Act::JobsClear);
+            }
+            crate::jobs::draw(ui, st, area);
+        }
+        "tray" => tray_list(ui, st, head, area),
         "plug" => {
             let Some((name, o)) = plug(st) else { return };
             // слова плагина — без перевода: из одного лишь имени заголовок не получился бы
@@ -766,6 +809,15 @@ pub(crate) mod tests {
     /// зоны и просит ли окошко следующий кадр
     pub(crate) fn paint_moving(st: &State, kind: &str, name: &str) -> (Vec<(Act, R)>, bool) {
         let (w, h) = size(kind, st);
+        paint_any(st, (w, h), &format!("pop-{name}"), |ui, st| draw(ui, st, kind, w, h))
+    }
+
+    /// то же для любого экрана шелла
+    pub(crate) fn paint_with(st: &State, at: (i32, i32), name: &str, f: impl FnOnce(&mut Ui, &State)) -> Vec<(Act, R)> {
+        paint_any(st, at, name, f).0
+    }
+
+    fn paint_any(st: &State, (w, h): (i32, i32), name: &str, paint: impl FnOnce(&mut Ui, &State)) -> (Vec<(Act, R)>, bool) {
         let mut f = Fonts::new();
         // снимок с настоящими значками — по просьбе стенда
         let theme = std::env::var("HIKARI_TEST_ICONS").unwrap_or("hicolor".into());
@@ -783,7 +835,7 @@ pub(crate) mod tests {
             blink: false,
             tr: crate::i18n::tr,
         };
-        draw(&mut ui, st, kind, w, h);
+        paint(&mut ui, st);
         let moving = ui.anim;
         let z = ui.zones.into_iter().map(|z| (z.act, z.r)).collect();
         if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
@@ -791,7 +843,7 @@ pub(crate) mod tests {
                 let p = buf[(y as i32 * w + x as i32) as usize];
                 image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
             });
-            img.save(format!("{dir}/pop-{name}.png")).unwrap();
+            img.save(format!("{dir}/{name}.png")).unwrap();
         }
         (z, moving)
     }

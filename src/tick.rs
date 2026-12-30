@@ -173,6 +173,9 @@ impl App {
         let blink = (self.st.started.elapsed().as_millis() / 500) % 2 == 0;
         if blink != self.st.blink {
             self.st.blink = blink;
+            if self.st.reply.open {
+                self.dirty_where(|k| matches!(k, SKind::Notifs(_) | SKind::Popup));
+            }
             if matches!(self.st.field_focus, Some("w_font_search" | "w_photo_minutes")) {
                 self.dirty(&SKind::Menu);
             } else if self.st.field_focus.is_some() {

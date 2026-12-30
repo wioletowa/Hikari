@@ -21,7 +21,6 @@ impl App {
         let out = self.focus_out();
         let (w, h) = match m {
             Modal::Power => crate::power::SIZE,
-            Modal::Reply => crate::reply::SIZE,
             Modal::Walls => crate::walls::SIZE,
             Modal::Launcher => crate::launcher::size(&self.st),
             Modal::Clipboard => (0, 0),
@@ -30,7 +29,7 @@ impl App {
         self.st.modal = Some(m);
         match m {
             Modal::Power => self.st.power_cur = 0,
-            Modal::Reply | Modal::Walls | Modal::Launcher | Modal::Clipboard | Modal::Emoji => {}
+            Modal::Walls | Modal::Launcher | Modal::Clipboard | Modal::Emoji => {}
         }
         if m == Modal::Clipboard {
             // как в Vortex: без затемнения, щелчок мимо закрывает; бар не перекрывает (зона 0)
@@ -91,7 +90,6 @@ impl App {
             Layer::Overlay,
             match m {
                 Modal::Power => "hikari-power",
-                Modal::Reply => "hikari-reply",
                 Modal::Walls | Modal::Launcher | Modal::Clipboard | Modal::Emoji => "hikari-walls",
             },
             Anchor::empty(),
@@ -464,6 +462,9 @@ impl App {
         self.wifi_qr_clear();
         self.st.island.closing = None;
         self.st.ctl_edit = None;
+        if self.st.reply.list {
+            self.reply_fold();
+        }
         if self.st.popup.take().is_some() {
             self.st.drop = None;
             self.dirty(&SKind::Bar);

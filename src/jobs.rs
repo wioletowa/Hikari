@@ -1,7 +1,7 @@
-// Задачи (модуль бара `jobs`): пиксельное колесо из 8 точек на сетке 14×14, пока что-то идёт —
-// пакетник, сборка, загрузка браузера, curl / wget / git, таймер. Процент — где он известен (pacman:
-// пакеты по его журналу, таймер — оставшееся), иначе по колесу бежит хвост. Несколько задач —
-// несколько хвостов и «×N». Закончилось — галочка (или крестик) вспыхивает и уведомление.
+// Задачи (модуль бара `jobs`): кольцо, пока что-то идёт — пакетник, сборка, загрузка браузера,
+// curl / wget / git, таймер. Процент — где он известен (pacman: пакеты по его журналу, таймер —
+// оставшееся), иначе по кольцу бежит дуга. Несколько задач — несколько дуг и «×N». Закончилось —
+// галочка (или крестик) и уведомление.
 // ЛКМ — свой список: чей процесс, в каком окне (щелчок — фокус на это окно), стоп сборки или
 // скачивания, открыть скачанное, пауза и крестик у таймера.
 //
@@ -11,50 +11,20 @@
 // что у виджета (timer.rs, одно хранилище); из лаунчера их задают фразой («5m чай»).
 
 use crate::app::{App, Msg, SKind, State};
-use crate::font::PX;
+use crate::font::{px, PX};
 use crate::gfx::{C, R};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// сторона колеса, px
-pub const SIZE: i32 = 14;
-/// точки колеса (левый верхний угол 2×2) по часовой от верха: на равном расстоянии от центра сетки
-const DOTS: [(i32, i32); 8] = [
-    (6, 0),
-    (10, 2),
-    (12, 6),
-    (10, 10),
-    (6, 12),
-    (2, 10),
-    (0, 6),
-    (2, 2),
-];
-/// яркость хвоста: голова и три точки за ней
-const TAIL: [f32; 4] = [1.0, 0.62, 0.38, 0.22];
-/// галочка и крестик под ту же сетку
-const CHECK: [&str; 14] = [
-    "..............",
-    "..............",
-    "...........##.",
-    "..........###.",
-    ".........###..",
-    "........###...",
-    ".##....###....",
-    ".###..###.....",
-    "..######......",
-    "...####.......",
-    "....##........",
-    "..............",
-    "..............",
-    "..............",
-];
-/// появление и исчезновение: точки по одной, всего столько, мс
+/// сторона кольца, px
+pub const SIZE: i32 = 16;
+/// появление и исчезновение, мс
 const POP_MS: f32 = 240.0;
-/// вспышка «готово»: мигает, потом гаснет, мс
+/// «готово»: значок появляется и гаснет, мс
 const FIN_MS: u128 = 1500;
 /// процесс моложе — ещё не задача (быстрые git status, pacman -Qi)
 const MIN_AGE: f64 = 2.0;
@@ -103,7 +73,7 @@ pub struct Jobs {
     pub want: Arc<AtomicBool>,
     /// последнее «закончилось»: удачно ли и когда (вспышка на колесе)
     pub flash: Option<(bool, Instant)>,
-    /// колесо видно (есть задачи) и с какого мига: появление и исчезновение по точкам
+    /// кольцо видно (есть задачи) и с какого мига: появление и исчезновение
     pub shown: std::cell::Cell<(bool, Instant)>,
     /// своё уведомление → файл и окно для его кнопок
     pub notes: HashMap<u32, (Option<PathBuf>, Option<u64>)>,
@@ -247,22 +217,24 @@ pub fn face(st: &State) -> (Face, String) {
     }
 }
 
-/// колесо крутится: бару нужен кадр на каждый шаг хвоста (tick_interval)
+/// Кольцо крутится: бару нужны кадры (tick_interval). 25 в секунду хватает для плавности, а сборка
+/// идёт долго — полный темп зря грел бы процессор
 pub fn step_ms(st: &State) -> Option<u64> {
     if !placed(&st.set) {
         return None;
     }
     match face(st).0 {
-        Face::Spin(_) => Some(speed(&st.set)),
+        Face::Spin(_) => Some(40),
         _ => None,
     }
 }
 
+/// оборот дуги, мс
 fn speed(s: &crate::config::Settings) -> u64 {
     match s.jobs_speed.as_str() {
-        "slow" => 140,
-        "fast" => 70,
-        _ => 100,
+        "slow" => 1700,
+        "fast" => 800,
+        _ => 1200,
     }
 }
 
@@ -275,150 +247,76 @@ fn color(ui: &Ui, s: &crate::config::Settings) -> C {
     }
 }
 
-/// колесо 14×14 с левым верхним углом x, y. pres — доля появления (точки по одной по часовой),
-/// dim — пустое колесо видно тускло
-#[allow(clippy::too_many_arguments)]
-fn wheel(
-    ui: &mut Ui,
-    x: i32,
-    y: i32,
-    f: Face,
-    pres: f32,
-    dim: bool,
+/// как рисовать кольцо: цвета задачи и таймера, заливка внутри (jobs_pct = sector), оборот и время
+#[derive(Clone, Copy)]
+struct Look {
     col: C,
-    timer_col: C,
+    timer: C,
     sector: bool,
-    step: u64,
+    turn: u64,
     ms: u128,
-) {
+}
+
+impl Look {
+    fn new(ui: &Ui, st: &State) -> Look {
+        Look { col: color(ui, &st.set), timer: ui.t.warn, sector: st.set.jobs_pct != "dots", turn: speed(&st.set), ms: st.started.elapsed().as_millis() }
+    }
+}
+
+/// Кольцо в квадрате r. pres — доля появления, dim — пустое видно бледно
+fn wheel(ui: &mut Ui, r: R, f: Face, pres: f32, dim: bool, k: Look) {
+    use crate::smooth::arc;
     let t = ui.t;
-    let dot = |ui: &mut Ui, i: usize, c: C, a: f32| {
-        if a > 0.01 {
-            let (dx, dy) = DOTS[i];
-            ui.cv.fill(R::new(x + dx, y + dy, 2, 2), c.fade(a.min(1.0)));
-        }
-    };
-    // точка i видна на столько (появление: по одной по часовой)
-    let vis = |i: usize| (pres * 8.0 - i as f32).clamp(0.0, 1.0);
+    let mid = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+    let thick = (r.w as f32 * 0.15).max(2.0);
+    // появляется, вырастая из середины
+    let rad = (r.w as f32 - thick) / 2.0 * (0.6 + 0.4 * pres);
     match f {
         Face::Fin(ok, age) => {
-            let c = if ok { t.ok } else { crate::privacy::RED };
-            // мигает 800 мс, потом гаснет
-            let a = if age < 800 {
-                if (age / 130) % 2 == 1 {
-                    0.4
-                } else {
-                    1.0
-                }
-            } else {
-                1.0 - (age - 800) as f32 / (FIN_MS - 800) as f32
-            };
-            // ошибка — вздрагивает на пиксель
-            let sh = if !ok && age < 360 {
-                [1, -1, 1, -1, 1, 0][(age / 60) as usize]
-            } else {
-                0
-            };
-            for (j, row) in CHECK.iter().enumerate() {
-                for (i, ch) in row.bytes().enumerate() {
-                    let on = if ok {
-                        ch == b'#'
-                    } else {
-                        cross(i as i32, j as i32)
-                    };
-                    if on {
-                        ui.cv.fill(
-                            R::new(x + sh + i as i32, y + j as i32, 1, 1),
-                            c.fade(a.clamp(0.0, 1.0)),
-                        );
-                    }
-                }
-            }
+            let grow = (age as f32 / 180.0).min(1.0);
+            let a = if age < 900 { grow } else { 1.0 - (age - 900) as f32 / (FIN_MS - 900) as f32 };
+            let side = (r.w as f32 * (0.7 + 0.45 * grow)) as i32;
+            let c = if ok { t.ok } else { t.alert };
+            crate::ctlpanel::icon_mid(ui, r, if ok { "check" } else { "close" }, side, c.fade(a.clamp(0.0, 1.0)));
         }
         Face::Idle => {
-            // пусто: тусклое колесо (dim) или ничего; уходящие задачи гаснут по точкам
-            let base: f32 = if dim { 0.16 } else { 0.0 };
-            for i in 0..8 {
-                dot(ui, i, col, base.max(vis(i) * 0.5));
+            let a = (if dim { 0.28f32 } else { 0.0 }).max(pres * 0.5);
+            if a > 0.01 {
+                arc(ui, mid, rad, thick, 0.0, 360.0, k.col.fade(a));
             }
         }
         Face::Spin(n) => {
-            let head = (ms / step as u128) as usize % 8;
-            for i in 0..8 {
-                let mut a: f32 = 0.12;
-                for j in 0..n {
-                    let k = (head + j * 8 / n + 16 - i) % 8;
-                    if k < 4 {
-                        a = a.max(TAIL[k] * if j > 0 { 0.85 } else { 1.0 });
-                    }
-                }
-                dot(ui, i, col, a * vis(i));
+            arc(ui, mid, rad, thick, 0.0, 360.0, k.col.fade(0.18 * pres));
+            let head = (k.ms % k.turn as u128) as f32 / k.turn as f32 * 360.0;
+            // задач несколько — дуг столько же, покороче
+            let span = [100.0, 74.0, 54.0][n.clamp(1, 3) - 1];
+            for i in 0..n {
+                arc(ui, mid, rad, thick, (head + 360.0 / n as f32 * i as f32) % 360.0, span, k.col.fade(pres));
             }
         }
         Face::Fill(v, timer) => {
-            let c = if timer { timer_col } else { col };
-            if sector {
-                // кольцо и сектор внутри; углы — от центров пикселей, поэтому симметрично
-                let lim = v * std::f32::consts::TAU;
-                for j in 0..SIZE {
-                    for i in 0..SIZE {
-                        let (dx, dy) = (i as f32 + 0.5 - 7.0, j as f32 + 0.5 - 7.0);
-                        let d = (dx * dx + dy * dy).sqrt();
-                        if d > 7.0 {
-                            continue;
-                        }
-                        let mut an = dx.atan2(-dy);
-                        if an < 0.0 {
-                            an += std::f32::consts::TAU;
-                        }
-                        let on = an < lim;
-                        let a = if d > 5.9 {
-                            if on {
-                                1.0
-                            } else {
-                                0.22
-                            }
-                        } else if d <= 4.6 {
-                            if on {
-                                0.9
-                            } else {
-                                0.06
-                            }
-                        } else {
-                            0.0
-                        };
-                        if a > 0.0 {
-                            ui.cv.fill(R::new(x + i, y + j, 1, 1), c.fade(a * pres));
-                        }
-                    }
-                }
-            } else {
-                // точки зажигаются по одной, текущая разгорается
-                let f = v * 8.0;
-                for i in 0..8 {
-                    let a = if (i as f32) < f.floor() {
-                        1.0
-                    } else if i == f.floor() as usize {
-                        0.12 + 0.88 * (f - i as f32)
-                    } else {
-                        0.12
-                    };
-                    dot(ui, i, c, a * vis(i));
+            let c = if timer { k.timer } else { k.col };
+            arc(ui, mid, rad, thick, 0.0, 360.0, c.fade(0.22 * pres));
+            arc(ui, mid, rad, thick, 0.0, 360.0 * v, c.fade(pres));
+            if k.sector {
+                let inner = rad - thick * 1.4;
+                // круг, срезанный по долю: середина, дальше точки по краю
+                let n = (24.0 * v).ceil().max(1.0) as i32;
+                let mut pts = vec![mid];
+                pts.extend((0..=n).map(|i| {
+                    let a = (360.0 * v * i as f32 / n as f32 - 90.0).to_radians();
+                    (mid.0 + inner * a.cos(), mid.1 + inner * a.sin())
+                }));
+                if v > 0.0 {
+                    crate::smooth::poly(ui, &pts, 0.0, c.fade(0.55 * pres));
                 }
             }
         }
     }
 }
 
-/// крестик 2 px толщиной по диагоналям сетки
-fn cross(x: i32, y: i32) -> bool {
-    (2..=11).contains(&x)
-        && (2..=11).contains(&y)
-        && ((x - y).abs() <= 1 || (x + y - 13).abs() <= 1)
-}
-
 /// модуль бара: рисует (или меряет) с левого края x, возвращает ширину
-/// колесо задач в боковом баре (столбец шириной w с x0): колесо и под ним подпись, сколько влезет;
+/// кольцо задач в боковом баре (столбец шириной w с x0): кольцо и под ним подпись, сколько влезет;
 /// возвращает высоту
 pub fn vmodule(ui: &mut Ui, st: &State, x0: i32, w: i32, y: i32, measure: bool) -> i32 {
     // то же появление и та же подпись, что у верхнего бара: меряем его модулем
@@ -504,28 +402,13 @@ pub fn module(ui: &mut Ui, st: &State, x: i32, h: i32, measure: bool) -> i32 {
         ui.anim = true;
     }
     let t = ui.t;
-    let cy = (h - 1) / 2;
     let r = R::new(x - 4, 0, w + 8, h - 1);
     let hov = ui.hover(r) || st.popup_is("jobs");
-    let col = color(ui, &st.set);
-    let ms = st.started.elapsed().as_millis();
-    wheel(
-        ui,
-        x,
-        cy - SIZE / 2,
-        f,
-        pres,
-        dim,
-        if hov && f == Face::Idle {
-            t.text_dim
-        } else {
-            col
-        },
-        t.warn,
-        st.set.jobs_pct != "dots",
-        speed(&st.set),
-        ms,
-    );
+    let mut look = Look::new(ui, st);
+    if hov && f == Face::Idle {
+        look.col = t.text;
+    }
+    wheel(ui, R::new(x, (h - 1) / 2 - SIZE / 2, SIZE, SIZE), f, pres, dim, look);
     if !label.is_empty() {
         let timer = matches!(f, Face::Fill(_, true));
         ui.text_in(
@@ -585,80 +468,37 @@ pub fn window(st: &State, j: &Job) -> Option<u64> {
 
 // ── список (всплывашка) ─────────────────────────────────────────────────────
 
-const ROW: i32 = 44;
+/// строка и зазор под ней
+const ROW: i32 = 60;
+const GAP: i32 = 8;
+const CAP: i32 = 28;
 
-pub fn popup_size(st: &State) -> (i32, i32) {
-    let n = (active(st).len() + st.jobs.done.len()).clamp(2, 8) as i32;
-    (460, 12 + 36 + n * ROW + 30 + 6)
+/// высота содержимого окошка (barpop.rs)
+pub fn high(st: &State) -> i32 {
+    let (live, done) = (active(st).len() as i32, st.jobs.done.len() as i32);
+    if live + done == 0 {
+        return 150;
+    }
+    (live + done) * (ROW + GAP) - GAP + if done > 0 { CAP } else { 0 }
 }
 
+/// список задач в окошке бара
 pub fn draw(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let items = active(st);
-    let sub = if items.is_empty() {
-        String::new()
-    } else {
-        items.len().to_string()
-    };
-    ui.cv.icon("timer", b.x, b.y + 3, 2, t.red);
-    let tw = ui.text_in(PX, R::new(b.x + 22, b.y, b.w - 120, 20), "задачи", t.text);
-    if !sub.is_empty() {
-        let bw = ui.w(PX, &sub) + 10;
-        let br = R::new(b.x + 30 + tw, b.y + 1, bw, 18);
-        ui.cv.fill(br, t.red);
-        ui.text_center(PX, br, &sub, t.on_accent);
-    }
-    ui.button(
-        R::new(b.right() - 26, b.y - 2, 26, 24),
-        "",
-        "trash",
-        Tone::Ghost,
-        false,
-        !st.jobs.done.is_empty(),
-        Act::JobsClear,
-    );
-    ui.cv.fill(R::new(b.x, b.y + 26, b.w, 1), t.border);
-    let mut y = b.y + 36;
     if items.is_empty() && st.jobs.done.is_empty() {
-        let free = R::new(b.x, y, b.w, b.bottom() - y);
-        let cy = free.cy();
-        let ms = st.started.elapsed().as_millis();
-        wheel(
-            ui,
-            free.x + free.w / 2 - SIZE / 2,
-            cy - 30,
-            Face::Idle,
-            0.0,
-            true,
-            t.text_faint,
-            t.warn,
-            true,
-            100,
-            ms,
-        );
-        ui.text_center(
-            PX,
-            R::new(free.x, cy - 6, free.w, 20),
-            "сейчас ничего не идёт",
-            t.text_faint,
-        );
-        ui.text_center(
-            PX,
-            R::new(free.x, cy + 14, free.w, 20),
-            "таймер — из лаунчера: «5m чай»",
-            t.text_faint.fade(0.7),
-        );
+        let ring = R::new(b.x + b.w / 2 - 26, b.y + 14, 52, 52);
+        let look = Look { col: t.text, ..Look::new(ui, st) };
+        wheel(ui, ring, Face::Idle, 1.0, true, look);
+        ui.text_center(PX, R::new(b.x, ring.bottom() + 14, b.w, 22), "сейчас ничего не идёт", t.text);
+        ui.text_center(px(14), R::new(b.x, ring.bottom() + 38, b.w, 20), "таймер — из лаунчера: «5m чай»", t.text_dim);
         return;
     }
     let now = hikari_px::time::unix_now();
-    let ms = st.started.elapsed().as_millis();
-    let col = color(ui, &st.set);
-    let sector = st.set.jobs_pct != "dots";
+    ui.cv.push_clip(b);
+    let mut y = b.y;
     for it in &items {
-        if y + ROW > b.bottom() + 4 {
-            break;
-        }
-        let r = R::new(b.x, y, b.w, ROW - 4);
+        let r = R::new(b.x, y, b.w, ROW);
         match it {
             Item::Job(j) => {
                 let win = window(st, j);
@@ -670,35 +510,12 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
                 if matches!(j.kind, Kind::Build | Kind::Fetch) {
                     btns.push(("stop", Act::JobStop(j.key.clone())));
                 }
-                let mut sub = vec![
-                    j.detail.clone(),
-                    crate::timer::fmt(now.saturating_sub(j.start) as u32),
-                ];
+                let mut sub = vec![j.detail.clone(), crate::timer::fmt(now.saturating_sub(j.start) as u32)];
                 if let Some(w) = win.and_then(|id| st.wm.win(id)) {
-                    sub.push(if w.title.is_empty() {
-                        w.app_id.clone()
-                    } else {
-                        w.title.clone()
-                    });
+                    sub.push(if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() });
                 }
-                row(
-                    ui,
-                    r,
-                    f,
-                    col,
-                    t.warn,
-                    sector,
-                    speed(&st.set),
-                    ms,
-                    &j.name,
-                    &sub.iter()
-                        .filter(|s| !s.is_empty())
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                    &btns,
-                    Act::JobRow(j.key.clone()),
-                );
+                sub.retain(|s| !s.is_empty());
+                row(ui, st, r, f, &j.name, &sub.join(" · "), &btns, Act::JobRow(j.key.clone()));
             }
             Item::Timer(id, tm) => {
                 let (v, s) = timer_face(tm, now);
@@ -708,52 +525,19 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
                     (_, true) => crate::i18n::tr("таймер").to_string(),
                     _ => tm.label.clone(),
                 };
-                let state = if tm.end == 0 && tm.start == 0 {
-                    crate::i18n::tr("пауза")
-                } else if tm.stopwatch() {
-                    crate::i18n::tr("идёт")
-                } else {
-                    crate::i18n::tr("осталось")
-                };
-                let sub = format!("{s} · {state}");
-                let btns: Vec<(&str, Act)> = vec![
-                    (
-                        if tm.end > 0 || tm.start > 0 {
-                            "pause"
-                        } else {
-                            "play"
-                        },
-                        Act::TimerGo(*id),
-                    ),
-                    ("close", Act::JobTimerDel(*id)),
-                ];
-                row(
-                    ui,
-                    r,
-                    Face::Fill(v.clamp(0.0, 1.0), true),
-                    col,
-                    t.warn,
-                    sector,
-                    speed(&st.set),
-                    ms,
-                    &name,
-                    &sub,
-                    &btns,
-                    Act::TimerGo(*id),
-                );
+                let runs = tm.end > 0 || tm.start > 0;
+                let state = crate::i18n::tr(if !runs { "пауза" } else if tm.stopwatch() { "идёт" } else { "осталось" });
+                let btns = [(if runs { "pause" } else { "play" }, Act::TimerGo(*id)), ("close", Act::JobTimerDel(*id))];
+                row(ui, st, r, Face::Fill(v.clamp(0.0, 1.0), true), &name, &format!("{s} · {state}"), &btns, Act::TimerGo(*id));
             }
         }
-        y += ROW;
+        y += ROW + GAP;
     }
-    if !st.jobs.done.is_empty() && y + 20 < b.bottom() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 18), "закончилось", t.text_faint);
-        y += 22;
+    if !st.jobs.done.is_empty() {
+        ui.text_in(px(14), R::new(b.x + 4, y, b.w - 8, 20), "закончилось", t.text_dim);
+        y += CAP;
     }
     for d in &st.jobs.done {
-        if y + ROW > b.bottom() + 4 {
-            break;
-        }
-        let r = R::new(b.x, y, b.w, ROW - 4);
         let key = d.job.key.clone();
         let mut btns: Vec<(&str, Act)> = vec![];
         if d.ok && d.job.file.as_ref().is_some_and(|f| f.exists()) {
@@ -761,101 +545,41 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
         }
         btns.push(("close", Act::JobDismiss(key.clone())));
         let ago = d.at.elapsed().as_secs();
-        let when = if ago < 60 {
-            crate::i18n::tr("только что").to_string()
-        } else {
-            crate::tf!("{} мин назад", "{} min ago", ago / 60)
-        };
-        let what = if d.ok {
-            crate::i18n::tr("готово")
+        let when = if ago < 60 { crate::i18n::tr("только что").to_string() } else { crate::tf!("{} мин назад", "{} min ago", ago / 60) };
+        let what = crate::i18n::tr(if d.ok {
+            "готово"
         } else if st.jobs.stopped.contains(&key) {
-            crate::i18n::tr("прервано")
+            "прервано"
         } else {
-            crate::i18n::tr("не вышло")
-        };
+            "не вышло"
+        });
         let sub = format!("{what} · {} · {when}", crate::timer::fmt(d.secs as u32));
-        row(
-            ui,
-            r,
-            Face::Fin(d.ok, FIN_MS),
-            col,
-            t.warn,
-            sector,
-            100,
-            ms,
-            &d.job.name,
-            &sub,
-            &btns,
-            Act::JobRow(format!("done:{key}")),
-        );
-        y += ROW;
+        // законченное — значок стоит, не гаснет
+        row(ui, st, R::new(b.x, y, b.w, ROW), Face::Fin(d.ok, 500), &d.job.name, &sub, &btns, Act::JobRow(format!("done:{key}")));
+        y += ROW + GAP;
     }
+    ui.cv.pop_clip();
 }
 
-/// строка списка: колесо, название, подпись, кнопки справа; щелчок по строке — act
+/// строка списка: кольцо, название, подпись, кнопки справа; щелчок по строке — act
 #[allow(clippy::too_many_arguments)]
-fn row(
-    ui: &mut Ui,
-    r: R,
-    f: Face,
-    col: C,
-    tcol: C,
-    sector: bool,
-    step: u64,
-    ms: u128,
-    name: &str,
-    sub: &str,
-    btns: &[(&str, Act)],
-    act: Act,
-) {
+fn row(ui: &mut Ui, st: &State, r: R, f: Face, name: &str, sub: &str, btns: &[(&str, Act)], act: Act) {
     let t = ui.t;
-    ui.button(r, "", "", Tone::Ghost, false, true, act);
-    let hov = ui.hover(r);
-    // законченное — галочка стоит, не гаснет
-    let f = if let Face::Fin(ok, _) = f {
-        Face::Fin(ok, 790)
-    } else {
-        f
-    };
-    wheel(
-        ui,
-        r.x + 8,
-        r.cy() - SIZE / 2,
-        f,
-        1.0,
-        false,
-        col,
-        tcol,
-        sector,
-        step,
-        ms,
-    );
-    let bw = btns.len() as i32 * 30;
-    let tx = r.x + 8 + SIZE + 10;
-    ui.text_in(
-        PX,
-        R::new(tx, r.y + 2, r.right() - tx - bw - 6, 18),
-        name,
-        if hov { t.text_hi } else { t.text },
-    );
-    ui.text_in(
-        PX,
-        R::new(tx, r.y + 20, r.right() - tx - bw - 6, 18),
-        sub,
-        t.text_faint,
-    );
-    let mut bx = r.right() - bw;
+    let tile = crate::ctlpanel::pal(ui).tile;
+    crate::ctlpanel::blob(ui, r, 22, if ui.hover(r) { t.surface_hi.alpha(1.0) } else { tile });
+    ui.zone(r, act, Cur::Pointer);
+    let look = Look::new(ui, st);
+    wheel(ui, R::new(r.x + 16, r.cy() - 13, 26, 26), f, 1.0, false, look);
+    let bw = btns.len() as i32 * 38;
+    let tx = r.x + 56;
+    let w = r.right() - 10 - bw - 8 - tx;
+    // названия команд и файлов — как есть
+    ui.cv.text_in(ui.f, PX, R::new(tx, r.y + 9, w, 22), name, t.text);
+    ui.cv.text_in(ui.f, px(14), R::new(tx, r.y + 32, w, 18), sub, t.text_dim);
+    let mut bx = r.right() - 10 - bw;
     for (icon, a) in btns {
-        ui.button(
-            R::new(bx, r.cy() - 12, 26, 24),
-            "",
-            icon,
-            Tone::Ghost,
-            false,
-            true,
-            a.clone(),
-        );
-        bx += 30;
+        crate::barpop::round(ui, R::new(bx + 2, r.cy() - 18, 36, 36), icon, 20, false, a.clone());
+        bx += 38;
     }
 }
 
@@ -1747,17 +1471,24 @@ mod tests {
     }
 
     #[test]
-    fn wheel_is_symmetric() {
-        // точки на равном расстоянии по осям и по диагоналям от центра сетки (7, 7)
-        for (x, y) in DOTS {
-            let (cx, cy) = (x + 1 - 7, y + 1 - 7);
-            assert!(cx.abs() == cy.abs() || cx == 0 || cy == 0, "{x},{y}");
-            assert!(cx.abs().max(cy.abs()) == 6 || cx.abs() == 4, "{x},{y}");
-        }
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                assert_eq!(cross(x, y), cross(SIZE - 1 - x, y));
+    fn list_of_jobs_in_the_popup() {
+        let job = |key: &str, kind, name: &str, detail: &str, progress| Job {
+            key: key.into(), kind, name: name.into(), detail: detail.into(), pid: 1, chain: vec![], start: hikari_px::time::unix_now() - 73, progress, file: None,
+        };
+        for light in [false, true] {
+            let mut st = State::new(Default::default(), Default::default());
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            st.ctl_room = 900;
+            assert!(crate::barpop::tests::paint(&st, "jobs", &format!("jobs-empty-{light}")).iter().all(|z| !matches!(z.0, Act::JobRow(_))));
+            st.jobs.list = vec![job("p1", Kind::Pkg, "pacman -Syu", "установка 12 из 40", Some(0.3)), job("p2", Kind::Build, "cargo build", "", None)];
+            for (ok, key) in [(true, "a"), (false, "b")] {
+                st.jobs.done.push(Done { job: job(key, Kind::Fetch, "git clone", "", None), ok, at: Instant::now(), secs: 42 });
             }
+            let z = crate::barpop::tests::paint(&st, "jobs", &format!("jobs-{light}"));
+            let has = |a: Act| z.iter().any(|x| x.0 == a);
+            assert!(has(Act::JobStop("p2".into())) && !has(Act::JobStop("p1".into())), "пакетник посреди работы не прерывают");
+            assert!(has(Act::JobRow("p1".into())) && has(Act::JobDismiss("a".into())) && has(Act::JobsClear));
         }
     }
 }

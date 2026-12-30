@@ -13,10 +13,7 @@ impl App {
             self.config_visual_apply();
             return;
         }
-        if !crate::notif::Mode::get(&self.st.set).full() && self.st.modal == Some(Modal::Reply) {
-            self.st.reply = Default::default();
-            self.close_modal();
-        }
+        self.reply_check();
         self.record_forget_if_disabled();
         self.notif_hide_muted();
         self.fxprev_changed();

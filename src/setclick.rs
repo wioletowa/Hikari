@@ -33,10 +33,6 @@ impl App {
                     return true;
                 }
                 s.notif_mode = mode.id().into();
-                if !mode.full() && self.st.modal == Some(crate::app::Modal::Reply) {
-                    self.st.reply = Default::default();
-                    self.close_modal();
-                }
                 self.sync_notifs();
                 self.dirty(&SKind::Popup);
             }

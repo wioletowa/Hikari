@@ -103,7 +103,6 @@ impl App {
                 &a,
                 Act::Settings
                     | Act::Block
-                    | Act::CloseModal
                     | Act::Power
                     | Act::Ws(_)
                     | Act::Task(_)
@@ -143,6 +142,10 @@ impl App {
             return;
         }
         // клик мимо всплывашки/меню
+        // ушли от карточки с полем ответа — оно сворачивается
+        if self.st.reply.open && !self.st.reply.list && !matches!(kind, Some(SKind::Notifs(_))) {
+            self.reply_fold();
+        }
         if kind == Some(SKind::Catcher) {
             self.close_popup();
             self.close_menu();
@@ -231,7 +234,6 @@ impl App {
                     self.st.field_focus = None;
                 }
             }
-            Act::CloseModal => self.close_modal(),
             // ── выбор обоев ─────────────────────────────────────────────────
             Act::WallPick(i) => self.walls_pick(i),
             Act::WallBigClose => {
@@ -637,7 +639,7 @@ impl App {
                 self.sync_notifs();
             }
             Act::NotifAct(..) if !crate::notif::Mode::get(&self.st.set).full() => {},
-            Act::NotifAct(id, key) if key == "inline-reply" => self.reply_open(id),
+            Act::NotifAct(id, key) if key == "inline-reply" => self.reply_open(id, kind == Some(SKind::Popup)),
             Act::NotifAct(id, key) => {
                 // своё уведомление скриншота: открыть снимок или его папку
                 if !self.own_note_action(id, &key) {

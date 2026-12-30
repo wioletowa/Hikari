@@ -213,8 +213,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         }
     }
 
-    /// кнопка с фаской (px.rs Button): светлая грань сверху-слева, тёмная снизу-справа,
-    /// жёсткая тень; при нажатии вдавливается на пиксель
+    /// кнопка-капсула: значок, подпись или то и другое посередине
     #[allow(clippy::too_many_arguments)]
     pub fn button(
         &mut self,
@@ -266,12 +265,9 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         } else {
             on_deep
         };
-        let d = 0;
         let fill = if down { fill.lerp(t.dim, 0.35) } else { fill };
         if tone != Tone::Ghost || selected || hov {
-            let solid = tone != Tone::Ghost || selected;
-            let _ = solid;
-            self.cv.pxbox(r, &BoxStyle::new(fill, CLEAR));
+            self.cv.pxbox(r, &BoxStyle::new(fill, CLEAR).radius(r.w.min(r.h) / 2));
         }
         // содержимое по центру
         let face = font::PX;
@@ -280,17 +276,17 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         } else {
             self.w(face, text)
         };
-        let iw = if icon.is_empty() { 0 } else { 14 };
+        let iw = if icon.is_empty() { 0 } else { 18.min(r.w).min(r.h) };
         let gap = if tw > 0 && iw > 0 { 7 } else { 0 };
         let total = tw + iw + gap;
-        let mut x = r.x + (r.w - total) / 2 + d;
+        let mut x = r.x + (r.w - total) / 2;
         if iw > 0 {
-            self.cv.icon(icon, x, r.y + (r.h - 14) / 2 + d, 2, fg);
+            self.cv.icon_px(icon, x, r.y + (r.h - iw) / 2, iw, fg);
             x += iw + gap;
         }
         if tw > 0 {
             let avail = r.right() - x - 4;
-            self.text_in(face, R::new(x, r.y + d, avail.max(0), r.h), text, fg);
+            self.text_in(face, R::new(x, r.y, avail.max(0), r.h), text, fg);
         }
         if enabled {
             self.zone(r, act, Cur::Pointer);
@@ -303,7 +299,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         self.button(r, "", icon, Tone::Ghost, false, true, act)
     }
 
-    /// пиксельный флажок: квадрат с «лампочкой» внутри и подпись
+    /// переключатель и подпись справа от него
     pub fn toggle(&mut self, r: R, text: &str, hint: &str, on: bool, act: A) {
         let t = self.t;
         let hov = self.hover(r);
@@ -311,11 +307,11 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let b = R::new(r.x, r.y + 3, 30, 18);
         let track = if on { t.red } else { t.dim };
         self.cv
-            .pxbox(b, &BoxStyle::new(if hov { track.lerp(t.text_hi, 0.12) } else { track }, CLEAR));
+            .pxbox(b, &BoxStyle::new(if hov { track.lerp(t.text_hi, 0.12) } else { track }, CLEAR).radius(9));
         let kx = if on { b.right() - 15 } else { b.x + 3 };
         self.cv.pxbox(
             R::new(kx, b.y + 3, 12, 12),
-            &BoxStyle::new(if on { t.on_accent } else { t.text_dim }, CLEAR),
+            &BoxStyle::new(if on { t.on_accent } else { t.text_dim }, CLEAR).radius(6),
         );
         self.text_in(
             font::PX,
@@ -357,7 +353,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         self.zone(R::new(r.x, r.y + 18, r.w, 22), act, Cur::Pointer);
     }
 
-    /// поле ввода: тёмное, рамка, при фокусе — акцент, курсор-уголь
+    /// поле ввода капсулой: в фокусе — тонкое кольцо и курсор
     pub fn field(
         &mut self,
         r: R,
@@ -370,9 +366,9 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let t = self.t;
         self.cv.pxbox(
             r,
-            &BoxStyle::new(t.code_bg, if focused { t.red } else { t.border }),
+            &BoxStyle::new(t.code_bg, if focused { t.red } else { CLEAR }).radius(r.h / 2),
         );
-        let inner = R::new(r.x + 10, r.y, r.w - 20, r.h);
+        let inner = R::new(r.x + 14, r.y, r.w - 28, r.h);
         let face = font::PX;
         let shown: String = if masked {
             "•".repeat(f.text.chars().count())
@@ -450,12 +446,12 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         }
     }
 
-    /// рамка окна шелла: стекло, контур, тень
-    pub fn frame(&mut self, r: R, accent: bool) {
+    /// подложка окошка: стекло и тень
+    pub fn frame(&mut self, r: R) {
         let t = self.t;
         self.cv.pxbox(
             r,
-            &BoxStyle::new(t.glass_bg(), if accent { t.red } else { t.border }).shadow(6),
+            &BoxStyle::new(t.glass_bg(), CLEAR).shadow(4).radius(32),
         );
         self.zone(r, A::block(), Cur::Default);
     }

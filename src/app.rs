@@ -54,8 +54,6 @@ pub const BAR_H: i32 = 32;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Modal {
     Power,
-    /// ответ из уведомления (reply.rs)
-    Reply,
     /// выбор обоев (walls.rs)
     Walls,
     /// лаунчер (launcher.rs)
@@ -186,6 +184,8 @@ pub struct Surf {
     pub pending_at: Option<Instant>,
     /// клавиатура «по требованию» — отдельным commit после первого кадра (mk)
     pub kb_later: bool,
+    /// клавиатура сейчас у карточки с полем ответа (reply.rs)
+    pub keys: bool,
 }
 
 /// сколько держать отложенный сдвиг без configure нужного размера: композитор мог дать другой —
@@ -1778,6 +1778,7 @@ impl App {
                 last: None,
                 pending_at: None,
                 kb_later: false,
+                keys: false,
             },
         );
     }

@@ -477,7 +477,6 @@ impl App {
                 SKind::Catcher => {}
                 SKind::Modal => match st.modal {
                     Some(Modal::Power) => crate::power::draw(&mut ui, st, w, h),
-                    Some(Modal::Reply) => crate::reply::draw(&mut ui, st, w, h),
                     Some(Modal::Walls) => crate::walls::draw(&mut ui, st, w, h),
                     // Рамка, отступ и область ввода меняются вместе, в одном коммите.
                     Some(Modal::Launcher) if st.launch_ghost => s.input = Some(vec![]),

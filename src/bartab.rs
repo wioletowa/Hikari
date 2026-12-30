@@ -44,13 +44,13 @@ pub(crate) fn mod_name(m: &str) -> &str {
 }
 
 /// задачи: варианты выпадающих списков (их же берёт dropdown.rs)
-pub const JOBS_PCT: &[(&str, &str)] = &[("sector", "сектором"), ("dots", "точками")];
+pub const JOBS_PCT: &[(&str, &str)] = &[("sector", "сектором"), ("dots", "кольцом")];
 pub const JOBS_LABEL: &[(&str, &str)] = &[
     ("pct", "процент или время"),
     ("count", "число задач"),
     ("off", "без подписи"),
 ];
-pub const JOBS_IDLE: &[(&str, &str)] = &[("hide", "модуля нет"), ("dim", "тусклое колесо")];
+pub const JOBS_IDLE: &[(&str, &str)] = &[("hide", "модуля нет"), ("dim", "бледное кольцо")];
 pub const JOBS_SPEED: &[(&str, &str)] = &[
     ("normal", "обычно"),
     ("slow", "медленно"),

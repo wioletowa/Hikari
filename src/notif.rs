@@ -387,6 +387,12 @@ impl Notifs {
         expired
     }
 
+    pub(crate) fn lane_of(&self, id: u32) -> Option<u32> {
+        self.layouts.get(&id).map(|p| p.lane)
+    }
+    pub(crate) fn output_of(&self, id: u32) -> Option<String> {
+        self.lanes.get(&self.lane_of(id)?).map(|l| l.placement.output.clone())
+    }
     pub fn get(&self, id: u32) -> Option<&Note> {
         self.history.iter().find(|n| n.id == id)
     }
@@ -805,6 +811,15 @@ fn born_full(st: &State, p: Option<PopupLayout>) -> bool {
     p.map_or_else(|| Mode::get(&st.set), |p| p.mode).full()
 }
 
+/// на сколько карточка подрастает под поле ответа: оно встаёт на место ряда действий
+fn grow(st: &State, f: &mut font::Fonts, n: &Note, full: bool) -> i32 {
+    if !full || crate::reply::on(st, n, false).is_none() {
+        return 0;
+    }
+    let labels: Vec<&str> = act_labels(n).iter().map(|a| a.1).collect();
+    (crate::reply::H - act_rows(f, &labels, TEXT_W).len() as i32 * ACT_H).max(0)
+}
+
 fn size(st: &State, f: &mut font::Fonts, lane: u32) -> (i32, i32) {
     let mut w = 1;
     let mut h = 0;
@@ -812,6 +827,7 @@ fn size(st: &State, f: &mut font::Fonts, lane: u32) -> (i32, i32) {
     for (i, &(n, _, p, _)) in all.iter().enumerate() {
         let (cw, ch) = p.map_or_else(|| card_dims(f, n, Mode::get(&st.set), st.set.notif_images), |p| p.dims);
         w = w.max(cw);
+        h += grow(st, f, n, born_full(st, p));
         h += ch + if i + 1 < all.len() { gap(born_full(st, p), n, Some(all[i + 1].0)) } else { 0 };
     }
     (w + 2 * PAD + 4, h.max(1) + 2 * PAD + 4)
@@ -836,6 +852,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32, lane: u32) -> Option<R> {
         // короткий слот не расширяется и не начинает выдавать скрытый ранее контент.
         let mode = p.map_or(setting, |p| setting.min(p.mode));
         let (cw,ch) = p.map_or_else(|| card_dims(ui.f,n,mode,st.set.notif_images), |p| p.dims);
+        let ch = ch + if gone.is_none() { grow(st, ui.f, n, born_full(st, p)) } else { 0 };
         // Старую карточку не двигаем даже на несколько пикселей: её рамка остаётся целой,
         // редукция сразу убирает содержимое. Размер нового режима показывает пробная.
         let x = match dx {
@@ -896,7 +913,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32, lane: u32) -> Option<R> {
         if !gone && (!n.critical || !st.set.notif_critical_stay) && n.life > 0.0 {
             // остаток — по часам, а не по тику (100 мс): полоса идёт шагами по 2 px каждый кадр;
             // под курсором время стоит, и перерисовывать нечего
-            let ticking = !(st.set.notif_hover_pause && st.notifs.hover);
+            let reply = crate::reply::on(st, n, false).is_some();
+            let ticking = !(reply || st.set.notif_hover_pause && st.notifs.hover);
             let left = n.left - if ticking { st.notifs.last.map_or(0.0, |l| l.elapsed().as_secs_f32()) } else { 0.0 };
             progress(ui, r, if mode.full() && n.critical { t.alert } else { t.seed }, left / n.life);
             if ticking {
@@ -907,7 +925,8 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32, lane: u32) -> Option<R> {
         let body = R::new(r.x + IN_L, r.y + IN_T, r.w - IN_L - IN_R, r.h - IN_T - IN_B);
         ui.cv.push_clip(r);
         if mode.full() {
-            draw_card(ui, n, body, true, st.set.notif_images, count);
+            let reply = crate::reply::on(st, n, false).filter(|_| !gone);
+            draw_card(ui, n, body, true, st.set.notif_images, count, reply);
         } else {
             draw_slim(ui, n, r, count);
         }
@@ -977,7 +996,7 @@ pub(crate) fn draw_test(ui: &mut Ui, st: &State, w: i32, h: i32, now: Instant) {
     ui.cv.pxbox(r, &BoxStyle::new(card_fill(ui, false), C(0)).shadow(4).radius(card_rad(r)));
     progress(ui, r, ui.t.seed, left.as_secs_f32() / TEST_LIFE.as_secs_f32());
     let body = R::new(r.x + IN_L, r.y + IN_T, r.w - IN_L - IN_R, r.h - IN_T - IN_B);
-    if mode.full() { draw_card(ui, &test.note, body, false, false, 1); }
+    if mode.full() { draw_card(ui, &test.note, body, false, false, 1, None); }
     else { draw_slim(ui, &test.note, r, 1); }
     ui.cv.opacity = 1.0;
     // Кадры композитора нужны только для финального затухания, не для движения.
@@ -1089,7 +1108,7 @@ pub(crate) fn actions(ui: &mut Ui, n: &Note, x: i32, mut y: i32, w: i32) {
 }
 
 /// содержимое карточки: аватар, «имя • Сейчас», текст, действия
-fn draw_card(ui: &mut Ui, n: &Note, r: R, close: bool, images: bool, count: usize) {
+fn draw_card(ui: &mut Ui, n: &Note, r: R, close: bool, images: bool, count: usize, reply: Option<&crate::reply::Reply>) {
     let t = ui.t;
     let fill = card_fill(ui, false);
     avatar(ui, n, R::new(r.x, r.y, FACE, FACE), images, fill);
@@ -1145,7 +1164,12 @@ fn draw_card(ui: &mut Ui, n: &Note, r: R, close: bool, images: bool, count: usiz
         ui.cv.unsnap_corners(&under, p, 10);
         y = p.bottom();
     }
-    actions(ui, n, x, (y + 8).max(r.y + 30), TEXT_W);
+    let y = (y + 8).max(r.y + 30);
+    match reply {
+        // место карточки могло достаться от сообщения короче: поле не уходит за её низ
+        Some(p) => crate::reply::draw(ui, p, R::new(x, y.min(r.bottom() + 8 - crate::reply::H), TEXT_W, crate::reply::H)),
+        None => actions(ui, n, x, y, TEXT_W),
+    }
 }
 
 pub fn switch_osd(st: &State, kind: &str) -> Option<(&'static str, &'static str, bool)> {
@@ -1411,6 +1435,8 @@ impl App {
         let ns = &mut self.st.notifs;
         ns.leaving.retain(|l| l.note.id != id);
         ns.store(note, self.st.set.notif_history.clamp(10, 500) as usize);
+        self.reply_follow(id);
+        let ns = &mut self.st.notifs;
         if show && !ns.join_stack(id, &chat) {
             if let Some(lane) = self.choose_notif_lane(Placement::new(&self.st.set, self.focus_out()), dims) {
                 let ns = &mut self.st.notifs;
@@ -1463,7 +1489,9 @@ impl App {
             self.st.set.notif_critical_stay,
         );
         if !(pause && ns.hover) {
-            for id in ns.active_ids() {
+            // пока пишут ответ, эта карточка не уходит
+            let held = if self.st.reply.open && !self.st.reply.list { ns.stack_ids(self.st.reply.id) } else { vec![] };
+            for id in ns.active_ids().into_iter().filter(|id| !held.contains(id)) {
                 if let Some(n) = ns.history.iter_mut().find(|n| n.id == id) {
                     if n.critical && stay {
                         continue;
@@ -1536,6 +1564,7 @@ impl App {
     }
 
     pub fn sync_notifs(&mut self) {
+        self.reply_check();
         let close = self.st.animations() && self.st.set.anim_close && !self.st.locked;
         let (set, ns) = (&self.st.set, &mut self.st.notifs);
         ns.leaving.retain(|l| close && !crate::render::reveal_at(set, l.at, true, DUR).1);
@@ -1580,6 +1609,7 @@ impl App {
                 if let Some(s) = self.surfs.get_mut(&id) { s.anchor_side = request; }
             }
         }
+        self.reply_keys();
     }
 
     pub(crate) fn notif_edit_capture(&self, related: bool) -> Option<SettingsStamp> {
@@ -2152,6 +2182,44 @@ mod mode_tests {
     }
 
     /// «только имя»: у мессенджера — кто пишет, у прочих — программа; полоска времени текста не касается
+    #[test]
+    fn reply_unfolds_in_the_card() {
+        for light in [false, true] {
+            let mut st = State::new(Settings::default(),Wm::default());
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            let n = Note {
+                summary: "bin".into(), body: "ты где? мы уже собрались".into(), app: "Telegram".into(), image: None, critical: false,
+                actions: vec![("inline-reply".into(),"Ответить".into()),("read".into(),"Прочитано".into())],
+                ..sample()
+            };
+            let id = n.id;
+            st.notifs.history.push(n);
+            st.notifs.popups = vec![id];
+            let mut f = font::Fonts::new();
+            let shut = size(&st, &mut f, 0);
+            (st.reply.id, st.reply.open) = (id, true);
+            let (w, h) = size(&st, &mut f, 0);
+            assert_eq!((w, h), (shut.0, shut.1 + crate::reply::H - ACT_H), "карточка подросла под поле");
+            let zones = raster(&st, 0).1;
+            assert!(!zones.contains(&Act::ReplySend) && !zones.iter().any(|z| matches!(z, Act::NotifAct(..))), "пустой ответ не отправить");
+            st.reply.field.set("иду, буду через пять минут");
+            let (px, zones) = raster(&st, 0);
+            assert!(zones.contains(&Act::ReplySend));
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                    let p = px[(y as i32 * w + x as i32) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
+                });
+                img.save(format!("{dir}/note-reply-{light}.png")).unwrap();
+            }
+            st.set.notif_mode = "name".into();
+            if !Mode::get(&st.set).full() {
+                assert!(!raster(&st, 0).1.contains(&Act::ReplySend));
+            }
+        }
+    }
+
     #[test]
     fn name_only_card_keeps_the_timer_clear_of_the_text() {
         let mut st = State::new(Settings::default(), Wm::default());

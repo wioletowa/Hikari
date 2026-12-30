@@ -557,7 +557,7 @@ mod mains_tests {
         assert_eq!(bar_mains(&mut ui, w - 24, 32, false), 18);
         assert_eq!(ui.zones.len(), 1);
         assert_eq!(ui.zones[0].act, Act::Popup("bat"));
-        ui.frame(R::new(16, 43, 338, 94), true);
+        ui.frame(R::new(16, 43, 338, 94));
         let p = Profiles {
             available: MODES.to_vec(),
             active: "balanced".into(),

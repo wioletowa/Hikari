@@ -13,8 +13,9 @@
 // i18n: inline pairs
 
 use crate::app::{App, Modal, SKind, State};
+use crate::ctlpanel::blob;
 use crate::font::{self, PX};
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::R;
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
@@ -29,15 +30,15 @@ const ROWS: usize = 6;
 /// клетка сетки
 const CELL: i32 = 40;
 /// поле поиска
-const HEAD: i32 = 44;
+const HEAD: i32 = PAD + FIELD + 8;
 /// строка с именем выбранного внизу
 const FOOT: i32 = 24;
 /// сколько недавних помнить и показывать в строке под поиском
 const RECENT: usize = COLS;
 /// строка недавних: клетки и полоски по 1 px сверху и снизу
-const RECENT_H: i32 = CELL + 2;
+const RECENT_H: i32 = CELL + 8;
 /// ряд категорий
-const CATS_H: i32 = 30;
+const CATS_H: i32 = 40;
 /// категории: значок (эмодзи или пиксельный) и группа Unicode из emoji.tsv; первая — «все»
 pub const CATS: [(&str, &str); 10] = [
     ("grid", ""),
@@ -52,7 +53,10 @@ pub const CATS: [(&str, &str); 10] = [
     ("🏁", "Flags"),
 ];
 /// верх сетки
-const GRID_Y: i32 = HEAD + RECENT_H + CATS_H + 4;
+const GRID_Y: i32 = HEAD + RECENT_H + CATS_H;
+/// поля окна и высота поля поиска
+const PAD: i32 = 14;
+const FIELD: i32 = 40;
 /// запас сверху под всплытие окна при открытии (render.rs: рамка опускается на него)
 const RISE: i32 = 12;
 
@@ -108,8 +112,8 @@ pub struct Picker {
 /// размер окна (с тенью)
 pub fn size() -> (i32, i32) {
     (
-        COLS as i32 * CELL + 16 + 6,
-        GRID_Y + ROWS as i32 * CELL + 6 + FOOT + 6,
+        COLS as i32 * CELL + 2 * PAD + 6,
+        GRID_Y + ROWS as i32 * CELL + 6 + FOOT + 8 + 6,
     )
 }
 
@@ -250,90 +254,41 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     let p = &st.emoji;
     let fw = w - 6;
     let fr = R::new(0, 0, fw, size().1 - 6);
-    ui.frame(fr, false);
+    ui.frame(fr);
+    let grid_w = COLS as i32 * CELL;
 
-    // поле поиска
-    ui.cv.icon(
-        "search",
-        12,
-        (HEAD - 21) / 2,
-        3,
-        if p.field.text().is_empty() {
-            t.text_faint
-        } else {
-            t.red
-        },
-    );
-    let tx = 44;
-    let inner = R::new(tx, 0, fw - tx - 12, HEAD);
-    let lh = ui.f.line(PX);
-    let ty = (HEAD - lh) / 2;
-    ui.cv.push_clip(inner);
-    let text = p.field.text();
-    let bw = ui.f.width(PX, &text[..p.field.cursor()]);
-    let shift = (bw - (inner.w - 8)).max(0);
-    if text.is_empty() {
-        ui.cv.text_in(
-            ui.f,
-            PX,
-            R::new(tx + 6, 0, inner.w - 6, HEAD),
-            &crate::tf!("эмодзи: smile, heart, cat…", "emoji: smile, heart, cat…"),
-            t.text_faint,
-        );
-    } else {
-        ui.cv.text(ui.f, PX, tx - shift, ty, text, t.text);
-    }
-    if ui.blink && !p.leaving {
-        ui.cv.fill(R::new(tx - shift + bw, ty, 2, lh), t.ember);
-    }
-    ui.cv.pop_clip();
+    let field = R::new(PAD, PAD, grid_w, FIELD);
+    blob(ui, field, FIELD / 2, t.surface.alpha(1.0));
+    let what = (p.field.text(), p.field.cursor(), p.field.selection());
+    crate::soft::search(ui, field, what, &crate::tf!("эмодзи: smile, heart, cat…", "emoji: smile, heart, cat…"), ui.blink && !p.leaving, 16);
 
-    // недавние: одна строка между двумя тонкими полосками, без подписи
+    // недавние: своя плашка, без подписи
     let ry = HEAD;
-    ui.cv.fill(R::new(8, ry, fw - 16, 1), t.border);
-    ui.cv.fill(R::new(8, ry + RECENT_H - 1, fw - 16, 1), t.border);
+    blob(ui, R::new(PAD, ry, grid_w, CELL), CELL / 2, t.surface.alpha(1.0));
     for (k, ch) in p.recent.iter().enumerate() {
-        let c = R::new(8 + k as i32 * CELL, ry + 1, CELL, CELL);
+        let c = R::new(PAD + k as i32 * CELL, ry, CELL, CELL);
         if p.rsel == Some(k) {
-            ui.cv.pxbox(
-                R::new(c.x + 1, c.y + 1, c.w - 2, c.h - 2),
-                &BoxStyle::new(t.surface_hi, t.red),
-            );
+            blob(ui, c, CELL / 2, t.dim);
         }
         ui.cv.text_center(ui.f, font::PX24, c, ch, t.text);
         ui.zone(c, Act::EmojiRecent(k), Cur::Pointer);
     }
 
     // категории
-    let cy = ry + RECENT_H + 2;
-    let cw = (COLS as i32 * CELL) / CATS.len() as i32;
-    let cx0 = 8 + (COLS as i32 * CELL - cw * CATS.len() as i32) / 2;
-    for (k, (icon, _)) in CATS.iter().enumerate() {
-        let c = R::new(cx0 + k as i32 * cw, cy, cw, CATS_H);
-        let on = k == p.cat;
-        if on {
-            ui.cv.pxbox(
-                R::new(c.x + 2, c.y + 1, c.w - 4, c.h - 2),
-                &BoxStyle::new(t.surface_hi, t.red),
-            );
+    let cy = ry + RECENT_H;
+    let n = CATS.len() as i32;
+    let edge = |k: i32| PAD + grid_w * k / n;
+    let cells: Vec<(R, Act)> = (0..n).map(|k| (R::new(edge(k), cy, edge(k + 1) - edge(k), CATS_H - 8), Act::EmojiCat(k as usize))).collect();
+    crate::glide::track(ui, st, "emoji", &cells, Some(p.cat), t.text_dim, &|ui, k, c, ink| match k {
+        0 => crate::ctlpanel::icon_mid(ui, c, CATS[0].0, 20, ink),
+        _ => {
+            ui.cv.text_center(ui.f, PX, c, CATS[k].0, ink);
         }
-        if k == 0 {
-            ui.cv.icon(
-                icon,
-                c.x + (c.w - 14) / 2,
-                c.y + (c.h - 14) / 2,
-                2,
-                if on { t.red } else { t.text_dim },
-            );
-        } else {
-            ui.cv.text_center(ui.f, PX, c, icon, t.text);
-        }
-        ui.zone(c, Act::EmojiCat(k), Cur::Pointer);
-    }
+    });
 
     // сетка
     let all = all();
-    let gr = R::new(8, GRID_Y, COLS as i32 * CELL, ROWS as i32 * CELL);
+    let gr = R::new(PAD, GRID_Y, COLS as i32 * CELL, ROWS as i32 * CELL);
     ui.zone(gr, Act::EmojiGrid, Cur::Default);
     let what = crate::bars::tag(&format!("{}/{}", p.cat, p.hits.len()));
     let (row, dy, at) = crate::bars::glide_rows(ui, st, crate::bars::Bar::Emoji, what, p.scroll, CELL);
@@ -348,10 +303,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
             CELL,
         );
         if n == p.sel && p.rsel.is_none() {
-            ui.cv.pxbox(
-                R::new(c.x + 1, c.y + 1, c.w - 2, c.h - 2),
-                &BoxStyle::new(t.surface_hi, t.red),
-            );
+            blob(ui, c, 14, t.dim);
         }
         ui.cv.text_center(ui.f, font::PX24, c, all[i].ch, t.text);
         ui.zone(c.inter(&gr), Act::EmojiCell(n), Cur::Pointer);
@@ -368,7 +320,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     }
     // полоса прокрутки
     let rows = p.hits.len().div_ceil(COLS) as i32;
-    crate::bars::bar(ui, st, crate::bars::Bar::Emoji, R::new(fw - 7, gr.y, 3, gr.h), (ROWS as i32, rows), at, t.text_faint);
+    crate::bars::bar(ui, st, crate::bars::Bar::Emoji, R::new(fw - 9, gr.y, 3, gr.h), (ROWS as i32, rows), at, t.text_faint);
     // имя выбранного
     let cur = match p.rsel {
         Some(k) => p.recent.get(k).and_then(|ch| find(ch)),
@@ -376,15 +328,14 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, _h: i32) -> R {
     };
     if let Some(e) = cur {
         let fy = gr.bottom() + 6;
-        ui.cv.fill(R::new(8, fy - 1, fw - 16, 1), t.border);
         let full = if e.ru.is_empty() {
             e.name.to_string()
         } else {
             format!("{} · {}", e.name, e.ru)
         };
-        let name = ui.f.elide(PX, &full, fw - 24);
+        let name = ui.f.elide(font::px(14), &full, grid_w - 16);
         ui.cv
-            .text_in(ui.f, PX, R::new(12, fy, fw - 24, FOOT), &name, t.text_dim);
+            .text_in(ui.f, font::px(14), R::new(PAD + 8, fy, grid_w - 16, FOOT), &name, t.text_dim);
     }
     fr
 }
@@ -740,5 +691,24 @@ mod tests {
         assert_eq!(place((1900, 1050), win, scr), (1520, 650));
         // экран меньше окна — к краю
         assert_eq!(place((10, 10), win, (300, 300)), (0, 0));
+    }
+
+    #[test]
+    fn picker_draws_in_both_themes() {
+        for light in [false, true] {
+            let mut st = State::new(Default::default(), Default::default());
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            st.emoji.hits = search("", 2);
+            st.emoji.cat = 2;
+            st.emoji.sel = 4;
+            st.emoji.recent = ["😀", "❤️", "🐱"].iter().filter_map(|c| find(c)).map(|e| e.ch).collect();
+            let (w, h) = size();
+            let z = crate::barpop::tests::paint_with(&st, (w, h), &format!("emoji-{light}"), |ui, st| {
+                draw(ui, st, w, h);
+            });
+            let cells = z.iter().filter(|x| matches!(x.0, Act::EmojiCell(_))).count();
+            assert_eq!(cells, COLS * ROWS);
+            assert_eq!(z.iter().filter(|x| matches!(x.0, Act::EmojiCat(_))).count(), CATS.len());
+        }
     }
 }

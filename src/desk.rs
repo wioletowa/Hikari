@@ -12,7 +12,7 @@ use crate::app::{App, Msg, SKind, State};
 use crate::font::PX;
 use crate::gfx::{self, BoxStyle, Canvas, Img, C, R};
 use crate::menu::{MAct, MItem, MenuState};
-use crate::ui::{Act, Cur, Field, Tone, Ui};
+use crate::ui::{Act, Cur, Field, Ui};
 use calloop::channel::Sender;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::collections::HashMap;
@@ -2217,20 +2217,19 @@ fn video_thumb(it: &Item) -> Option<PathBuf> {
 }
 
 // ── свойства ────────────────────────────────────────────────────────────────
-pub const INFO_SIZE: (i32, i32) = (460, 260);
+pub const INFO_SIZE: (i32, i32) = (460, 292);
 
 pub fn draw_info(ui: &mut Ui, st: &State, w: i32, h: i32) {
+    use crate::setnew::{card, Kind, Row};
     let t = ui.t;
-    // окно, как настройки: на всю поверхность, без тени; за заголовок двигает niri
+    // окно, как настройки: на всю поверхность, без тени и своего скругления; за верх двигает niri
     let fr = R::new(0, 0, w, h);
+    ui.cv.fill(fr, t.glass_bg());
     if t.glass_bg().a() < 255 {
         ui.cv.blur_rect(fr, 0);
     }
-    ui.cv.pxbox(fr, &BoxStyle::new(t.glass_bg(), t.border));
     ui.zone(fr, Act::Block, Cur::Default);
-    ui.header(R::new(1, 1, fr.w - 2, 30), "about", "свойства", "");
-    ui.zone(R::new(1, 1, fr.w - 34, 30), Act::MDrag, Cur::Default);
-    ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::InfoClose);
+    ui.zone(R::new(0, 0, fr.w, 84), Act::MDrag, Cur::Default);
     let d = &st.desk;
     let counting = if d.info_size.is_empty() {
         crate::i18n::tr("считаю…").to_string()
@@ -2238,16 +2237,7 @@ pub fn draw_info(ui: &mut Ui, st: &State, w: i32, h: i32) {
         d.info_size.clone()
     };
     let mut rows: Vec<(&str, String)> = vec![];
-    let icon = if let [it] = d.info.as_slice() {
-        rows.push(("имя", it.label.clone()));
-        rows.push((
-            "тип",
-            if it.launcher() {
-                "application/x-desktop".into()
-            } else {
-                it.mime.clone()
-            },
-        ));
+    let (icon, name, kind) = if let [it] = d.info.as_slice() {
         if it.link {
             rows.push((
                 "ведёт в",
@@ -2276,38 +2266,33 @@ pub fn draw_info(ui: &mut Ui, st: &State, w: i32, h: i32) {
                 format!("{} ({} Б)", crate::fileops::human(it.size), it.size),
             )
         });
-        it.icons
+        let icon = it.icons
             .iter()
             .map(String::as_str)
             .chain(FALLBACK)
-            .find_map(|n| ui.ic.get(n, 48))
+            .find_map(|n| ui.ic.get(n, 48));
+        let kind = if it.launcher() { "application/x-desktop".into() } else { it.mime.clone() };
+        (icon, it.label.clone(), kind)
     } else {
-        rows.push((
-            "имя",
-            crate::tf!("выбрано: {}", "selected: {}", d.info.len()),
-        ));
         rows.push(("где", hikari_px::paths::pretty(&d.dir)));
         rows.push(("размер", counting));
-        ui.ic.get("folder", 48)
+        (ui.ic.get("folder", 48), crate::tf!("выбрано: {}", "selected: {}", d.info.len()), String::new())
     };
     if let Some(img) = icon {
-        ui.cv.image_scaled(&img, R::new(16, 44, img.w, img.h), 1.0);
+        ui.cv.image_scaled(&img, R::new(20 + (48 - img.w) / 2, 20 + (48 - img.h) / 2, img.w, img.h), 1.0);
     }
-    for (i, (k, v)) in rows.iter().enumerate() {
-        let y = 44 + i as i32 * 24;
-        ui.text_in(PX, R::new(76, y, 80, 20), k, t.text_faint);
-        ui.cv
-            .text_in(ui.f, PX, R::new(160, y, fr.w - 176, 20), v, t.text);
-    }
-    ui.button(
-        R::new(fr.right() - 134, fr.bottom() - 38, 120, 26),
-        "закрыть",
-        "close",
-        Tone::Plain,
-        false,
-        true,
-        Act::InfoClose,
-    );
+    // имя и тип — как есть, без перевода
+    let nw = fr.w - 84 - 64;
+    let ny = if kind.is_empty() { 32 } else { 20 };
+    ui.cv.text_in(ui.f, crate::font::px(19), R::new(84, ny, nw, 26), &name, t.text_hi);
+    ui.cv.text_in(ui.f, crate::font::px(14), R::new(84, 48, nw, 18), &kind, t.text_dim);
+    let close = R::new(fr.right() - 52, 24, 36, 36);
+    let hov = ui.hover(close);
+    crate::ctlpanel::blob(ui, close, 18, if hov { t.surface_hi } else { t.surface });
+    crate::ctlpanel::icon_mid(ui, close, "close", 20, t.text_hi);
+    ui.zone(close, Act::InfoClose, Cur::Pointer);
+    let rows = rows.into_iter().map(|(k, v)| Row { name: k, sub: "", kind: Kind::Value(v), icon: "" }).collect();
+    card(ui, st, 16, 88, fr.w - 32, rows);
 }
 
 #[cfg(test)]

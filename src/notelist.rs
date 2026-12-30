@@ -318,7 +318,16 @@ fn shown_size(i: &crate::gfx::Img, w: i32) -> (i32, i32) {
     (((i.w as f32 * k) as i32).max(1), ((i.h as f32 * k) as i32).max(1))
 }
 
-fn open_h(f: &mut font::Fonts, c: &Chat, w: i32) -> i32 {
+/// ряды действий или поле ответа вместо них
+fn acts_h(st: &State, n: &Note, rows: i32) -> i32 {
+    match rows {
+        0 => 0,
+        _ if crate::reply::on(st, n, true).is_some() => 8 + crate::reply::H,
+        _ => 8 + rows * notif::ACT_H,
+    }
+}
+
+fn open_h(f: &mut font::Fonts, st: &State, c: &Chat, w: i32) -> i32 {
     let tw = text_w(w);
     let text: i32 = lines(c).iter().map(|s| f.wrap_height(PX, s, tw, 4)).sum();
     let labels = notif::act_labels(c.notes[0]);
@@ -326,7 +335,7 @@ fn open_h(f: &mut font::Fonts, c: &Chat, w: i32) -> i32 {
     let acts = notif::act_rows(f, &labels, tw).len() as i32;
     let title = f.wrap_height(PX, c.notes[0].title(), tw, 4);
     let photo = c.notes[0].image.as_deref().filter(|_| big(c)).map_or(0, |i| 8 + shown_size(i, tw).1);
-    let h = 12 + 20 + title + 2 + text + photo + if acts > 0 { 8 + acts * notif::ACT_H } else { 0 } + apart_h(f, c, tw) + 12;
+    let h = 12 + 20 + title + 2 + text + photo + acts_h(st, c.notes[0], acts) + apart_h(f, c, tw) + 12;
     h.max(ROW)
 }
 
@@ -348,7 +357,7 @@ fn items<'a>(f: &mut font::Fonts, st: &'a State, w: i32) -> (Vec<Item<'a>>, i32)
         for (i, c) in g.into_iter().enumerate() {
             let open = if hidden(st) { 0.0 } else { fold(st, &c.key) };
             let h = if open > 0.0 {
-                ROW + ((open_h(f, &c, w) - ROW) as f32 * open).round() as i32
+                ROW + ((open_h(f, st, &c, w) - ROW) as f32 * open).round() as i32
             } else {
                 ROW
             };
@@ -557,7 +566,7 @@ fn content(ui: &mut Ui, st: &State, c: &Chat, r: R, open: f32) {
     }
     if open > 0.0 {
         let bare = (open < 1.0).then(|| ui.cv.snap(r));
-        opened(ui, c, r, right, open >= 1.0);
+        opened(ui, st, c, r, right, open >= 1.0);
         if let Some(s) = bare {
             ui.cv.unsnap(&s, open);
         }
@@ -568,7 +577,7 @@ fn content(ui: &mut Ui, st: &State, c: &Chat, r: R, open: f32) {
 }
 
 /// раскрытая: программа, имя, все сообщения и действия
-fn opened(ui: &mut Ui, c: &Chat, r: R, right: i32, ready: bool) {
+fn opened(ui: &mut Ui, st: &State, c: &Chat, r: R, right: i32, ready: bool) {
     let t = ui.t;
     let n = c.notes[0];
     let x = r.x + 14 + notif::TEXT_X;
@@ -586,11 +595,14 @@ fn opened(ui: &mut Ui, c: &Chat, r: R, right: i32, ready: bool) {
         y += 8 + h;
     }
     let z = ui.zones.len();
-    notif::actions(ui, n, x, y + 8, tw);
+    match crate::reply::on(st, n, true) {
+        Some(p) => crate::reply::draw(ui, p, R::new(x, y + 8, tw, crate::reply::H)),
+        None => notif::actions(ui, n, x, y + 8, tw),
+    }
     let labels = notif::act_labels(n);
     let labels: Vec<&str> = labels.iter().map(|a| a.1).collect();
     let acts = notif::act_rows(ui.f, &labels, tw).len() as i32;
-    y += if acts > 0 { 8 + acts * notif::ACT_H } else { 0 };
+    y += acts_h(st, n, acts);
     let (rest, left) = apart(c);
     for o in rest {
         let h = block_h(ui.f, o, tw);

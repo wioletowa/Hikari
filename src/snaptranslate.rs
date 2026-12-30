@@ -1044,7 +1044,6 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
         true,
     );
     let y = r.y + toolbar + 4;
-    ui.cv.fill(R::new(x, y - 2, inner, 1), t.border);
     if let Some(pick) = p.picker {
         let page = p.page;
         let half = (inner - 4) / 2;

@@ -310,6 +310,7 @@ impl App {
                         }
                         Some(SKind::Dim) => self.close_modal(),
                         Some(SKind::Catcher) => {
+                            self.reply_fold();
                             self.close_popup();
                             self.close_menu();
                             if self.st.walls_anchored
@@ -884,7 +885,6 @@ impl App {
         match self.surf_kind(sid) {
             Some(SKind::Modal) => match self.st.modal {
                 Some(Modal::Power) => self.power_key(e),
-                Some(Modal::Reply) => self.reply_key(e),
                 Some(Modal::Walls) => self.walls_key(e),
                 Some(Modal::Launcher) => self.launcher_key(e),
                 Some(Modal::Clipboard) => self.clip_key(e),
@@ -893,6 +893,9 @@ impl App {
             },
             Some(SKind::Settings) => self.settings_key(e),
             Some(SKind::Popup) => self.popup_key(e),
+            Some(SKind::Notifs(_)) => {
+                self.reply_key(e);
+            }
             Some(SKind::Menu) => self.menu_key(e),
             Some(SKind::Widget(id)) => {
                 self.notes_key(id, e);

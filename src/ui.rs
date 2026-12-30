@@ -27,7 +27,6 @@ pub enum Act {
     SnapSlotPlace(&'static str),
     SnapSlotReset,
     RecordStop,
-    CloseModal,
     // бар
     Launcher,
     /// всплывашка батареи: предел заряда, %

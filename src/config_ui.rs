@@ -96,14 +96,14 @@ pub fn overlay(ui: &mut Ui, st: &State, w: i32, h: i32) {
     ui.t = crate::theme::Theme::new(0xc4161c, 1., 1., 0., 1., false);
     let t = ui.t;
     let r = R::new(0, 0, w, h);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel, t.red).bevel(true));
+    ui.cv.pxbox(r, &BoxStyle::new(t.panel, crate::theme::CLEAR).radius(h / 2));
     ui.zone(r, Act::Block, Cur::Default);
     let rem = test.remaining();
     let sec = rem.as_secs() + u64::from(rem.subsec_nanos() > 0);
     // Small fixed label, a timer, then the four controls. The Settings gear
     // intentionally uses the same icon as the original shell.
-    ui.cv.fill(R::new(8, h / 2 - 3, 6, 6), t.red);
-    ui.text_in(PX, R::new(20, 4, 100, h - 8), "тест конф.", t.text);
+    crate::ctlpanel::blob(ui, R::new(16, h / 2 - 4, 8, 8), 4, t.red);
+    ui.text_in(PX, R::new(32, 4, 90, h - 8), "тест конф.", t.text);
     ui.text_in(
         PX,
         R::new(120, 4, 52, h - 8),

@@ -2,12 +2,13 @@
 // Стрелки/Tab — выбор, Enter — выполнить, буква — сразу, Esc — закрыть.
 
 use crate::app::{App, State};
-use crate::font::PX;
+use crate::ctlpanel::{blob, icon_mid};
+use crate::font::px;
 use crate::gfx::R;
-use crate::ui::{Act, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
-pub const SIZE: (i32, i32) = (306, 272);
+pub const SIZE: (i32, i32) = (286, 2 * PAD + 5 * (ROW + GAP) - GAP + 6);
 
 pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ("lock", "заблокировать", "L", "lock"),
@@ -17,28 +18,42 @@ pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ("power", "выключить", "P", "poweroff"),
 ];
 
+/// поля окошка, строка и её зазор
+const PAD: i32 = 16;
+const ROW: i32 = 48;
+const GAP: i32 = 4;
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
     let fr = R::new(0, 0, w - 6, h - 6);
-    ui.frame(fr, false);
-    ui.header(R::new(1, 1, fr.w - 2, 30), "power", "питание", "");
-    for (i, (icon, text, key, _)) in ACTIONS.iter().enumerate() {
-        let r = R::new(16, 44 + i as i32 * 38, fr.w - 32, 32);
-        let danger = i == ACTIONS.len() - 1;
-        let cur = st.power_cur == i;
-        ui.button(
-            r,
-            text,
-            icon,
-            if danger { Tone::Danger } else { Tone::Plain },
-            false,
-            true,
-            Act::PowerDo(i),
-        );
-        if cur {
-            ui.cv.outline(r, t.ember, 1);
+    ui.frame(fr);
+    let rows: Vec<R> = (0..ACTIONS.len() as i32).map(|i| R::new(PAD, PAD + i * (ROW + GAP), fr.w - 2 * PAD, ROW)).collect();
+    let line = |ui: &mut Ui, i: usize, over: bool| {
+        let (icon, text, key, act) = ACTIONS[i];
+        let r = rows[i];
+        let ink = match (over, act) {
+            (true, _) => t.on_accent,
+            (_, "poweroff") => t.alert,
+            _ => t.text_hi,
+        };
+        icon_mid(ui, R::new(r.x + 14, r.y, 24, r.h), icon, 22, ink);
+        ui.text_in(px(17), R::new(r.x + 52, r.y, r.w - 92, r.h), text, ink);
+        ui.cv.text_right(ui.f, px(14), R::new(r.x, r.y, r.w - 18, r.h), key, if over { t.on_accent.alpha(0.6) } else { t.text_dim });
+    };
+    for i in 0..rows.len() {
+        line(ui, i, false);
+        ui.zone(rows[i], Act::PowerDo(i), Cur::Pointer);
+    }
+    // заливка перетекает к выбранной строке, подпись меняет цвет ровно по её краю
+    let spans: Vec<(i32, i32)> = rows.iter().map(|r| (r.y, r.bottom())).collect();
+    if let Some((lo, hi)) = crate::glide::band(ui, st, "power", PAD, &spans, Some(st.power_cur)) {
+        let b = R::new(PAD, lo, rows[0].w, hi - lo);
+        blob(ui, b, 22, t.red);
+        ui.cv.push_clip(b);
+        for i in 0..rows.len() {
+            line(ui, i, true);
         }
-        ui.text_right(PX, R::new(r.x, r.y, r.w - 10, r.h), key, t.text_faint);
+        ui.cv.pop_clip();
     }
 }
 
@@ -89,5 +104,23 @@ impl App {
             }
         }
         self.dirty_panels();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_has_its_row() {
+        for light in [false, true] {
+            let mut st = State::new(Default::default(), Default::default());
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            st.power_cur = 1;
+            let z = crate::barpop::tests::paint_with(&st, SIZE, &format!("power-{light}"), |ui, st| draw(ui, st, SIZE.0, SIZE.1));
+            for i in 0..ACTIONS.len() {
+                assert!(z.iter().any(|x| x.0 == Act::PowerDo(i) && x.1.h == ROW));
+            }
+        }
     }
 }

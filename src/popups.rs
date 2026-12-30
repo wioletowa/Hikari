@@ -90,16 +90,7 @@ fn base_size(kind: &str, st: &State) -> (i32, i32) {
                     + 50,
             )
         }
-        "jobs" => crate::jobs::popup_size(st),
         "flow" => (380, 274),
-        "tray" => (
-            300,
-            66 + tray_items(st)
-                .filter(|it| !tray_in_bar(st, it))
-                .count()
-                .clamp(1, 12) as i32
-                * 32,
-        ),
         "bat" if st.sys.bat.is_none() => (340, 96),
         "bat" => (
             340,
@@ -137,7 +128,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         return;
     }
     let fr = R::new(0, 0, w - 6, h - 6);
-    ui.frame(fr, true);
+    ui.frame(fr);
     // «язычок» к модулю бара
     let t = ui.t;
     ui.cv.fill(R::new(2, 0, fr.w - 4, 2), t.red);
@@ -156,12 +147,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "sys" => sys(ui, st, body),
         crate::screen_time_ui::KIND => crate::screen_time_ui::draw(ui, st, body),
         "bat" => battery(ui, st, body),
-        "tray" => tray(ui, st, body),
         "weather" => crate::weather::draw(ui, st, body),
         "calc" => crate::calc::draw(ui, st, body),
         "clock" => crate::watch::draw(ui, st, body),
         "fan" => crate::fan::draw(ui, st, body),
-        "jobs" => crate::jobs::draw(ui, st, body),
         "flow" => flow_quick(ui, st, body),
         _ => {}
     }
@@ -1100,43 +1089,6 @@ pub fn tray_name(st: &State, it: &crate::dbus::TrayItem) -> String {
         .unwrap_or_else(|| it.icon.clone())
 }
 
-fn tray(ui: &mut Ui, st: &State, b: R) {
-    let t = ui.t;
-    let n = tray_items(st).filter(|it| !tray_in_bar(st, it)).count();
-    let mut y = head(ui, b, "menu", "трей", &n.to_string());
-    if n == 0 {
-        ui.text_in(PX, R::new(b.x, y, b.w, 28), "в трее никого", t.text_faint);
-        return;
-    }
-    for it in tray_items(st).filter(|it| !tray_in_bar(st, it)).take(12) {
-        let r = R::new(b.x, y, b.w, 28);
-        ui.button(
-            r,
-            "",
-            "",
-            Tone::Ghost,
-            false,
-            true,
-            Act::Tray(it.service.clone()),
-        );
-        crate::bar::tray_icon(ui, it, r.x + 6, r.cy() - 8, st.set.tray_pixel);
-        let name = tray_name(st, it);
-        let hov = ui.hover(r);
-        ui.cv.text_in(
-            ui.f,
-            PX,
-            R::new(r.x + 30, r.y, r.w - 46, r.h),
-            &name,
-            if hov { t.text_hi } else { t.text },
-        );
-        if it.status == "NeedsAttention" {
-            ui.cv
-                .fill(R::new(r.right() - 12, r.cy() - 2, 4, 4), t.ember);
-        }
-        y += 32;
-    }
-}
-
 // ── сеть ────────────────────────────────────────────────────────────────────
 fn net(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
@@ -1903,6 +1855,9 @@ impl App {
     pub fn popup_key(&mut self, e: &KeyEvent) {
         if self.st.drop.is_some() && e.keysym == Keysym::Escape {
             return self.drop_close();
+        }
+        if self.st.reply.list && self.reply_key(e) {
+            return;
         }
         if self.wh_key(e) || self.calc_key_event(e) || self.watch_key_event(e) {
             return;
