@@ -77,6 +77,7 @@ mod flow_when_sources;
 mod flow_time;
 mod flow_extras;
 mod flow_ui;
+mod flownew;
 mod flow_platform;
 mod flow_power;
 mod flow_brightness;

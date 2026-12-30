@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 /// виды всплывашек, у которых есть новое окошко
-pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray"];
+pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray", "flow"];
 
 const W: i32 = 396;
 const PAD: i32 = 20;
@@ -113,6 +113,7 @@ fn foot(kind: &str) -> Option<(&'static str, Act)> {
         "sound" => Some(("настройки звука", Act::Ctl(CtlAct::Tab("sound")))),
         "net" => Some(("все подключения", Act::NetEditor)),
         "sys" => Some(("все процессы", Act::SysMon)),
+        "flow" => Some(("настроить правила", Act::FlowBarSettings)),
         // поиск новых устройств — в настройках
         "bt" => Some(("настройки Bluetooth", Act::Ctl(CtlAct::Tab("bt")))),
         _ => None,
@@ -126,6 +127,7 @@ fn full(st: &State, kind: &str) -> i32 {
         "media" => media_h(st),
         "sys" => sys_h(st, procs(st)),
         "jobs" => crate::jobs::high(st),
+        "flow" => (crate::flownew::quick(st).len() as i32 * (crate::flownew::LINE + 8) - 8).max(96),
         "tray" => tray(st).len().max(1) as i32 * (TRAY + 6) - 6,
         "plug" => plug(st).map_or(60, |o| crate::plugui::height(&o.1.ui).max(60)),
         "sound" => crate::quick::body_h(st, crate::quick::What::Sound) + apps_h(st),
@@ -187,6 +189,10 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
             crate::jobs::draw(ui, st, area);
         }
         "tray" => tray_list(ui, st, head, area),
+        "flow" => {
+            title(ui, head, "автоматизация", "", 0);
+            crate::flownew::popup(ui, st, area);
+        }
         "plug" => {
             let Some((name, o)) = plug(st) else { return };
             // слова плагина — без перевода: из одного лишь имени заголовок не получился бы

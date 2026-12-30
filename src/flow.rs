@@ -430,11 +430,6 @@ impl Flow {
         self.login_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120))
     }
 
-    /// Для модуля бара: событие правила (ручной запуск — Event::Manual).
-    pub(crate) fn rule_event(rule: &Rule) -> Option<&Event> {
-        rule.event()
-    }
-
     /// Один шаг: что держать сейчас и что выполнить один раз.
     pub(crate) fn step(&mut self, inp: &Inputs) -> Step {
         let mut out = Step::default();

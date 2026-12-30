@@ -748,6 +748,7 @@ impl App {
                     );
                 }
             }
+            Act::Flow(a @ (crate::flow_ui::UiAct::Level(..) | crate::flow_ui::UiAct::Nudge(..))) => self.flow_wheel(a, up),
             Act::SSlider(key, from, to, seg) => {
                 let cur = crate::fxset::get_f32(self.st.set.fx_for(&self.st.fx_edit_out), key)
                     .unwrap_or_else(|| crate::prefs::settings_get_f32(&self.st.set, key));

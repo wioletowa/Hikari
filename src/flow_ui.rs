@@ -56,12 +56,40 @@ pub(crate) enum UiAct {
     Edit(u32, Edit),
     Day(u32, Part, u8),
     Drop(u32, Part),
+    /// открыть правило и вернуться к списку
+    Open(u32),
+    Back,
+    /// заготовка сразу открытым правилом
+    Take(u8),
+    Unfold(Add),
+    /// выбранное в сетке: что меняем, вид (c, e, h, o) и ключ
+    Choose(u32, Pick, char, &'static str),
+    /// ползунок процентов, минуты по ступеням
+    Level(u32, Part),
+    Nudge(u32, Part, bool),
 }
+
+/// раскрытая сетка выбора в правиле
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Add {
+    When,
+    Cond,
+    Act,
+}
+
+/// ступени минут для «−» и «+»
+const STEPS: [u16; 15] = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
 
 #[derive(Default)]
 pub(crate) struct Editor {
     /// правила, запущенные вручную до следующего шага
     pub(crate) manual: Vec<u32>,
+    /// открытое правило (flownew.rs) и раскрытый в нём выбор
+    pub(crate) open: Option<u32>,
+    pub(crate) adding: Option<Add>,
+    /// когда сменили страницу
+    pub(crate) turned: Option<std::time::Instant>,
+    pub(crate) motion: crate::motion::Motion,
     pick: Option<(u32, Pick)>,
     edit: Option<(u32, Edit)>,
     field: Field,
@@ -80,7 +108,27 @@ impl Editor {
         self.scroll_reflow.replace(false)
     }
 
+    pub(crate) fn field(&self) -> &Field {
+        &self.field
+    }
+
+    pub(crate) fn removing(&self, id: u32) -> bool {
+        self.confirm_remove == Some(id)
+    }
+
+    /// последняя неудача правки
+    pub(crate) fn trouble(&self) -> Option<&str> {
+        self.status.as_ref().filter(|s| s.0).map(|s| s.1.as_str())
+    }
+
+    fn turn(&mut self, open: Option<u32>) {
+        (self.open, self.adding, self.turned) = (open, None, Some(std::time::Instant::now()));
+        self.motion = Default::default();
+        self.scroll_reflow.set(false);
+    }
+
     pub(crate) fn leave_page(&mut self) {
+        (self.open, self.adding, self.turned) = (None, None, None);
         self.pick = None;
         self.edit = None;
         self.confirm_remove = None;
@@ -136,6 +184,46 @@ fn param(r: &Rule, part: Part, i: u8) -> Option<String> {
             Once::Wallpaper { path } => Some(path.clone()),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// поле этого значения сейчас вписывают
+pub(crate) fn editing(st: &State, id: u32, part: Part, i: u8) -> bool {
+    st.field_focus == Some(FIELD) && st.flow_ui.edit == Some((id, Edit::Param(part, i)))
+}
+
+pub(crate) fn naming(st: &State, id: u32) -> bool {
+    st.field_focus == Some(FIELD) && st.flow_ui.edit == Some((id, Edit::Name))
+}
+
+/// проценты части правила и наименьшие из допустимых
+fn level_mut(r: &mut Rule, part: Part) -> Option<(&mut u8, u8)> {
+    if let Part::Hold(n) = part {
+        return match r.holds.get_mut(n as usize)? {
+            Hold::Volume { pct } => Some((pct, 0)),
+            Hold::Brightness { pct } => Some((pct, 10)),
+            _ => None,
+        };
+    }
+    match cond_at_mut(r, part)? {
+        Cond::BatteryBelow { pct } => Some((pct, 5)),
+        _ => None,
+    }
+}
+
+/// минуты части правила и их пределы
+fn minutes_mut(r: &mut Rule, part: Part) -> Option<(&mut u16, u16, u16)> {
+    let c = match (part, &mut r.when) {
+        (Part::When, Trigger::Event(Event::Sunset { before: m } | Event::Sunrise { after: m })) => {
+            return Some((m, 0, crate::flow_when::MAX_SUN_OFFSET))
+        }
+        (Part::When, Trigger::State(c)) => c,
+        (Part::Cond(i), _) => r.only.get_mut(i as usize)?,
+        _ => return None,
+    };
+    match c {
+        Cond::Idle { min } => Some((min, 1, 240)),
         _ => None,
     }
 }
@@ -366,6 +454,58 @@ impl App {
         }
     }
 
+    fn flow_add(&mut self, rule: Rule) {
+        let r = self.st.flow.add(rule);
+        // в новом окне правило сразу открывается
+        if let (Ok(id), true) = (&r, self.st.set_new) {
+            self.flow_turn(Some(*id));
+        }
+        self.flow_result(r.map(|_| ()));
+    }
+
+    fn flow_turn(&mut self, open: Option<u32>) {
+        self.st.flow_ui.turn(open);
+        self.st.flow_ui.status = None;
+        self.st.sscroll = (0, "flow");
+        self.st.flash_off.set(None);
+        self.st.bars.fresh(crate::bars::Bar::Page);
+        self.dirty(&SKind::Settings);
+    }
+
+    /// ползунок процентов ведут: шаг 5
+    pub(crate) fn flow_level(&mut self, id: u32, part: Part, k: f32) {
+        let Some(mut r) = self.st.flow.rule(id).cloned() else { return };
+        let Some((pct, low)) = level_mut(&mut r, part) else { return };
+        let v = (((k * 20.0).round() * 5.0) as u8).clamp(low, 100);
+        if *pct != v {
+            *pct = v;
+            self.flow_edit(id, move |x| *x = r);
+        }
+    }
+
+    /// колесо над ползунком и минутами
+    pub(crate) fn flow_wheel(&mut self, a: UiAct, up: bool) {
+        match a {
+            UiAct::Level(id, part) => {
+                let now = self.st.flow.rule(id).cloned().and_then(|mut r| level_mut(&mut r, part).map(|p| *p.0));
+                if let Some(v) = now {
+                    self.flow_level(id, part, (f32::from(v) + if up { 5.0 } else { -5.0 }).clamp(0.0, 100.0) / 100.0);
+                }
+            }
+            UiAct::Nudge(id, part, _) => self.flow_nudge(id, part, up),
+            _ => {}
+        }
+    }
+
+    fn flow_nudge(&mut self, id: u32, part: Part, up: bool) {
+        self.flow_edit(id, |r| {
+            if let Some((m, low, high)) = minutes_mut(r, part) {
+                let next = if up { STEPS.iter().find(|s| **s > *m) } else { STEPS.iter().rev().find(|s| **s < *m) };
+                *m = next.copied().unwrap_or(*m).clamp(low, high);
+            }
+        });
+    }
+
     pub(crate) fn flow_ui_click(&mut self, a: UiAct, sid: u32, zone: R) {
         if !matches!(a, UiAct::Edit(..)) {
             self.flow_commit_field();
@@ -376,9 +516,32 @@ impl App {
         match a {
             UiAct::New => {
                 let rule = Rule::new(crate::i18n::tr("Новое правило"), Trigger::State(Cond::catalog().remove(0)));
-                let r = self.st.flow.add(rule).map(|_| ());
-                self.flow_result(r);
+                self.flow_add(rule);
+                // начинают с выбора «когда»
+                if self.st.flow_ui.open.is_some() {
+                    self.st.flow_ui.adding = Some(Add::When);
+                }
             }
+            UiAct::Take(i) => {
+                if let Some(mut rule) = Flow::template(i as usize) {
+                    rule.name = crate::i18n::tr(&rule.name).to_string();
+                    self.flow_add(rule);
+                }
+            }
+            UiAct::Open(id) => self.flow_turn(Some(id)),
+            UiAct::Back => self.flow_turn(None),
+            UiAct::Unfold(a) => {
+                let s = &mut self.st.flow_ui;
+                s.adding = if s.adding == Some(a) { None } else { Some(a) };
+                self.dirty(&SKind::Settings);
+            }
+            UiAct::Choose(id, pick, kind, key) => {
+                self.st.flow_ui.pick = Some((id, pick));
+                self.st.flow_ui.adding = None;
+                self.flow_pick(format!("{kind}:{key}"));
+            }
+            UiAct::Level(..) => {}
+            UiAct::Nudge(id, part, up) => self.flow_nudge(id, part, up),
             UiAct::Toggle(id) => {
                 let on = !self.st.flow.rule(id).is_some_and(|r| r.enabled);
                 let r = self.st.flow.set_enabled(id, on);
@@ -393,6 +556,9 @@ impl App {
                 self.st.flow_ui.confirm_remove = None;
                 let r = self.st.flow.remove(id);
                 self.st.flow_ui.scroll_reflow.set(true);
+                if self.st.flow_ui.open == Some(id) {
+                    self.flow_turn(None);
+                }
                 self.flow_result(r);
             }
             UiAct::Run(id) => {

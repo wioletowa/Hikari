@@ -32,6 +32,7 @@ pub const TABS: &[Tab] = &[
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
     tab("shelf", "карман", "folder", crate::shelfnew::tab, "карман, полка, веер, корзина, сжать видео, угол, файлы, форматы, качество, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
+    tab("flow", "автоматизация", "faders", crate::flownew::tab, "автоматизация, правила, сценарии, Flow, условия, расписание, по времени, запуск программы, при подключении, заготовки"),
     tab("plugins", "плагины", "puzzle", crate::plugnew::tab, "плагины, расширения, песочница, разрешения, интернет плагинам, скрипты, модули бара, команды лаунчера, папка плагинов"),
     tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
     tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
@@ -52,7 +53,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[5, 6, 5, 7];
+const GROUPS: &[usize] = &[5, 6, 6, 7];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -158,6 +159,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         (ui.cv.reach + off + 12 - body.y).max(body.h)
     };
     st.sscroll_h.set(full);
+    // страница стала короче прокрутки (свернули раскрытое, убрали строку) — к её концу
+    let max = (full - body.h).max(0);
+    if to > max as f32 {
+        st.flash_off.set(Some(max));
+        ui.anim = true;
+    }
     ui.cv.pop_clip();
     crate::bars::bar(ui, st, crate::bars::Bar::Page, R::new(body.right() + 12, body.y, 4, body.h), (body.h, full), off as f32, t.red);
     crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
@@ -576,7 +583,7 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
 }
 
 /// капсула «−  число  +»
-fn stepper(ui: &mut Ui, b: R, v: &str, less: Act, more: Act) {
+pub(crate) fn stepper(ui: &mut Ui, b: R, v: &str, less: Act, more: Act) {
     let t = ui.t;
     ui.cv.pxbox(b, &BoxStyle::new(t.border, CLEAR).radius(15));
     for (c, icon, act) in [(R::new(b.x, b.y, 30, 30), "min", less), (R::new(b.right() - 30, b.y, 30, 30), "plus", more)] {

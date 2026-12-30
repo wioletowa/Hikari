@@ -632,6 +632,12 @@ impl App {
                 self.plug_ui_slide(&who, &id, frac);
                 return;
             }
+            Act::Flow(crate::flow_ui::UiAct::Level(id, part)) => {
+                if button == 0x110 {
+                    self.flow_level(id, part, frac);
+                }
+                return;
+            }
             Act::SSlider(key, from, to, seg) => {
                 let f = (frac * seg as f32).ceil() / seg as f32;
                 self.slider_set(key, from + f * (to - from));
