@@ -1026,8 +1026,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("плагин", "plugin"),
     ("плагины", "plugins"),
     ("открыть папку", "open folder"),
-    ("перезапуск", "restart"),
-    ("плагинов нет: папка с plugin.toml и программой внутри", "no plugins: a folder with plugin.toml and a program inside"),
     ("слева", "left"),
     ("по центру", "center"),
     ("справа", "right"),

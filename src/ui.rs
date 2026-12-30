@@ -315,7 +315,6 @@ pub enum Act {
     PlugInput(String, String),
     /// плитка плагина в панели управления
     PlugTile(String),
-    PlugBarPlace(String),
     PlugWidgetAdd(String),
     PlugParam(String, String),
     PlugField(String, String),

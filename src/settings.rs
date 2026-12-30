@@ -73,7 +73,6 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
         "инструменты",
         &[
             tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, расписание, Schedule, запуск программы"),
-            tab("plugins", "плагины", "puzzle", crate::plugins::tab, "плагины, расширения, скрипты, модули бара, команды лаунчера, виджеты плагинов, папка плагинов"),
         ],
     ),
     (
@@ -615,54 +614,6 @@ pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
     ui.text_in(PX, R::new(x, y + 6, w, 20), s, t.text_dim);
     y + 34
 }
-
-/// кнопка выбора: подпись слева, значение справа; подписи — всё место, что значение не заняло
-pub fn opt_btn(ui: &mut Ui, r: R, label: &str, val: &str, act: Act) {
-    let t = ui.t;
-    let hov = ui.hover(r);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(
-            if hov { t.surface_hi } else { t.surface },
-            if hov { t.red } else { t.border },
-        )
-        .bevel(true),
-    );
-    // значение не наезжает на подпись: длинное — с многоточием, подписи — не меньше трети
-    let lw = ui.f.width(PX, (ui.tr)(label)).min(r.w / 3);
-    let room = r.w - 32 - lw - 12;
-    let tv = (ui.tr)(val).to_string();
-    let v = if ui.f.width(PX, &tv) > room {
-        ui.f.elide(PX, &tv, room)
-    } else {
-        tv
-    };
-    let vw = ui.f.width(PX, &v);
-    ui.text_in(
-        PX,
-        R::new(r.x + 8, r.y, r.w - 32 - vw - 12, r.h),
-        label,
-        t.text_dim,
-    );
-    ui.cv
-        .text_right(ui.f, PX, R::new(r.x, r.y, r.w - 24, r.h), &v, t.text);
-    // список — стрелка вниз, переход (шрифты) — вправо
-    ui.cv.icon(
-        if matches!(act, Act::Drop(k) if !crate::dropdown::pair(k))
-            || matches!(act, Act::Sound(crate::soundtab::SndAct::Pick(_)))
-        {
-            "down"
-        } else {
-            "right"
-        },
-        r.right() - 18,
-        r.cy() - 7,
-        2,
-        t.red,
-    );
-    ui.zone(r, act, Cur::Pointer);
-}
-
 
 impl App {
     /// при открытии вкладки: что ей нужно, читается с диска

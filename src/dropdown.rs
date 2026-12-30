@@ -18,13 +18,6 @@ pub struct Drop {
 
 const ROW: i32 = 34;
 
-/// всего два варианта: кнопка просто переключает, без списка
-pub fn pair(key: &str) -> bool {
-    matches!(
-        key,
-        "bar_center_align" | "bar_pos" | "ws_style" | "temp_style" | "wall_fit" | "snow_color"
-    )
-}
 const SHOWN: usize = 10;
 
 type Opts = Vec<(String, String)>;
