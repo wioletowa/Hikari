@@ -235,7 +235,12 @@ impl App {
                         self.st.sscroll = (0, "wifi");
                     }
                 }
+                let same = self.st.net.wifi_present == n.wifi_present && self.st.net.loaded == n.loaded;
                 self.st.net = n;
+                if !same && self.st.popup_is("control") {
+                    // плитка появилась или ушла: у панели другая высота
+                    self.resize_popup();
+                }
                 self.dirty(&SKind::Popup);
                 if tab {
                     self.dirty(&SKind::Settings);

@@ -310,6 +310,7 @@ impl App {
             "bat" => self.battery_refresh(),
             "control" => {
                 net::refresh_bt(self.tx.clone());
+                net::refresh_wifi(self.tx.clone());
             }
             "net" => {
                 self.st.wifi_target.clear();

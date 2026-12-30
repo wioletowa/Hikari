@@ -1387,6 +1387,8 @@ pub fn run() {
     // умная пауза: включена в настройках — нить сразу, не только после правки настроек
     app.smart_pause_sync();
     net::spawn_bt(tx.clone());
+    // есть ли Wi-Fi, панель управления должна знать ещё до того, как её откроют
+    net::refresh_wifi(tx.clone());
     crate::profiles::spawn_watch(tx.clone());
     app.sleep_ack = Some(crate::sleep::spawn(tx.clone()));
     crate::leds::spawn(tx.clone());

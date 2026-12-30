@@ -198,7 +198,8 @@ pub struct Drag {
 fn available(st: &State, key: &str) -> bool {
     match key {
         k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).is_some(),
-        "wifi" => st.net.wifi_present,
+        // пока система не ответила, плитку не прячем: до сети добираются через неё
+        "wifi" => st.net.wifi_present || !st.net.loaded,
         "bt" => st.bt.present,
         "bright" => st.leds.bright.is_some(),
         "profile" => st.profiles.is_some(),
@@ -1756,6 +1757,27 @@ pub(crate) mod tests {
         assert_eq!(dim(LOWEST, None), (0.5, None));
         let r = R::new(10, 20, 80, 172);
         assert!(on_icon(r, 180.0) && !on_icon(r, 100.0));
+    }
+
+    /// плитка Wi-Fi пропадает, только когда система ответила, что его нет
+    #[test]
+    fn wifi_tile_waits_for_the_answer() {
+        let mut st = state();
+        let there = |st: &State| tiles(st).iter().any(|t| t.key == "wifi");
+        st.net = Default::default();
+        assert!(there(&st), "ещё не спросили");
+        st.net.loaded = true;
+        assert!(!there(&st), "Wi-Fi нет");
+        st.net.wifi_present = true;
+        assert!(there(&st));
+        (st.net.wifi_on, st.media.title) = (true, String::new());
+        paint(&st, "first-low");
+        // то же, но Wi-Fi сверху
+        st.set.ctl_tiles = std::iter::once("wifi:2x1@0,0".to_string())
+            .chain(["bt:2x2@0,1", "mic:1x1@2,0", "bright:1x2@3,0", "vol:1x2@2,1", "dnd:1x1@3,2", "profile:2x1@0,3", "night:1x1@2,3",
+                "theme:1x1@3,3", "coffee:2x1@0,4", "snap:1x1@2,4", "rec:1x1@3,4", "wall:1x1@0,5"].map(String::from))
+            .collect();
+        paint(&st, "first-top");
     }
 
     /// плитки без своих мест: встают сами
