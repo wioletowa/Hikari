@@ -144,8 +144,6 @@ mod recolor;
 mod render;
 mod reply;
 mod setclick;
-mod setsearch;
-mod settabs;
 mod setnew;
 mod settings;
 mod shellsurf;

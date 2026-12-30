@@ -486,10 +486,10 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
             Kind::Nudge(v, less, more) => stepper(ui, at(118, 30), &v, less, more),
             Kind::Cursor(theme) => {
                 let theme = if theme.is_empty() { "default" } else { &theme };
-                let n = crate::settabs::SHAPES.len() as i32;
+                let n = SHAPES.len() as i32;
                 let b = R::new(line.x, line.bottom() - 2, line.w, PIC);
                 ui.cv.pxbox(b, &BoxStyle::new(t.surface_hi, CLEAR).radius(16));
-                for (i, names) in crate::settabs::SHAPES.iter().enumerate() {
+                for (i, names) in SHAPES.iter().enumerate() {
                     let c = R::new(b.x + i as i32 * b.w / n, b.y, b.w / n, b.h);
                     let Some(img) = crate::cursor::shot(theme, names, 48) else { continue };
                     let k = (40.0 / img.w.max(img.h) as f32).min(1.0);
@@ -1110,6 +1110,21 @@ fn anim(ui: &mut Ui, st: &State, b: R) {
     let y = card(ui, st, b.x, b.y, b.w, rows);
     card(ui, st, b.x, y, b.w, vec![row("размытие под панелями", Kind::Toggle(s.blur_shell, Act::SBool("blur_shell")))]);
 }
+
+/// образцы курсора: стрелка, рука, текст, ожидание, перенос, размер
+const SHAPES: [&[&str]; 6] = [
+    &["default", "left_ptr", "arrow"],
+    &["pointer", "hand2", "hand1", "pointing_hand"],
+    &["text", "xterm", "ibeam"],
+    &["wait", "watch", "progress", "left_ptr_watch"],
+    &["move", "fleur", "all-scroll", "grabbing"],
+    &[
+        "nwse-resize",
+        "size_fdiag",
+        "bottom_right_corner",
+        "se-resize",
+    ],
+];
 
 /// подпись над карточкой
 pub(crate) fn caption(ui: &mut Ui, x: i32, y: i32, w: i32, text: &str) -> i32 {

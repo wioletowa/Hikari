@@ -506,7 +506,7 @@ impl App {
                         self.on_wheel(z.act, d);
                     } else if settings && z.act == Act::UpdLog {
                         self.upd_log_scroll(d);
-                    } else if settings && matches!(z.act, Act::SSideScroll | Act::STab(_) | Act::SSearchHit(_)) {
+                    } else if settings && matches!(z.act, Act::SSideScroll | Act::STab(_)) {
                         self.settings_side_scroll(px);
                     } else if !(settings && self.settings_scroll_by(px)) {
                         self.on_wheel(z.act, d);

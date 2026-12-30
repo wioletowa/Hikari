@@ -11,8 +11,6 @@ use crate::bars::{bar, Bar};
 pub use crate::bartab::BarEd;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, C, R};
-use crate::settabs::tab_anim;
-use crate::setsearch;
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
@@ -63,12 +61,6 @@ pub(crate) const fn tab(
 
 /// Прежнее окно: только то, чего в новом (setnew.rs) ещё нет. Перенёс — спроси, убирать ли отсюда
 pub const GROUPS: &[(&str, &[Tab])] = &[
-    (
-        "внешний вид",
-        &[
-            tab("anim", "анимации", "reboot", tab_anim, "размытие под панелями"),
-        ],
-    ),
     (
         "инструменты",
         &[
@@ -228,31 +220,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let mut y = list.y + 2 - seen;
     let mut any = false;
     let mut alert = None;
-    let hits = setsearch::hits(st, &q);
     let mut index = 0;
-    if !hits.is_empty() {
-        any = true;
-        ui.text_in(PX, R::new(side.x + 14, y, side.w - 24, HEAD_H), crate::i18n::select("настройки", "settings"), t.text_faint);
-        y += HEAD_H;
-        for id in hits {
-            let e = setsearch::ENTRIES[id];
-            let Some(tab) = find(e.tab) else { continue };
-            let r = R::new(side.x + 8, y, side.w - 16, 40);
-            let active = (focused && st.search_pos == index)
-                || st.search_focus.and_then(|f| f.entry(st).map(|_| f.id)) == Some(id);
-            if active || ui.hover(r) {
-                ui.cv.pxbox(r, &BoxStyle::new(t.selection.alpha(if active { 1.0 } else { 0.45 }), crate::theme::CLEAR));
-            }
-            ui.cv.icon(tab.icon, r.x + 5, r.y + 5, 2, t.red);
-            let label = ui.f.elide(PX, e.label(), r.w - 27);
-            ui.cv.text_in(ui.f, PX, R::new(r.x + 24, r.y + 1, r.w - 26, 22), &label, t.text);
-            ui.text_in(PX, R::new(r.x + 24, r.y + 22, r.w - 26, 16), tab.name, t.text_faint);
-            ui.zone(r, Act::SSearchHit(id), Cur::Pointer);
-            y += 42;
-            index += 1;
-        }
-        y += 8;
-    }
     for (gname, tabs) in GROUPS {
         let hits: Vec<(&Tab, &str)> = tabs
             .iter()
@@ -339,14 +307,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let body = body_rect(w, h);
     let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
     let flash = st.flash.filter(|_| crate::news::flashing(st)).map(|f| f.0);
-    let focus = st.search_focus.and_then(|f| f.entry(st).map(|e| (f, e)));
-    let seek = st.search_seek.replace(false);
     let news_seek = st.flash_seek.replace(false);
     // Пробный проход без рисования только по выбранной вкладке, один раз на переход.
     // После сворачивания палитры прежний сдвиг иногда указывает за конец Flow.
     // Меряем изменившуюся страницу только один раз, до рисования и регистрации зон.
     let reflow = st.stab == "flow" && st.flow_ui.take_scroll_reflow() && scroll_of(st) > 0;
-    if !tb.own_scroll && ((seek && focus.is_some()) || (news_seek && flash.is_some()) || reflow) {
+    if !tb.own_scroll && (news_seek && flash.is_some() || reflow) {
         let (n0, bl) = (ui.zones.len(), ui.cv.blur.len());
         let anim = ui.anim;
         ui.cv.probe = true;
@@ -357,7 +323,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ui.cv.probe = false;
         let full = if ui.cv.reach == i32::MIN { body.h } else { (ui.cv.reach + 12 - body.y).max(body.h) };
         let zones = &ui.zones[n0..];
-        let r = if seek { focus.and_then(|(_, e)| e.rect(zones)) } else if news_seek && flash.is_some() {
+        let r = if news_seek && flash.is_some() {
             zones.iter().find(|z| crate::news::act_key(&z.act) == flash).map(|z| z.r)
         } else { None };
         ui.zones.truncate(n0);
@@ -412,11 +378,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     };
     st.sscroll_h.set(full);
     ui.cv.pop_clip();
-    if let Some((f, e)) = focus {
-        if let Some(r) = e.rect(&ui.zones[n0..]) {
-            setsearch::glow(ui, st, f, r, body);
-        }
-    }
     bar(ui, st, Bar::Page, R::new(body.right() + 18, body.y, 4, body.h), (body.h, full), off as f32, t.red);
     crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
     // подсказка красного значка — справа от него, поверх вкладки
@@ -524,8 +485,6 @@ impl App {
         self.st.set_new = true;
         self.sound_sync();
         self.st.screen_time.clear_pending = false;
-        self.st.search_focus = None;
-        self.st.search_seek.set(false);
         if self.st.config_path_mode.is_some() {
             self.config_path_cancel();
         }
@@ -567,34 +526,28 @@ impl App {
     }
 
     /// При навигации с клавиатуры не оставлять выбранную строку за краем списка.
-    fn show_search_result(&mut self, q: &str, first: usize) {
+    fn show_search_result(&mut self, q: &str) {
         if self.st.set_new {
             return;
         }
         let list = list_rect(self.settings_size().1);
         let pos = self.st.search_pos;
         let mut y = 2;
-        let item = if pos < first {
-            Some((y + HEAD_H + pos as i32 * 42, 42))
-        } else {
-            if first > 0 { y += HEAD_H + first as i32 * 42 + 8; }
-            let mut i = first;
-            let mut target = None;
-            'groups: for (_, tabs) in GROUPS {
-                let hits: Vec<&str> = tabs.iter().filter(|t| tab_on(t.id)).filter_map(|t| search_hit(t, q)).collect();
-                if hits.is_empty() { continue; }
-                y += HEAD_H;
-                for hit in hits {
-                    let h = if hit.is_empty() { ROW_H } else { ROW_H + 16 };
-                    if i == pos { target = Some((y, h)); break 'groups; }
-                    i += 1;
-                    y += h;
-                }
-                y += 8;
+        let mut i = 0;
+        let mut target = None;
+        'groups: for (_, tabs) in GROUPS {
+            let hits: Vec<&str> = tabs.iter().filter(|t| tab_on(t.id)).filter_map(|t| search_hit(t, q)).collect();
+            if hits.is_empty() { continue; }
+            y += HEAD_H;
+            for hit in hits {
+                let h = if hit.is_empty() { ROW_H } else { ROW_H + 16 };
+                if i == pos { target = Some((y, h)); break 'groups; }
+                i += 1;
+                y += h;
             }
-            target
-        };
-        if let Some((y, h)) = item {
+            y += 8;
+        }
+        if let Some((y, h)) = target {
             self.st.stab_scroll.set(self.st.stab_scroll.get().clamp((y + h - list.h).max(0), y));
         }
     }
@@ -660,24 +613,18 @@ impl App {
                     }
                 }
                 Keysym::Return | Keysym::KP_Enter if f == "set_search" => {
-                    let q = self.st.set_search.text.trim().to_lowercase();
-                    let hits = setsearch::hits(&self.st, &q);
-                    let pos = self.st.search_pos;
-                    if let Some(&id) = hits.get(pos) {
-                        self.search_go(id);
-                    } else if let Some(t) = visible(&self.st).get(pos.saturating_sub(hits.len())) {
+                    if let Some(t) = visible(&self.st).get(self.st.search_pos) {
                         self.settings_click(&Act::STab(t.id));
                     }
                     self.st.field_focus = None;
                 }
                 Keysym::Down | Keysym::Up if f == "set_search" && !self.st.set_search.text.trim().is_empty() => {
                     let q = self.st.set_search.text.trim().to_lowercase();
-                    let n_hits = setsearch::hits(&self.st, &q).len();
-                    let n = n_hits + visible(&self.st).len();
+                    let n = visible(&self.st).len();
                     if n > 0 {
                         let p = self.st.search_pos.min(n - 1);
                         self.st.search_pos = (p + if e.keysym == Keysym::Down { 1 } else { n - 1 }) % n;
-                        self.show_search_result(&q, n_hits);
+                        self.show_search_result(&q);
                     }
                 }
                 Keysym::Down | Keysym::Up | Keysym::Tab | Keysym::ISO_Left_Tab

@@ -698,8 +698,6 @@ pub struct State {
     /// поиск по настройкам (сайдбар окна настроек)
     pub set_search: Field,
     pub search_pos: usize,
-    pub search_focus: Option<crate::setsearch::Focus>,
-    pub search_seek: std::cell::Cell<bool>,
     pub font_scroll: usize,
     pub game_field: Field,
     pub dock_hover: bool,
@@ -1142,8 +1140,6 @@ impl State {
             font_search: Field::default(),
             set_search: Field::default(),
             search_pos: 0,
-            search_focus: None,
-            search_seek: Default::default(),
             font_scroll: 0,
             game_field: Field::default(),
             dock_hover: false,

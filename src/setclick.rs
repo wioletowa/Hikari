@@ -36,7 +36,6 @@ impl App {
                 self.sync_notifs();
                 self.dirty(&SKind::Popup);
             }
-            Act::SSearchHit(id) => self.search_go(*id),
             Act::STab(id) => {
                 #[cfg(all(feature = "connect-preview", target_os = "linux"))]
                 if *id != "connect" && self.st.stab == "connect" {
@@ -49,8 +48,6 @@ impl App {
                     self.st.screen_time.clear_pending = false;
                 }
                 self.st.notif_settings_focus = 0;
-                self.st.search_focus = None;
-                self.st.search_seek.set(false);
                 self.st.flash_off.set(None);
                 self.st.stab = id;
                 self.st.field_focus = None;

@@ -1397,7 +1397,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("карточки", "cards"),
     ("где на экране", "where on the screen"),
     ("сервер", "server"),
-    ("внешний вид", "appearance"),
     ("рабочий стол", "desktop"),
     // снегопад (snow.rs)
     ("когда идёт", "when it snows"),

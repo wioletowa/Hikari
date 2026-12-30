@@ -125,7 +125,6 @@ pub enum Act {
     /// колесо над содержимым вкладки и над списком вкладок
     SScroll,
     SSideScroll,
-    SSearchHit(usize),
     SPreset(usize),
     /// вкладка цвета: акцент — i-й цвет обоев
     SWallPick(usize, u64),

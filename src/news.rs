@@ -416,8 +416,6 @@ impl App {
             }
         }
         self.st.news_ask = None;
-        self.st.search_focus = None;
-        self.st.search_seek.set(false);
         self.st.stab = tg.tab;
         // чего в новом окне ещё нет, открывается в прежнем
         let own = crate::setnew::has(tg.tab);
