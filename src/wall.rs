@@ -585,6 +585,13 @@ pub(crate) fn hsv(h: f32, s: f32, v: f32) -> u32 {
 /// длинная сторона копии обоев, что остаётся в памяти (wall_park)
 const PARK: i32 = 640;
 
+/// обоям ещё нужна полная картинка. Под окном на весь экран они не рисуются и остаются грязными
+/// до выхода из него — часами держать ради этого полный кадр незачем: понадобится, перечитается
+fn wall_busy(s: &crate::app::Surf, covered: Option<&str>) -> bool {
+    let waits = s.dirty && covered != Some(s.output.as_str());
+    waits || s.pool.is_some() || s.presented_pool.is_some()
+}
+
 /// уменьшение в целое число раз средним по квадрату k×k
 pub(crate) fn shrink(img: &Img, max: i32) -> Img {
     if img.w <= 0 || img.h <= 0 || img.px.len() < (img.w * img.h) as usize {
@@ -1132,11 +1139,12 @@ impl App {
         if self.st.locked {
             return;
         }
+        let covered = self.covered();
         let mut freed = false;
         for (out, e) in &mut self.st.wall_extra {
             if e.parked || e.loading || e.at.elapsed().as_secs() < 20
                 || self.surfs.values().any(|s| s.kind == SKind::Wall && &s.output == out
-                    && (s.dirty || s.pool.is_some() || s.presented_pool.is_some()))
+                    && wall_busy(s, covered.as_deref()))
             {
                 continue;
             }
@@ -1356,10 +1364,10 @@ impl App {
             return;
         }
         // пока обои не показаны (буфер ещё свой) или их только что сменили — рано
+        let covered = self.covered();
         if self.wall_at.elapsed().as_secs() < 20
-            || self.surfs.values().any(|s| {
-                s.kind == SKind::Wall && (s.dirty || s.pool.is_some() || s.presented_pool.is_some())
-            })
+            || self.st.wall_fade.is_some()
+            || self.surfs.values().any(|s| s.kind == SKind::Wall && wall_busy(s, covered.as_deref()))
         {
             return;
         }

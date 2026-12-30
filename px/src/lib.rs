@@ -52,6 +52,27 @@ pub fn trim_heap() {
 /// (MADV_RANDOM): дальше в памяти то, что исполняется, холодное читается при первом вызове.
 /// Страницы, которые держит и другой процесс, ядро не трогает. Ядро старше 5.4 — ничего не меняется
 pub fn shed_code() {
+    own_maps(|_, a, len| unsafe {
+        libc::madvise(a, len, libc::MADV_RANDOM);
+        libc::madvise(a, len, libc::MADV_PAGEOUT);
+    });
+}
+
+/// То же, но мягко и потому часто: страницы кода уходят только из процесса, а в кеше системы
+/// остаются. Нужное возвращается без чтения с диска, поэтому горячему коду (бар, тик) это не мешает.
+/// Только код и неизменные данные из начала файла: в остальных отображениях бывают страницы,
+/// изменённые загрузчиком, — их MADV_DONTNEED стёр бы
+pub fn unmap_code() {
+    own_maps(|clean, a, len| {
+        if clean {
+            unsafe { libc::madvise(a, len, libc::MADV_DONTNEED) };
+        }
+    });
+}
+
+/// отображения своего бинаря, доступные только для чтения и исполнения: точно ли их не правил
+/// загрузчик, начало, длина
+fn own_maps(mut each: impl FnMut(bool, *mut libc::c_void, usize)) {
     use std::os::unix::fs::MetadataExt;
     // по inode и пути: устройство в maps у btrfs другое, чем в stat (номер подтома)
     let Ok(me) = std::fs::metadata("/proc/self/exe") else {
@@ -80,10 +101,22 @@ pub fn shed_code() {
             continue;
         };
         if b > a {
-            unsafe {
-                libc::madvise(a as *mut libc::c_void, b - a, libc::MADV_RANDOM);
-                libc::madvise(a as *mut libc::c_void, b - a, libc::MADV_PAGEOUT);
-            }
+            let clean = f[1] == "r-xp" || f[2].bytes().all(|c| c == b'0');
+            each(clean, a as *mut libc::c_void, b - a);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// код и шрифты убраны из процесса, а всё работает дальше: страницы возвращаются сами
+    #[test]
+    fn unmapped_pages_come_back() {
+        let mut f = crate::font::Fonts::new();
+        assert!(f.glyph(crate::font::PX, 'Ж').is_some());
+        super::unmap_code();
+        crate::font::unmap();
+        assert!(f.glyph(crate::font::PX, '界').is_some());
+        assert_eq!(super::clock(65.0), "1:05");
     }
 }

@@ -210,6 +210,16 @@ fn load(file: &str, idx: u32) -> Option<(FontRef<'static>, &'static [u8])> {
     Some((FontRef::try_from_slice_and_index(data, idx).ok()?, data))
 }
 
+/// Убрать из процесса прочитанные страницы файлов шрифтов: растры уже в кеше, а новый знак возьмёт
+/// страницу из кеша системы без чтения с диска. Отображения только для чтения — терять нечего
+pub fn unmap() {
+    for (_, data) in MAPPED.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        unsafe {
+            libc::madvise(data.as_ptr() as *mut libc::c_void, data.len(), libc::MADV_DONTNEED);
+        }
+    }
+}
+
 impl Fonts {
     /// Geist и запасные
     pub fn new() -> Fonts {

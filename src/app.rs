@@ -804,6 +804,8 @@ pub struct App {
     /// когда отдать ядру код, который больше не исполняется (hikari_px::shed_code): через 30 с после
     /// старта и после закрытия настроек или выбора обоев (их код велик, а нужен изредка)
     pub(crate) shed_at: Option<Instant>,
+    /// когда спокойному шеллу снова отдать накопленную память (rest_tick)
+    pub(crate) rest_at: Instant,
     pub(crate) lock_state: SessionLockState,
     pub lock: Option<SessionLock>,
     pub lock_surfs: Vec<LockSurf>,
@@ -1289,6 +1291,7 @@ pub fn run() {
         frac_mgr,
         scratch: vec![],
         shed_at: Some(Instant::now() + Duration::from_secs(30)),
+        rest_at: Instant::now() + Duration::from_secs(40),
         lock_state: SessionLockState::new(&globals, &qh),
         lock: None,
         lock_surfs: vec![],

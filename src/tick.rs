@@ -9,6 +9,12 @@ use std::time::{Duration, Instant};
 /// сколько держать пустой стол, чтобы открылся редактор виджетов
 const HOLD: Duration = Duration::from_millis(500);
 
+/// как часто спокойный шелл отдаёт накопленную память и через сколько после закрытия окна
+const REST: Duration = Duration::from_secs(300);
+const REST_SOON: Duration = Duration::from_secs(30);
+/// как часто код уходит из памяти совсем: горячее потом читается с диска, поэтому редко
+const SHED: Duration = Duration::from_secs(1800);
+
 impl App {
     /// нажали пустой стол: если через HOLD кнопку не отпустили и не повели — открыть редактор
     pub(crate) fn desk_hold(&mut self) {
@@ -132,6 +138,42 @@ impl App {
         }
     }
 
+    /// открыто что-то своё: сейчас не до уборки памяти
+    fn panels_open(&self) -> bool {
+        self.st.modal.is_some()
+            || self.st.popup.is_some()
+            || self.st.settings_shown
+            || self.st.editing
+            || self.st.locked
+            || self.st.snap.is_some()
+    }
+
+    /// Шелл спокоен (окон его нет): вернуть системе то, что накопилось за работу, — картинки
+    /// закрытого редактора, свободную кучу и отображённый код
+    fn rest_tick(&mut self, now: Instant) {
+        if !self.st.editing
+            && self.st.scene.heavy()
+            && self.find(&SKind::EditStage).is_empty()
+        {
+            self.st.scene = Default::default();
+            hikari_px::trim_heap();
+        }
+        let busy = self.panels_open()
+            || self.st.wall_fade.is_some()
+            || self.st.air.values().any(|a| a.flying());
+        if busy {
+            self.rest_at = now + REST_SOON;
+            return;
+        }
+        if now < self.rest_at {
+            return;
+        }
+        self.rest_at = now + REST;
+        hikari_px::trim_heap();
+        hikari_px::unmap_code();
+        hikari_px::font::unmap();
+    }
+
     pub(crate) fn tick(&mut self) {
         self.config_tick();
         // часы и графики в редакторе идут
@@ -163,10 +205,10 @@ impl App {
         // старт позади (конфиги, темы значков, шрифты, все модули) или окно закрыто полминуты
         // назад: их код больше не исполняется — из памяти; нужное вернётся из кеша страниц
         if self.shed_at.is_some_and(|t| now >= t)
-            && self.st.modal.is_none()
-            && self.st.popup.is_none()
+            && !self.panels_open()
         {
-            self.shed_at = None;
+            // и потом изредка: за часы работы код набирается обратно
+            self.shed_at = Some(now + SHED);
             hikari_px::shed_code();
         }
         // мигание курсора ввода — раз в полсекунды
@@ -302,6 +344,7 @@ impl App {
                 }
             }
             self.wall_park();
+            self.rest_tick(now);
             self.bat_check();
             // память видна только в настройках: не читать её каждую секунду зря
             if self.st.settings_shown || self.st.rss == 0.0 {
