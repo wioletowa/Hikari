@@ -481,8 +481,6 @@ pub struct BtDev {
     /// доверенное: подключается само, без вопросов
     pub trusted: bool,
     pub battery: Option<u8>,
-    /// сила сигнала, дБм — есть у тех, кого видно при поиске
-    pub rssi: Option<i16>,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -567,10 +565,6 @@ fn query_bt_on(c: &Connection) -> BtState {
                     _ => None,
                 }
             });
-            let rssi = match d.get("RSSI").map(|v| &**v) {
-                Some(Value::I16(x)) => Some(*x),
-                _ => None,
-            };
             s.devices.push(BtDev {
                 path: path.to_string(),
                 name,
@@ -579,7 +573,6 @@ fn query_bt_on(c: &Connection) -> BtState {
                 paired: b(d, "Paired"),
                 trusted: b(d, "Trusted"),
                 battery,
-                rssi,
             });
         }
     }

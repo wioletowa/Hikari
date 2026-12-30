@@ -67,8 +67,6 @@ pub(super) struct Battery {
 }
 
 pub struct History {
-    pub(super) now: u32,
-    pub(super) batteries: usize,
     pub(super) points: Vec<Point>,
 }
 
@@ -94,15 +92,13 @@ fn covers(points: &[Point], left: u32, right: u32) -> bool {
             .is_some_and(|p| !p.break_before && p.at >= right)
 }
 
-pub(super) fn combine(now: u32, mut all: Vec<Battery>) -> Option<History> {
+pub(super) fn combine(mut all: Vec<Battery>) -> Option<History> {
     let batteries = all.len();
     if batteries == 0 || all.iter().any(|b| b.points.is_empty()) {
         return None;
     }
     if batteries == 1 {
         return Some(History {
-            now,
-            batteries,
             points: all.pop()?.points,
         });
     }
@@ -156,8 +152,6 @@ pub(super) fn combine(now: u32, mut all: Vec<Battery>) -> Option<History> {
         broken = false;
     }
     (!points.is_empty()).then_some(History {
-        now,
-        batteries,
         points,
     })
 }
@@ -198,22 +192,18 @@ mod tests {
     #[test]
     fn one_battery_does_not_need_energy_full() {
         let h = combine(
-            NOW,
             vec![Battery {
                 wh: None,
                 points: clean(vec![(NOW, 69., 1)], NOW),
             }],
         )
         .unwrap();
-        assert_eq!(h.now, NOW);
-        assert_eq!(h.batteries, 1);
         assert_eq!(h.points[0].pct, 69.);
     }
 
     #[test]
     fn two_batteries_weight_and_mark_mixed_only_in_the_overlap() {
         let h = combine(
-            NOW,
             vec![
                 Battery {
                     wh: Some(20.),
@@ -229,7 +219,6 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(h.batteries, 2);
         assert_eq!(
             h.points
                 .iter()
@@ -246,7 +235,6 @@ mod tests {
     #[test]
     fn a_gap_in_either_battery_splits_the_combined_graph() {
         let h = combine(
-            NOW,
             vec![
                 Battery {
                     wh: Some(10.),
@@ -283,7 +271,6 @@ mod tests {
             (Some(20.), vec![(NOW - 4000, 5., 2)]),
         ] {
             assert!(combine(
-                NOW,
                 vec![
                     Battery {
                         wh: Some(10.),

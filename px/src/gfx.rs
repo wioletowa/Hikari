@@ -1326,7 +1326,6 @@ pub struct BoxStyle {
     pub radius: Option<i32>,
     pub stroke: i32,
     pub shadow: i32,
-    pub bevel: bool,
     pub pressed: bool,
 }
 
@@ -1338,7 +1337,6 @@ impl BoxStyle {
             radius: None,
             stroke: 1,
             shadow: 0,
-            bevel: false,
             pressed: false,
         }
     }
@@ -1348,10 +1346,6 @@ impl BoxStyle {
     }
     pub fn radius(mut self, r: i32) -> Self {
         self.radius = Some(r);
-        self
-    }
-    pub fn bevel(mut self, b: bool) -> Self {
-        self.bevel = b;
         self
     }
     pub fn pressed(mut self, b: bool) -> Self {

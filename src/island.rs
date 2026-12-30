@@ -1,13 +1,14 @@
-// Островок: бар узкой плашкой посередине верхнего края. Висит от края с пиксельными ушками или
-// плавает с тенью; ширина — по своим модулям, на события (громкость, трек, зарядка…) ненадолго
-// раздвигается. Новые края не выезжают, а складываются клетками вразнобой — изнутри наружу, при
-// сужении рассыпаются снаружи. По щелчку раскрывается вниз сеткой плиток (всплывашка "island").
+// Островок: бар узкой плашкой посередине верхнего края. Висит от края с плавными ушками или
+// плавает; ширина — по своим модулям, на события (громкость, трек, зарядка…) ненадолго
+// раздвигается. По щелчку вырастает вниз сеткой плиток (всплывашка "island"): край едет, плитки
+// под ним проявляются.
 // Идеи — из misland (github.com/cublae/misland, MIT), вид и код свои.
 
 use crate::app::{App, State, BAR_H};
 use crate::config::{ITile, Settings};
+use crate::ctlpanel::blob;
 use crate::font::{PX, PX24};
-use crate::gfx::{BoxStyle, R};
+use crate::gfx::R;
 use crate::ui::{Act, Cur, Tone, Ui};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -24,8 +25,8 @@ pub const MAX_ROWS: i32 = 4;
 pub const EAR: i32 = 8;
 /// поверхность бара-островка: шире самого широкого события
 pub const MAX_W: i32 = 720;
-/// клетка сборки краёв, px
-const BRICK: i32 = 4;
+/// скругление плитки
+const RAD: i32 = 22;
 
 /// модули, что помещаются в свёрнутый
 pub const MODS: &[&str] = &[
@@ -268,8 +269,6 @@ pub struct Isl {
     pub closing: Option<Instant>,
     /// большой вид нагрузки показывает вентилятор (fan.rs) вместо системы
     pub fan_view: bool,
-    /// большой вид уведомлений: сколько карточек пролистано
-    pub notif_skip: usize,
     /// прошлое состояние батареи и устройств bluetooth — события по разнице
     pub plugged: Option<bool>,
     pub bt: Vec<(String, String)>,
@@ -352,14 +351,6 @@ pub struct IDrag {
 
 // ── плашка ──────────────────────────────────────────────────────────────────
 
-fn hash(x: i32, y: i32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2c1b_3c6d);
-    h ^= h >> 12;
-    (h & 0xffff) as f32 / 65535.0
-}
-
 /// у какого края экрана островок
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Edge {
@@ -374,8 +365,7 @@ pub fn edge(s: &Settings) -> Edge {
     }
 }
 
-/// плашка в своих координатах: u — вдоль края, v — от края вглубь; (x, y) — левый верх её
-/// прямоугольника на холсте. Клетки по 2 px; у нижнего края v идёт снизу вверх
+/// место плашки: край и левый верх её прямоугольника (с ушками) на холсте
 #[derive(Clone, Copy, Debug)]
 pub struct Orient {
     pub edge: Edge,
@@ -383,301 +373,185 @@ pub struct Orient {
     pub y: i32,
 }
 
-impl Orient {
-    /// клетки [u, u+nu) × [v, v+nv) плашки gw×gh клеток — прямоугольник на холсте
-    fn rect(&self, u: i32, v: i32, nu: i32, nv: i32, _gw: i32, gh: i32) -> R {
-        match self.edge {
-            Edge::Top => R::new(self.x + u * 2, self.y + v * 2, nu * 2, nv * 2),
-            Edge::Bottom => R::new(self.x + u * 2, self.y + (gh - v - nv) * 2, nu * 2, nv * 2),
-        }
-    }
-    fn area(&self, gw: i32, gh: i32, shade: i32) -> R {
-        R::new(self.x, self.y, gw * 2 + shade, gh * 2 + shade)
-    }
-}
-
-/// сборка: где кончается готовое ядро (w0×h0) и доля сборки остального; grow = false — рассыпается
+/// раскрытие: от свёрнутой полосы w0×h0 (k = 0) до полного размера (k = 1), уже с торможением
 #[derive(Clone, Copy)]
 pub struct Build {
     pub w0: i32,
     pub h0: i32,
     pub k: f32,
-    pub grow: bool,
-    /// у ядра свои ушки: оно и есть свёрнутый островок (а не его середина — тот шире раскрытого)
+    /// у свёрнутой свои ушки; без них они вырастают по ходу: под плашкой виден более широкий бар
     pub ears: bool,
 }
 
-/// плашка шириной w и высотой h, по центру cx от top: висит (ушки сверху, низ скруглён) или
-/// плавает (все углы и тень). Клетки по 2 px; за ядром Build — вразнобой по клеткам BRICK.
-/// Возвращает занятый прямоугольник (с ушками и тенью)
-pub fn plate(ui: &mut Ui, st: &State, o: Orient, w: i32, h: i32, b: Option<Build>) -> (R, Holes) {
-    let t = ui.t;
+/// Форма плашки: тело w×h от края экрана вглубь, посередине cx. Висит — у края ушки, дальний край
+/// скруглён; плавает — скруглены все углы
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    edge: Edge,
+    cx: f32,
+    /// край, от которого плашка растёт, на холсте
+    at: f32,
+    w: f32,
+    h: f32,
+    rad: f32,
+    /// ушки; у плавающей — None
+    ear: Option<f32>,
+}
+
+impl Shape {
+    /// доля пикселя (x, y) холста, занятая плашкой
+    fn cover(&self, x: i32, y: i32) -> f32 {
+        let u = (x as f32 + 0.5 - self.cx).abs() - self.w / 2.0;
+        let y = y as f32 + 0.5;
+        let v = match self.edge {
+            Edge::Top => y - self.at,
+            Edge::Bottom => self.at - y,
+        };
+        if v < 0.0 {
+            return 0.0;
+        }
+        // до дальнего края; у плавающей — до ближнего из двух
+        let far = if self.ear.is_some() { v - self.h } else { (v - self.h).max(-v) };
+        let (qx, qy) = (u + self.rad, far + self.rad);
+        let body = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - self.rad;
+        let ear = match self.ear {
+            Some(e) if u < e && v < e => e - (u - e).hypot(v - e),
+            _ => 1.0,
+        };
+        (0.5 - body.min(ear)).clamp(0.0, 1.0)
+    }
+
+    /// ряды, где край прямой: их не нужно считать по пикселям
+    fn straight(&self, y: i32) -> bool {
+        let y = y as f32 + 0.5;
+        let v = match self.edge {
+            Edge::Top => y - self.at,
+            Edge::Bottom => self.at - y,
+        };
+        v > self.ear.unwrap_or(self.rad) + 1.0 && v < self.h - self.rad - 1.0
+    }
+
+    /// тело плашки целыми пикселями
+    fn body(&self) -> R {
+        let (w, h) = (self.w.round() as i32, self.h.round() as i32);
+        let y = match self.edge {
+            Edge::Top => self.at as i32,
+            Edge::Bottom => self.at as i32 - h,
+        };
+        R::new((self.cx - self.w / 2.0).round() as i32, y, w, h)
+    }
+}
+
+/// Плашка шириной w и высотой h у края o; b — раскрывается (или сворачивается). Возвращает занятый
+/// прямоугольник (с ушками) и маску: ею обрезают нарисованное поверх
+pub fn plate(ui: &mut Ui, st: &State, o: Orient, w: i32, h: i32, b: Option<Build>) -> (R, Mask) {
     let hang = st.set.island_hang;
-    let rp = (st.set.bar_radius.max(3) * 2).min(h / 2);
     let ear = if hang { EAR } else { 0 };
-    let gw = (w + 2 * ear) / 2;
-    let gh = h / 2;
-    // форма плашки w×h: x от левого края тела (ушки — левее нуля и правее w), y от верха
-    let shape = |x: i32, y: i32, w: i32, h: i32, ears: bool| -> bool {
-        if y < 0 || y >= h {
-            return false;
-        }
-        let rp = rp.min(h / 2);
-        let fx = x as f32;
-        let fy = y as f32;
-        // ушки: вогнутая четверть круга у верхнего края
-        if x < 0 || x >= w {
-            if !hang || !ears || y >= ear {
-                return false;
-            }
-            let d = if x < 0 { -fx } else { fx - w as f32 };
-            let e = ear as f32;
-            return d < e - (e * e - (e - fy) * (e - fy)).max(0.0).sqrt();
-        }
-        let r = rp as f32;
-        let corner = |dy: f32| -> f32 { r - (r * r - dy * dy).max(0.0).sqrt() };
-        let mut inset = 0.0;
-        if fy > (h - rp) as f32 {
-            inset = corner(fy - (h - rp) as f32);
-        } else if !hang && fy < rp as f32 {
-            inset = corner(rp as f32 - fy);
-        }
-        fx >= inset && fx < w as f32 - inset
+    let area = R::new(o.x, o.y, w + 2 * ear, h);
+    let lerp = |a: i32, z: i32, k: f32| a as f32 + (z - a) as f32 * k;
+    let (cw, ch, ek) = b.map_or((w as f32, h as f32, 1.0), |b| {
+        (lerp(b.w0, w, b.k), lerp(b.h0, h, b.k), if b.ears { 1.0 } else { b.k })
+    });
+    // ширина — чётная: середина стоит на месте, прямые края остаются резкими
+    let (cw, ch) = ((cw / 2.0).round() * 2.0, ch.round());
+    let shape = Shape {
+        edge: o.edge,
+        cx: (o.x + ear + w / 2) as f32,
+        at: match o.edge {
+            Edge::Top => o.y,
+            Edge::Bottom => o.y + h,
+        } as f32,
+        w: cw,
+        h: ch,
+        // свёрнутая полоса — со скруглением бара, раскрытая — панельным
+        rad: ((st.set.bar_radius.max(3) * 2) as f32).max((ch - H as f32).min(30.0)).min(ch / 2.0),
+        ear: hang.then_some(EAR as f32 * ek),
     };
-    let xy = |gx: i32, gy: i32| (gx * 2 + 1 - ear, gy * 2 + 1);
-    let inside = |gx: i32, gy: i32| -> bool {
-        let (x, y) = xy(gx, gy);
-        shape(x, y, w, h, true)
-    };
-    // ядро сборки — сама свёрнутая плашка (скругление, ушки): она есть всегда, и последний кадр
-    // сворачивания совпадает с баром под ним
-    let small = |gx: i32, gy: i32| -> bool {
-        let Some(b) = b else { return false };
-        let (x, y) = xy(gx, gy);
-        shape(x - (w - b.w0) / 2, y, b.w0, b.h0, b.ears)
-    };
-    // сборка: клетка за ядром видна, когда её очередь (случайная, ближние к ядру раньше)
-    let built = |gx: i32, gy: i32| -> bool {
-        let Some(b) = b else { return true };
-        let (x, y) = xy(gx, gy);
-        let dx = ((x - w / 2).abs() - b.w0 / 2) as f32 / ((w - b.w0) / 2 + ear).max(1) as f32;
-        let dy = (y - b.h0) as f32 / (h - b.h0).max(1) as f32;
-        // в пределах ядра, но вне его формы (углы, срезанные скруглением) — тоже клетками
-        let d = dx.max(dy).max(0.001);
-        let r = hash(
-            (o.x + gx * 2).div_euclid(BRICK),
-            (o.y + gy * 2).div_euclid(BRICK),
-        );
-        if b.grow {
-            r < b.k * 1.5 - d * 0.5
-        } else {
-            r >= b.k * 1.5 - (1.0 - d) * 0.5
-        }
-    };
-    // маска — один раз на кадр: в отладочной сборке замыкания на каждого соседа — это сотни
-    // тысяч вызовов на кадр раскрытого, и анимация шла бы в два кадра
-    let n = (gw * gh) as usize;
-    let mut mask = vec![false; n];
-    // ядро без клеток сборки: под ним размытие, пока края складываются (россыпь клеток дала бы
-    // композитору тысячи прямоугольников)
-    let mut core = vec![false; n];
-    for gy in 0..gh {
-        for gx in 0..gw {
-            let i = (gy * gw + gx) as usize;
-            let sm = small(gx, gy);
-            if sm || inside(gx, gy) {
-                mask[i] = sm || built(gx, gy);
-                core[i] = b.is_none() || sm;
-            }
-        }
-    }
-    let top_row = |gx: i32| hang && gx >= ear / 2 && gx < gw - ear / 2;
-    let on = |gx: i32, gy: i32| -> bool {
-        if gx < 0 || gx >= gw || gy >= gh {
-            false
-        } else if gy < 0 {
-            top_row(gx)
-        } else {
-            mask[(gy * gw + gx) as usize]
-        }
-    };
-    let fill = t.glass_panel();
-    let runs_of = |m: &[bool]| -> Vec<Vec<(i32, i32)>> {
-        (0..gh)
-            .map(|gy| {
-                let row = &m[(gy * gw) as usize..((gy + 1) * gw) as usize];
-                let mut v = vec![];
-                let mut gx = 0;
-                while gx < gw {
-                    if !row[gx as usize] {
-                        gx += 1;
-                        continue;
-                    }
-                    let s = gx;
-                    while gx < gw && row[gx as usize] {
-                        gx += 1;
-                    }
-                    v.push((s, gx));
-                }
-                v
-            })
-            .collect()
-    };
-    // отрезки рядов: по ним заливка; размытие — по ядру, без углов и ушек
-    let runs = runs_of(&mask);
+    let fill = ui.t.glass_panel();
+    let body = shape.body();
     if fill.a() < 255 {
-        let blur = if b.is_some() {
-            runs_of(&core)
-        } else {
-            runs.clone()
+        // у висящей верхние углы прямые: размытие заходит за край экрана
+        let r = shape.rad as i32;
+        let b = match (hang, o.edge) {
+            (false, _) => body,
+            (_, Edge::Top) => R::new(body.x, body.y - r, body.w, body.h + r),
+            _ => R::new(body.x, body.y, body.w, body.h + r),
         };
-        // ряды с теми же отрезками — одной полосой: прямоугольников немного (углы, ушки, края)
-        let mut gy = 0;
-        while gy < gh {
-            let s = gy;
-            while gy + 1 < gh && blur[gy as usize + 1] == blur[s as usize] {
-                gy += 1;
-            }
-            for &(a, e) in &blur[s as usize] {
-                ui.cv.blur_rect(o.rect(a, s, e - a, gy - s + 1, gw, gh), 0);
-            }
-            gy += 1;
-        }
+        ui.cv.push_clip(area);
+        ui.cv.blur_rounded(b, r);
+        ui.cv.pop_clip();
     }
-    let shade = if hang { 0 } else { crate::bar::SHADE };
-    if shade > 0 {
-        for gy in 0..gh {
-            for gx in 0..gw {
-                if on(gx, gy) && !on(gx - shade / 2, gy - shade / 2) {
-                    let c = o.rect(gx, gy, 1, 1, gw, gh);
-                    ui.cv.fill(R::new(c.x + shade, c.y + shade, 2, 2), t.shade);
-                }
+    for y in body.y..body.bottom() {
+        if shape.straight(y) {
+            ui.cv.fill(R::new(body.x, y, body.w, 1), fill);
+            continue;
+        }
+        // середина ряда сплошная, по пикселям — только концы
+        let side = shape.rad.max(1.0) as i32 + 1;
+        let (l, r) = (body.x + side, body.right() - side);
+        if r > l {
+            ui.cv.fill(R::new(l, y, r - l, 1), fill);
+        }
+        for x in (area.x.min(body.x)..l.min(r.max(l))).chain(r.max(l)..area.right()) {
+            let k = shape.cover(x, y);
+            if k > 0.0 {
+                ui.cv.fill(R::new(x, y, 1, 1), fill.fade(k));
             }
         }
     }
-    for gy in 0..gh {
-        // ряд — отрезками подряд: тысячи заливок по 2 px дороже десятка длинных
-        for &(a, e) in &runs[gy as usize] {
-            ui.cv.fill(o.rect(a, gy, e - a, 1, gw, gh), fill);
-        }
-        for gx in 0..gw {
-            // ядро — середина более широкого свёрнутого (без своих ушек): рамка у него — от бара
-            // под ним, своя дала бы черты посреди полосы
-            let mid = b.is_some_and(|b| !b.ears) && core[(gy * gw + gx) as usize];
-            if !mid
-                && on(gx, gy)
-                && (!on(gx - 1, gy) || !on(gx + 1, gy) || !on(gx, gy - 1) || !on(gx, gy + 1))
-            {
-                ui.cv.fill(o.rect(gx, gy, 1, 1, gw, gh), t.border);
-            }
-        }
-    }
-    // клетки формы, ещё не собранные (или уже рассыпавшиеся): нарисованное поверх в них стирается
-    let mut holes = Holes {
-        o,
-        gw,
-        gh,
-        cells: vec![],
-    };
-    if b.is_some() {
-        for gy in 0..gh {
-            for gx in 0..gw {
-                let i = (gy * gw + gx) as usize;
-                if !mask[i] && inside(gx, gy) {
-                    holes.cells.push(i as u32);
-                }
-            }
-        }
-    }
-    (o.area(gw, gh, shade), holes)
+    (area, Mask { shape, area })
 }
 
-/// дыры несобранной плашки (plate): клетки по 2 px
-pub struct Holes {
-    o: Orient,
-    gw: i32,
-    gh: i32,
-    cells: Vec<u32>,
+/// маска плашки (plate)
+pub struct Mask {
+    shape: Shape,
+    area: R,
 }
 
-impl Holes {
-    /// стереть всё, что нарисовано в дырах (плитки, полоса) — остаётся только собранное
-    pub fn punch(&self, ui: &mut Ui) {
+impl Mask {
+    /// стереть нарисованное за пределами плашки (плитки, полоса), края — сглаженно
+    pub fn cut(&self, ui: &mut Ui) {
+        let (ox, oy) = (ui.cv.ox, ui.cv.oy);
         let cv = &mut ui.cv;
-        for &i in &self.cells {
-            let (gx, gy) = (i as i32 % self.gw, i as i32 / self.gw);
-            let c = self.o.rect(gx, gy, 1, 1, self.gw, self.gh);
-            let (x, y) = (c.x + cv.ox, c.y + cv.oy);
-            for yy in y.max(0)..(y + 2).min(cv.h) {
-                for xx in x.max(0)..(x + 2).min(cv.w) {
-                    cv.buf[(yy * cv.w + xx) as usize] = 0;
+        let a = R::new(self.area.x + ox, self.area.y + oy, self.area.w, self.area.h).inter(&R::new(0, 0, cv.w, cv.h));
+        let body = self.shape.body();
+        for y in a.y..a.bottom() {
+            let straight = self.shape.straight(y - oy);
+            for x in a.x..a.right() {
+                let u = x - ox;
+                if straight && u >= body.x && u < body.right() {
+                    continue;
+                }
+                let k = self.shape.cover(u, y - oy);
+                if k < 1.0 {
+                    let p = &mut cv.buf[(y * cv.w + x) as usize];
+                    // своё у плашки уже сглажено: второй раз край не бледнеет
+                    let keep = ((*p >> 24) as f32 / 255.0).min(k);
+                    *p = crate::gfx::scale_premul(*p, if *p >> 24 == 0 { 0.0 } else { keep / ((*p >> 24) as f32 / 255.0) });
                 }
             }
         }
     }
 }
 
-/// анимация ширины: показанная ширина и сборка краёв к ширине target
-fn width_build(st: &State, target: i32, ui: &mut Ui) -> (i32, Option<Build>) {
+/// ширина плашки сейчас: переезжает к target
+fn width_now(st: &State, target: i32, ui: &mut Ui) -> i32 {
     let (from, to, at) = st.island.wid.get();
-    let dur = if st.animations() {
-        280.0 * st.set.anim_speed.max(0.1)
-    } else {
-        0.0
+    let dur = if st.animations() { 320.0 * st.set.anim_speed.max(0.1) } else { 0.0 };
+    let now = |from: i32, to: i32, at: Option<Instant>| {
+        let k = at.filter(|_| dur > 0.0).map_or(1.0, |a| (a.elapsed().as_secs_f32() * 1000.0 / dur).min(1.0));
+        (from + ((to - from) as f32 * crate::motion::out(k) / 2.0).round() as i32 * 2, k < 1.0)
     };
-    let k_of = |at: Option<Instant>| {
-        at.map_or(1.0, |a| {
-            if dur == 0.0 {
-                1.0
-            } else {
-                (a.elapsed().as_secs_f32() * 1000.0 / dur).min(1.0)
-            }
-        })
-    };
-    let (from, to, at) = if to != target {
+    if to != target {
         // смена посреди прошлой: от того, что видно сейчас
-        let k = k_of(at);
-        let cur = if to == 0 {
-            target
-        } else if k >= 1.0 || to > from {
-            to
-        } else {
-            from
-        };
-        let n = (cur, target, Some(Instant::now()));
-        st.island.wid.set(n);
-        n
-    } else {
-        (from, to, at)
-    };
-    let k = k_of(at);
-    if k >= 1.0 || from == to {
-        return (to, None);
+        let cur = if to == 0 { target } else { now(from, to, at).0 };
+        st.island.wid.set((cur, target, Some(Instant::now())));
+        ui.anim |= cur != target && dur > 0.0;
+        return if dur > 0.0 { cur } else { target };
     }
-    ui.anim = true;
-    if to > from {
-        (
-            to,
-            Some(Build {
-                w0: from,
-                h0: H,
-                k,
-                grow: true,
-                ears: true,
-            }),
-        )
-    } else {
-        (
-            from,
-            Some(Build {
-                w0: to,
-                h0: H,
-                k,
-                grow: false,
-                ears: true,
-            }),
-        )
-    }
+    let (w, moving) = now(from, to, at);
+    ui.anim |= moving && from != to;
+    w
 }
 
 // ── свёрнутый: в поверхности бара ───────────────────────────────────────────
@@ -709,13 +583,8 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     if st.popup_is("island") && st.island.closing.is_none() {
         target = target.min(panel_wh(st).0);
     }
-    let (pw, build) = width_build(st, target, ui);
+    let pw = width_now(st, target, ui);
     let ear = if st.set.island_hang { EAR } else { 0 };
-    let sh = if st.set.island_hang {
-        0
-    } else {
-        crate::bar::SHADE
-    };
     // посередине края; сверху — от верха поверхности, снизу — до её низа
     let c = (w - crate::bar::SHADE) / 2;
     let o = match e {
@@ -727,19 +596,12 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
         Edge::Bottom => Orient {
             edge: e,
             x: c - pw / 2 - ear,
-            y: h - H - sh,
+            y: h - H,
         },
     };
     // сворачивается — полоса уже своя: раскрытый шире свёрнутого не бывает, края — только здесь
     let open = st.popup_is("island") && st.island.closing.is_none();
-    let (area, holes) = plate(ui, st, o, pw, H, build);
-    let shown = build.map_or(pw, |b| {
-        if b.grow {
-            b.w0 + ((pw - b.w0) as f32 * b.k) as i32
-        } else {
-            pw - ((pw - b.w0) as f32 * b.k) as i32
-        }
-    });
+    let (area, mask) = plate(ui, st, o, pw, H, None);
     // полоса на холсте: шириной l посередине, высотой H
     let strip_r = |l: i32| R::new(c - l / 2, o.y, l, H);
     // вся плашка раскрывает островок — зона первой, под модулями: щелчок берёт верхняя (у
@@ -749,7 +611,7 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
     if !open {
         // обрезка только вдоль края: поперёк полосы — до самого края экрана (подчёркивание часов
         // у островка снизу лежит в нижних пикселях)
-        let sr = strip_r(shown);
+        let sr = strip_r(pw);
         ui.cv.push_clip(R::new(sr.x + 2, sr.y, sr.w - 4, sr.h));
         let sr = if st.record_bar_has_stop() { sr } else { strip_r(target) };
         ui.cv.oy += sr.y;
@@ -757,7 +619,7 @@ pub fn draw_bar(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> R {
         ui.cv.oy -= sr.y;
         ui.cv.pop_clip();
     }
-    holes.punch(ui);
+    mask.cut(ui);
     area
 }
 
@@ -938,7 +800,7 @@ fn live_draw(ui: &mut Ui, st: &State, l: &Live, r: R) {
                 R::new(gx, cy - 4, GAUGE_W, 8),
                 12,
                 if off { 0.0 } else { v.min(1.0) },
-                if v > 1.0 { t.ember } else { t.red },
+                if v > 1.0 { t.alert } else { t.red },
                 t.surface_hi.lerp(t.border, 0.45),
                 2,
             );
@@ -969,7 +831,7 @@ fn live_draw(ui: &mut Ui, st: &State, l: &Live, r: R) {
             let short = st.wm.kb_short();
             let bw = ui.w(PX, &short) + 12;
             let b = R::new(x, cy - 10, bw, 20);
-            ui.cv.pxbox(b, &BoxStyle::new(t.red, t.ember).bevel(true));
+            blob(ui, b, 10, t.red);
             ui.text_center(PX, b, &short, t.on_accent);
             let name = st
                 .wm
@@ -986,13 +848,16 @@ fn live_draw(ui: &mut Ui, st: &State, l: &Live, r: R) {
         }
         Live::Track(title, artist) => {
             match st.art.get(&st.media.art).cloned().flatten() {
-                Some(img) => ui.cv.image_scaled(&img, R::new(x, cy - 8, 16, 16), 1.0),
+                Some(img) => {
+                    let a = R::new(x, cy - 9, 18, 18);
+                    crate::barpop::picture(ui, a, 5, |ui| ui.cv.image_scaled(&img, a, 1.0));
+                }
                 None => ui.cv.icon("music", x, cy - 6, 2, t.red),
             }
             let mut tx = x + 26;
             tx += ui.text_in(PX, R::new(tx, 0, 260, H - 1), title, t.text_hi);
             if !artist.is_empty() {
-                ui.cv.fill(R::new(tx + 5, cy, 4, 2), t.text_faint);
+                blob(ui, R::new(tx + 5, cy - 2, 4, 4), 2, t.text_faint);
                 tx += 14;
                 tx += ui.text_in(PX, R::new(tx, 0, 180, H - 1), artist, t.text_dim);
             }
@@ -1058,12 +923,11 @@ fn eq(ui: &mut Ui, st: &State, r: R, n: i32) {
             .filter_map(|k| viz.get(k as usize))
             .fold(0.0f32, |m, &x| m.max(x));
         let hh = if playing {
-            (v * r.h as f32).round().clamp(2.0, r.h as f32) as i32 / 2 * 2
+            (v * r.h as f32).round().clamp(2.0, r.h as f32) as i32
         } else {
             2
         };
-        ui.cv
-            .fill(R::new(r.x + i * step, r.bottom() - hh, step - 1, hh), t.red);
+        blob(ui, R::new(r.x + i * step, r.bottom() - hh, step - 2, hh), (step - 2) / 2, t.red);
     }
 }
 
@@ -1088,7 +952,7 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let (pw, ph) = panel_wh(st);
     let cx = (w - crate::bar::SHADE) / 2;
     let dur = if st.animations() {
-        340.0 * st.set.anim_speed.max(0.1)
+        400.0 * st.set.anim_speed.max(0.1)
     } else {
         0.0
     };
@@ -1107,7 +971,7 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let cw0 = collapsed_w(ui, st, out);
     let w0 = cw0.min(pw);
     let ears = cw0 <= pw;
-    // сворачивается: те же клетки в обратную сторону — снаружи к свёрнутой полосе
+    // сворачивается: тем же путём к свёрнутой полосе
     let kc = st.island.closing.map(|a| {
         if dur == 0.0 {
             1.0
@@ -1121,30 +985,23 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             Some(Build {
                 w0,
                 h0: H,
-                k: kc,
-                grow: false,
+                k: 1.0 - crate::motion::out(kc),
                 ears,
             })
         }
         None => (k < 1.0).then_some(Build {
             w0,
             h0: H,
-            k,
-            grow: true,
+            k: crate::motion::out(k),
             ears,
         }),
     };
     // раскладка по краю: плашка, полоса модулей у края (strip), сетка плиток за ней (area)
     let ear = if st.set.island_hang { EAR } else { 0 };
-    let sh = if st.set.island_hang {
-        0
-    } else {
-        crate::bar::SHADE
-    };
     let n = rows(&st.set.island_tiles);
     let (gw, gh) = (COLS * CELL + (COLS - 1) * GAP, n * CELL + (n - 1) * GAP);
     let a0 = cx - pw / 2;
-    let (o, strip_r, area, line) = match e {
+    let (o, strip_r, area) = match e {
         Edge::Top => (
             Orient {
                 edge: e,
@@ -1153,10 +1010,9 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             },
             R::new(a0, 0, pw, H),
             R::new(a0 + PAD, H + 4, gw, gh),
-            R::new(a0 + PAD, H, pw - 2 * PAD, 2),
         ),
         Edge::Bottom => {
-            let y = h - ph - sh;
+            let y = h - ph;
             (
                 Orient {
                     edge: e,
@@ -1165,11 +1021,10 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
                 },
                 R::new(a0, y + ph - H, pw, H),
                 R::new(a0 + PAD, y + PAD, gw, gh),
-                R::new(a0 + PAD, y + ph - H - 2, pw - 2 * PAD, 2),
             )
         }
     };
-    let (_, holes) = plate(ui, st, o, pw, ph, b);
+    let (_, mask) = plate(ui, st, o, pw, ph, b);
     // полоса у края; щелчок мимо значков — свернуть. Сворачивается — уже свёрнутая полоса, к ней
     // всё и сходится
     ui.zone(strip_r, Act::Popup("island"), Cur::Pointer);
@@ -1184,10 +1039,10 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     }
     ui.cv.oy -= strip_r.y;
     ui.cv.pop_clip();
-    // настройки — в конце полосы, черта между полосой и плитками; при сворачивании их нет сразу:
+    // настройки — в конце полосы; при сворачивании их нет сразу:
     // от раскрытого остаётся только свёрнутая полоса
     if kc.is_none() {
-        let g = R::new(a0 + pw - PAD - 26, strip_r.y + (H - 22) / 2, 26, 22);
+        let g = R::new(a0 + pw - PAD - 26, strip_r.y + (H - 26) / 2, 26, 26);
         ui.button(
             g,
             "",
@@ -1197,9 +1052,7 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             true,
             Act::IslSettings,
         );
-        ui.cv.fill(line, ui.t.border);
     }
-    // плитки проявляются, когда плашка почти собрана
     for tile in &st.set.island_tiles {
         let r = cell_rect(area.x, area.y, CELL, GAP, tile);
         draw_tile(ui, st, tile, r, true);
@@ -1228,9 +1081,8 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             );
             // плитки под большим видом не ловят мышь и не просвечивают
             ui.zone(r, Act::Block, Cur::Default);
-            ui.cv.fill(r, ui.t.panel);
-            ui.cv
-                .pxbox(r, &BoxStyle::new(ui.t.surface, ui.t.border).bevel(true));
+            blob(ui, r, RAD, ui.t.panel);
+            blob(ui, r, RAD, ui.t.surface);
             // содержимое — по текущей рамке: перестраивается вместе с ней (обложка растёт из
             // плитки), а не обрезается от готовой большой раскладки — та в первом же кадре
             // подменяла плитку чужим куском
@@ -1248,22 +1100,22 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             match tile {
                 Some(tile) if bk < 0.5 => {
                     draw_tile(ui, st, tile, r, false);
-                    fade_to(ui, r.inset(3), ((0.5 - bk) / 0.2).min(1.0), bg);
+                    fade_to(ui, r.inset(7), ((0.5 - bk) / 0.2).min(1.0), bg);
                 }
                 _ => {
                     big_view(ui, st, big.kind, r.inset(10));
                     if tile.is_some() {
-                        fade_to(ui, r.inset(3), ((bk - 0.5) / 0.2).min(1.0), bg);
+                        fade_to(ui, r.inset(7), ((bk - 0.5) / 0.2).min(1.0), bg);
                     }
                 }
             }
             ui.cv.pop_clip();
         }
     }
-    // плитки проявляются под конец сборки и гаснут в начале сворачивания
+    // плитки проявляются вслед за краем и гаснут в начале сворачивания
     let kk = match kc {
         Some(kc) => (1.0 - kc * 2.0).clamp(0.0, 1.0),
-        None => ((k - 0.45) / 0.55).clamp(0.0, 1.0),
+        None => ((k - 0.2) / 0.5).clamp(0.0, 1.0),
     };
     if kk < 1.0 {
         fade_to(
@@ -1273,7 +1125,9 @@ pub fn draw_panel(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
             ui.t.glass_panel(),
         );
     }
-    holes.punch(ui);
+    if b.is_some() {
+        mask.cut(ui);
+    }
 }
 
 /// полоса раскрытого: часы и индикаторы посередине (щелчок — свернуть), значки слотов по бокам
@@ -1358,7 +1212,7 @@ fn strip(ui: &mut Ui, st: &State, out: &str, x0: i32, pw: i32, cx: i32) {
 /// сворачивание раскрытого кончилось
 pub fn closed(st: &State) -> bool {
     let dur = if st.animations() {
-        340.0 * 0.8 * st.set.anim_speed.max(0.1)
+        400.0 * 0.8 * st.set.anim_speed.max(0.1)
     } else {
         0.0
     };
@@ -1370,7 +1224,7 @@ pub fn closed(st: &State) -> bool {
 /// большой вид плитки на весь островок: стрелка назад и название сверху, ниже — что поместится
 fn big_view(ui: &mut Ui, st: &State, kind: &str, b: R) {
     let t = ui.t;
-    ui.ghost(R::new(b.x - 2, b.y - 2, 26, 22), "left", Act::IslBack);
+    ui.ghost(R::new(b.x - 4, b.y - 5, 28, 28), "left", Act::IslBack);
     let name = tile_info(kind).map_or("", |x| x.1);
     let tw = ui.text_in(PX, R::new(b.x + 30, b.y, b.w - 30, 18), name, t.text);
     let body = R::new(b.x, b.y + 28, b.w, b.h - 28);
@@ -1411,58 +1265,11 @@ fn big_view(ui: &mut Ui, st: &State, kind: &str, b: R) {
         }
         "music" => big_music(ui, st, body),
         "notifs" => {
-            // «не беспокоить» и «очистить» — справа в строке названия
-            let n = st.notifs.history.len();
-            ui.button(
-                R::new(b.right() - 58, b.y - 3, 26, 22),
-                "",
-                if st.set.dnd { "bellx" } else { "bell" },
-                Tone::Ghost,
-                st.set.dnd,
-                true,
-                Act::Dnd,
-            );
-            ui.button(
-                R::new(b.right() - 26, b.y - 3, 26, 22),
-                "",
-                "trash",
-                Tone::Ghost,
-                false,
-                n > 0,
-                Act::NotifClear,
-            );
-            if n > 0 {
-                ui.text_in(
-                    PX,
-                    R::new(b.x + 40 + tw, b.y, 60, 18),
-                    &n.to_string(),
-                    t.text_faint,
-                );
-                // листается колесом (notif_skip — сколько карточек сверху пропущено)
-                let skip = st.island.notif_skip.min(st.notifs.history_rows().len().saturating_sub(1));
-                crate::popups::notif_cards(ui, st, body, body.y, skip, 0);
-                if skip > 0 {
-                    ui.text_right(
-                        PX,
-                        R::new(b.x, b.y, b.w - 66, 18),
-                        &format!("↑{skip}"),
-                        t.text_faint,
-                    );
-                }
-            } else {
-                ui.cv.icon_in(
-                    if st.set.dnd { "bellx" } else { "bell" },
-                    R::new(body.x, body.cy() - 34, body.w, 28),
-                    4,
-                    t.border,
-                );
-                ui.text_center(
-                    PX,
-                    R::new(body.x, body.cy() + 4, body.w, 20),
-                    "тихо. ничего нового",
-                    t.text_faint,
-                );
+            if st.notifs.history.is_empty() {
+                crate::ctlpanel::icon_mid(ui, R::new(body.x, body.cy() - 70, body.w, 48), if st.set.dnd { "bellx" } else { "bell" }, 44, t.text_faint);
+                ui.text_center(PX, R::new(body.x, body.cy() - 14, body.w, 24), "нет уведомлений", t.text_dim);
             }
+            crate::notelist::draw(ui, st, body, 0);
         }
         "load" => {
             // справа в строке названия — переключатель на вентилятор (ThinkPad, модуль fan)
@@ -1470,7 +1277,7 @@ fn big_view(ui: &mut Ui, st: &State, kind: &str, b: R) {
             if fan {
                 // одним значком: на системе — вентилятор, на вентиляторе — процессор
                 ui.button(
-                    R::new(b.right() - 26, b.y - 3, 26, 22),
+                    R::new(b.right() - 28, b.y - 5, 28, 28),
                     "",
                     if st.island.fan_view { "cpu" } else { "fan" },
                     Tone::Ghost,
@@ -1549,8 +1356,7 @@ fn big_music(ui: &mut Ui, st: &State, b: R) {
             } else {
                 2
             };
-            ui.cv
-                .fill(R::new(top.x + i * step, top.bottom() - hh, step - 2, hh), c);
+            blob(ui, R::new(top.x + i * step, top.bottom() - hh, step - 2, hh), (step - 2) / 2, c);
         }
         let side = top.h.min(top.w);
         let a = R::new(
@@ -1561,11 +1367,10 @@ fn big_music(ui: &mut Ui, st: &State, b: R) {
         );
         match st.art.get(&m.art).cloned().flatten() {
             Some(img) => {
-                ui.cv.image_scaled(&img, a, 1.0);
-                ui.cv.outline(a, t.border, 1);
+                crate::barpop::picture(ui, a, 16, |ui| ui.cv.image_scaled(&img, a, 1.0));
             }
             None => {
-                ui.cv.pxbox(a, &BoxStyle::new(t.code_bg, t.border));
+                blob(ui, a, 16, t.code_bg);
                 ui.cv.icon_in("music", a, (side / 24).clamp(2, 5), t.dim);
             }
         }
@@ -1702,8 +1507,8 @@ fn big_sys(ui: &mut Ui, st: &State, b: R) {
             cw,
             ch,
         );
-        ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, t.border));
-        let inr = r.inset(8);
+        blob(ui, r, 16, t.code_bg);
+        let inr = r.inset(12);
         ui.cv.icon(icon, inr.x, inr.y + 3, 2, t.red);
         // узкая карточка: значение под подписью
         let narrow = ui.w(PX, label) + 28 + ui.w(PX, val) > inr.w;
@@ -1730,7 +1535,7 @@ fn big_sys(ui: &mut Ui, st: &State, b: R) {
                 "line",
                 "scroll",
                 st.sys_phase(),
-                if s.temp > 80.0 { t.ember } else { t.red },
+                if s.temp > 80.0 { t.alert } else { t.red },
                 Some((&tail(&s.h_temp, 100.0), t.accent2)),
             ),
             "gpu_load" => crate::widgets::graph(
@@ -1787,7 +1592,7 @@ fn big_sys(ui: &mut Ui, st: &State, b: R) {
             PX,
             R::new(cx, y, 70, 18),
             &format!("{:.1}%", p.cpu * 100.0),
-            if p.cpu > 0.5 { t.ember } else { t.text_dim },
+            if p.cpu > 0.5 { t.alert } else { t.text_dim },
         );
         ui.text_right(
             PX,
@@ -1831,9 +1636,7 @@ pub fn shows_fan(st: &State) -> bool {
         && st.island.fan_view
 }
 
-/// растворить нарисованное в r в цвет c (доля k видна): клетки по 2 px вразнобой. В отличие от
-/// dissolve_rect не пробивает дыры в прозрачное — под плитками плашка, а не стол; пустое
-/// (несобранные края) остаётся пустым
+/// растворить нарисованное в r в цвет c (доля k видна). Пустое (за плашкой) остаётся пустым
 fn fade_to(ui: &mut Ui, r: R, k: f32, c: crate::gfx::C) {
     if k >= 1.0 {
         return;
@@ -1841,12 +1644,17 @@ fn fade_to(ui: &mut Ui, r: R, k: f32, c: crate::gfx::C) {
     let cv = &mut ui.cv;
     let r = R::new(r.x + cv.ox, r.y + cv.oy, r.w, r.h).inter(&R::new(0, 0, cv.w, cv.h));
     let fill = c.premul();
+    let k = (k.clamp(0.0, 1.0) * 256.0) as u32;
+    // каналы попарно: предумноженные цвета смешиваются без переполнения
+    let mix = |a: u32, b: u32| {
+        let part = |s: u32| ((((a >> s) & 0xff00ff) * k + ((b >> s) & 0xff00ff) * (256 - k)) >> 8) & 0xff00ff;
+        part(0) | part(8) << 8
+    };
     for y in r.y..r.bottom() {
         let row = (y * cv.w) as usize;
-        for x in r.x..r.right() {
-            let p = &mut cv.buf[row + x as usize];
-            if *p >> 24 != 0 && hash(x / 2, y / 2) >= k {
-                *p = fill;
+        for p in &mut cv.buf[row + r.x as usize..row + r.right().max(r.x) as usize] {
+            if *p >> 24 != 0 {
+                *p = mix(*p, fill);
             }
         }
     }
@@ -1866,10 +1674,9 @@ pub fn cell_rect(x0: i32, y0: i32, cell: i32, gap: i32, t: &ITile) -> R {
 /// плитка в прямоугольнике r; live = false — в редакторе (без своих кнопок)
 pub fn draw_tile(ui: &mut Ui, st: &State, tile: &ITile, r: R, live: bool) {
     let t = ui.t;
-    ui.cv
-        .pxbox(r, &BoxStyle::new(t.surface, t.border).bevel(true));
+    blob(ui, r, RAD, t.surface);
     let n0 = ui.zones.len();
-    let b = r.inset(8);
+    let b = r.inset(12);
     // щелчок по плитке (мимо её кнопок) — большой вид
     if live {
         if let Some(k) = BIG.iter().find(|k| **k == tile.kind) {
@@ -1900,11 +1707,10 @@ fn music(ui: &mut Ui, st: &State, b: R, tile: &ITile) {
     let art = st.art.get(&m.art).cloned().flatten();
     let cover = |ui: &mut Ui, a: R| match &art {
         Some(img) => {
-            ui.cv.image_scaled(img, a, 1.0);
-            ui.cv.outline(a, t.border, 1);
+            crate::barpop::picture(ui, a, 14, |ui| ui.cv.image_scaled(img, a, 1.0));
         }
         None => {
-            ui.cv.pxbox(a, &BoxStyle::new(t.code_bg, t.border));
+            blob(ui, a, 14, t.code_bg);
             ui.cv.icon_in("music", a, (a.w / 24).clamp(2, 5), t.dim);
         }
     };
@@ -2099,13 +1905,7 @@ fn calendar(ui: &mut Ui, b: R, tile: &ITile) {
         let off = i - wd;
         let d = crate::clock::local_tm(crate::clock::unix_now() as i64 + off as i64 * 86_400).day;
         let today = off == 0;
-        ui.cv.pxbox(
-            r,
-            &BoxStyle::new(
-                if today { t.red } else { t.code_bg },
-                if today { t.ember } else { t.border },
-            ),
-        );
+        blob(ui, r, r.w.min(r.h) / 2, if today { t.red } else { t.code_bg });
         ui.text_center(
             PX,
             r,
@@ -2149,7 +1949,8 @@ fn month(ui: &mut Ui, b: R, tm: crate::clock::Tm) {
         let r = R::new(b.x + (k % 7) * cw, top + 20 + (k / 7) * ch, cw, ch);
         let today = d as u32 == tm.day;
         if today {
-            ui.cv.fill(r.inset(1), t.red);
+            let d = r.w.min(r.h);
+            blob(ui, R::new(r.x + (r.w - d) / 2, r.cy() - d / 2, d, d), d / 2, t.red);
         }
         ui.text_center(
             PX,
@@ -2289,8 +2090,8 @@ fn load(ui: &mut Ui, st: &State, b: R, tile: &ITile) {
             cw,
             ch - dy,
         );
-        let col = if *hot { t.ember } else { t.red };
-        let tc = if *hot { t.ember } else { t.text };
+        let col = if *hot { t.alert } else { t.red };
+        let tc = if *hot { t.alert } else { t.text };
         ui.text_in(PX, R::new(cell.x, cell.y, cell.w, 18), label, t.text_faint);
         let gy = if big {
             ui.text_in(PX24, R::new(cell.x, cell.y + 18, cell.w, 26), txt, tc);
@@ -2355,12 +2156,14 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
                 ui.zone(R::new(b.x - 2, y, 20, rh), Act::VolMute, Cur::Pointer);
             }
             let bar = R::new(b.x + 22, y, b.w - 22, rh);
-            ui.cv.pxbox(bar, &BoxStyle::new(t.code_bg, t.border));
-            let inner = bar.inset(2);
-            let fw = (inner.w as f32 * v.clamp(0.0, 1.0)).round() as i32 / 2 * 2;
+            blob(ui, bar, rh / 2, t.code_bg);
+            let inner = bar;
+            let fw = (inner.w as f32 * v.clamp(0.0, 1.0)).round() as i32;
             let fillc = if off { t.text_faint } else { t.red };
             let filled = R::new(inner.x, inner.y, fw, inner.h);
-            ui.cv.fill(filled, fillc);
+            ui.cv.push_clip(filled);
+            blob(ui, bar, rh / 2, fillc);
+            ui.cv.pop_clip();
             if held == Some(bright) {
                 let txt = format!("{}", (v * 100.0).round());
                 ui.cv
@@ -2381,12 +2184,11 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
     for (i, (icon, v, off, _, act)) in list.into_iter().enumerate() {
         let x = x0 + i as i32 * (cw + 10);
         let r = R::new(x, b.y, cw, b.h - 22);
-        ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, t.border));
-        let fh = ((r.h - 4) as f32 * v.clamp(0.0, 1.0)).round() as i32 / 2 * 2;
-        ui.cv.fill(
-            R::new(r.x + 2, r.bottom() - 2 - fh, r.w - 4, fh),
-            if off { t.text_faint } else { t.red },
-        );
+        blob(ui, r, cw / 2, t.code_bg);
+        let fh = (r.h as f32 * v.clamp(0.0, 1.0)).round() as i32;
+        ui.cv.push_clip(R::new(r.x, r.bottom() - fh, r.w, fh));
+        blob(ui, r, cw / 2, if off { t.text_faint } else { t.red });
+        ui.cv.pop_clip();
         ui.zone(r, act, Cur::Pointer);
         ui.cv.icon(
             icon,
@@ -2476,6 +2278,7 @@ fn stars(s: &str) -> String {
 }
 
 fn power(ui: &mut Ui, b: R) {
+    let t = ui.t;
     // три кнопки, пока каждая не уже 28 px; теснее — только выключение
     let items: &[(&str, &str)] = if b.w >= 3 * 28 + 12 {
         &[("lock", "lock"), ("moon", "sleep"), ("power", "poweroff")]
@@ -2488,24 +2291,10 @@ fn power(ui: &mut Ui, b: R) {
     let x0 = b.x + (b.w - (n * bw + (n - 1) * 6)) / 2;
     for (i, (icon, act)) in items.iter().enumerate() {
         let r = R::new(x0 + i as i32 * (bw + 6), b.y + (b.h - bh) / 2, bw, bh);
-        let tone = if *act == "poweroff" {
-            Tone::Danger
-        } else {
-            Tone::Plain
-        };
-        ui.button(
-            r,
-            "",
-            icon,
-            tone,
-            false,
-            true,
-            if *act == "poweroff" {
-                Act::Power
-            } else {
-                Act::ISys(act)
-            },
-        );
+        let off = *act == "poweroff";
+        blob(ui, r, bh / 2, if ui.hover(r) { t.surface_hi } else { t.code_bg });
+        crate::ctlpanel::icon_mid(ui, r, icon, 20, if off { t.alert } else { t.text_hi });
+        ui.zone(r, if off { Act::Power } else { Act::ISys(act) }, Cur::Pointer);
     }
 }
 
@@ -2660,7 +2449,7 @@ impl App {
                     back: false,
                 });
                 self.st.island.fan_view = false;
-                self.st.island.notif_skip = 0;
+                self.st.notif_scroll = 0;
                 // большой плеер без плитки музыки — захвату звука тоже есть для кого работать
                 self.viz_sync();
                 match *k {
@@ -3080,5 +2869,64 @@ mod tests {
         let mut gap = vec![t("music", 0, 0, 2, 1), t("clock", 0, 2, 1, 1)];
         compact(&mut gap);
         assert_eq!(gap[1].y, 1);
+    }
+
+    #[test]
+    fn plate_grows_smoothly_and_looks_right() {
+        let mut f = crate::font::Fonts::new();
+        for (light, hang) in [(false, true), (true, false)] {
+            let mut st = State::new(Settings::default(), Default::default());
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            st.set.island_hang = hang;
+            st.media.title = "Everything In Its Right Place".into();
+            st.media.artist = "Radiohead".into();
+            (st.sys.cpu, st.sys.mem, st.sys.temp) = (0.42, 0.6, 61.0);
+            let (w, h) = panel_size(&st);
+            let mut icons = crate::icons::Icons::new("hicolor");
+            let mut frame = |st: &State, name: &str, bar: bool| {
+                let mut px = vec![0u32; (w * h) as usize];
+                let mut ui = Ui {cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut icons, t: st.t,
+                    zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr};
+                if bar { draw_bar(&mut ui, st, "", w, H); } else { draw_panel(&mut ui, st, "", w, h); }
+                let anim = ui.anim;
+                drop(ui);
+                if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                    let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                        let p = px[(y as i32 * w + x as i32) as usize];
+                        image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                    });
+                    img.save(format!("{dir}/island-{name}-{light}.png")).unwrap();
+                }
+                (px.iter().filter(|p| **p >> 24 > 0).count(), anim)
+            };
+            let shut = frame(&st, "bar", true).0;
+            let mut last = shut;
+            for (ms, name) in [(60, "grow"), (160, "mid"), (600, "open")] {
+                st.island.open_at = Some(Instant::now() - Duration::from_millis(ms));
+                let (n, anim) = frame(&st, name, false);
+                assert!(n > last, "{name}: плашка растёт");
+                assert_eq!(anim, name != "open", "{name}");
+                last = n;
+            }
+            st.island.closing = Some(Instant::now() - Duration::from_secs(1));
+            // свернулась до полосы бара
+            let n = frame(&st, "shut", false).0;
+            assert!((n as i32 - shut as i32).abs() < 40, "{n} {shut}");
+            st.island.closing = None;
+            st.island.big = Some(Big { kind: "music", at: Instant::now() - Duration::from_secs(2), back: false });
+            frame(&st, "music", false);
+            st.island.big = Some(Big { kind: "load", at: Instant::now() - Duration::from_secs(2), back: false });
+            frame(&st, "load", false);
+            (st.fan.present, st.fan.level, st.fan.cpu, st.fan.rpm) = (true, "3".into(), Some(62.0), Some(3100));
+            for i in 0..200 {
+                st.fan.h_temp.push(55.0 + (i as f32 / 20.0).sin() * 8.0);
+                st.fan.h_level.push((2 + i / 80) as f32);
+            }
+            st.island.fan_view = true;
+            frame(&st, "fan", false);
+            st.island.big = Some(Big { kind: "notifs", at: Instant::now() - Duration::from_secs(2), back: false });
+            st.notifs.history.push(crate::notif::fake_note(Instant::now()));
+            frame(&st, "notifs", false);
+        }
     }
 }

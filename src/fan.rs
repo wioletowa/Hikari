@@ -6,7 +6,8 @@
 
 use crate::app::State;
 use crate::font::PX;
-use crate::gfx::{BoxStyle, C, R};
+use crate::ctlpanel::blob;
+use crate::gfx::{C, R};
 use crate::sys::Series;
 use crate::ui::{Act, Cur, Ui};
 use std::fs;
@@ -30,8 +31,6 @@ const RPM_FULL: u32 = 5000;
 /// выше — не обороты, а сбой датчика
 const RPM_SANE: u32 = 9000;
 
-/// всплывашка: шкала слева на всю высоту, график справа, CPU / GPU / FAN под ним
-pub const SIZE: (i32, i32) = (440, 250);
 const SLIDER_W: i32 = 58;
 const STATS_H: i32 = 42;
 /// подписи температур справа от графика
@@ -322,30 +321,23 @@ pub fn cell_at(y: f64, h: i32) -> usize {
         .map_or(AUTO, |(i, _)| i)
 }
 
-/// пиксельный ползунок снизу вверх, клетками, как громкость и микрофон: горит всё до выбранной.
+/// ползунок снизу вверх по ступеням, как громкость и микрофон: горит всё до выбранной.
 /// На кривой горит C, а уровень, который сейчас держит демон, — бледнее
 fn slider(ui: &mut Ui, f: &Fan, r: R) {
     let t = ui.t;
     let track = R::new(r.x + 8, r.y + 8, r.w - 16, r.h - 16);
     let hov = ui.hover(track);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(t.surface, if hov { t.red } else { t.border }).bevel(true),
-    );
+    blob(ui, r, 16, t.code_bg);
     let sel = f.cell();
-    let lit = if hov { t.ember } else { t.red };
-    let empty = if hov {
-        t.surface_hi
-    } else {
-        t.surface.lerp(t.border, 0.3)
-    };
+    let lit = t.red;
+    let empty = if hov { t.dim } else { t.surface_hi };
     let real = f.level_num().map_or(0, |l| l as usize + 2);
     for (i, (top, ch)) in rows(track.h).iter().enumerate() {
         let row = R::new(track.x, track.y + top, track.w, *ch);
         let off = i == CURVE && !f.daemon;
         let on = if sel == CURVE { i == CURVE } else { i <= sel };
         let c = if f.critical && on {
-            t.ember
+            t.alert
         } else if on {
             lit
         } else if sel == CURVE && (AUTO + 1..=real).contains(&i) {
@@ -363,51 +355,40 @@ fn slider(ui: &mut Ui, f: &Fan, r: R) {
             t.text_faint
         };
         ui.text_in(PX, R::new(row.x, row.y, 12, row.h), NAMES[i], tc);
-        ui.cv.fill(R::new(row.x + 16, row.y, row.w - 16, row.h), c);
+        blob(ui, R::new(row.x + 16, row.y, row.w - 16, row.h), (row.h / 2).min(6), c);
     }
     ui.zone(track, Act::FanLevel, Cur::Pointer);
 }
 
 // ── график ──────────────────────────────────────────────────────────────────
 
-/// линия по точкам 0..1 (старые слева) клетками по 2 px; отрицательные — пропуск
+/// линия по точкам 0..1 (старые слева); отрицательные — пропуск
 fn line(ui: &mut Ui, r: R, pts: &[f32], c: C) {
-    let n = pts.len();
-    if n < 2 {
-        return;
-    }
-    let step = r.w as f32 / (n - 1) as f32;
-    let y_of = |v: f32| r.bottom() - 1 - ((v.clamp(0.0, 1.0) * (r.h - 2) as f32).round() as i32);
-    let mut prev: Option<i32> = None;
-    for (i, v) in pts.iter().enumerate() {
-        if *v < 0.0 {
-            prev = None;
-            continue;
+    let step = r.w as f32 / (pts.len().max(2) - 1) as f32;
+    let at = |i: usize| (r.x as f32 + i as f32 * step, r.bottom() as f32 - 1.5 - pts[i].clamp(0.0, 1.0) * (r.h - 3) as f32);
+    let mut from = 0;
+    while from < pts.len() {
+        // ровные куски — одной чертой: точек сотни
+        let mut to = from + 1;
+        while to + 1 < pts.len() && pts[to + 1] == pts[from] && pts[to] == pts[from] {
+            to += 1;
         }
-        let x = r.x + (i as f32 * step).round() as i32;
-        let w = ((i + 1) as f32 * step).round() as i32 - (i as f32 * step).round() as i32;
-        let y = y_of(*v);
-        ui.cv.fill(R::new(x, y - 1, w.max(2), 2), c);
-        if let Some(py) = prev {
-            let (a, b) = (py.min(y), py.max(y));
-            ui.cv.fill(R::new(x, a - 1, 2, b - a + 2), c);
+        if to < pts.len() && pts[from] >= 0.0 && pts[to] >= 0.0 {
+            crate::smooth::line(ui, at(from), at(to), 2.0, c);
         }
-        prev = Some(y);
+        from = to;
     }
 }
 
 fn graph(ui: &mut Ui, f: &Fan, r: R) {
     let t = ui.t;
-    ui.cv.pxbox(r, &BoxStyle::new(t.surface, t.border));
-    let g = R::new(r.x + 6, r.y + 6, r.w - 12, r.h - 12);
-    // сетка: строка на уровень редкими точками; она же — температура через 10°, подписи справа
+    blob(ui, r, 16, t.code_bg);
+    let g = R::new(r.x + 10, r.y + 10, r.w - 20, r.h - 20);
+    // сетка: строка на два уровня бледной чертой; она же — температура через 10°, подписи справа
     for l in 0..=8 {
         let y = g.bottom() - 1 - l * (g.h - 2) / 8;
-        for x in (g.x..g.right()).step_by(6) {
-            ui.cv.fill(R::new(x, y, 1, 1), t.border);
-        }
         if l % 2 == 0 {
-            ui.cv.fill(R::new(r.right(), y, 3, 1), t.border);
+            ui.cv.fill(R::new(g.x, y, g.w, 1), t.border.fade(0.5));
             ui.text_right(
                 PX,
                 R::new(r.right() + 4, y - 9, AXIS_W - 4, 18),
@@ -468,7 +449,7 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
             PX,
             R::new(c.x, y + 18, cw, 20),
             val,
-            if *hot { t.ember } else { t.text },
+            if *hot { t.alert } else { t.text },
         );
     }
 }

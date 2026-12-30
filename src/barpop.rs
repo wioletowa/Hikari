@@ -16,6 +16,8 @@ pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat",
 
 const W: i32 = 396;
 const PAD: i32 = 20;
+/// ширина списка уведомлений рядом с календарём
+pub const LIST_W: i32 = W - 2 * PAD;
 const GAP: i32 = 12;
 const HEAD: i32 = 48;
 const FOOT: i32 = 44;

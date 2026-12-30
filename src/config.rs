@@ -597,19 +597,8 @@ pub struct Settings {
     /// встроенный лаунчер (launcher.rs, крейт launch/): секции провайдеров как в config.toml
     /// dart — apps, shell, power, calc, convert, translate, launch — только в JSON
     pub launcher: serde_json::Value,
-    /// плитки панели управления (control::TILES), от 1 до 6
-    pub control_tiles: Vec<String>,
     /// плитки новой панели управления по порядку, «ключ:ШxВ» (ctlpanel::KINDS)
     pub ctl_tiles: Vec<String>,
-    /// страницы ленты панели управления (control::TABS без «control» — она есть всегда)
-    pub control_pages: Vec<String>,
-    /// ползунки внизу панели: vol | bright | mic, по порядку
-    pub control_sliders: Vec<String>,
-    /// главная страница панели: секунды, дата, аптайм, кнопка «кофеин»
-    pub control_seconds: bool,
-    pub control_date: bool,
-    pub control_uptime: bool,
-    pub control_coffee: bool,
     pub dock_trash: bool,
     pub dock_pins: Vec<String>,
 
@@ -1044,18 +1033,7 @@ impl Default for Settings {
             dock_launcher: true,
             launcher_cmd: String::new(),
             launcher: serde_json::json!({}),
-            control_pages: ["net", "bt", "media", "sys", "weather", "cal", "calc", "clock", crate::screen_time_ui::KIND]
-                .map(String::from)
-                .to_vec(),
-            control_sliders: vec!["vol".into(), "bright".into()],
-            control_seconds: false,
-            control_date: true,
-            control_uptime: false,
-            control_coffee: true,
             ctl_tiles: crate::ctlpanel::default_tiles(),
-            control_tiles: ["wifi", "bt", "dnd", "night", "theme"]
-                .map(String::from)
-                .to_vec(),
             dock_trash: true,
             font_shell: String::new(),
             font_size: crate::font::PX.px,
@@ -1297,20 +1275,6 @@ impl Settings {
         if crate::ctlpanel::parse(&self.ctl_tiles).is_empty() {
             self.ctl_tiles = crate::ctlpanel::default_tiles();
         }
-        self.control_tiles
-            .retain(|k| crate::control::TILES.iter().any(|t| t.0 == k));
-        self.control_tiles.dedup();
-        self.control_tiles.truncate(crate::control::MAX_TILES);
-        if self.control_tiles.is_empty() {
-            self.control_tiles.push("dnd".into());
-        }
-        // страницы — только известные, без «control» (главная есть всегда)
-        self.control_pages
-            .retain(|k| k != "control" && crate::control::TABS.iter().any(|t| t.0 == k));
-        self.control_pages.dedup();
-        self.control_sliders
-            .retain(|k| crate::control::SLIDERS.iter().any(|t| t.0 == k));
-        self.control_sliders.dedup();
         if !crate::wall::FADES.iter().any(|f| f.0 == self.wall_fade) {
             self.wall_fade = "fade".into();
         }
@@ -1586,11 +1550,6 @@ impl Settings {
         } else {
             &self.gpu_style
         }
-    }
-
-    /// плеер виден и без всплывашки звука: модуль `media` в баре или виджет музыки
-    pub fn media_placed(&self) -> bool {
-        self.on_bar("media") || self.widgets.iter().any(|w| w.on && w.kind == "media")
     }
 
     /// на столе есть визуализатор: он слушает любой звук, а не только плеер

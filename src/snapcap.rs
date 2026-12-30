@@ -80,13 +80,7 @@ fn to_img(
 }
 
 impl App {
-    pub(crate) fn capture_allowed(&mut self) -> bool {
-        let private = self.st.wifi_qr_sensitive() || self.st.qr_frames.active();
-        self.wifi_qr_clear();
-        if private {
-            self.toast_note(crate::i18n::select("QR скрыт", "QR hidden"), crate::i18n::select("повтори снимок после обновления экрана", "retry after the screen refreshes"));
-            return false;
-        }
+    pub(crate) fn capture_allowed(&self) -> bool {
         !self.st.locked && self.st.record.is_none() && self.st.snap.is_none()
             && !self.st.snap_wait && self.snap_pending.is_none()
             && std::sync::Arc::strong_count(&self.st.window_capture) == 1

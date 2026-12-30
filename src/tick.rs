@@ -281,7 +281,6 @@ impl App {
                 }
                 self.dirty(&SKind::Popup);
             }
-            self.wifi_qr_sync();
             // мощность и время меняются каждую секунду
             if crate::quick::battery_open(&self.st) {
                 self.dirty(&SKind::Popup);

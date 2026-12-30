@@ -2,8 +2,7 @@
 mod series;
 
 use crate::app::{App, Msg, SKind};
-use crate::font::PX;
-use crate::gfx::{C, R};
+use crate::gfx::R;
 use crate::ui::Ui;
 use futures_lite::future;
 use series::{Battery, History, Mode, DAY};
@@ -14,7 +13,6 @@ use zbus::{
     zvariant::{OwnedObjectPath, OwnedValue},
 };
 
-pub const HEIGHT: i32 = 151;
 const BUS: &str = "org.freedesktop.UPower";
 const PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
@@ -85,7 +83,7 @@ async fn query(now: u32) -> zbus::Result<Option<History>> {
             points: series::clean(rows, now),
         });
     }
-    Ok(series::combine(now, batteries))
+    Ok(series::combine(batteries))
 }
 
 fn now() -> u32 {
@@ -160,107 +158,6 @@ impl App {
             self.start_battery_history();
         }
         self.dirty(&SKind::Popup);
-    }
-}
-
-fn color(ui: &Ui, mode: Mode) -> C {
-    match mode {
-        Mode::Charge => ui.t.ok,
-        Mode::Discharge => ui.t.red,
-        Mode::Idle => ui.t.text_dim,
-        Mode::Mixed => ui.t.warn,
-    }
-}
-
-fn stroke(ui: &mut Ui, mut a: (i32, i32), b: (i32, i32), col: C) {
-    let dx = (b.0 - a.0).abs();
-    let dy = -(b.1 - a.1).abs();
-    let sx = (b.0 - a.0).signum();
-    let sy = (b.1 - a.1).signum();
-    let mut err = dx + dy;
-    loop {
-        ui.cv.fill(R::new(a.0, a.1, 2, 2), col);
-        if a == b {
-            break;
-        }
-        let e = 2 * err;
-        if e >= dy {
-            err += dy;
-            a.0 += sx;
-        }
-        if e <= dx {
-            err += dx;
-            a.1 += sy;
-        }
-    }
-}
-
-pub fn draw(ui: &mut Ui, r: R, s: &State) {
-    let t = ui.t;
-    let faded = t.text_dim;
-    ui.text_in(PX, R::new(r.x, r.y, r.w, 20), "заряд за 24 часа", t.text);
-    let plot = R::new(r.x + 45, r.y + 24, (r.w - 47).max(4), 81);
-    ui.cv.fill(plot, t.surface_hi);
-    for (i, label) in ["100%", "50%", "0%"].iter().enumerate() {
-        let y = plot.y + i as i32 * (plot.h - 1) / 2;
-        ui.cv.fill(R::new(plot.x, y, plot.w, 1), t.border);
-        ui.text_right(PX, R::new(r.x, y - 8, 39, 16), label, faded);
-    }
-    let scale = R::new(plot.x, plot.bottom() + 3, plot.w, 16);
-    ui.text_in(PX, scale, "−24 ч", faded);
-    ui.text_center(PX, scale, "−12 ч", faded);
-    ui.text_right(PX, scale, "сейчас", faded);
-
-    let history = match &s.view {
-        View::Available(history) => history,
-        other => {
-            let note = match other {
-                View::Loading => "читаю историю…",
-                View::Unavailable => "UPower недоступен",
-                _ => "нет истории за сутки",
-            };
-            ui.text_center(PX, plot, note, faded);
-            return;
-        }
-    };
-    if history.batteries > 1 {
-        ui.text_right(PX, R::new(r.x, r.y, r.w, 20), "оценка общего заряда", faded);
-    }
-    let xy = |p: &series::Point| {
-        let dt = DAY - history.now.saturating_sub(p.at).min(DAY);
-        let x = plot.x + (dt as f64 / DAY as f64 * (plot.w - 2) as f64).round() as i32;
-        let y = plot.y + ((1.0 - p.pct / 100.0) * (plot.h - 2) as f64).round() as i32;
-        (x, y)
-    };
-    for pair in history.points.windows(2) {
-        if !pair[1].break_before {
-            stroke(ui, xy(&pair[0]), xy(&pair[1]), color(ui, pair[0].mode));
-        }
-    }
-    for p in &history.points {
-        let (x, y) = xy(p);
-        ui.cv.fill(R::new(x, y, 2, 2), color(ui, p.mode));
-    }
-    let mut x = plot.x;
-    for (mode, label) in [
-        (Mode::Charge, "заряд"),
-        (Mode::Discharge, "разряд"),
-        (Mode::Idle, "пауза"),
-        (Mode::Mixed, "смеш."),
-    ] {
-        if mode == Mode::Mixed && history.batteries == 1 {
-            continue;
-        }
-        let col = color(ui, mode);
-        let y = plot.bottom() + 24;
-        ui.cv.fill(R::new(x, y + 6, 6, 3), col);
-        x +=
-            10 + ui.text_in(
-                PX,
-                R::new(x + 10, y, (plot.right() - x - 10).max(0), 16),
-                label,
-                faded,
-            ) + 10;
     }
 }
 
@@ -364,5 +261,5 @@ pub(crate) fn demo() -> State {
         .filter(|r| !(now - 9 * 3600..now - 6 * 3600).contains(&r.0))
         .collect();
     let points = series::clean(rows, now);
-    State { view: View::Available(History { now, batteries: 1, points }), ..Default::default() }
+    State { view: View::Available(History { points }), ..Default::default() }
 }

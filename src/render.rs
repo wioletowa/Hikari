@@ -568,13 +568,10 @@ impl App {
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
                 SKind::RecordFrame(paint) => ui.cv.clear(paint.color(st)),
             }
-            // QR содержит секрет: не сохраняем его в снимке анимации закрытия.
-            let sensitive = s.kind == SKind::Popup && st.wifi_qr_sensitive();
             // готовый кадр панели — для анимации закрытия (без проявления: оно наложится заново)
             let stable_record_bar = st.record.is_some() && s.kind == SKind::Bar;
             let keep = !s.closing
                 && !stable_record_bar
-                && !sensitive
                 && st.animations()
                 && st.set.anim_close
                 && finished
@@ -588,7 +585,7 @@ impl App {
                         | SKind::Dock
                         | SKind::Bar
                 );
-            if !matches!(s.kind, SKind::Wall | SKind::WallObj) && !sensitive && snap.is_none() {
+            if !matches!(s.kind, SKind::Wall | SKind::WallObj) && snap.is_none() {
                 crate::debug::overlay(&mut ui, paint_started);
             }
             if keep {
@@ -605,7 +602,7 @@ impl App {
                     }
                 }
             }
-            if !s.closing && (stable_record_bar || sensitive || !st.set.anim_close || !st.animations()) {
+            if !s.closing && (stable_record_bar || !st.set.anim_close || !st.animations()) {
                 s.last = None;
             }
             let replay = snap.is_some();
@@ -780,13 +777,6 @@ impl App {
             if ready {
                 s.pending_margin = None;
                 s.pending_at = None;
-            }
-        }
-        if s.kind == SKind::Popup {
-            if self.st.wifi_qr_sensitive() {
-                self.st.qr_frames.private(id);
-            } else if let Some(fence) = self.st.qr_frames.clean(id) {
-                surf.frame(&self.qh, fence);
             }
         }
         s.layer.commit();

@@ -1,102 +1,6 @@
-// Страницы панели управления: столбик вкладок (сеть, bluetooth, музыка, система, погода, календарь,
-// калькулятор, часы), окно у всех одного размера; модули бара открывают сразу свою. Главная страница
-// («control») — своя, в ctlpanel.rs.
+// Панель управления: плитки, ползунки и их действия. Рисует её ctlpanel.rs.
 
 use crate::app::{App, State};
-use crate::gfx::{BoxStyle, R};
-use crate::ui::{Act, Cur, Ui};
-
-/// вкладки панели: вид всплывашки, значок, подпись
-pub const TABS: &[(&str, &str, &str)] = &[
-    ("control", "grid", "панель"),
-    ("net", "wifi", "сеть"),
-    ("bt", "bt", "Bluetooth"),
-    ("media", "music", "музыка"),
-    ("sys", "cpu", "система"),
-    ("weather", "cloud", "погода"),
-    ("cal", "cal", "календарь"),
-    ("calc", "calc", "калькулятор"),
-    ("clock", "clock", "часы"),
-    (crate::screen_time_ui::KIND, "chart", "экранное время"),
-];
-/// содержимое любой вкладки — один размер окна на всю панель
-pub const TAB_SIZE: (i32, i32) = (660, 372);
-/// ширина столбика вкладок с отступом до содержимого
-pub const RAIL: i32 = 44;
-
-/// Страницы прежней панели отключены: код ждёт переделки под новую, а пока любая из них ведёт
-/// на главную
-pub const OLD_PAGES: bool = false;
-
-pub fn is_tab(kind: &str) -> bool {
-    TABS.iter().any(|t| t.0 == kind)
-}
-
-/// страницы ленты по настройкам: главная всегда первая, остальные — выбранные, в порядке TABS
-pub fn pages(set: &crate::config::Settings) -> Vec<&'static (&'static str, &'static str, &'static str)> {
-    TABS.iter()
-        .filter(|t| t.0 == "control" || set.control_pages.iter().any(|p| p == t.0))
-        .collect()
-}
-
-/// соседняя вкладка (колесо над столбиком)
-pub fn tab_step(set: &crate::config::Settings, kind: &str, up: bool) -> &'static str {
-    let v = pages(set);
-    let i = v.iter().position(|t| t.0 == kind).unwrap_or(0);
-    let n = v.len();
-    v[if up { (i + n - 1) % n } else { (i + 1) % n }].0
-}
-
-/// столбик вкладок: значки сверху вниз, открытая — на плашке акцента
-pub fn rail(ui: &mut Ui, set: &crate::config::Settings, kind: &str, r: R) {
-    let t = ui.t;
-    let tabs = pages(set);
-    let n = tabs.len() as i32;
-    // сверху вниз ровными клетками; мало страниц — не растягиваем на всю высоту
-    let cell = ((r.h - (n - 1) * 4) / n.max(1)).min(36);
-    let gap = if n > 1 {
-        ((r.h - n * cell) / (n - 1)).min(14)
-    } else {
-        0
-    };
-    for (i, (k, icon, _)) in tabs.into_iter().enumerate() {
-        let c = R::new(r.x, r.y + i as i32 * (cell + gap), r.w, cell);
-        let on = *k == kind;
-        let hov = ui.hover(c);
-        if on {
-            ui.cv.pxbox(c, &BoxStyle::new(t.red, t.ember).bevel(true));
-        } else if hov {
-            ui.cv.pxbox(c, &BoxStyle::new(t.surface_hi, t.border));
-        }
-        let fg = if on {
-            t.on_accent
-        } else if hov {
-            t.text_hi
-        } else {
-            t.text_dim
-        };
-        ui.cv
-            .icon(icon, c.x + (c.w - 14) / 2, c.y + (c.h - 14) / 2, 2, fg);
-        ui.zone(c, Act::CtlTab(k), Cur::Pointer);
-    }
-    ui.cv.fill(R::new(r.right() + 3, r.y, 1, r.h), t.border);
-}
-
-/// плитки: ключ, подпись, значок
-pub const TILES: &[(&str, &str, &str)] = &[
-    ("wifi", "Wi-Fi", "wifi"),
-    ("bt", "Bluetooth", "bt"),
-    ("dnd", "не беспокоить", "bellx"),
-    ("night", "ночной свет", "bulb"),
-    ("mic", "микрофон", "mic"),
-    ("theme", "светлая тема", "sun"),
-    ("mute", "звук", "speaker"),
-    ("lock", "заблокировать", "lock"),
-    ("power", "питание", "power"),
-];
-
-/// ползунки внизу панели: ключ, подпись
-pub const SLIDERS: &[(&str, &str)] = &[("vol", "звук"), ("bright", "яркость"), ("mic", "микрофон")];
 
 /// плитка включена (горит)
 pub(crate) fn on(st: &State, k: &str) -> bool {
@@ -131,9 +35,6 @@ pub(crate) fn uptime() -> String {
         crate::tf!("uptime {} ч {} мин", "uptime {} h {} min", h, m)
     }
 }
-
-/// плиток в полосе внизу: столько квадратов влезает по ширине вкладки
-pub const MAX_TILES: usize = 5;
 
 impl App {
     /// ползунок громкости: на экране сразу, системе — следом

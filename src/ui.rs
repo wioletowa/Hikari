@@ -194,25 +194,12 @@ pub enum Act {
     CtlSettings,
     CtlTile(String),
     CtlWall,
-    /// вкладка панели управления
-    CtlTab(&'static str),
     /// новая панель управления и правка её плиток
     Ctl(crate::ctlpanel::CtlAct),
-    ScreenTimeRange(usize),
     /// вкладка «экранное время»: открыть день, листать месяцы
     ScreenTimeDay(i32),
     ScreenTimeMonth(i32),
-    /// вкладка погоды без города: открыть настройки на нём
-    CtlWeatherSet,
-    /// калькулятор: кнопка, строка истории (её ответ — в выражение), очистить историю, колесо над ней
-    CalcKey(&'static str),
-    CalcHist(usize),
-    CalcClear,
-    CalcList,
-    /// щель в выражении: курсор ввода туда (сколько знаков за ним)
-    CalcCaret(usize),
     /// большой эквалайзер вкладки музыки: следующий стиль
-    CtlViz,
     /// рабочий стол: значок (имя в папке) и пустое место
     DeskItem(String),
     DeskBg,
@@ -221,13 +208,7 @@ pub enum Act {
     /// таймер: колесо над кольцом, запустить/пауза, сбросить
     /// список уведомлений во всплывашке календаря: колесо листает
     NotifList,
-    /// вкладка «часы»: кольцо таймера (колесо, тянуть, двойной щелчок — вписать), секундомер:
-    /// старт-пауза, круг-сброс
-    WatchTime,
-    SwGo,
-    SwLap,
     TimerGo(u32),
-    TimerReset(u32),
     /// настройки виджета-таймера: громкость сигнала (ползунок) и «прослушать»
     /// задачи (jobs.rs): щелчок по строке, к окну, стоп, папка скачанного, убрать
     /// законченное, очистить законченные, убрать таймер
@@ -278,14 +259,12 @@ pub enum Act {
     CalMonth(i32),
     /// календарь всплывашки: выбрать день (номер дня от 1970-01-01), повторно — снять
     CalDay(i64),
-    VolSlider,
     VolMute,
     Sink(String),
     /// разъём выхода (выход, разъём): колонки или наушники одной карты
     SinkPort(String, String),
     /// микрофон по умолчанию (всплывашка звука, #10)
     Source(String),
-    MicSlider,
     MicMute,
     AppVol(u32),
     AppMute(u32),
@@ -331,7 +310,6 @@ pub enum Act {
     Wifi(bool),
     WifiNet(String),
     WifiRescan,
-    WifiQr,
     NetEditor,
     BtPower(bool),
     BtDev(String),
@@ -341,7 +319,6 @@ pub enum Act {
     /// «подключать доверенные при включении Bluetooth»
     BtConnectOn,
     /// пустое место колонки устройств (true — «мои»): щелчок сворачивает, колесо листает
-    BtList(bool),
     BtForget(String),
     BtScan,
     BakRestore(String),
@@ -350,16 +327,13 @@ pub enum Act {
     BtManager,
     Dnd,
     NotifClear,
-    NotifClearApp(String),
     NotifDismissStack(String),
     NotifMuteApp(String),
     NotifStackOpen(String),
-    NotifStackMenu(String),
     NotifDel(u32),
     NotifAct(u32, String),
     NotifClick(u32),
     /// всплывашка звука: вкладка «звук»
-    SoundTab,
     SysMon,
     /// заголовок окна настроек: тянуть — окно едет
     MDrag,
@@ -409,8 +383,6 @@ impl Act {
                 | Act::CtlVol
                 | Act::CtlBright
                 | Act::FanLevel
-                | Act::VolSlider
-                | Act::MicSlider
                 | Act::AppVol(_)
                 | Act::Sound(crate::soundtab::SndAct::Vol(..) | crate::soundtab::SndAct::AppVol(..) | crate::soundtab::SndAct::EqBand(_))
                 | Act::MediaSeek
@@ -431,7 +403,6 @@ impl Act {
                 | Act::DeskItem(_)
                 | Act::DeskBg
                 | Act::DockItem(_)
-                | Act::WatchTime
                 | Act::LaunchDrag
         )
     }

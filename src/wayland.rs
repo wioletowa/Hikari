@@ -452,14 +452,6 @@ impl ProvidesRegistryState for App {
     registry_handlers![OutputState, SeatState];
 }
 
-impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, crate::wifiqr::Fence> for App {
-    fn event(app: &mut Self, _: &wayland_client::protocol::wl_callback::WlCallback,
-        _: wayland_client::protocol::wl_callback::Event, fence: &crate::wifiqr::Fence,
-        _: &Connection, _: &QueueHandle<Self>) {
-        app.st.qr_frames.ack(*fence);
-    }
-}
-
 impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, (u32, i32, i32)> for App {
     fn event(
         app: &mut Self,

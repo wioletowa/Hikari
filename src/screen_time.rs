@@ -52,7 +52,6 @@ pub(crate) struct ScreenTime {
     pub(crate) available: bool,
     pub(crate) active_input: bool,
     pub(crate) suspended: bool,
-    pub(crate) range_index: usize,
     /// вкладка настроек: открытый день (None — сегодня) и месяц календаря от нынешнего
     pub(crate) day: Option<i32>,
     pub(crate) month: i32,
@@ -324,6 +323,7 @@ impl ScreenTime {
         !old_dirty && self.dirty
     }
 
+    #[cfg(test)]
     pub fn view(&self, days: i32) -> View<'_> {
         self.view_at(
             days,
@@ -360,7 +360,6 @@ impl ScreenTime {
                 bars,
                 apps: vec![],
                 total: 0,
-                today,
             };
         }
         for (&day, items) in self.history.days.range(today - days + 1..=today) {
@@ -383,7 +382,6 @@ impl ScreenTime {
             bars,
             apps,
             total,
-            today,
         }
     }
 
@@ -431,7 +429,6 @@ pub(crate) struct View<'a> {
     pub bars: Vec<BTreeMap<&'a str, u64>>,
     pub apps: Vec<(&'a str, u64)>,
     pub total: u64,
-    pub today: i32,
 }
 
 const CONSENT: &[u8] = b"enabled-v1\n";
@@ -525,15 +522,6 @@ fn civil_day(y: i32, m: i32, d: i32) -> i32 {
     let year = y.rem_euclid(400);
     let shifted = if m > 2 { m - 3 } else { m + 9 };
     era * 146097 + year * 365 + year / 4 - year / 100 + (153 * shifted + 2) / 5 + d - 1
-}
-
-pub(crate) fn month_day(num: i32) -> (i32, i32) {
-    let n = num.rem_euclid(146097);
-    let y = (n - n / 1460 + n / 36524 - n / 146096) / 365;
-    let d = n - (365 * y + y / 4 - y / 100);
-    let m = (5 * d + 2) / 153;
-    let dom = d - (153 * m + 2) / 5 + 1;
-    (if m < 10 { m + 3 } else { m - 9 }, dom)
 }
 
 #[cfg(test)]
@@ -662,7 +650,6 @@ mod tests {
         h.prune(at.day + DAYS);
         assert_eq!(h.history.days.len(), 1);
         assert_eq!(h.view_at(30, at.day + 30).total, 877);
-        assert_eq!(month_day(civil_day(2024, 2, 29)), (2, 29));
     }
 
     #[test]

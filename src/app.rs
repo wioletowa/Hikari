@@ -247,7 +247,6 @@ pub enum Msg {
     Tray(dbus::TrayEv),
     TrayMenu(String, Vec<menu::MItem>),
     Net(net::NetState),
-    WifiQr(std::sync::Weak<()>, crate::wifiqr::Update),
     Record(std::sync::Weak<std::sync::atomic::AtomicU8>, crate::record::Update),
     RecordDirectory(Result<Option<String>, crate::record_opts::PickError>),
     RecordDrafts(Vec<crate::record_draft::Notice>),
@@ -569,8 +568,6 @@ pub struct State {
     /// куда тянут полосу позиции (доля трека); перемотка — когда отпустят
     pub seek: Option<f32>,
     pub net: net::NetState,
-    pub wifi_qr: Option<crate::wifiqr::Share>,
-    pub qr_frames: crate::wifiqr::Frames,
     pub window_capture: std::sync::Arc<()>,
     pub bt: net::BtState,
     /// итог последнего действия во вкладке «копии»
@@ -581,15 +578,10 @@ pub struct State {
     pub wifi_target: String,
     /// вкладка bluetooth: раскрытое устройство (путь BlueZ)
     pub bt_open: String,
-    /// вкладка bluetooth: прокрутка колонок (мои, рядом) в строках и докуда можно (с прошлого кадра)
-    pub bt_scroll: [i32; 2],
     /// уведомления в календаре: прокручено px, и сколько можно (из отрисовки)
     pub notif_settings_focus: u8,
     pub notif_scroll: i32,
     pub notif_scroll_max: std::cell::Cell<i32>,
-    pub bt_scroll_max: std::cell::Cell<[i32; 2]>,
-    /// сколько строк пропущено на деле: раскрытое у конца списка докручивается в кадре
-    pub bt_shown: std::cell::Cell<[i32; 2]>,
     /// вкладка «система»: топ процессов (опрашивается, пока она открыта)
     pub procs: crate::sys::Procs,
     /// рабочий стол (desk.rs)
@@ -597,11 +589,6 @@ pub struct State {
     pub shelf: crate::shelf::Shelf,
     /// виджеты-таймеры (timer.rs): состояние по id и когда крутили колесо (разгон шага)
     pub timers: HashMap<u32, crate::timer::Timer>,
-    /// вкладка калькулятора (calc.rs): выражение и история
-    pub calc: crate::calc::Calc,
-    /// вкладка «часы» (watch.rs): секундомер и ввод времени таймера
-    pub watch: crate::watch::Watch,
-    pub timer_wheel_at: HashMap<u32, Instant>,
     /// виджеты-заметки (notes.rs): текст файла, прокрутка, правка
     pub notes: HashMap<u32, crate::notes::Note>,
     /// о низком заряде уже сказали: 1 — на 10%, 2 — на 5%; сбрасывается на зарядке
@@ -632,8 +619,6 @@ pub struct State {
     pub lock_shake: Option<Instant>,
     /// когда заперли: уведомления с тех пор — на экране блокировки (без текста)
     pub lock_at: Option<Instant>,
-    /// спойлеры истории уведомлений: id → (открыт ли, с какой доли и когда сменилось)
-    pub spoilers: std::cell::RefCell<HashMap<u32, (bool, f32, Instant)>>,
     pub cal_month: i32,
     pub blink: bool,
     pub wall: Option<std::rc::Rc<crate::gfx::Img>>,
@@ -1065,8 +1050,6 @@ impl State {
             viz_held: Default::default(),
             seek: None,
             net: net::NetState::default(),
-            wifi_qr: None,
-            qr_frames: Default::default(),
             window_capture: Default::default(),
             bt: net::BtState::default(),
             bak_msg: String::new(),
@@ -1075,19 +1058,13 @@ impl State {
             wifi_pass: Field::default(),
             wifi_target: String::new(),
             bt_open: String::new(),
-            bt_scroll: [0, 0],
             notif_settings_focus: 0,
             notif_scroll: 0,
             notif_scroll_max: Default::default(),
-            bt_scroll_max: Default::default(),
-            bt_shown: Default::default(),
             procs: Default::default(),
             shelf: Default::default(),
             desk: Default::default(),
             timers: crate::timer::load(),
-            calc: crate::calc::Calc::load(),
-            watch: Default::default(),
-            timer_wheel_at: HashMap::new(),
             notes: HashMap::new(),
             bat_warn: 0,
             profiles: None,
@@ -1110,7 +1087,6 @@ impl State {
             lock_fails: 0,
             lock_shake: None,
             lock_at: None,
-            spoilers: Default::default(),
             cal_month: 0,
             blink: true,
             wall: None,
@@ -1840,10 +1816,6 @@ impl App {
                 self.kb_surf = None;
             }
             self.drop_press(id);
-        }
-        // Слой уже уничтожен; ждём, когда композитор обработает это, перед снимком.
-        if let Some(fence) = self.st.qr_frames.clean(id) {
-            self.conn.display().sync(&self.qh, fence);
         }
     }
 

@@ -173,11 +173,6 @@ impl App {
     pub fn open_popup(&mut self, kind: &'static str, out: &str, at: (i32, i32)) {
         // у вентилятора своего окошка больше нет: он в «системе»
         let kind = if kind == "fan" { "sys" } else { kind };
-        let kind = if crate::control::OLD_PAGES || !crate::control::is_tab(kind) || crate::barpop::has(kind) {
-            kind
-        } else {
-            "control"
-        };
         // Wallhaven — вкладка окна обоев
         if kind == "wallhaven" {
             if crate::features::WALLHAVEN {
@@ -217,20 +212,6 @@ impl App {
             self.st.ctl_anim = Default::default();
             self.st.note_list = Default::default();
             self.st.ctl_anim.opened = Some(std::time::Instant::now());
-        }
-        // страницы прежней панели менялись на месте; новые окошки — каждое своё: прежнее закрыть,
-        // это открыть
-        if crate::control::OLD_PAGES
-            && !same
-            && crate::control::is_tab(kind)
-            && self
-                .st
-                .popup
-                .as_ref()
-                .is_some_and(|p| crate::control::is_tab(p.kind) && p.out == out)
-        {
-            self.switch_tab(kind);
-            return;
         }
         // другая всплывашка вместо раскрытого островка: островок уходит сразу — сворачиваться
         // ему было бы нечем (одна всплывашка на шелл, его поверхность нарисовала бы чужую)
@@ -283,7 +264,7 @@ impl App {
             return;
         }
         self.popup_at = at;
-        let (layer, kb) = self.popup_layer(kind);
+        let (layer, kb) = self.popup_layer();
         self.mk_catcher_on(out, layer);
         // видимый край — в 6 px от бара (где бы он ни был); содержимое всплывашки внутри
         // поверхности опущено на высоту подъёма (12), поэтому сама поверхность — выше.
@@ -316,15 +297,9 @@ impl App {
         }
     }
 
-    /// слой и клавиатура всплывашки. Калькулятор зовут и хоткеем поверх игры или видео: слой выше
-    /// полноэкранных окон, и клавиатура сразу его — цифры без щелчка. Всплывашки поднятого бара
-    /// (peek.rs) — тоже поверх, но клавиатуру не забирают
-    fn popup_layer(&self, kind: &str) -> (Layer, KeyboardInteractivity) {
-        if kind == "calc" {
-            (Layer::Overlay, KeyboardInteractivity::Exclusive)
-        } else {
-            (self.bar_layer(), KeyboardInteractivity::OnDemand)
-        }
+    /// слой и клавиатура всплывашки: поднятого бара (peek.rs) — поверх полноэкранного окна
+    fn popup_layer(&self) -> (Layer, KeyboardInteractivity) {
+        (self.bar_layer(), KeyboardInteractivity::OnDemand)
     }
 
     /// всплывашка этого вида только что показана (или панель переключилась на эту вкладку)
@@ -364,49 +339,9 @@ impl App {
                 }
                 self.st.procs.sample()
             }
-            crate::screen_time_ui::KIND => {
-                self.screen_time_tick(std::time::Instant::now());
-            }
             _ => {}
         }
         self.viz_sync();
-    }
-
-    /// вкладка панели управления: окно то же, меняется только содержимое
-    pub fn switch_tab(&mut self, kind: &'static str) {
-        let Some(p) = self.st.popup.as_mut() else {
-            return;
-        };
-        if !crate::control::OLD_PAGES || p.kind == kind || !crate::control::is_tab(p.kind) {
-            return;
-        }
-        if kind == "control" || p.kind == "control" {
-            let out = p.out.clone();
-            let at = self.popup_at;
-            self.close_popup_now();
-            self.open_popup(kind, &out, at);
-            return;
-        }
-        p.kind = kind;
-        self.wifi_qr_clear();
-        // на калькуляторе клавиатура — его сразу, на остальных — по щелчку
-        let kb = if kind == "calc" {
-            KeyboardInteractivity::Exclusive
-        } else {
-            KeyboardInteractivity::OnDemand
-        };
-        for s in self
-            .surfs
-            .values_mut()
-            .filter(|s| s.kind == SKind::Popup && !s.closing)
-        {
-            s.layer.set_keyboard_interactivity(kb);
-            s.layer.commit();
-        }
-        self.st.drop = None;
-        self.st.field_focus = None;
-        self.popup_opened(kind);
-        self.dirty(&SKind::Popup);
     }
 
     pub fn resize_popup(&mut self) {
@@ -459,7 +394,6 @@ impl App {
 
     /// закрыть всплывашку сразу, без своего сворачивания островка
     pub fn close_popup_now(&mut self) {
-        self.wifi_qr_clear();
         self.st.island.closing = None;
         self.st.ctl_edit = None;
         if self.st.reply.list {

@@ -96,7 +96,6 @@ impl App {
                 }
                 self.game_sync();
                 self.flow_refresh();
-                self.wifi_qr_sync();
                 if !layout_only {
                     self.sync_dock();
                     // окна и столы видны только в баре и доке: виджеты и всплывашки их не рисуют,
@@ -238,13 +237,11 @@ impl App {
                     }
                 }
                 self.st.net = n;
-                self.wifi_qr_sync();
                 self.dirty(&SKind::Popup);
                 if tab {
                     self.dirty(&SKind::Settings);
                 }
             }
-            Msg::WifiQr(token, event) => self.wifi_qr_update(token, event),
             Msg::Bt(mut b) => {
                 // сигналы BlueZ не знают, что идёт сопряжение: его состояние держим до ответа
                 if !b.op {

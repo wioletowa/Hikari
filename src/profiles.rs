@@ -1,7 +1,7 @@
 // power-profiles-daemon и совместимые реализации (например, tuned-ppd).
 use crate::app::{App, Msg, SKind};
 use crate::gfx::R;
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::ui::{Act, Cur, Ui};
 use futures_lite::{future, stream, StreamExt};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -98,24 +98,6 @@ impl Profiles {
         &self.active
     }
 
-    pub fn draw(&self, ui: &mut Ui, r: R, busy: bool) {
-        let n = self.available.len() as i32;
-        for (i, &(id, label)) in self.available.iter().enumerate() {
-            let col = i as i32;
-            let x = r.x + col * (r.w + 6) / n;
-            let right = r.x + (col + 1) * (r.w + 6) / n - 6;
-            let active = self.active == id;
-            ui.button(
-                R::new(x, r.y, right - x, 28),
-                label,
-                "",
-                Tone::Plain,
-                active,
-                !busy,
-                Act::PowerProfile(id),
-            );
-        }
-    }
 }
 
 async fn proxy<'a>(
@@ -531,7 +513,7 @@ mod mains_tests {
     }
 
     #[test]
-    fn native_plug_and_panel_show_profiles_without_battery_controls() {
+    fn native_plug_opens_the_profiles() {
         use crate::gfx::{Canvas, C};
         let (w, h) = (370, 150);
         let mut pixels = vec![0xff171917; (w * h) as usize];
@@ -557,22 +539,6 @@ mod mains_tests {
         assert_eq!(bar_mains(&mut ui, w - 24, 32, false), 18);
         assert_eq!(ui.zones.len(), 1);
         assert_eq!(ui.zones[0].act, Act::Popup("bat"));
-        ui.frame(R::new(16, 43, 338, 94));
-        let p = Profiles {
-            available: MODES.to_vec(),
-            active: "balanced".into(),
-        };
-        crate::popups::mains_profiles(&mut ui, R::new(28, 54, 314, 75), &p, false);
-        let modes: Vec<&str> = ui
-            .zones
-            .iter()
-            .filter_map(|z| match z.act {
-                Act::PowerProfile(id) => Some(id),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(modes, ["power-saver", "balanced", "performance"]);
-        assert!(ui.zones.iter().all(|z| !matches!(z.act, Act::BatLimit(_))));
         drop(ui);
         assert!(pixels
             .chunks_exact(w as usize)

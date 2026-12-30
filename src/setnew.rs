@@ -1107,7 +1107,8 @@ fn anim(ui: &mut Ui, st: &State, b: R) {
             ),
         });
     }
-    card(ui, st, b.x, b.y, b.w, rows);
+    let y = card(ui, st, b.x, b.y, b.w, rows);
+    card(ui, st, b.x, y, b.w, vec![row("размытие под панелями", Kind::Toggle(s.blur_shell, Act::SBool("blur_shell")))]);
 }
 
 /// подпись над карточкой

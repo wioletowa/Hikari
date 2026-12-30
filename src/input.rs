@@ -571,7 +571,7 @@ impl App {
             Act::NotifClick(id) => {
                 let moved = p.moved;
                 let toast = matches!(self.surf_kind(sid), Some(SKind::Notifs(_)));
-                if moved && button == 0x110 && (toast || self.st.popup_is("cal")) {
+                if moved && button == 0x110 && (toast || crate::notelist::open(&self.st)) {
                     self.note_pull(id, toast, dx);
                 }
                 return;
@@ -636,13 +636,6 @@ impl App {
                 let f = (frac * seg as f32).ceil() / seg as f32;
                 self.slider_set(key, from + f * (to - from));
             }
-            Act::VolSlider => { self.st.flow_volume.manual_override(); audio::set_volume(frac as f64 * 1.0) },
-            Act::WatchTime => {
-                if p.moved {
-                    self.watch_drag(dy);
-                }
-                return;
-            }
             Act::IslVol => {
                 self.st.island.held = Some((false, Instant::now()));
                 self.ctl_volume(frac as f64);
@@ -653,7 +646,6 @@ impl App {
                 self.ctl_brightness(frac);
                 return;
             }
-            Act::MicSlider => audio::set_mic(frac as f64),
             Act::AppVol(i) => audio::set_stream(i, frac as f64),
             Act::Sound(a) => {
                 self.sound_drag(&a, frac as f64, vfrac);
@@ -806,13 +798,6 @@ impl App {
             Act::IslTile(_) | Act::IslSize(_) | Act::IslNew(_) | Act::IslMod(_)
         ) {
             self.island_drop();
-        }
-        if p.act == Act::WatchTime {
-            self.st.watch.drag_from = None;
-            // протянули — это не щелчок: двойной не считать
-            if p.moved {
-                self.st.watch.click_at = None;
-            }
         }
         if let (Act::MediaSeek, Some(f)) = (&p.act, self.st.seek.take()) {
             // одна перемотка на отпускание, а не процесс playerctl на каждое движение

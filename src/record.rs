@@ -354,7 +354,6 @@ impl App {
         let Some(cap) = geometry else {
             return;
         };
-        self.wifi_qr_clear();
         self.close_popup_now();
         // Оверлей доживает до первого кадра рамки (record_handoff) и больше не принимает команд.
         if let Some(sn) = self.st.snap.as_mut() {

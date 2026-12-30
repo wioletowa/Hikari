@@ -4,6 +4,7 @@ use crate::config::Widget;
 use crate::ctlpanel::blob;
 use crate::font::PX;
 use crate::gfx::{BoxStyle, R};
+use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Tone, Ui};
 use crate::widgets::{
     color, kind_icon, name_of, widget_color, ANIMS, CLOCK_STYLES, COLORS, KINDS,
@@ -356,7 +357,7 @@ pub(crate) fn focusable(a: &Act) -> bool {
 
 fn row_h(r: &Row, _w: &Widget) -> i32 {
     match r {
-        Row::Head => 42,
+        Row::Head => 56,
         Row::Sec(_) => 28,
         Row::StyleLink => 82,
         Row::Plates => 72,
@@ -411,44 +412,50 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
     let w = st.set.widgets.iter().find(|w| w.id == id)?.clone();
     let fr = R::new(0, 0, sw - 4, sh - 8);
     ui.cv
-        .pxbox(fr, &BoxStyle::new(t.panel, t.border).shadow(4));
+        .pxbox(fr, &BoxStyle::new(t.glass_bg(), CLEAR).shadow(4).radius(32));
     ui.zone(fr, Act::Block, Cur::Default);
     let set = |k: &'static str, v: &'static str| Act::WSet(id, k, v);
     let x0 = PAD;
-    let cx = x0 + LW - CW;
+    // управление в строке — с полем от её края
+    let cx = x0 + LW - CW - 10;
+    let tx = x0 + 16;
     let mut y = 0;
     let menu = st.menu.as_ref()?;
-    for row in layout(&w, st.set.widget_contrast, menu.nav, menu.widget_fonts.options.len()) {
-        let h = row_h(&row, &w);
-        match &row {
+    let all = layout(&w, st.set.widget_contrast, menu.nav, menu.widget_fonts.options.len());
+    for (at, row) in all.iter().enumerate() {
+        let h = row_h(row, &w);
+        // соседние строки — одна карточка: скруглены первая и последняя
+        if carded(row) {
+            let edge = |i: Option<usize>| !i.and_then(|i| all.get(i)).is_some_and(carded);
+            let (first, last) = (edge(at.checked_sub(1)), edge(Some(at + 1)));
+            let b = R::new(x0, y + if first { 2 } else { 0 }, LW, h - 2 - if first { 2 } else { 0 });
+            let link = matches!(row, Row::InkLink(..) | Row::FontLink | Row::FontOption(_) | Row::ChoiceLink(..) | Row::PlateMore | Row::PlateLink | Row::Opt(..) | Row::Face(_) | Row::Switch(..));
+            crate::setnew::plate(ui, b, first, last, if link && ui.hover(b) { t.surface_hi } else { t.surface });
+        }
+        match row {
             Row::Head => {
                 let nav = st.menu.as_ref()?.nav;
                 let title = match nav.page {
                     Page::Faces => "циферблат", Page::Ink(_) => "цвет", Page::Font => "шрифт",
                     Page::Choice(key)=>choices(key).0, _ => name_of(KINDS,&w.kind),
                 };
-                // шапка срезана по углам самого окошка и доходит до его края
-                let head=R::new(0,0,fr.w,h);
-                ui.cv.rounded(fr,crate::gfx::auto_radius(fr,4),|cv| cv.fill(head,t.surface));
-                ui.zone(head,Act::EditBarDrag,Cur::Grab);
+                ui.zone(R::new(0,0,fr.w,h),Act::EditBarDrag,Cur::Grab);
                 // Видимая ручка не отбирает место у названия; вся пустая шапка за неё работает.
-                for j in 0..2 {for i in 0..3 {
-                    ui.cv.fill(R::new(fr.right()-62+i*4,head.cy()-3+j*4,2,2),t.text_dim);
-                }}
+                crate::soft::grip(ui,R::new(fr.right()-80,14,24,h-20),false);
                 if nav.detail() {
-                    ui.button(R::new(3,3,36,h-6),"","left",Tone::Ghost,false,true,set("_panel","look"));
-                } else {ui.cv.icon_in(kind_icon(&w.kind), R::new(3,3,36,h-6),2,t.red);}
-                let tw=ui.text_in(crate::font::px(19), R::new(42,0,LW-90,h),title,t.text_hi);
+                    crate::barpop::round(ui,R::new(12,12,36,36),"left",20,false,set("_panel","look"));
+                } else {crate::ctlpanel::icon_mid(ui,R::new(12,12,36,36),kind_icon(&w.kind),22,t.text_hi);}
+                let tw=ui.text_in(crate::font::px(19), R::new(54,12,LW-120,36),title,t.text_hi);
                 if !nav.detail() {
-                    ui.text_in(crate::font::px(14),R::new(52+tw,0,(LW-112-tw).max(0),h),"настройки виджета",t.text_dim);
+                    ui.text_in(crate::font::px(14),R::new(64+tw,13,(LW-140-tw).max(0),36),"настройки виджета",t.text_dim);
                 }
-                ui.button(R::new(fr.w-39,3,36,h-6),"","close",Tone::Ghost,false,true,set("close",""));
+                crate::barpop::round(ui,R::new(fr.right()-48,12,36,36),"close",20,false,set("close",""));
             }
             Row::StyleLink => {
                 let r=R::new(x0,y+6,LW,h-12);
-                ui.cv.pxbox(r,&BoxStyle::new(if ui.hover(r){t.surface_hi}else{t.surface},t.border));
-                let specimen=R::new(r.x+7,r.y+6,96,r.h-12);
-                ui.cv.pxbox(specimen,&BoxStyle::new(t.code_bg,t.border));
+                blob(ui,r,22,if ui.hover(r){t.surface_hi}else{t.surface});
+                let specimen=R::new(r.x+8,r.y+8,96,r.h-16);
+                blob(ui,specimen,16,t.code_bg);
                 // Настоящий циферблат, а не случайный шрифт-заглушка.
                 let ink=widget_color(&t,st,&w);
                 ui.cv.push_clip(specimen.inset(3));
@@ -484,7 +491,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 } else {crate::widgets::clock_fit(ui,&w,specimen.inset(4),ink);}
                 ui.cv.pop_clip();
                 ui.text_in(crate::font::px(14),R::new(r.x+117,r.y+7,r.w-150,20),if media{"стиль плеера"}else{"циферблат"},t.text_dim);
-                ui.text_in(crate::font::px(20),R::new(r.x+117,r.y+27,r.w-150,29),if media{name_of(crate::widgets::MEDIA_LOOKS,crate::widgets::media_look(&w))}else{name_of(CLOCK_STYLES,crate::widgets::clock_style_of(&w))},t.text_hi);
+                ui.text_in(crate::font::px(19),R::new(r.x+117,r.y+27,r.w-150,29),if media{name_of(crate::widgets::MEDIA_LOOKS,crate::widgets::media_look(&w))}else{name_of(CLOCK_STYLES,crate::widgets::clock_style_of(&w))},t.text_hi);
                 ui.cv.icon_in("right",R::new(r.right()-28,r.y+5,23,r.h-10),2,t.text_dim);
                 ui.zone(r,set("_panel",if media{"look_media"}else{"faces"}),Cur::Pointer);
             }
@@ -501,29 +508,25 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     "wall" => "из обоев", "" | "auto" => "из темы", s if s.starts_with('#') => s,
                     s => name_of(COLORS, s),
                 };
-                if ui.hover(r) {blob(ui,r,10,t.surface_hi);}
                 let title = if *key=="color" && is_clock(&w) {"цвет цифр"} else {*label};
-                ui.text_in(PX,R::new(x0,y,LW/2,h),title,t.text);
+                ui.text_in(PX,R::new(tx,y,LW/2,h),title,t.text);
                 let tw=ui.f.width(PX,crate::i18n::tr(name)).min(LW/2-34);
-                let xx=r.right()-28-tw;
+                let xx=r.right()-36-tw;
                 blob(ui,R::new(xx-21,r.cy()-7,14,14),7,t.text_dim);
                 blob(ui,R::new(xx-20,r.cy()-6,12,12),6,ink);
                 ui.text_in(PX,R::new(xx,y,tw+3,h),name,t.text_hi);
-                ui.cv.icon_in("right",R::new(r.right()-19,y,19,h),2,t.text_dim);
+                ui.cv.icon_in("right",R::new(r.right()-30,y,19,h),2,t.text_dim);
                 ui.zone(r,set("_panel",key),Cur::Pointer);
-                ui.cv.fill(R::new(x0,y+h-1,LW,1),t.border);
             }
             Row::FontLink => {
                 let r = R::new(x0, y, LW, h - 1);
-                if ui.hover(r) { blob(ui,r,10,t.surface_hi); }
-                ui.text_in(PX, R::new(x0, y, 147, h), "шрифт", t.text);
+                ui.text_in(PX, R::new(tx, y, 147, h), "шрифт", t.text);
                 let name = crate::widget_fonts::label(&w.font_family);
                 let limit = LW - 180;
                 let width = ui.f.width(PX, name).min(limit);
-                ui.cv.text_in(ui.f, PX, R::new(r.right()-28-width,y,width,h), name, t.text_hi);
-                ui.cv.icon_in("right", R::new(r.right()-19,y,19,h), 2, t.text_dim);
+                ui.cv.text_in(ui.f, PX, R::new(r.right()-36-width,y,width,h), name, t.text_hi);
+                ui.cv.icon_in("right", R::new(r.right()-30,y,19,h), 2, t.text_dim);
                 ui.zone(r, set("_panel","font"), Cur::Pointer);
-                ui.cv.fill(R::new(x0,y+h-1,LW,1),t.border);
             }
             Row::FontSearch => {
                 ui.field(R::new(x0, y+5, LW, h-8), &menu.widget_fonts.query, "поиск шрифта",
@@ -533,12 +536,10 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let name = &menu.widget_fonts.options[*i];
                 let r = R::new(x0, y+1, LW, h-2);
                 let on = name.eq_ignore_ascii_case(&w.font_family);
-                if on || ui.hover(r) { blob(ui,r,10,t.surface_hi); }
                 if on {
-                    blob(ui, R::new(x0, r.y+8, 3, r.h-16), 1, t.red);
-                    ui.cv.icon_in("check", R::new(r.right()-33,r.y,28,r.h), 2, t.red);
+                    ui.cv.icon_in("check", R::new(r.right()-38,r.y,28,r.h), 2, t.red);
                 }
-                ui.cv.text_in(ui.f, PX, R::new(r.x+12,y,LW-55,h),
+                ui.cv.text_in(ui.f, PX, R::new(tx,y,LW-60,h),
                     crate::widget_fonts::label(name), if on {t.text_hi} else {t.text});
                 ui.zone(r, Act::WFont(id, name.clone()), Cur::Pointer);
             }
@@ -547,9 +548,8 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             }
             Row::PlateLink => {
                 let r=R::new(x0,y+2,LW,h-3);
-                ui.cv.pxbox(r,&BoxStyle::new(t.surface,t.border));
-                ui.text_in(PX,R::new(x0+10,y,LW/2,h),"подложка",t.text_hi);
-                switch(ui,R::new(r.right()-46,r.cy()-10,36,20),w.frame);
+                ui.text_in(PX,R::new(tx,y,LW/2,h),"подложка",t.text);
+                crate::setnew::switch(ui,R::new(r.right()-54,y+(h-2)/2-12,42,24),w.frame);
                 ui.zone(r,set("frame",""),Cur::Pointer);
             }
             Row::Plates => {
@@ -559,15 +559,18 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 for (i,&(key,name,[shape,tone,shadow])) in PLATES.iter().enumerate() {
                     let r=R::new(x0+i as i32*(bw+gap),y+6,bw,h-12);
                     let (on,hov)=(now==Some(key),ui.hover(r));
-                    ui.cv.pxbox(r,&BoxStyle::new(if on||hov{t.surface_hi}else{t.surface},
-                        if on{t.red}else if hov{t.text_dim}else{t.border}));
+                    ui.cv.pxbox(r,&BoxStyle::new(if hov{t.surface_hi}else{t.surface}, if on{t.red}else{CLEAR}).radius(16));
                     // образец рисует сам виджет: подложка на пёстром фоне, чтобы стекло было видно
                     let back=R::new(r.x+6,r.y+6,r.w-12,r.h-28);
+                    // косые полосы: сквозь стекло они видны, но не рябят
+                    crate::barpop::picture(ui,back,11,|ui| {
+                        ui.cv.fill(back,t.text_faint.fade(0.55));
+                        for j in 0..(back.w+back.h)/16+1 {
+                            let x=(back.x+j*16) as f32;
+                            crate::smooth::line(ui,(x,back.y as f32),(x-back.h as f32,back.bottom() as f32),5.0,t.text_dim.fade(0.4));
+                        }
+                    });
                     ui.cv.push_clip(back);
-                    for j in 0..=back.h/6 { for k in 0..=back.w/6 {
-                        let c=if (j+k)%2==0 {t.text_faint} else {t.text_dim};
-                        ui.cv.fill(R::new(back.x+k*6,back.y+j*6,6,6),c.fade(0.55));
-                    }}
                     let mut sample=Widget::new(id,"clock");
                     sample.frame=true;
                     sample.plate_shape=shape.into();
@@ -582,12 +585,11 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             Row::PlateMore => {
                 let r=R::new(x0,y,LW,h);
                 let open=menu.nav.plate_open;
-                if ui.hover(r){blob(ui,r,10,t.surface_hi);}
-                ui.text_in(PX,R::new(x0,y,LW-150,h),"настроить вручную",t.text);
+                ui.text_in(PX,R::new(tx,y,LW-166,h),"настроить вручную",t.text);
                 if plate_preset(&w).is_none() {
-                    ui.text_right(PX,R::new(r.right()-150,y,112,h),"своя",t.text_hi);
+                    ui.text_right(PX,R::new(r.right()-150,y,108,h),"своя",t.text_hi);
                 }
-                ui.cv.icon_in(if open{"up"}else{"down"},R::new(r.right()-19,y,18,h),2,t.text_dim);
+                ui.cv.icon_in(if open{"up"}else{"down"},R::new(r.right()-30,y,18,h),2,t.text_dim);
                 ui.zone(r,set("_panel","plate"),Cur::Pointer);
             }
             Row::ChoiceLink(label,key) => {
@@ -595,26 +597,24 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let (_,kk,list)=choices(key);
                 let label2=crate::i18n::tr(name_of(list,cur(&w,kk)));
                 let sub=key.starts_with("plate_");
-                let ind=if sub{10}else{0};
+                // дробные строки подложки — с отступом
+                let ind=if sub{12}else{0};
                 let value:String=label2.into();
-                if sub || ui.hover(r){blob(ui,r,10,if ui.hover(r){t.surface_hi}else{t.surface});}
-                ui.text_in(PX,R::new(x0+ind,y,153-ind,h),label,if sub{t.text_dim}else{t.text});
-                ui.text_right(PX,R::new(x0+157,y,LW-187-ind,h),&value,t.text_hi);
-                ui.cv.icon_in("right",R::new(r.right()-19-ind,y,18,h),2,t.text_dim);
+                ui.text_in(PX,R::new(tx+ind,y,153-ind,h),label,if sub{t.text_dim}else{t.text});
+                ui.text_right(PX,R::new(x0+157,y,LW-193,h),&value,t.text_hi);
+                ui.cv.icon_in("right",R::new(r.right()-30,y,18,h),2,t.text_dim);
                 ui.zone(r,set("_panel",key),Cur::Pointer);
             }
             Row::Opt(key,value,name) => {
                 let r=R::new(x0,y+2,LW,h-4); let on=*value==cur(&w,key);
-                if on || ui.hover(r){blob(ui,r,10,if on{t.surface_hi}else{t.surface});}
-                if on{blob(ui,R::new(x0,r.y+8,3,r.h-16),1,t.red);ui.cv.icon_in("check",R::new(r.right()-33,r.y,28,r.h),2,t.red);}
-                ui.text_in(PX,R::new(r.x+12,y,LW-55,h),name,t.text);
+                if on{ui.cv.icon_in("check",R::new(r.right()-38,r.y,28,r.h),2,t.red);}
+                ui.text_in(PX,R::new(tx,y,LW-60,h),name,if on{t.text_hi}else{t.text});
                 ui.zone(r,set(key,value),Cur::Pointer);
             }
             Row::Face(k) => {
                 let r=R::new(x0,y+2,LW,h-4); let on=*k==crate::widgets::clock_style_of(&w);
-                if on || ui.hover(r) {blob(ui,r,10,if on{t.surface_hi}else{t.surface});}
-                if on { blob(ui,R::new(x0,r.y+8,3,r.h-16),1,t.red); ui.cv.icon_in("check",R::new(r.right()-32,r.y,28,r.h),2,t.red); }
-                ui.text_in(PX,R::new(x0+13,y,LW-58,h),name_of(CLOCK_STYLES,k),if on {t.text_hi}else{t.text});
+                if on { ui.cv.icon_in("check",R::new(r.right()-38,r.y,28,r.h),2,t.red); }
+                ui.text_in(PX,R::new(tx,y,LW-60,h),name_of(CLOCK_STYLES,k),if on {t.text_hi}else{t.text});
                 ui.zone(r,set("style",k),Cur::Pointer);
             }
             Row::Pager(i,n) => {
@@ -624,42 +624,36 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 ui.button(R::new(bar.right()-54,bar.y,54,bar.h),"","right",Tone::Ghost,false,i+1<*n,set("_panel","next"));
             }
             Row::Sec(s) => {
-                ui.cv.fill(R::new(x0, y + 15, 4, 4), t.red);
-                ui.text_in(PX, R::new(x0 + 10, y + 7, LW, 20), s, t.red);
+                ui.text_in(crate::font::px(14), R::new(x0 + 6, y + 7, LW, 20), s, t.text_dim);
             }
             Row::Seg(label, key, list) => {
-                ui.text_in(PX, R::new(x0, y, cx - x0 - 8, h), label, t.text);
-                seg(ui, &w, R::new(cx, y + 4, CW, h - 8), key, list, id);
+                ui.text_in(PX, R::new(tx, y, cx - tx - 8, h), label, t.text);
+                seg(ui, st, &w, R::new(cx, y + 5, CW, h - 12), key, list, id);
             }
             Row::Switch(label, key, on) => {
                 let r=R::new(x0,y,LW,h);
                 let label=if *key=="date"{"показывать дату"}else if *key=="auto"{"автопозиция"}else{*label};
-                if ui.hover(r){blob(ui,r,10,t.surface_hi);}
-                ui.text_in(PX, R::new(x0, y, LW-56, h), label, t.text);
-                switch(ui, R::new(x0+LW-36,r.cy()-10,36,20), *on);
+                ui.text_in(PX, R::new(tx, y, LW-80, h), label, t.text);
+                crate::setnew::switch(ui, R::new(r.right()-54,y+(h-2)/2-12,42,24), *on);
                 ui.zone(r,set(key,""),Cur::Pointer);
             }
             Row::TileColor(label, key, role, legacy) => {
                 use crate::widget_clock_tiles::{TileClock, AUTO};
-                ui.text_in(PX, R::new(x0, y, cx - x0 - 8, h), label, t.text);
+                ui.text_in(PX, R::new(tx, y, cx - tx - 8, h), label, t.text);
 
                 let current = cur(&w, key);
                 let from_theme = TileClock::default().colors(&t)[*role];
                 let auto = R::new(cx, y + 6, 84, h - 12);
                 let selected = current == AUTO;
                 let hovered = ui.hover(auto);
-                let border = if selected { t.red } else if hovered { t.text_dim } else { t.border };
-                ui.cv.pxbox(
-                    auto,
-                    &BoxStyle::new(if hovered { t.surface_hi } else { t.code_bg }, border),
-                );
+                ui.cv.pxbox(auto, &BoxStyle::new(if hovered { t.surface_hi } else { t.code_bg }, if selected { t.red } else { CLEAR }));
                 ui.text_in(
                     PX,
-                    R::new(auto.x + 7, auto.y, auto.w - 28, auto.h),
+                    R::new(auto.x + 10, auto.y, auto.w - 30, auto.h),
                     "из темы",
                     if selected { t.text_hi } else { t.text },
                 );
-                ui.cv.fill(R::new(auto.right() - 19, auto.cy() - 6, 12, 12), from_theme);
+                blob(ui, R::new(auto.right() - 20, auto.cy() - 6, 12, 12), 6, from_theme);
                 ui.zone(auto, set(key, AUTO), Cur::Pointer);
 
                 let choices = [
@@ -671,14 +665,14 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 for (i, chosen) in choices.into_iter().enumerate() {
                     let r = R::new(start + i as i32 * (bw + gap), auto.y, bw, auto.h);
                     let on = current.eq_ignore_ascii_case(chosen);
-                    let rim = if on { t.text_hi } else if ui.hover(r) { t.text_dim } else { t.border };
-                    ui.cv.fill(r, rim);
-                    ui.cv.fill(r.inset(if on { 3 } else { 1 }), color(&t, chosen));
+                    let hot = ui.hover(r);
+                    let d = r.w.min(r.h);
+                    crate::soft::bead(ui, R::new(r.x + (r.w - d) / 2, r.cy() - d / 2, d, d), color(&t, chosen), on, hot);
                     ui.zone(r, set(key, chosen), Cur::Pointer);
                 }
             }
             Row::Colors => {
-                ui.text_in(PX, R::new(x0, y, cx - x0 - 8, 32), "цвет", t.text);
+                ui.text_in(PX, R::new(tx, y, cx - tx - 8, 32), "цвет", t.text);
                 // 2 ряда по 6 готовых цветов
                 let cols = 6;
                 let gap = 6;
@@ -689,17 +683,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     let r = R::new(cx + col * (bw + gap), y + 6 + row_i * 27, bw, 22);
                     let on = w.color == *k;
                     let hov = ui.hover(r);
-                    ui.cv.fill(
-                        r,
-                        if on {
-                            t.text_hi
-                        } else if hov {
-                            t.text_dim
-                        } else {
-                            t.border
-                        },
-                    );
-                    ui.cv.fill(r.inset(if on { 3 } else { 1 }), color(&t, k));
+                    crate::soft::bead(ui, R::new(r.x + (r.w - 18) / 2, r.y + 2, 18, 18), color(&t, k), on, hov);
                     ui.zone(R::new(r.x,r.y-2,r.w,r.h+4), set("color", k), Cur::Pointer);
                 }
                 // нижний ряд: кнопка «из обоев» и поле своего #hex
@@ -707,29 +691,11 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let wall_r = R::new(cx, ry, 89, 26);
                 let wall_on = w.color == "wall";
                 let wall_hov = ui.hover(wall_r);
-                ui.cv.pxbox(
-                    wall_r,
-                    &BoxStyle::new(
-                        if wall_on {
-                            t.red
-                        } else if wall_hov {
-                            t.surface_hi
-                        } else {
-                            t.code_bg
-                        },
-                        if wall_on {
-                            t.red
-                        } else if wall_hov {
-                            t.text_dim
-                        } else {
-                            t.border
-                        },
-                    ),
-                );
+                blob(ui, wall_r, 13, if wall_on { t.red } else if wall_hov { t.surface_hi } else { t.code_bg });
                 let tint = st.widget_tint.get(&id).copied().unwrap_or(t.red);
                 let sw_r = R::new(wall_r.x + 6, ry + 6, 14, 14);
-                ui.cv.fill(sw_r, if wall_on { t.on_accent } else { t.border });
-                ui.cv.fill(sw_r.inset(1), tint);
+                blob(ui, sw_r, 7, if wall_on { t.on_accent } else { t.border });
+                blob(ui, sw_r.inset(1), 6, tint);
                 ui.text_in(
                     PX,
                     R::new(sw_r.right() + 6, ry, wall_r.w - 28, 26),
@@ -745,8 +711,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 let preview = crate::theme::parse_hex(&st.w_hex.text)
                     .map(|rgb| crate::gfx::C(0xff00_0000 | rgb))
                     .unwrap_or_else(|| widget_color(&t, st, &w));
-                ui.cv.fill(box_r, if hex_on { t.text_hi } else { t.border });
-                ui.cv.fill(box_r.inset(if hex_on { 2 } else { 1 }), preview);
+                crate::soft::bead(ui, box_r, preview, hex_on, false);
                 let fx = box_r.right() + 6;
                 let fw = cx + CW - fx - 30;
                 let focused = st.field_focus == Some("w_hex");
@@ -771,14 +736,14 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                 );
             }
             Row::PhotoAuto(custom) => {
-                ui.text_in(PX, R::new(x0, y, cx - x0 - 8, ROW), "автосмена", t.text);
-                seg(ui, &w, R::new(cx, y + 6, CW, 28), "photo_auto", crate::widget_photo::TIMES, id);
+                ui.text_in(PX, R::new(tx, y, cx - tx - 8, ROW), "автосмена", t.text);
+                seg(ui, st, &w, R::new(cx, y + 6, CW, 28), "photo_auto", crate::widget_photo::TIMES, id);
                 if *custom {
                     let ty = y + ROW;
                     let focused = st.field_focus == Some("w_photo_minutes");
                     let mut minutes = crate::ui::Field::default();
                     minutes.set(&w.photo.minutes().to_string());
-                    ui.text_in(PX, R::new(x0, ty, cx - x0 - 8, 28), "интервал", t.text);
+                    ui.text_in(PX, R::new(tx, ty, cx - tx - 8, 28), "интервал", t.text);
                     ui.field(
                         R::new(cx, ty, 92, 28),
                         if focused { &menu.photo_minutes } else { &minutes },
@@ -792,10 +757,9 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
             }
             Row::Faces => unreachable!("список преобразован в layout"),
             Row::Foot => {
-                ui.cv.fill(R::new(x0, y + 8, LW, 1), t.border);
-                let by = y + 18;
+                let by = y + 14;
                 ui.button(
-                    R::new(x0, by, 110, 26),
+                    R::new(x0 - 4, by, 124, 32),
                     "сбросить",
                     "reboot",
                     Tone::Ghost,
@@ -810,7 +774,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     ("copy", set("dup", ""), Tone::Ghost),
                 ] {
                     bx -= 32;
-                    let hit=R::new(bx,by-3,32,32);
+                    let hit=R::new(bx,by,32,32);
                     let tone=if icon=="trash" && ui.hover(hit){Tone::Danger}else{tone};
                     ui.button(hit, "", icon, tone, false, true, act);
                     bx -= 4;
@@ -821,7 +785,8 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
     }
     if let Some(i)=st.menu.as_ref()?.cur {
         if let Some(z)=ui.zones.iter().filter(|z|focusable(&z.act)).nth(i) {
-            ui.cv.outline(z.r.inset(1),t.text_hi,1);
+            let z=z.r;
+            ui.cv.pxbox(z,&BoxStyle::new(CLEAR,t.text_hi));
         }
     }
     Some(R::new(0, 0, sw, sh))
@@ -830,6 +795,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
 /// сегменты в одну полосу; не влезают подписи — листалка «‹ значение ›»
 fn seg(
     ui: &mut Ui,
+    st: &State,
     w: &Widget,
     r: R,
     key: &'static str,
@@ -843,26 +809,16 @@ fn seg(
     let fits = list
         .iter()
         .all(|(_, nm)| ui.f.width(PX, crate::i18n::tr(nm)) + 12 <= sw);
-    ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, t.border));
+    blob(ui, r, r.h / 2, t.code_bg);
     if fits {
-        for (i, (k, nm)) in list.iter().enumerate() {
+        let cells: Vec<(R, Act)> = list.iter().enumerate().map(|(i, (k, _))| {
             let i = i as i32;
-            let s = R::new(
-                r.x + i * sw,
-                r.y,
-                if i == n - 1 { r.w - i * sw } else { sw },
-                r.h,
-            );
-            let on = *k == now;
-            let hov = ui.hover(s);
-            if on {
-                blob(ui, s.inset(2), s.h / 2 - 2, t.red);
-            } else if hov {
-                blob(ui, s.inset(2), s.h / 2 - 2, t.surface_hi);
-            }
-            ui.text_center(PX, s, nm, if on { t.on_accent } else { t.text });
-            ui.zone(s, Act::WSet(id, key, k), Cur::Pointer);
-        }
+            (R::new(r.x + i * sw, r.y, if i == n - 1 { r.w - i * sw } else { sw }, r.h), Act::WSet(id, key, k))
+        }).collect();
+        let on = list.iter().position(|(k, _)| *k == now);
+        crate::glide::track(ui, st, &format!("w:{id}:{key}"), &cells, on, t.text, &|ui, i, c, ink| {
+            ui.text_center(PX, c, list[i].1, ink);
+        });
         return;
     }
     // листалка: стрелки по краям, значение посередине
@@ -893,31 +849,9 @@ fn seg(
     );
 }
 
-/// переключатель: дорожка и круглый бегунок
-fn switch(ui: &mut Ui, r: R, on: bool) {
-    let t = ui.t;
-    let hov = ui.hover(r);
-    ui.cv.pxbox(
-        r,
-        &BoxStyle::new(
-            if on { t.red } else { t.code_bg },
-            if on {
-                t.red
-            } else if hov {
-                t.text_dim
-            } else {
-                t.border
-            },
-        ),
-    );
-    let k = r.h - 8;
-    let kx = if on { r.right() - 4 - k } else { r.x + 4 };
-    blob(
-        ui,
-        R::new(kx, r.y + 4, k, k),
-        k / 2,
-        if on { t.on_accent } else { t.text_dim },
-    );
+/// строка лежит в карточке
+fn carded(r: &Row) -> bool {
+    !matches!(r, Row::Head | Row::StyleLink | Row::FontSearch | Row::FontEmpty | Row::Plates | Row::Pager(..) | Row::Sec(_) | Row::Faces | Row::Foot)
 }
 
 #[cfg(test)]
@@ -951,6 +885,7 @@ mod presentation_tests {
             let mut w = Widget::new(1, kind);
             if is_clock(&w) { w.style = "plain".into(); }
             let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, kind == "cal");
             st.set.widgets = vec![w.clone()];
             let mut m = crate::menu::MenuState::new("synthetic", 0, 0, "", vec![]);
             (m.widget, m.panel) = (Some(1), Some(w.clone()));

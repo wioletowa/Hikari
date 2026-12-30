@@ -207,11 +207,6 @@ fn help_msg(y: &Sty) {
             "a bar popup",
         ),
         (
-            "calculator",
-            "калькулятор поверх всего, цифры сразу с клавиатуры",
-            "calculator on top of everything, type numbers right away",
-        ),
-        (
             "launcher [center|--emoji]",
             "лаунчер: приложения, 2+2, курсы, перевод; center — окно в центр",
             "launcher: apps, 2+2, currency, translation; center moves it back",
@@ -304,7 +299,7 @@ pub fn msg_ok(cmd: &str) -> bool {
         "touchpad" => matches!(cmd.trim(), "touchpad on" | "touchpad off"),
         "flow-run" => crate::ipc::flow_manual_id(cmd.trim()).is_some(),
         "power" | "lock" | "bar" | "edit" | "reload" | "quit" | "ping" | "restart" | "night"
-        | "walls" | "calculator" | "caffeine" | "config-test-end" => one(&mut w),
+        | "walls" | "caffeine" | "config-test-end" => one(&mut w),
         // полка (прототип); проверка без мыши: shelf add ПУТЬ, shelf next, shelf tap
         "shelf" => w.next().is_none_or(|a| matches!(a, "add" | "next" | "tap" | "leaf" | "page")),
         // лаунчер; проверка без клавиатуры: launcher query ТЕКСТ, launcher key down|up|enter|shift-enter|esc

@@ -915,7 +915,7 @@ pub fn draw(
                             q,
                             q,
                         ),
-                        &BoxStyle::new(col, crate::theme::CLEAR).bevel(true),
+                        &BoxStyle::new(col, crate::theme::CLEAR),
                     );
                 }
                 if hov {

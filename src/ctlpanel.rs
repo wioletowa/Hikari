@@ -1,6 +1,6 @@
 // Панель управления в духе Nothing OS (всплывашка «control»): шапка с часами, музыка, сетка плиток
-// в четыре колонки и последние уведомления. Прежние страницы (control::TABS) отключены, пока их не
-// переделают; у Bluetooth своё окошко поверх панели (btsheet.rs). Карандаш включает правку: «−» убирает плитку, уголок меняет размер,
+// в четыре колонки и последние уведомления. У Bluetooth своё окошко поверх
+// панели (btsheet.rs). Карандаш включает правку: «−» убирает плитку, уголок меняет размер,
 // «+» открывает список, плитку тащат в любую клетку, соседи расступаются вниз; запоминает «Сохранить».
 
 use crate::app::{App, SKind, State};
@@ -91,11 +91,6 @@ pub const KINDS: &[Kind] = &[
     kind("rec", "запись", "rec", SMALL),
     kind("lock", "блокировка", "lock", SMALL),
     kind("wall", "обои", "image", SMALL),
-    kind("cal", "календарь", "cal", SMALL),
-    kind("weather", "погода", "cloudsun", SMALL),
-    kind("clock", "часы", "clock", SMALL),
-    kind("calc", "калькулятор", "calc", SMALL),
-    kind("sys", "система", "cpu", SMALL),
 ];
 
 /// раскладка из макета
@@ -205,8 +200,6 @@ fn available(st: &State, key: &str) -> bool {
         k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).is_some(),
         "wifi" => st.net.wifi_present,
         "bt" => st.bt.present,
-        // вели только на страницы прежней панели: вернутся, когда те переделают
-        "cal" | "weather" | "clock" | "calc" | "sys" => crate::control::OLD_PAGES,
         "bright" => st.leds.bright.is_some(),
         "profile" => st.profiles.is_some(),
         "snap" => crate::features::SNAP,
@@ -938,7 +931,6 @@ fn press(key: &'static str) -> Act {
         "profile" => Act::Ctl(CtlAct::NextProfile),
         "wall" => Act::CtlWall,
         "bt" => Act::Ctl(CtlAct::BtKnob),
-        "cal" | "weather" | "clock" | "calc" | "sys" => Act::CtlTab(key),
         k if k.starts_with("plugin/") => Act::PlugTile(k.into()),
         k => Act::CtlTile(k.into()),
     }
@@ -1001,7 +993,7 @@ fn note(st: &State, key: &str) -> String {
             .map_or_else(|| tr("нет сети"), |n| n.name.clone()),
         "bt" if !st.bt.powered => tr("выключено"),
         "bt" => crate::btsheet::current(st).map_or_else(|| tr("не подключено"), |d| crate::btsheet::note(st, d)),
-        "snap" | "lock" | "wall" | "cal" | "weather" | "clock" | "calc" | "sys" => String::new(),
+        "snap" | "lock" | "wall" => String::new(),
         "coffee" if st.caffeine.left_note().is_some() => st.caffeine.left_note().unwrap_or_default(),
         "dnd" if crate::caffeine::dnd_left(st.set.dnd, st.set.dnd_until).is_some() => {
             crate::caffeine::dnd_left(true, st.set.dnd_until).map_or(String::new(), crate::caffeine::left_text)
@@ -1934,7 +1926,6 @@ pub(crate) mod tests {
         let z = paint(&st, "bt");
         assert!(z.iter().any(|x| x.0 == Act::Ctl(CtlAct::BtKnob)));
         // прежняя панель не вызывается ниоткуда
-        assert!(!z.iter().any(|x| matches!(x.0, Act::CtlTab(_))));
         crate::btsheet::tests::pulled(&mut st, -0.45);
         paint(&st, "bt-half");
         crate::btsheet::tests::pulled(&mut st, 0.0);

@@ -231,7 +231,6 @@ pub struct Notifs {
     test: Option<TestPreview>,
     pub history: Vec<Note>,
     pub expanded: std::collections::HashSet<String>,
-    pub menu_app: Option<String>,
     pub hover: bool,
     last: Option<Instant>,
     /// когда историю последний раз открывали (всплывашка часов): пришедшее позже — непрочитанное
@@ -427,12 +426,9 @@ impl Notifs {
     }
 
     fn prune_history_ui(&mut self) {
-        if self.expanded.is_empty() && self.menu_app.is_none() { return; }
+        if self.expanded.is_empty() { return; }
         let keys: std::collections::HashSet<_> = self.history.iter().map(|n| n.app_key.as_str()).collect();
         self.expanded.retain(|k| keys.contains(k.split('\n').next().unwrap_or(k)));
-        if self.menu_app.as_deref().is_some_and(|k| !keys.contains(k)) {
-            self.menu_app = None;
-        }
     }
 
     pub(crate) fn history_rows(&self) -> Vec<(&Note, Option<usize>)> {
@@ -1672,10 +1668,8 @@ impl App {
         }
     }
 
-    pub(crate) fn notif_clear(&mut self, key: Option<&str>) {
-        let ids = self.st.notifs.history.iter()
-            .filter(|n| key.is_none_or(|key| key == n.app_key))
-            .map(|n| n.id).collect::<Vec<_>>();
+    pub(crate) fn notif_clear(&mut self) {
+        let ids: Vec<_> = self.st.notifs.history.iter().map(|n| n.id).collect();
         self.st.notifs.remove_many(&ids, true, true);
         for id in ids {
             crate::dbus::notif_closed(id, 2);
@@ -1728,7 +1722,6 @@ impl App {
             self.st.set.notif_history_only.insert(key.to_owned(), name.to_owned());
             self.notif_hide_muted();
         }
-        self.st.notifs.menu_app = None;
         // Штатное сохранение настроек; ни звуки приложения, ни общие настройки темы не трогаем.
         self.dirty(&SKind::Settings);
         self.dirty(&SKind::Popup);
@@ -2089,7 +2082,7 @@ mod mode_tests {
             tr: crate::i18n::tr,
         };
         match entry {
-            1 => crate::popups::notif_cards(&mut ui, st, R::new(0,0,w,h), 0, 0, 0),
+            1 => crate::notelist::draw(&mut ui, st, R::new(0,0,w,h), 0),
             2 => crate::island::notifs(&mut ui, st, R::new(0,0,w,h)),
             _ => { draw(&mut ui, st,w,h,0); }
         }
@@ -2378,8 +2371,9 @@ mod mode_tests {
             let changed = snapshot(mode,true);
             for (i, ((pixels,zones), (other,other_zones))) in frames.iter().zip(&changed).enumerate() {
                 let own = format!("{key}\n{}", stack_note(2,key).summary);
-                let own = if mode.full() && i == 0 { own } else { key.to_string() };
-                assert!(zones.contains(&Act::NotifStackOpen(own)), "{mode:?} entry={i}");
+                let own = if mode.full() { own } else { key.to_string() };
+                // в списке панели скрытое раскрывать нечем: виден только счётчик
+                assert!(i == 1 && !mode.full() || zones.contains(&Act::NotifStackOpen(own)), "{mode:?} entry={i}");
                 if !mode.full() {
                     assert_eq!(pixels,other);
                     assert_eq!(zones,other_zones);

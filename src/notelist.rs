@@ -391,6 +391,17 @@ fn hidden(st: &State) -> bool {
     st.quiet() || st.wm.casting || !Mode::get(&st.set).full()
 }
 
+/// где в списке у календаря стоит чат: с этого места его и показать
+pub fn top_of(f: &mut font::Fonts, st: &State, key: &str) -> i32 {
+    let (v, _) = items(f, st, crate::barpop::LIST_W);
+    v.iter().find(|i| i.chat.as_ref().is_some_and(|c| c.key == key)).map_or(0, |i| i.y)
+}
+
+/// список на экране: рядом с календарём или большим видом островка
+pub fn open(st: &State) -> bool {
+    st.popup_is("cal") || st.popup_is("island") && st.island.big.as_ref().is_some_and(|b| b.kind == "notifs" && !b.back)
+}
+
 pub fn draw(ui: &mut Ui, st: &State, r: R, side: i32) {
     let t = ui.t;
     let (v, total) = items(ui.f, st, r.w);

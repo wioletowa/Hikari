@@ -191,12 +191,6 @@ impl crate::app::App {
             }
             "settings" => self.toggle_settings(),
             "walls" => self.walls_open(false, false),
-            // калькулятор: под баром посередине экрана; открыт — закрыть
-            "calculator" => {
-                let out = self.focus_out();
-                let (ow, oh) = self.output_size(&out);
-                self.open_popup("calc", &out, (ow / 2, oh / 2));
-            }
             "lock" => self.lock_now(),
             // приватность окна: прицел niri, щелчок прячет приложение из трансляции (или возвращает)
             "bar" => self.toggle_bar(),

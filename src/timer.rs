@@ -1,27 +1,17 @@
-// Виджет «таймер»: квадрат с кольцом-циферблатом из 60 делений (оборот — час) и временем в центре.
-// Колесо над кольцом выбирает время: медленно — по 15 с, быстрее — по минуте, совсем быстро — по
-// 5 мин (до 23:59:45). Под кольцом — «запустить» / «пауза» / «продолжить» и «сбросить». Вышло время
-// — чиптюн один раз (sound.rs) и уведомление. Идущий таймер переживает перезапуск шелла: конец
-// хранится временем на часах (~/.local/state/hikari/timers.json).
-//
-// В том же файле — таймеры из лаунчера («5m чай», «в 18:30 созвон», «секундомер»; id от LAUNCH):
-// у них есть подпись и вид, они видны в списке задач (jobs.rs) и уходят, когда прозвенели.
+// Таймеры из лаунчера («5m чай», «в 18:30 созвон», «секундомер»): у них есть подпись и вид, они
+// видны в списке задач (jobs.rs) и уходят, когда прозвенели: чиптюн один раз (sound.rs) и
+// уведомление. Идущий переживает перезапуск шелла: конец хранится временем на часах
+// (~/.local/state/hikari/timers.json).
 
-use crate::app::{App, SKind, State};
-use crate::font::{self, PX};
-use crate::gfx::{C, R};
-use crate::ui::{Act, Cur, Tone, Ui};
+use crate::app::{App, SKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Instant;
 
 /// больше — некуда: 23:59:45
 pub const MAX: u32 = 24 * 3600 - 15;
 /// громкость сигнала
 const VOLUME: f32 = 0.7;
-/// таймер вкладки «часы» (watch.rs) — не виджет, свой id
-pub const TAB: u32 = u32::MAX;
-/// таймеры из лаунчера: id от этого (у виджетов — маленькие номера, у вкладки — TAB)
+/// таймеры из лаунчера: id от этого до u32::MAX; прочие остались в файле от прежних виджета и вкладки
 pub const LAUNCH: u32 = 0x4000_0000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -225,15 +215,6 @@ fn unit_secs(u: &str) -> Option<u32> {
     })
 }
 
-/// шаг колеса по тому, как быстро крутят: пауза между щелчками
-pub fn wheel_step(gap_ms: u128) -> u32 {
-    match gap_ms {
-        0..=70 => 300,
-        71..=180 => 60,
-        _ => 15,
-    }
-}
-
 /// «05:30», «1:05:30»
 pub fn fmt(s: u32) -> String {
     let (h, m, sec) = (s / 3600, s / 60 % 60, s % 60);
@@ -251,8 +232,11 @@ fn path() -> std::path::PathBuf {
 pub fn load() -> HashMap<u32, Timer> {
     std::fs::read_to_string(path())
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str::<HashMap<u32, Timer>>(&t).ok())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| (LAUNCH..u32::MAX).contains(id))
+        .collect()
 }
 
 fn save(t: &HashMap<u32, Timer>) {
@@ -263,95 +247,6 @@ fn save(t: &HashMap<u32, Timer>) {
 
 fn now() -> u64 {
     hikari_px::time::unix_now()
-}
-
-/// кольцо таймера: заполнено от верха по часовой; время вышло — всё мигает
-#[allow(clippy::too_many_arguments)]
-fn dial(ui: &mut Ui, mid: (f32, f32), rad: f32, w: f32, frac: f32, done: bool, blink: bool, c: C) {
-    let rest = ui.t.border;
-    crate::smooth::arc(ui, mid, rad, w, 0.0, 360.0, if done && blink { c } else { rest });
-    if !done && frac > 0.0 {
-        crate::smooth::arc(ui, mid, rad, w, 0.0, 360.0 * frac.min(1.0), c);
-    }
-}
-
-/// таймер вкладки «часы»: кольцо и время, кнопки под ним
-pub fn draw(ui: &mut Ui, st: &State, r: R, c: C) {
-    let t = ui.t;
-    let tm = st.timers.get(&TAB).cloned().unwrap_or_default();
-    let n = now();
-    let shown = tm.shown(n);
-    let ring = R::new(r.x, r.y, r.w, r.h - 38);
-    let (cx, cy) = (ring.x + ring.w / 2, ring.y + ring.h / 2);
-    let rad = (ring.w.min(ring.h) / 2 - 6) as f32;
-    // заполнено: идёт — доля оставшегося от выбранного, стоит — выбранное от часа
-    let frac = if tm.running() || tm.left > 0 {
-        shown as f32 / tm.set.max(1) as f32
-    } else {
-        (shown.min(3600)) as f32 / 3600.0
-    };
-    // вышло время: кольцо мигает раз в полсекунды
-    let blink = tm.done && st.blink;
-    dial(ui, (cx as f32, cy as f32), rad, 8.0, frac, tm.done, st.blink, c);
-    let face = font::px(48);
-    let edit = st.watch.edit.as_deref();
-    let s = edit.map_or_else(|| fmt(shown), crate::watch::edit_text);
-    let lh = ui.f.line(face);
-    let col = if edit.is_some() {
-        t.red
-    } else if tm.done && blink {
-        t.ember
-    } else {
-        t.text_hi
-    };
-    ui.text_center(face, R::new(ring.x, cy - lh / 2 - 6, ring.w, lh), &s, col);
-    let hint = if edit.is_some() {
-        crate::i18n::tr("цифры и Enter")
-    } else if tm.done {
-        crate::i18n::tr("время!")
-    } else if tm.running() {
-        crate::i18n::tr("идёт")
-    } else if tm.left > 0 {
-        crate::i18n::tr("пауза")
-    } else {
-        crate::i18n::tr("крути, тяни, два щелчка")
-    };
-    ui.text_center(
-        PX,
-        R::new(ring.x, cy + lh / 2 - 2, ring.w, 18),
-        hint,
-        t.text_faint,
-    );
-    // колесо — над кольцом (пока не идёт); его ещё тянут и вписывают время (watch.rs)
-    ui.zone(ring, Act::WatchTime, Cur::Default);
-    let by = r.bottom() - 28;
-    let bw = (r.w - 8) / 2;
-    let label = if tm.running() {
-        "пауза"
-    } else if tm.left > 0 {
-        "дальше"
-    } else {
-        "запустить"
-    };
-    let can = tm.running() || tm.left > 0 || (tm.set > 0 && !tm.done);
-    ui.button(
-        R::new(r.x, by, bw, 28),
-        label,
-        "",
-        Tone::Primary,
-        false,
-        can,
-        Act::TimerGo(TAB),
-    );
-    ui.button(
-        R::new(r.x + bw + 8, by, r.w - bw - 8, 28),
-        "сбросить",
-        "",
-        Tone::Plain,
-        false,
-        tm.set > 0 || tm.done || tm.left > 0,
-        Act::TimerReset(TAB),
-    );
 }
 
 impl App {
@@ -381,7 +276,7 @@ impl App {
             .timers
             .keys()
             .copied()
-            .filter(|k| (LAUNCH..TAB).contains(k))
+            .filter(|k| (LAUNCH..u32::MAX).contains(k))
             .max()
             .map_or(LAUNCH, |k| k + 1);
         let n = now();
@@ -421,7 +316,7 @@ impl App {
 
     /// убрать таймер из лаунчера (крестик в списке задач); у вкладки — сбросить
     pub fn timer_remove(&mut self, id: u32) {
-        if (LAUNCH..TAB).contains(&id) {
+        if (LAUNCH..u32::MAX).contains(&id) {
             self.st.timers.remove(&id);
             self.timer_changed();
         } else {
@@ -432,41 +327,6 @@ impl App {
             };
             self.timer_changed();
         }
-    }
-
-    /// выбрать время (стоящему таймеру): колесо, мышь, ввод
-    pub fn timer_set(&mut self, id: u32, secs: u32) {
-        let t = self.timer_mut(id);
-        if t.running() || t.left > 0 {
-            return;
-        }
-        t.done = false;
-        t.set = secs.min(MAX);
-        self.timer_changed();
-    }
-
-    /// колесо над кольцом: шаг по скорости, вверх — больше
-    pub fn timer_wheel(&mut self, id: u32, up: bool) {
-        let now = Instant::now();
-        let gap = self
-            .st
-            .timer_wheel_at
-            .insert(id, now)
-            .map_or(u128::MAX, |t| now.duration_since(t).as_millis());
-        let step = wheel_step(gap);
-        let t = self.timer_mut(id);
-        if t.running() || t.left > 0 {
-            return;
-        }
-        t.done = false;
-        t.set = if up {
-            (t.set + step).min(MAX)
-        } else {
-            t.set.saturating_sub(step)
-        };
-        // ровно по шагу: 1:07 после быстрой прокрутки → 1:00/1:15, а не «грязные» секунды
-        t.set -= t.set % 15;
-        self.timer_changed();
     }
 
     /// запустить, на паузу, продолжить
@@ -490,22 +350,6 @@ impl App {
             t.done = false;
             t.end = n + t.set as u64;
         }
-        self.timer_changed();
-    }
-
-    pub fn timer_reset(&mut self, id: u32) {
-        let t = self.timer_mut(id);
-        if t.stopwatch() {
-            t.left = 0;
-            t.start = 0;
-            return self.timer_changed();
-        }
-        let (keep, was_idle) = (t.set, !t.running() && t.left == 0 && !t.done);
-        // второй «сбросить» у стоящего — ноль
-        *t = Timer {
-            set: if was_idle { 0 } else { keep },
-            ..Default::default()
-        };
         self.timer_changed();
     }
 
@@ -539,7 +383,7 @@ impl App {
                 };
                 self.toast_note(what, &body);
                 // из лаунчера — своё дело сделал: вспышка в умных часах и из списка
-                if (LAUNCH..TAB).contains(&id) {
+                if (LAUNCH..u32::MAX).contains(&id) {
                     self.st.timers.remove(&id);
                     self.jobs_timer_rang(&t);
                 }
@@ -554,10 +398,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wheel_speeds_up_and_time_formats() {
-        assert_eq!(wheel_step(500), 15);
-        assert_eq!(wheel_step(120), 60);
-        assert_eq!(wheel_step(30), 300);
+    fn time_formats() {
         assert_eq!(fmt(330), "05:30");
         assert_eq!(fmt(3930), "1:05:30");
     }

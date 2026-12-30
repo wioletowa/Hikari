@@ -154,14 +154,7 @@ impl App {
             }
             return;
         }
-        // вписывали время таймера вкладки и щёлкнули мимо — поставить набранное
-        if self.st.watch.edit.is_some() && a != Act::WatchTime {
-            self.watch_edit_done(true);
-        }
         match &a {
-            Act::WatchTime => return self.watch_time_click(),
-            Act::SwGo => return self.sw_go(),
-            Act::SwLap => return self.sw_lap(),
             Act::TimerGo(id) => return self.timer_go(*id),
             Act::JobRow(_)
             | Act::JobFocus(_)
@@ -173,7 +166,6 @@ impl App {
                 self.job_click(&a);
                 return;
             }
-            Act::TimerReset(id) => return self.timer_reset(*id),
             Act::NotesCheck(id, line) => return self.notes_check(*id, *line),
             Act::NotesBody(id) => {
                 let (x, y) = self
@@ -285,10 +277,6 @@ impl App {
             Act::CtlTile(k) => self.control_tile(&k),
             Act::CtlSettings => self.control_settings(),
             Act::Ctl(a) => self.ctl_act(a),
-            Act::CtlTab(k) => self.switch_tab(k),
-            Act::ScreenTimeRange(i) => {
-                if button == LMB { self.screen_time_set_range(i); }
-            }
             Act::ScreenTimeDay(d) => {
                 let h = &mut self.st.screen_time;
                 h.day = (d != h.today()).then_some(d);
@@ -299,26 +287,6 @@ impl App {
                 let h = &mut self.st.screen_time;
                 h.month = (h.month + d).clamp(first, 0);
                 self.dirty(&SKind::Settings);
-            }
-            Act::CalcKey(k) => self.calc_key(k),
-            Act::CalcHist(i) => self.calc_hist(i),
-            Act::CalcClear => self.st.calc.clear_history(),
-            Act::CalcCaret(n) => self.calc_caret(n),
-            Act::CtlViz => {
-                // стили по кругу, после последнего — «выкл» (захват звука не нужен), затем снова первый
-                let st = crate::widgets::STYLES;
-                self.st.set.ctl_viz = match st.iter().position(|(k, _)| *k == self.st.set.ctl_viz) {
-                    Some(i) if i + 1 < st.len() => st[i + 1].0.into(),
-                    Some(_) => "off".into(),
-                    None => st[0].0.into(),
-                };
-                self.media_sync();
-                self.settings_changed();
-            }
-            Act::CtlWeatherSet => {
-                self.close_popup();
-                self.open_settings_tab("system");
-                self.st.field_focus = Some("weather_city");
             }
             Act::CtlWall => {
                 self.close_popup();
@@ -411,14 +379,6 @@ impl App {
                     self.settings_changed();
                 }
                 ("sys", RMB) => self.open_sysmon(),
-                // шторку открывает только её кнопка; свои окошки у часов, сети и других модулей ещё
-                // не переделаны
-                _ if kind == Some(SKind::Bar)
-                    && !crate::control::OLD_PAGES
-                    && k != "control"
-                    && crate::control::is_tab(k)
-                    && !crate::barpop::has(k)
-                    && !crate::island::on(&self.st.set) => {}
                 _ => {
                     // сбоку всплывашка встаёт на высоте значка
                     self.open_popup(k, &out, self.at_mid(sid, zone))
@@ -508,7 +468,7 @@ impl App {
                     Some(day)
                 };
             }
-            Act::VolSlider | Act::MicSlider | Act::AppVol(_) => {}
+            Act::AppVol(_) => {}
             Act::VolMute => audio::toggle_mute(),
             Act::MicMute => audio::toggle_mic(),
             Act::AppMute(i) => audio::mute_stream(i),
@@ -551,7 +511,6 @@ impl App {
                 self.st.net.clone(),
             ),
             Act::WifiNet(ssid) => self.wifi_connect(&ssid),
-            Act::WifiQr if button == LMB => self.wifi_qr_toggle(),
             Act::RecordStop if button == LMB => self.record_stop(false),
             Act::WifiRescan => {
                 let tx = self.tx.clone();
@@ -577,7 +536,6 @@ impl App {
             }
             Act::BtOpen(path) => {
                 // свернул — список остаётся там, куда его докрутило раскрытое
-                self.st.bt_scroll = self.st.bt_shown.get();
                 self.st.bt_open = if self.st.bt_open == path {
                     String::new()
                 } else {
@@ -590,10 +548,6 @@ impl App {
                 };
                 let on = !d.trusted;
                 net::bt_trust(d, on, self.tx.clone());
-            }
-            Act::BtList(_) => {
-                self.st.bt_scroll = self.st.bt_shown.get();
-                self.st.bt_open.clear();
             }
             Act::BtConnectOn => {
                 self.st.set.bt_connect_on = !self.st.set.bt_connect_on;
@@ -615,23 +569,18 @@ impl App {
             }
             Act::NotifStackOpen(key) if button == LMB => {
                 if matches!(kind, Some(SKind::Notifs(_))) {
-                    if !self.st.popup_is("cal") {
+                    if !crate::notelist::open(&self.st) {
                         let (out, _, _) = self.anchor(sid, zone);
                         self.open_popup("cal", &out, self.at_mid(sid, zone));
                     }
                     self.st.notifs.expanded.insert(key.clone());
-                    self.st.notif_scroll = crate::popups::notif_stack_offset(&self.st, &key);
+                    self.st.notif_scroll = crate::notelist::top_of(&mut self.res.fonts, &self.st, &key);
                 } else if !self.st.notifs.expanded.remove(&key) {
                     self.st.notifs.expanded.insert(key);
                 }
             }
-            Act::NotifStackMenu(key) if button == LMB => {
-                let menu = &mut self.st.notifs.menu_app;
-                *menu = if menu.as_deref() == Some(key.as_str()) { None } else { Some(key) };
-            }
             Act::NotifMuteApp(key) if button == LMB => self.notif_toggle_history_only(&key),
-            Act::NotifClearApp(key) if button == LMB => self.notif_clear(Some(&key)),
-            Act::NotifClear => self.notif_clear(None),
+            Act::NotifClear => self.notif_clear(),
             Act::NotifDismissStack(key) if button == LMB => self.notif_dismiss_stack(&key),
             Act::NotifDel(id) => {
                 self.st.notifs.remove(id, kind == Some(SKind::Popup));
@@ -663,10 +612,6 @@ impl App {
             }
             Act::DockItem(i) => self.dock_click(i, button, sid, zone),
             Act::DockTrash => App::open_trash(),
-            Act::SoundTab => {
-                self.close_popup();
-                self.open_settings_tab("sound");
-            }
             Act::SysMon => {
                 self.close_all();
                 self.open_sysmon();
@@ -700,25 +645,6 @@ impl App {
         if let Act::WDrag(_) | Act::WMenu(_) = a {
             return;
         }
-        // большой вид уведомлений островка: колесо листает карточки
-        if self.st.popup_is("island")
-            && self
-                .st
-                .island
-                .big
-                .as_ref()
-                .is_some_and(|b| b.kind == "notifs" && !b.back)
-        {
-            let n = self.st.notifs.history_rows().len();
-            let s = &mut self.st.island.notif_skip;
-            *s = if up {
-                s.saturating_sub(1)
-            } else {
-                (*s + 1).min(n.saturating_sub(1))
-            };
-            self.dirty(&SKind::Popup);
-            return;
-        }
         // поверх панели управления открыто окошко Bluetooth: колесо листает его список
         if self.st.popup_is("control") && crate::btsheet::is_open(&self.st) {
             self.bt_sheet_scroll(up);
@@ -739,14 +665,14 @@ impl App {
         if self.st.popup_is("bt") && matches!(a, Act::Block | Act::BtOpen(_) | Act::BtDev(_)) {
             return self.bt_sheet_scroll(up);
         }
-        if self.st.popup_is("cal")
+        if crate::notelist::open(&self.st)
             && matches!(a, Act::NotifList | Act::NotifClick(_) | Act::NotifStackOpen(_) | Act::NotifAct(..))
         {
             self.note_scroll(up);
             return;
         }
         match a {
-            Act::Popup("sound" | "media" | "control") | Act::VolSlider | Act::VolMute => {
+            Act::Popup("sound" | "media" | "control") | Act::VolMute => {
                 self.st.flow_volume.manual_override();
                 audio::step_volume(if up { 1 } else { -1 })
             }
@@ -762,7 +688,7 @@ impl App {
             Act::WallPick(_) | Act::WallsScroll => self.walls_scroll(if up { -1 } else { 1 }),
             Act::DropPick(_) | Act::DropScroll => self.drop_scroll(if up { -1 } else { 1 }),
             Act::SFont(_) | Act::SFontScroll => self.font_scroll(if up { -1 } else { 1 }),
-            Act::MicSlider | Act::MicMute => {
+            Act::MicMute => {
                 let v = (self.st.audio.mic + if up { 0.05 } else { -0.05 }).clamp(0.0, 1.0);
                 audio::set_mic(v);
             }
@@ -779,8 +705,6 @@ impl App {
             Act::PlugBar(_) => {
                 self.plug_wheel(&a, up);
             }
-            Act::WatchTime => self.timer_wheel(crate::timer::TAB, up),
-            Act::CalcList | Act::CalcHist(_) => self.calc_scroll(up),
             Act::LaunchList | Act::LaunchRow(_) => self.launcher_scroll(up),
             Act::EmojiGrid | Act::EmojiCell(_) => self.emoji_scroll(up),
             Act::ClipList | Act::ClipCard(_) | Act::ClipPin(_) | Act::ClipDel(_) => {
@@ -788,8 +712,8 @@ impl App {
             }
             // уведомления в календаре: колесо над списком или карточкой
             Act::NotifList | Act::NotifClick(_) | Act::NotifDel(_)
-            | Act::NotifStackOpen(_) | Act::NotifStackMenu(_)
-            | Act::NotifMuteApp(_) | Act::NotifClearApp(_) if self.st.popup_is("cal") => {
+            | Act::NotifStackOpen(_)
+            | Act::NotifMuteApp(_) if crate::notelist::open(&self.st) => {
                 let max = self.st.notif_scroll_max.get();
                 self.st.notif_scroll =
                     (self.st.notif_scroll.min(max) + if up { -40 } else { 40 }).clamp(0, max);
@@ -802,40 +726,6 @@ impl App {
                     .find(|s| s.kind == SKind::Widget(id))
                     .map_or(300, |s| s.h);
                 self.notes_scroll(id, up, h - 40);
-            }
-            // колонки bluetooth: колесо над колонкой или её строкой листает её
-            Act::BtList(_)
-            | Act::BtOpen(_)
-            | Act::BtDev(_)
-            | Act::BtTrust(_)
-            | Act::BtForget(_) => {
-                let mine = match &a {
-                    Act::BtList(m) => *m,
-                    Act::BtOpen(p) | Act::BtDev(p) | Act::BtTrust(p) | Act::BtForget(p) => self
-                        .st
-                        .bt
-                        .devices
-                        .iter()
-                        .find(|d| &d.path == p)
-                        .is_none_or(|d| d.paired),
-                    _ => true,
-                };
-                let k = if mine { 0 } else { 1 };
-                let max = self.st.bt_scroll_max.get()[k];
-                // от того, что видно: раскрытое могло докрутить список в кадре
-                self.st.bt_scroll[k] =
-                    (self.st.bt_shown.get()[k] + if up { -1 } else { 1 }).clamp(0, max);
-                self.dirty(&SKind::Popup);
-            }
-            Act::CtlTab(_) => {
-                if let Some(k) = self
-                    .st
-                    .popup
-                    .as_ref()
-                    .map(|p| crate::control::tab_step(&self.st.set, p.kind, up))
-                {
-                    self.switch_tab(k);
-                }
             }
             Act::Kb => self.st.wm.kb(if up {
                 crate::wm::Kb::Prev
