@@ -1,5 +1,4 @@
-//! Вкладка «автоматизация»: список правил-карточек. Каждая правка сразу записывается.
-mod paint;
+//! Правка правил автоматизации: клики, поля, списки. Каждая правка сразу записывается. Вид — flownew.rs.
 
 use crate::app::{App, SKind, State};
 use crate::flow::{Flow, Hold, Once, Rule, Trigger};
@@ -9,8 +8,6 @@ use crate::ui::{Act, Field};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
-
-pub(crate) use paint::tab;
 
 const FIELD: &str = "flow_field";
 pub(crate) const DROP: &str = "flow_pick";
@@ -24,13 +21,11 @@ pub(crate) enum Part {
     Once(u8),
 }
 
-/// Что выбирается в выпадающем списке.
+/// Что выбирают: вид условия и действия — сеткой, программу, сеть и обои — списком.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Pick {
-    Template,
     When,
     AddCond,
-    Cond(u8),
     AddHold,
     AddOnce,
     App(Part),
@@ -99,15 +94,9 @@ pub(crate) struct Editor {
     wifi_job: Option<Receiver<Vec<(String, String)>>>,
     walls: Option<Vec<PathBuf>>,
     walls_job: Option<Receiver<Vec<PathBuf>>>,
-    /// карточка удалена: прокрутка настроек могла остаться за концом списка
-    scroll_reflow: std::cell::Cell<bool>,
 }
 
 impl Editor {
-    pub(crate) fn take_scroll_reflow(&self) -> bool {
-        self.scroll_reflow.replace(false)
-    }
-
     pub(crate) fn field(&self) -> &Field {
         &self.field
     }
@@ -124,7 +113,6 @@ impl Editor {
     fn turn(&mut self, open: Option<u32>) {
         (self.open, self.adding, self.turned) = (open, None, Some(std::time::Instant::now()));
         self.motion = Default::default();
-        self.scroll_reflow.set(false);
     }
 
     pub(crate) fn leave_page(&mut self) {
@@ -284,47 +272,12 @@ fn days_mut(r: &mut Rule, part: Part) -> Option<&mut u8> {
     }
 }
 
-fn template_names() -> Vec<String> {
-    (0..Flow::TEMPLATES).filter_map(Flow::template).map(|r| r.name).collect()
-}
-
 /// Варианты и текущее значение открытого списка (dropdown.rs по ключу DROP).
 pub(crate) fn drop_spec(st: &State) -> Option<(Vec<(String, String)>, String)> {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
     let (id, pick) = st.flow_ui.pick?;
     let rule = st.flow.rule(id);
-    let conds = || Cond::catalog().into_iter().map(|c| (format!("c:{}", c.key()), tr(c.title())));
     Some(match pick {
-        Pick::Template => (
-            template_names().into_iter().enumerate().map(|(i, n)| (format!("t:{i}"), tr(&n))).collect(),
-            String::new(),
-        ),
-        Pick::When => {
-            let r = rule?;
-            let cur = match &r.when {
-                Trigger::State(c) => format!("c:{}", c.key()),
-                Trigger::Event(e) => format!("e:{}", e.key()),
-            };
-            let events = Event::catalog().into_iter().map(|e| {
-                (format!("e:{}", e.key()), crate::tf!("событие: {}", "event: {}", crate::i18n::tr(e.title())))
-            });
-            (conds().chain(events).collect(), cur)
-        }
-        Pick::AddCond => (conds().collect(), String::new()),
-        Pick::Cond(i) => (conds().collect(), format!("c:{}", rule?.only.get(i as usize)?.key())),
-        Pick::AddHold => {
-            let r = rule?;
-            let list = Hold::catalog()
-                .into_iter()
-                .filter(|h| !r.holds.iter().any(|x| x.key() == h.key()))
-                .map(|h| (format!("h:{}", h.key()), tr(h.title())))
-                .collect();
-            (list, String::new())
-        }
-        Pick::AddOnce => (
-            Once::catalog().into_iter().map(|o| (format!("o:{}", o.key()), tr(o.title()))).collect(),
-            String::new(),
-        ),
         Pick::App(part) => {
             let r = rule?;
             let cur = match part {
@@ -372,6 +325,8 @@ pub(crate) fn drop_spec(st: &State) -> Option<(Vec<(String, String)>, String)> {
             };
             (list, cur)
         }
+        // вид условия и действия выбирают сеткой значков (flownew.rs)
+        _ => return None,
     })
 }
 
@@ -456,8 +411,8 @@ impl App {
 
     fn flow_add(&mut self, rule: Rule) {
         let r = self.st.flow.add(rule);
-        // в новом окне правило сразу открывается
-        if let (Ok(id), true) = (&r, self.st.set_new) {
+        // новое правило сразу открывается
+        if let Ok(id) = &r {
             self.flow_turn(Some(*id));
         }
         self.flow_result(r.map(|_| ()));
@@ -467,7 +422,7 @@ impl App {
         self.st.flow_ui.turn(open);
         self.st.flow_ui.status = None;
         self.st.sscroll = (0, "flow");
-        self.st.flash_off.set(None);
+        self.st.page_off.set(None);
         self.st.bars.fresh(crate::bars::Bar::Page);
         self.dirty(&SKind::Settings);
     }
@@ -555,7 +510,6 @@ impl App {
             UiAct::Remove(id) => {
                 self.st.flow_ui.confirm_remove = None;
                 let r = self.st.flow.remove(id);
-                self.st.flow_ui.scroll_reflow.set(true);
                 if self.st.flow_ui.open == Some(id) {
                     self.flow_turn(None);
                 }
@@ -614,15 +568,6 @@ impl App {
         let Some((id, pick)) = self.st.flow_ui.pick.take() else { return };
         let Some((kind, value)) = v.split_once(':') else { return };
         let value = value.to_string();
-        if pick == Pick::Template {
-            let rule = value.parse().ok().and_then(Flow::template);
-            if let Some(mut rule) = rule {
-                rule.name = crate::i18n::tr(&rule.name).to_string();
-                let r = self.st.flow.add(rule).map(|_| ());
-                self.flow_result(r);
-            }
-            return;
-        }
         let apps = &self.st.apps;
         let app_name = apps.iter().find(|a| a.id == value).map(|a| a.name.clone());
         let wifi_name = self.st.flow_ui.wifi.as_ref().and_then(|v| v.iter().find(|w| w.0 == value).map(|w| w.1.clone()));
@@ -645,13 +590,6 @@ impl App {
                 if let Some(c) = Cond::from_key(&value) {
                     if r.only.len() < crate::flow::MAX_CONDS {
                         r.only.push(c);
-                    }
-                }
-            }
-            (Pick::Cond(i), "c") => {
-                if let (Some(c), Some(slot)) = (Cond::from_key(&value), r.only.get_mut(i as usize)) {
-                    if slot.key() != c.key() {
-                        *slot = c;
                     }
                 }
             }

@@ -498,8 +498,7 @@ impl App {
                     }
                     None => {}
                 },
-                SKind::Settings if st.set_new => crate::setnew::draw(&mut ui, st, w, h),
-                SKind::Settings => crate::settings::draw(&mut ui, st, w, h),
+                SKind::Settings => crate::setnew::draw(&mut ui, st, w, h),
                 SKind::ConfigTest => crate::config_ui::overlay(&mut ui, st, w, h),
                 SKind::Tip => crate::privacy::draw_tip(&mut ui, st, w, h),
                 SKind::Desk => crate::desk::draw(&mut ui, st, w, h),

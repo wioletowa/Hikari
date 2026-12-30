@@ -122,18 +122,6 @@ impl App {
             "dbg_note" => self.debug_note(1, false),
             "dbg_note_long" => self.debug_note(1, true),
             "dbg_note_crit" => self.debug_note(2, false),
-            "dbg_set_old" | "dbg_set_new" => {
-                self.st.set_new = act == "dbg_set_new";
-                // вкладки здесь нет — первая из тех, что есть
-                if !self.st.set_new && crate::settings::find(self.st.stab).is_none() {
-                    self.st.stab = crate::settings::GROUPS[0].1[0].id;
-                }
-                self.st.field_focus = None;
-                self.st.drop = None;
-                self.st.set_search.set("");
-                self.st.stab_scroll.set(0);
-                self.tab_probe();
-            }
             "dbg_restart" => self.debug_restart(),
             "dbg_check" | "dbg_style" => {
                 self.st.demo.page = act == "dbg_style";

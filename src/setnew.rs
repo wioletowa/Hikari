@@ -1,6 +1,5 @@
 // Новое окно настроек по макету Nothing: слева крупный заголовок, поиск и вкладки карточками,
-// справа строки карточками. Здесь только то, что уже переделано под новый вид; остальное живёт в
-// прежнем окне (settings::draw), туда ведёт строка «Старые настройки».
+// справа строки карточками. Само окно, клавиши и прокрутка — settings.rs.
 
 use crate::app::{SKind, State};
 use crate::font::{px, PX};
@@ -40,6 +39,8 @@ pub const TABS: &[Tab] = &[
     tab("time", "экранное время", "chart", crate::timenew::tab, "экранное время, screen time, учёт, статистика, календарь, день, по часам, программы, история, приватность"),
     tab("place", "место и погода", "cloudsun", crate::sysnew::place, "ночной свет, wlsunset, температура, координаты, закат, восход, погода, город, единицы"),
     tab("games", "игры", "dev_pad", crate::sysnew::games, "игры, не беспокоить в играх, steam, gamescope, app-id"),
+    #[cfg(feature = "connect-preview")]
+    tab("connect", "телефон", "phone", crate::connect_ui::tab, "Hikari Connect, KDE Connect, Android, phone, телефон, сопряжение"),
     tab("svc", "язык и службы", "gear", crate::sysnew::svc, "язык, english, русский, сервер уведомлений, трей, mako, dunst"),
 ];
 
@@ -53,7 +54,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[5, 6, 6, 7];
+const GROUPS: &[usize] = &[5, 6, 6, 7 + cfg!(feature = "connect-preview") as usize];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -67,7 +68,7 @@ pub fn has(id: &str) -> bool {
     all().any(|t| t.id == id)
 }
 
-/// все вкладки нового окна
+/// все вкладки окна
 pub fn all() -> impl Iterator<Item = &'static Tab> {
     // вкладки модуля, что не собран, здесь нет
     TABS.iter().chain(ABOUT).filter(|t| crate::settings::tab_on(t.id))
@@ -162,7 +163,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // страница стала короче прокрутки (свернули раскрытое, убрали строку) — к её концу
     let max = (full - body.h).max(0);
     if to > max as f32 {
-        st.flash_off.set(Some(max));
+        st.page_off.set(Some(max));
         ui.anim = true;
     }
     ui.cv.pop_clip();
@@ -173,7 +174,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
 /// видимая часть списка вкладок — общая для рисования и колеса
 pub fn list_rect(w: i32, h: i32) -> R {
     let y = TOP + 36 + 12;
-    R::new(0, y, side_w(w), (h - y - 12 - 2 * LINE - 14).max(1))
+    R::new(0, y, side_w(w), (h - y - 12 - LINE - 14).max(1))
 }
 
 fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
@@ -249,15 +250,13 @@ fn side(ui: &mut Ui, st: &State, w: i32, h: i32) {
     }
     ui.cv.pop_clip();
     st.stab_h.set(y + seen - list.y);
-    // внизу всегда: прежнее окно и «о шелле». При поиске строка ведёт к найденной вкладке
-    let old = R::new(x, h - 14 - 2 * LINE - 2, cw, LINE);
-    item(ui, old, (true, false), "gear", "старые настройки", None, Act::Upd("dbg_set_old"));
+    // «о шелле» внизу всегда. При поиске строка ведёт к найденной вкладке
     // выбранная строка уехала под край списка: её заливка не должна ложиться на «о шелле»
     let under = now.and_then(|i| rail.get(i)).is_some_and(|r| r.0.bottom() > list.bottom());
     let band = band.filter(|_| !under);
     let hot = ABOUT.iter().map(|t| t.id).find(|id| crate::about::news(st, id));
     let hit = ABOUT.iter().map(|t| t.id).find(|id| find && shown.iter().any(|s| s.id == *id));
-    item(ui, low, (false, true), "about", ABOUT[0].name, band, Act::STab(hit.or(hot).unwrap_or("about")));
+    item(ui, low, (true, true), "about", ABOUT[0].name, band, Act::STab(hit.or(hot).unwrap_or("about")));
     if let Some(id) = hot.filter(|_| !about) {
         crate::about::dot(ui, st, id, low.right() - 22, low.cy());
     }
@@ -1238,7 +1237,6 @@ fn dock(ui: &mut Ui, st: &State, b: R) {
         ));
         rows.push(flag("размытие", s.dock_blur, "dock_blur"));
     }
-    // фаска и ступени остались в прежнем окне: в новом виде пикселей нет
     let round = s.dock_shape == "round";
     let corners = [("straight", "прямые", 0), ("soft", "мягкие", 6), ("smooth", "круглые", 12), ("capsule", "капсула", 24)];
     rows.push(row(
@@ -1408,7 +1406,7 @@ pub(crate) mod tests {
     #[test]
     fn pinned_about_keeps_its_fill_while_the_list_scrolls() {
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "about");
+        st.stab = "about";
         zones(&st, 646, 500);
         let fill = |st: &State| {
             let at = st.glide.places().into_iter().find(|p| p.0 == "side").unwrap().1;
@@ -1432,7 +1430,7 @@ pub(crate) mod tests {
             return;
         }
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "wallfx");
+        st.stab = "wallfx";
         let shots = std::env::var("HIKARI_TEST_SHOTS").ok();
         for light in [false, true] {
             st.set.light = light;
@@ -1476,7 +1474,7 @@ pub(crate) mod tests {
     #[test]
     fn shelf_tab_offers_the_four_corners() {
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "shelf");
+        st.stab = "shelf";
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
@@ -1506,7 +1504,6 @@ pub(crate) mod tests {
     #[test]
     fn wifi_tab_shows_switch_networks_and_password() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "wifi";
         let net = |ssid: &str, signal, secure, active, known| crate::net::WifiNet {
             ssid: ssid.into(),
@@ -1560,27 +1557,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_finished_tabs_and_a_way_to_the_old_window() {
+    fn every_tab_draws_at_every_size() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         assert_eq!(GROUPS.iter().sum::<usize>(), TABS.len());
         for (w, h) in [(1240, 848), (899, 848), (800, 600), (640, 420)] {
             for tb in all() {
                 st.stab = tb.id;
                 let z = zones(&st, w, h);
-                // прежнее окно и «о шелле» прибиты к низу: видны всегда
-                assert!(z.contains(&Act::Upd("dbg_set_old")), "{} {w}", tb.id);
+                // «о шелле» прибита к низу: видна всегда
                 assert!(ABOUT.iter().any(|x| z.contains(&Act::STab(x.id))));
                 assert!(z.contains(&Act::Settings));
-                // вкладок прежнего окна здесь нет
-                assert!(!z.contains(&Act::STab("media")));
             }
         }
         st.set.light = true;
         st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, true);
         st.stab = "color";
         assert!(zones(&st, 1240, 848).contains(&Act::SCycle("theme_dark")));
-        // открытая раньше старая вкладка не оставляет окно пустым
+        // неизвестная вкладка не оставляет окно пустым
         st.stab = "media";
         assert!(zones(&st, 800, 600).contains(&Act::SPreset(0)));
     }
@@ -1588,7 +1581,6 @@ pub(crate) mod tests {
     #[test]
     fn look_and_about_pages_are_complete() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "look";
         for (i, n) in [("firefox", "Firefox")].iter().enumerate() {
             st.dock_items.push(crate::dock::Item {
@@ -1635,7 +1627,6 @@ pub(crate) mod tests {
     #[test]
     fn color_and_apps_tabs_cover_the_old_page() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "color";
         st.set.opaque = false;
         st.wall_cands = vec![0x3b6ea5, 0xc0563a, 0xe0c080];
@@ -1675,7 +1666,6 @@ pub(crate) mod tests {
     #[test]
     fn about_pages_keep_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "news";
         let z = zones(&st, 899, 847);
         let shown = z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count();
@@ -1729,7 +1719,6 @@ pub(crate) mod tests {
     #[test]
     fn bar_tab_moves_modules_and_sets_up_the_button() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.set.bar_island = false;
         st.stab = "bar";
         st.bar_ed.zone = 2;
@@ -1755,7 +1744,7 @@ pub(crate) mod tests {
             }
             assert!(z.contains(&Act::SPick("bar_pos", "bottom")) && z.contains(&Act::SPick("bar_hide", "always")));
         }
-        // у каждого модуля с настройками они раскрываются на месте, без прежнего окна
+        // у каждого модуля с настройками они раскрываются на месте
         for m in ["workspaces", "clock", "tray", "media", "bat", "tasks", "sep", "launcher", "notif", "night", "jobs"] {
             let was = std::mem::replace(&mut st.set.bar_right, vec![m.into()]);
             st.bar_ed.open = None;
@@ -1815,7 +1804,7 @@ pub(crate) mod tests {
     fn desk_tab_has_widgets_and_file_icons() {
         use crate::widget_layout::{Grid, Preset, Span};
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab, st.set.desk) = (true, "desk", true);
+        (st.stab, st.set.desk) = ("desk", true);
         let add = |id, kind: &str, on| {
             let mut w = crate::config::Widget::new(id, kind);
             w.on = on;
@@ -1849,7 +1838,7 @@ pub(crate) mod tests {
     #[test]
     fn opened_tab_is_scrolled_into_the_list() {
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "snap");
+        st.stab = "snap";
         zones(&st, 646, 500);
         let at = st.stab_scroll.get();
         assert!(at > 0 && zones(&st, 646, 500).contains(&Act::STab("snap")));
@@ -1872,7 +1861,7 @@ pub(crate) mod tests {
     #[test]
     fn launcher_tab_keeps_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "launcher");
+        st.stab = "launcher";
         for i in 0..4 {
             crate::launchset::set(&mut st.set, "translate.backends", Some(serde_json::json!(["google", "libretranslate", "yandex"])));
             st.set.light = i >= 2;
@@ -1911,7 +1900,6 @@ pub(crate) mod tests {
     #[test]
     fn clipboard_and_screenshot_tabs_keep_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
@@ -1951,7 +1939,6 @@ pub(crate) mod tests {
     fn system_tabs_keep_every_control() {
         use crate::net::BtDev;
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.set.lang = "ru".into();
         let dev = |path: &str, name: &str, connected, paired, battery| BtDev {
             path: path.into(), name: name.into(), icon: "audio-headphones".into(), connected, paired, battery, ..Default::default()
@@ -1993,7 +1980,7 @@ pub(crate) mod tests {
     #[test]
     fn any_day_of_the_month_opens() {
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "time");
+        st.stab = "time";
         st.set.lang = "ru".into();
         st.set.animations = false;
         assert!(zones(&st, 899, 800).contains(&Act::Block));
@@ -2043,7 +2030,7 @@ pub(crate) mod tests {
             ("eq", vec![A::EqOn, A::EqBand(0), A::EqBand(9), A::Pick(Pick::EqPreset), A::Pick(Pick::EqDev)]),
         ];
         let mut st = crate::soundtab::tests::sample();
-        (st.set_new, st.stab) = (true, "sound");
+        st.stab = "sound";
         let has = |z: &[Act], a: &A| z.contains(&Act::Sound(a.clone()));
         for light in [false, true] {
             st.set.light = light;
@@ -2094,7 +2081,7 @@ pub(crate) mod tests {
     fn notif_tab_keeps_every_control() {
         use crate::notif::{Mode, POSITIONS};
         let mut st = State::new(Settings::default(), Wm::default());
-        (st.set_new, st.stab) = (true, "notif");
+        st.stab = "notif";
         for light in [false, true] {
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
@@ -2123,7 +2110,6 @@ pub(crate) mod tests {
     #[test]
     fn wall_tab_keeps_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "wall";
         st.wall_output_names = vec!["DP-1".into(), "eDP-1".into()];
         st.wall_edit_out = "DP-1".into();
@@ -2145,7 +2131,6 @@ pub(crate) mod tests {
     #[test]
     fn same_named_rows_keep_their_own_fill() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.set.bar_island = false;
         st.stab = "bar";
         st.bar_ed.zone = 2;
@@ -2166,7 +2151,6 @@ pub(crate) mod tests {
     #[test]
     fn style_sample_fits_and_touches_no_settings() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "debug";
         assert!(zones(&st, 899, 847).contains(&Act::Upd("dbg_style")));
         st.demo.page = true;
@@ -2190,7 +2174,6 @@ pub(crate) mod tests {
     #[test]
     fn dock_tab_has_every_setting_and_hides_what_does_nothing() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.stab = "dock";
         st.set.dock_shape = "round".into();
         st.set.dock_anim = "magnify".into();
@@ -2241,9 +2224,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn search_looks_only_through_the_new_tabs() {
+    fn search_finds_tabs_by_their_words() {
         let mut st = State::new(Settings::default(), Wm::default());
-        st.set_new = true;
         st.set_search.set("громкость");
         let ids: Vec<_> = crate::settings::visible(&st).iter().map(|t| t.id).collect();
         assert_eq!(ids, ["osd", "sound"]);
@@ -2251,8 +2233,5 @@ pub(crate) mod tests {
         st.set_search.set("бэкап");
         assert!(zones(&st, 800, 600).contains(&Act::STab("config")));
         st.set_search.set("громкость");
-        st.set_new = false;
-        st.set_search.set("автоматизация");
-        assert!(crate::settings::visible(&st).iter().any(|t| t.id == "flow"));
     }
 }

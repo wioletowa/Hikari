@@ -6,14 +6,13 @@ use crate::font::PX;
 #[cfg(not(target_os = "linux"))]
 use crate::gfx::BoxStyle;
 use crate::gfx::R;
-use crate::settings::title;
 use crate::ui::Ui;
 
 pub(crate) fn tab(ui: &mut Ui, st: &State, b: R) {
     if b.w <= 24 {
         return;
     }
-    let y = title(ui, b.x, b.y, b.w, "Hikari Connect");
+    let y = crate::setnew::caption(ui, b.x, b.y, b.w, "Hikari Connect");
     #[cfg(target_os = "linux")]
     passive::draw(ui, R::new(b.x, y, b.w, b.h), &st.connect_discovery);
     #[cfg(not(target_os = "linux"))]
@@ -64,7 +63,7 @@ mod tests {
     #[test]
     fn connects_native_settings_route_with_explicit_auto_and_manual_controls() {
         let mut st = State::with_sys(Settings::default(), Default::default(), Default::default());
-        let Some(entry) = crate::settings::find("connect") else {
+        let Some(entry) = crate::setnew::all().find(|t| t.id == "connect") else {
             panic!("missing Connect settings tab");
         };
         assert_eq!(

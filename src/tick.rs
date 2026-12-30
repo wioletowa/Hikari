@@ -70,10 +70,10 @@ impl App {
             || self.st.icons_job.is_some()
             // раскрытая папка следит, не ушли ли со стола
             || self.st.folder.is_some();
-        // «новое»: точка дышит, рамка мигает (news.rs) — только пока окно настроек открыто
+        // «новое»: точка дышит (news.rs) — только пока окно настроек открыто
         let fast = fast
             || (self.st.settings_shown
-                && (crate::news::unread(&self.st) || self.st.flash.is_some()))
+                && crate::news::unread(&self.st))
             || self.st.upd.busy();
         // смена обоев: свой темп кадров (обои под окнами niri будит редко); скриншот — вспышка и
         // курсор в горячем углу (snap_tick)
@@ -479,19 +479,15 @@ impl App {
 }
 
 impl App {
-    /// «новое»: долистать к подсвеченной строке, кадры дыханию точки и миганию рамки
+    /// сдвиг страницы из рисования — в прокрутку; «новое»: кадры дыханию точки
     fn news_tick(&mut self) {
-        if let Some(o) = self.st.flash_off.take() {
+        if let Some(o) = self.st.page_off.take() {
             self.st.sscroll = (o, self.st.stab);
         }
         if !self.st.settings_shown {
             return;
         }
-        let flash = self.st.flash.is_some();
-        if flash && !crate::news::flashing(&self.st) {
-            self.st.flash = None;
-        }
-        if flash || crate::news::unread(&self.st) {
+        if crate::news::unread(&self.st) {
             self.dirty_where(|k| matches!(k, SKind::Settings));
         }
     }

@@ -2,8 +2,7 @@
 // (about.rs); пока последний релиз не прочитан — у кнопки страницы дышит точка.
 //
 // Слова-ссылки в строках журнала ([батарея](bar.battery.time)) ведут прямо к настройке: вкладка,
-// строка модуля бара; в прежнем окне ещё прокрутка к строке и мигающая рамка (settings::draw). Куда
-// ведёт адрес — таблица TARGETS; нужного модуля нет в баре — сперва спросить, добавить ли.
+// строка модуля бара. Куда ведёт адрес — таблица TARGETS; нужного модуля нет в баре — сперва спросить, добавить ли.
 //
 // Вид вкладки (кнопки релизов, счётчики, строки по видам) — как «что нового» в yami.
 
@@ -12,14 +11,8 @@ use crate::font::PX;
 use crate::gfx::{C, R};
 use crate::ui::{Act, Cur, Ui};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 const LOG: &str = include_str!("../CHANGELOG.md");
-
-/// сколько мигает рамка вокруг настройки после перехода по ссылке
-pub const FLASH: Duration = Duration::from_millis(2100);
-/// полупериод мигания
-const BLINK_MS: u128 = 350;
 
 /// кусок строки журнала
 #[derive(Clone, Copy)]
@@ -91,13 +84,11 @@ impl Release {
     }
 }
 
-/// куда ведёт адрес: вкладка, модуль бара (его окошко настроек), ключ строки настройки (Act с
-/// этим ключом подсвечивается) и подсказка «куда» на двух языках
+/// куда ведёт адрес: вкладка, модуль бара (его окошко настроек) и подсказка «куда» на двух языках
 pub struct Target {
     pub addr: &'static str,
     pub tab: &'static str,
     pub module: Option<&'static str>,
-    pub key: Option<&'static str>,
     pub ru: &'static str,
     pub en: &'static str,
 }
@@ -106,7 +97,6 @@ const fn t(
     addr: &'static str,
     tab: &'static str,
     module: Option<&'static str>,
-    key: Option<&'static str>,
     ru: &'static str,
     en: &'static str,
 ) -> Target {
@@ -114,58 +104,57 @@ const fn t(
         addr,
         tab,
         module,
-        key,
         ru,
         en,
     }
 }
 
 pub const TARGETS: &[Target] = &[
-    t("bar.battery.time", "bar", Some("bat"), Some("bat_time"), "бар › батарея › время вместо процентов", "bar › battery › time instead of percent"),
-    t("bar.battery", "bar", Some("bat"), None, "бар › батарея", "bar › battery"),
-    t("tab.bar", "bar", None, None, "настройки › бар", "settings › bar"),
-    t("bar.shelf", "shelf", None, None, "карман", "pocket"),
-    t("bar.pos", "bar", None, Some("bar_pos"), "бар › край экрана", "bar › screen edge"),
-    t("tab.flow", "flow", None, None, "настройки › автоматизация", "settings › automation"),
-    t("tab.notif", "notif", None, None, "настройки › уведомления", "settings › notifications"),
-    t("tab.config", "config", None, None, "о шелле › конфигурация", "about shell › configuration"),
-    t("tab.color", "color", None, None, "настройки › тема и цвет", "settings › theme and colour"),
-    t("bar.island", "bar", None, None, "бар › режим островка", "bar › island mode"),
-    t("bar.corners", "bar", None, Some("bar_float"), "бар › форма бара", "bar › bar shape"),
-    t("bar.weather", "place", None, None, "место и погода", "place and weather"),
-    t("bar.fan", "bar", Some("fan"), Some("fan_style"), "бар › вентилятор", "bar › fan"),
-    t("bar.caffeine", "bar", Some("caffeine"), None, "бар › кофеин", "bar › caffeine"),
-    t("bar.wallpaper", "bar", Some("walls"), None, "бар › обои", "bar › wallpaper"),
-    t("bar.privacy", "bar", Some("privacy_mic"), None, "бар › микрофон занят", "bar › microphone in use"),
-    t("bar.control", "bar", None, None, "бар › панель управления", "bar › control panel"),
-    t("bar.smartclock", "bar", Some("jobs"), Some("jobs_pct"), "бар › задачи", "bar › tasks"),
-    t("dock.magnify", "dock", None, Some("dock_anim"), "док › при наведении", "dock › on hover"),
-    t("dock.look", "dock", None, Some("dock_bg"), "док › вид панели", "dock › panel look"),
-    t("dock.lock", "dock", None, Some("dock_locked"), "док › запретить изменения", "dock › lock the dock"),
-    t("tab.widgets", "desk", None, None, "настройки › рабочий стол", "settings › desktop"),
-    t("widget.timer", "desk", None, None, "виджеты › таймер", "widgets › timer"),
-    t("widget.notes", "desk", None, None, "виджеты › заметки", "widgets › notes"),
-    t("widget.vinyl", "desk", None, None, "виджеты › винил", "widgets › vinyl"),
-    t("widget.clock", "desk", None, None, "виджеты › часы", "widgets › clock"),
-    t("tab.desktop", "desk", None, None, "настройки › значки на столе", "settings › desktop icons"),
-    t("tab.wallfx", "wallfx", None, None, "настройки › эффекты обоев", "settings › wallpaper effects"),
-    t("wallfx.snow", "wallfx", None, None, "эффекты обоев › осадки", "wallpaper effects › weather"),
-    t("tab.wallpaper", "wall", None, None, "настройки › обои", "settings › wallpaper"),
-    t("tab.launcher", "launcher", None, None, "настройки › лаунчер", "settings › launcher"),
-    t("launcher.emoji", "launcher", None, None, "лаунчер › эмодзи", "launcher › emoji"),
-    t("tab.clipboard", "clipboard", None, None, "настройки › буфер обмена", "settings › clipboard"),
-    t("tab.snap", "snap", None, None, "настройки › скриншоты", "settings › screenshots"),
-    t("tab.smartpause", "sound", None, Some("smart_pause"), "звук › плееры › умная пауза", "sound › players › smart pause"),
-    t("tab.pip", "sound", None, Some("pip_follow"), "звук › плееры › картинка в картинке", "sound › players › picture-in-picture"),
-    t("tab.sound", "sound", None, None, "настройки › звук", "settings › sound"),
-    t("tab.plugins", "plugins", None, None, "настройки › плагины", "settings › plugins"),
-    t("tab.update", "update", None, None, "о шелле › обновление", "about shell › update"),
-    t("tab.backups", "config", None, None, "о шелле › конфигурация", "about shell › configuration"),
-    t("tab.osd", "osd", None, None, "настройки › OSD", "settings › OSD"),
-    t("tab.lock", "system", None, None, "настройки › блокировка", "settings › lock"),
-    t("lock.layout", "system", None, None, "настройки › блокировка", "settings › lock"),
-    t("tab.fonts", "look", None, None, "настройки › шрифты и значки", "settings › fonts and icons"),
-    t("tab.icons", "look", None, Some("icon_style"), "шрифты и значки › стиль значков", "fonts and icons › icon style"),
+    t("bar.battery.time", "bar", Some("bat"), "бар › батарея › время вместо процентов", "bar › battery › time instead of percent"),
+    t("bar.battery", "bar", Some("bat"), "бар › батарея", "bar › battery"),
+    t("tab.bar", "bar", None, "настройки › бар", "settings › bar"),
+    t("bar.shelf", "shelf", None, "карман", "pocket"),
+    t("bar.pos", "bar", None, "бар › край экрана", "bar › screen edge"),
+    t("tab.flow", "flow", None, "настройки › автоматизация", "settings › automation"),
+    t("tab.notif", "notif", None, "настройки › уведомления", "settings › notifications"),
+    t("tab.config", "config", None, "о шелле › конфигурация", "about shell › configuration"),
+    t("tab.color", "color", None, "настройки › тема и цвет", "settings › theme and colour"),
+    t("bar.island", "bar", None, "бар › режим островка", "bar › island mode"),
+    t("bar.corners", "bar", None, "бар › форма бара", "bar › bar shape"),
+    t("bar.weather", "place", None, "место и погода", "place and weather"),
+    t("bar.fan", "bar", Some("fan"), "бар › вентилятор", "bar › fan"),
+    t("bar.caffeine", "bar", Some("caffeine"), "бар › кофеин", "bar › caffeine"),
+    t("bar.wallpaper", "bar", Some("walls"), "бар › обои", "bar › wallpaper"),
+    t("bar.privacy", "bar", Some("privacy_mic"), "бар › микрофон занят", "bar › microphone in use"),
+    t("bar.control", "bar", None, "бар › панель управления", "bar › control panel"),
+    t("bar.smartclock", "bar", Some("jobs"), "бар › задачи", "bar › tasks"),
+    t("dock.magnify", "dock", None, "док › при наведении", "dock › on hover"),
+    t("dock.look", "dock", None, "док › вид панели", "dock › panel look"),
+    t("dock.lock", "dock", None, "док › запретить изменения", "dock › lock the dock"),
+    t("tab.widgets", "desk", None, "настройки › рабочий стол", "settings › desktop"),
+    t("widget.timer", "desk", None, "виджеты › таймер", "widgets › timer"),
+    t("widget.notes", "desk", None, "виджеты › заметки", "widgets › notes"),
+    t("widget.vinyl", "desk", None, "виджеты › винил", "widgets › vinyl"),
+    t("widget.clock", "desk", None, "виджеты › часы", "widgets › clock"),
+    t("tab.desktop", "desk", None, "настройки › значки на столе", "settings › desktop icons"),
+    t("tab.wallfx", "wallfx", None, "настройки › эффекты обоев", "settings › wallpaper effects"),
+    t("wallfx.snow", "wallfx", None, "эффекты обоев › осадки", "wallpaper effects › weather"),
+    t("tab.wallpaper", "wall", None, "настройки › обои", "settings › wallpaper"),
+    t("tab.launcher", "launcher", None, "настройки › лаунчер", "settings › launcher"),
+    t("launcher.emoji", "launcher", None, "лаунчер › эмодзи", "launcher › emoji"),
+    t("tab.clipboard", "clipboard", None, "настройки › буфер обмена", "settings › clipboard"),
+    t("tab.snap", "snap", None, "настройки › скриншоты", "settings › screenshots"),
+    t("tab.smartpause", "sound", None, "звук › плееры › умная пауза", "sound › players › smart pause"),
+    t("tab.pip", "sound", None, "звук › плееры › картинка в картинке", "sound › players › picture-in-picture"),
+    t("tab.sound", "sound", None, "настройки › звук", "settings › sound"),
+    t("tab.plugins", "plugins", None, "настройки › плагины", "settings › plugins"),
+    t("tab.update", "update", None, "о шелле › обновление", "about shell › update"),
+    t("tab.backups", "config", None, "о шелле › конфигурация", "about shell › configuration"),
+    t("tab.osd", "osd", None, "настройки › OSD", "settings › OSD"),
+    t("tab.lock", "system", None, "настройки › блокировка", "settings › lock"),
+    t("lock.layout", "system", None, "настройки › блокировка", "settings › lock"),
+    t("tab.fonts", "look", None, "настройки › шрифты и значки", "settings › fonts and icons"),
+    t("tab.icons", "look", None, "шрифты и значки › стиль значков", "fonts and icons › icon style"),
 ];
 
 pub fn target(addr: &str) -> Option<&'static Target> {
@@ -290,27 +279,6 @@ pub fn unread(st: &State) -> bool {
         .is_some_and(|r| r.version() != st.set.news_seen)
 }
 
-/// идёт мигание рамки
-pub fn flashing(st: &State) -> bool {
-    st.flash.is_some_and(|(_, at)| at.elapsed() < FLASH)
-}
-
-/// рамка сейчас горит (мигает полупериодами)
-pub fn flash_on(st: &State) -> bool {
-    st.flash
-        .is_some_and(|(_, at)| at.elapsed() < FLASH && (at.elapsed().as_millis() / BLINK_MS) % 2 == 0)
-}
-
-/// ключ настройки, к которому относится зона (для подсветки)
-pub fn act_key(a: &Act) -> Option<&'static str> {
-    match a {
-        Act::SBool(k) | Act::Drop(k) | Act::SNum(k, _) | Act::SCycle(k) | Act::SField(k) => Some(k),
-        Act::SDockShape(_) => Some("dock_shape"),
-        Act::SDockMark(_) => Some("dock_dot_style"),
-        _ => None,
-    }
-}
-
 /// строка журнала: значок вида и слова с переносом; начало жирное, ссылки подчёркнуты акцентом
 pub fn item(
     ui: &mut Ui,
@@ -417,9 +385,6 @@ impl App {
         }
         self.st.news_ask = None;
         self.st.stab = tg.tab;
-        // чего в новом окне ещё нет, открывается в прежнем
-        let own = crate::setnew::has(tg.tab);
-        self.st.set_new = own;
         self.st.field_focus = None;
         self.st.bar_ed.add = None;
         if let Some(m) = tg.module {
@@ -435,9 +400,6 @@ impl App {
             }
         }
         self.st.sscroll = (0, tg.tab);
-        self.st.flash = tg.key.filter(|_| !own).map(|k| (k, Instant::now()));
-        // строка внутри вкладки — долистать до неё 
-        self.st.flash_seek.set(self.st.flash.is_some());
         self.tab_probe();
         self.dirty_panels();
     }

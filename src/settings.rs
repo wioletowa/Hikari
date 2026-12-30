@@ -1,24 +1,15 @@
-// Настройки: обычное окно niri (app-id hikari-settings) — группы вкладок слева, содержимое
-// справа. Всё применяется сразу и пишется в ~/.config/hikari/settings.json (его можно править
-// и руками — шелл подхватит).
-//
-// Вкладка — строка в GROUPS: ключ, имя, значок, функция рисования и слова для поиска (каждая в
-// своём модуле). Содержимое листается колесом: сколько его, узнаём по зонам, которые вкладка
-// нарисовала (Canvas::reach), так что новая строка настроек сама удлиняет прокрутку.
+// Настройки: обычное окно композитора (app-id hikari-settings). Здесь — само окно: открыть, закрыть,
+// клавиши, прокрутка и поиск по вкладкам; вид и список вкладок — setnew.rs. Всё применяется сразу и
+// пишется в ~/.config/hikari/settings.json (его можно править и руками — шелл подхватит).
 
 use crate::app::{App, SKind, State};
-use crate::bars::{bar, Bar};
 pub use crate::bartab::BarEd;
-use crate::font::PX;
-use crate::gfx::{BoxStyle, C, R};
-use crate::ui::{Act, Cur, Ui};
+use crate::gfx::R;
+use crate::ui::{Act, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 /// наименьший размер окна: под него свёрстаны вкладки
 pub const SIZE: (i32, i32) = (800, 600);
-const SIDE_W: i32 = 184;
-const ROW_H: i32 = 26;
-const HEAD_H: i32 = 22;
 /// шаг колеса, пикселей
 pub(crate) const WHEEL: i32 = 48;
 
@@ -36,8 +27,6 @@ pub struct Tab {
     pub name: &'static str,
     pub icon: &'static str,
     pub draw: fn(&mut Ui, &State, R),
-    /// у вкладки свой список с прокруткой: общую не включать
-    pub own_scroll: bool,
     /// что на вкладке, через запятую: по этим словам её находит поиск
     pub keys: &'static str,
 }
@@ -54,34 +43,8 @@ pub(crate) const fn tab(
         name,
         icon,
         draw,
-        own_scroll: false,
         keys,
     }
-}
-
-/// Прежнее окно: только то, чего в новом (setnew.rs) ещё нет. Перенёс — спроси, убирать ли отсюда
-pub const GROUPS: &[(&str, &[Tab])] = &[
-    (
-        "инструменты",
-        &[
-            tab("flow", "автоматизация", "faders", crate::flow_ui::tab, "Flow, автоматизация, правила, Automation, Rules, условия, расписание, Schedule, запуск программы"),
-        ],
-    ),
-    (
-        "система",
-        &[
-            #[cfg(feature = "connect-preview")]
-            tab("connect", "телефон", "phone", crate::connect_ui::tab, "Hikari Connect, KDE Connect, Android, phone, телефон, сопряжение"),
-        ],
-    ),
-];
-
-/// все вкладки групп подряд
-pub fn tabs() -> impl Iterator<Item = &'static Tab> {
-    GROUPS
-        .iter()
-        .flat_map(|g| g.1.iter())
-        .filter(|t| tab_on(t.id))
 }
 
 /// вкладка модуля, что не собран (features.rs), — не показывать
@@ -108,293 +71,21 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
 /// вкладки, что видны в сайдбаре сейчас (с учётом поиска)
 pub fn visible(st: &State) -> Vec<&'static Tab> {
     let q = st.set_search.text.trim().to_lowercase();
-    if st.set_new {
-        return crate::setnew::all()
-            .filter(|t| search_hit(t, &q).is_some())
-            .collect();
-    }
-    tabs()
+    crate::setnew::all()
         .filter(|t| search_hit(t, &q).is_some())
         .collect()
 }
 
-/// вкладка по ключу (из IPC)
-pub fn find(id: &str) -> Option<&'static Tab> {
-    tabs().find(|t| t.id == id)
-}
-
-/// где рисовать содержимое (видимая часть) — общее для рисования и колеса
-fn body_rect(w: i32, h: i32) -> R {
-    R::new(1 + SIDE_W + 20, 48, w - SIDE_W - 1 - 48, h - 64)
-}
-
-fn side_rect(h: i32) -> R {
-    R::new(1, 31, SIDE_W, h - 32)
-}
-
-/// поле поиска над списком вкладок
-const SEARCH_H: i32 = 42;
-
-/// список вкладок под полем поиска (листается)
-fn list_rect(h: i32) -> R {
-    let s = side_rect(h);
-    R::new(s.x, s.y + SEARCH_H, s.w, s.h - SEARCH_H)
-}
-
 /// прокрутка открытой вкладки (сдвиг запомнен для неё; другая вкладка начинается сверху)
 pub fn scroll_of(st: &State) -> i32 {
-    // только что долистали к подсвеченной строке (news.rs) — App ещё не перенёс в sscroll
-    if let Some(o) = st.flash_off.get() {
+    // страница укоротилась и её подвинули при рисовании — App ещё не перенёс в sscroll
+    if let Some(o) = st.page_off.get() {
         return o;
     }
     if st.sscroll.1 == st.stab {
         st.sscroll.0
     } else {
         0
-    }
-}
-
-/// вкладки с красным значком «эксперимент»
-pub(crate) const EXPERIMENTAL: &[&str] = &["flow", "plugins"];
-/// красный значка и подсказки: свой, а не темы — t.red это акцент, он бывает любым
-const ALERT: C = C(0xffd21a31);
-const WHITE: C = C(0xffffffff);
-
-pub(crate) fn experimental(ui: &mut Ui, m: R) {
-    ui.cv.pxbox(m, &BoxStyle::new(ALERT, crate::theme::CLEAR));
-    ui.cv.fill(R::new(m.x + 6, m.y + 3, 2, 5), WHITE);
-    ui.cv.fill(R::new(m.x + 6, m.y + 9, 2, 2), WHITE);
-}
-
-pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
-    let t = ui.t;
-    let fr = R::new(0, 0, w, h);
-    // окно, а не панель: без тени, на всю поверхность; размытие под всем окном (у панелей его
-    // просит тень pxbox, у окна тени нет)
-    if t.glass_bg().a() < 255 {
-        ui.cv.blur_rect(fr, 0);
-    }
-    ui.cv.fill(fr, t.glass_bg());
-    ui.zone(fr, Act::Block, Cur::Default);
-    let sub = crate::tf!(
-        "hikari {} · {:.0} МБ",
-        "hikari {} · {:.0} MB",
-        env!("CARGO_PKG_VERSION"),
-        st.rss
-    );
-    ui.header(R::new(1, 1, fr.w - 2, 30), "gear", "настройки", &sub);
-    // за заголовок окно двигает niri (крестик зарегистрирован позже — он сверху)
-    ui.zone(R::new(1, 1, fr.w - 2, 30), Act::MDrag, Cur::Default);
-    ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::Settings);
-    let back = crate::i18n::tr("новые настройки");
-    let bw = ui.w(PX, back) + 24;
-    ui.button(
-        R::new(fr.right() - 36 - bw, 5, bw, 22),
-        back,
-        "",
-        crate::ui::Tone::Plain,
-        false,
-        true,
-        Act::Upd("dbg_set_new"),
-    );
-    // вкладки группами; список длиннее окна — листается колесом. Сверху поиск: оставляет
-    // вкладки, где есть такое слово, и пишет под именем, что нашлось
-    let side = side_rect(h);
-    ui.cv.fill(side, t.panel.alpha(0.5));
-    ui.cv
-        .fill(R::new(side.right(), side.y, 1, side.h), t.border);
-    ui.zone(side, Act::SSideScroll, Cur::Default);
-    let focused = st.field_focus == Some("set_search");
-    ui.field(
-        R::new(side.x + 8, side.y + 8, side.w - 16, 26),
-        &st.set_search,
-        "поиск настроек",
-        focused,
-        false,
-        Act::SField("set_search"),
-    );
-    let list = list_rect(h);
-    let q = st.set_search.text.trim().to_lowercase();
-    ui.cv.push_clip(list);
-    let seen = crate::bars::glide(ui, st, Bar::Side, 0, st.stab_scroll.get() as f32).round() as i32;
-    let mut y = list.y + 2 - seen;
-    let mut any = false;
-    let mut alert = None;
-    let mut index = 0;
-    for (gname, tabs) in GROUPS {
-        let hits: Vec<(&Tab, &str)> = tabs
-            .iter()
-            .filter(|t| tab_on(t.id))
-            .filter_map(|t| search_hit(t, &q).map(|k| (t, k)))
-            .collect();
-        if hits.is_empty() {
-            continue;
-        }
-        any = true;
-        ui.text_in(
-            PX,
-            R::new(side.x + 14, y, side.w - 22, HEAD_H - 4),
-            gname,
-            t.text_faint,
-        );
-        y += HEAD_H;
-        for (tb, key) in hits {
-            let rh = if key.is_empty() {
-                ROW_H - 2
-            } else {
-                ROW_H + 14
-            };
-            let r = R::new(side.x + 8, y, side.w - 16, rh);
-            let sel = if focused && !q.is_empty() { st.search_pos == index } else { st.stab == tb.id };
-            index += 1;
-            let hov = ui.hover(r);
-            if sel {
-                ui.cv.pxbox(r, &BoxStyle::new(t.red, crate::theme::CLEAR));
-            } else if hov {
-                ui.cv.pxbox(r, &BoxStyle::new(t.surface, crate::theme::CLEAR));
-            }
-            let fg = if sel {
-                t.on_accent
-            } else if hov {
-                t.text
-            } else {
-                t.text_dim
-            };
-            ui.cv.icon(
-                tb.icon,
-                r.x + 8,
-                r.y + (ROW_H - 2 - 14) / 2,
-                2,
-                fg,
-            );
-            ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 34, ROW_H - 2), tb.name, fg);
-            if !key.is_empty() {
-                ui.text_in(
-                    PX,
-                    R::new(r.x + 30, r.y + ROW_H - 6, r.w - 34, 16),
-                    key,
-                    t.text_faint,
-                );
-            }
-            ui.zone(r, Act::STab(tb.id), Cur::Pointer);
-            if EXPERIMENTAL.contains(&tb.id) {
-                let m = R::new(r.right() - 20, r.y + (ROW_H - 2 - 14) / 2, 14, 14);
-                experimental(ui, m);
-                // своя зона: наведение перерисовывает окно, щелчок открывает ту же вкладку
-                ui.zone(m, Act::STab(tb.id), Cur::Pointer);
-                if ui.hover(m) && ui.hover(list) {
-                    alert = Some(m);
-                }
-            }
-            y += rh + 2;
-        }
-        y += 8;
-    }
-    if !any {
-        ui.text_in(
-            PX,
-            R::new(side.x + 14, y, side.w - 22, 20),
-            "ничего не нашлось",
-            t.text_faint,
-        );
-        y += 24;
-    }
-    let side_full = y + seen - list.y;
-    st.stab_h.set(side_full);
-    ui.cv.pop_clip();
-    bar(ui, st, Bar::Side, R::new(list.right() - 5, list.y + 2, 4, list.h - 4), (list.h, side_full), seen as f32, t.red);
-    // содержимое: фон-зона для колеса, вкладка со сдвигом, полоса прокрутки справа
-    let body = body_rect(w, h);
-    let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
-    let flash = st.flash.filter(|_| crate::news::flashing(st)).map(|f| f.0);
-    let news_seek = st.flash_seek.replace(false);
-    // Пробный проход без рисования только по выбранной вкладке, один раз на переход.
-    // После сворачивания палитры прежний сдвиг иногда указывает за конец Flow.
-    // Меряем изменившуюся страницу только один раз, до рисования и регистрации зон.
-    let reflow = st.stab == "flow" && st.flow_ui.take_scroll_reflow() && scroll_of(st) > 0;
-    if !tb.own_scroll && (news_seek && flash.is_some() || reflow) {
-        let (n0, bl) = (ui.zones.len(), ui.cv.blur.len());
-        let anim = ui.anim;
-        ui.cv.probe = true;
-        ui.cv.reach = i32::MIN;
-        ui.cv.push_clip(R::new(0, 0, 0, 0));
-        (tb.draw)(ui, st, body);
-        ui.cv.pop_clip();
-        ui.cv.probe = false;
-        let full = if ui.cv.reach == i32::MIN { body.h } else { (ui.cv.reach + 12 - body.y).max(body.h) };
-        let zones = &ui.zones[n0..];
-        let r = if news_seek && flash.is_some() {
-            zones.iter().find(|z| crate::news::act_key(&z.act) == flash).map(|z| z.r)
-        } else { None };
-        ui.zones.truncate(n0);
-        ui.cv.blur.truncate(bl);
-        ui.anim = anim;
-        if let Some(r) = r {
-            st.flash_off.set(Some((r.y - ui.cv.oy - body.y - body.h / 3).clamp(0, full - body.h)));
-        } else if reflow && scroll_of(st) > full - body.h {
-            st.flash_off.set(Some(full - body.h));
-        }
-    }
-    let to = if tb.own_scroll { 0 } else { scroll_of(st) } as f32;
-    let off = crate::bars::glide(ui, st, Bar::Page, crate::bars::tag(st.stab), to).round() as i32;
-    ui.zone(
-        R::new(
-            side.right() + 1,
-            31,
-            fr.right() - side.right() - 2,
-            fr.h - 32,
-        ),
-        Act::SScroll,
-        Cur::Default,
-    );
-    ui.cv
-        .push_clip(R::new(body.x - 4, body.y - 4, body.w + 8, body.h + 8));
-    ui.cv.reach = i32::MIN;
-    let n0 = ui.zones.len();
-    (tb.draw)(ui, st, R::new(body.x, body.y - off, body.w, body.h));
-    // рамка акцентом вокруг строки, к которой привела ссылка, — мигает пару секунд
-    if let Some(key) = flash {
-        let hit = ui.zones[n0..]
-            .iter()
-            .find(|z| crate::news::act_key(&z.act) == Some(key))
-            .map(|z| z.r);
-        if let (Some(z), true) = (hit, crate::news::flash_on(st)) {
-            let r = R::new(z.x - ui.cv.ox - 4, z.y - ui.cv.oy - 4, z.w + 8, z.h + 8);
-            for q in [
-                R::new(r.x, r.y, r.w, 2),
-                R::new(r.x, r.bottom() - 2, r.w, 2),
-                R::new(r.x, r.y, 2, r.h),
-                R::new(r.right() - 2, r.y, 2, r.h),
-            ] {
-                ui.cv.fill(q, t.red);
-            }
-        }
-    }
-    // вкладка ничего не нарисовала (reach не сдвинулся с MIN) — высота окна, без переполнения
-    let full = if tb.own_scroll || ui.cv.reach == i32::MIN {
-        body.h
-    } else {
-        (ui.cv.reach + off + 12 - body.y).max(body.h)
-    };
-    st.sscroll_h.set(full);
-    ui.cv.pop_clip();
-    bar(ui, st, Bar::Page, R::new(body.right() + 18, body.y, 4, body.h), (body.h, full), off as f32, t.red);
-    crate::dropdown::draw(ui, st, &SKind::Settings, w, h);
-    // подсказка красного значка — справа от него, поверх вкладки
-    if let Some(m) = alert {
-        let s = crate::i18n::select(
-            "Экспериментальная функция. Об ошибках сообщать на GitHub",
-            "Experimental feature. Report bugs on GitHub",
-        );
-        // справа от значка, а нет места — под ним
-        let tw = ui.f.width(PX, s) + 18;
-        let r = if m.right() + 8 + tw <= w {
-            R::new(m.right() + 8, m.cy() - 12, tw, 24)
-        } else {
-            R::new((w - tw - 8).max(0), m.bottom() + 8, tw, 24)
-        };
-        ui.cv.pxbox(r, &BoxStyle::new(ALERT, ALERT.lerp(WHITE, 0.3)).shadow(3));
-        ui.cv.text_in(ui.f, PX, R::new(r.x + 9, r.y + 1, r.w - 10, 22), s, WHITE);
     }
 }
 
@@ -449,17 +140,9 @@ impl App {
             let out = self.focus_out();
             let (bt, br, bb, bl) = self.bar_reserve(&out);
             let (ow, oh) = self.output_size(&out);
-            if self.st.set_new {
-                crate::setnew::window_size((ow - bl - br, oh - bt - bb))
-            } else {
-                SIZE
-            }
+            crate::setnew::window_size((ow - bl - br, oh - bt - bb))
         };
-        let min = if self.st.set_new {
-            (size.0.min(crate::setnew::MIN.0), size.1.min(crate::setnew::MIN.1))
-        } else {
-            size
-        };
+        let min = (size.0.min(crate::setnew::MIN.0), size.1.min(crate::setnew::MIN.1));
         self.st.settings_shown = self
             .mk_window(SKind::Settings, "hikari-settings", "настройки", size, min)
             .is_some();
@@ -481,8 +164,6 @@ impl App {
         if !crate::quick::wifi_open(&self.st) {
             self.wifi_forget();
         }
-        // прежнее окно открывают на раз: в следующий раз снова новое
-        self.st.set_new = true;
         self.sound_sync();
         self.st.screen_time.clear_pending = false;
         if self.st.config_path_mode.is_some() {
@@ -509,63 +190,26 @@ impl App {
     pub fn settings_scroll_by(&mut self, px: i32) -> bool {
         self.drop_close();
         let (w, h) = self.settings_size();
-        let view = if self.st.set_new {
-            crate::setnew::body_rect(w, h).h
-        } else {
-            body_rect(w, h).h
-        };
+        let view = crate::setnew::body_rect(w, h).h;
         let max = (self.st.sscroll_h.get() - view).max(0);
-        if max == 0 || !self.st.set_new && find(self.st.stab).is_some_and(|t| t.own_scroll) {
+        if max == 0 {
             return false;
         }
         let at = (scroll_of(&self.st) + px).clamp(0, max);
-        self.st.flash_off.set(None);
+        self.st.page_off.set(None);
         self.st.sscroll = (at, self.st.stab);
         self.dirty_panels();
         true
     }
 
-    /// При навигации с клавиатуры не оставлять выбранную строку за краем списка.
-    fn show_search_result(&mut self, q: &str) {
-        if self.st.set_new {
-            return;
-        }
-        let list = list_rect(self.settings_size().1);
-        let pos = self.st.search_pos;
-        let mut y = 2;
-        let mut i = 0;
-        let mut target = None;
-        'groups: for (_, tabs) in GROUPS {
-            let hits: Vec<&str> = tabs.iter().filter(|t| tab_on(t.id)).filter_map(|t| search_hit(t, q)).collect();
-            if hits.is_empty() { continue; }
-            y += HEAD_H;
-            for hit in hits {
-                let h = if hit.is_empty() { ROW_H } else { ROW_H + 16 };
-                if i == pos { target = Some((y, h)); break 'groups; }
-                i += 1;
-                y += h;
-            }
-            y += 8;
-        }
-        if let Some((y, h)) = target {
-            self.st.stab_scroll.set(self.st.stab_scroll.get().clamp((y + h - list.h).max(0), y));
-        }
-    }
-
     /// колесо над списком вкладок
     pub fn settings_side_scroll(&mut self, px: i32) {
         let (w, h) = self.settings_size();
-        let list = if self.st.set_new { crate::setnew::list_rect(w, h) } else { list_rect(h) };
+        let list = crate::setnew::list_rect(w, h);
         let max = (self.st.stab_h.get() - list.h).max(0);
         self.st.stab_scroll.set((self.st.stab_scroll.get() + px).clamp(0, max));
         self.dirty_panels();
     }
-}
-
-pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
-    let t = ui.t;
-    ui.text_in(PX, R::new(x, y + 6, w, 20), s, t.text_dim);
-    y + 34
 }
 
 impl App {
@@ -619,12 +263,10 @@ impl App {
                     self.st.field_focus = None;
                 }
                 Keysym::Down | Keysym::Up if f == "set_search" && !self.st.set_search.text.trim().is_empty() => {
-                    let q = self.st.set_search.text.trim().to_lowercase();
                     let n = visible(&self.st).len();
                     if n > 0 {
                         let p = self.st.search_pos.min(n - 1);
                         self.st.search_pos = (p + if e.keysym == Keysym::Down { 1 } else { n - 1 }) % n;
-                        self.show_search_result(&q);
                     }
                 }
                 Keysym::Down | Keysym::Up | Keysym::Tab | Keysym::ISO_Left_Tab
@@ -771,7 +413,7 @@ impl App {
             // листать вкладку: страница, начало, конец
             Keysym::Page_Down | Keysym::Page_Up => {
                 let (w, h) = self.settings_size();
-                let page = (body_rect(w, h).h - 40) / WHEEL;
+                let page = (crate::setnew::body_rect(w, h).h - 40) / WHEEL;
                 self.settings_scroll(if e.keysym == Keysym::Page_Down {
                     page
                 } else {
@@ -808,51 +450,8 @@ mod umbriel_window_tests {
             let (w, h) = umbriel_window_size(output, reserved);
             assert_eq!((w, h), expected);
             assert!(w < output.0 - reserved.0 && h < output.1 - reserved.1);
-            assert!(body_rect(w, h).h > WHEEL && list_rect(h).h > WHEEL);
+            assert!(crate::setnew::body_rect(w, h).h > WHEEL && crate::setnew::list_rect(w, h).h > WHEEL);
         }
         assert_eq!(umbriel_window_size((1920, 1080), (0, 32)), SIZE);
-    }
-}
-
-#[cfg(test)]
-mod merged_tab_tests {
-    use super::*;
-
-    /// целиком перенесённого в прежнем окне нет: видно, что ещё осталось
-    #[test]
-    fn moved_tabs_are_gone_from_the_old_window() {
-        for id in ["color", "look", "wall", "bar", "dock", "desk", "notif", "sound", "launcher", "clipboard", "snap",
-            "about", "update", "news", "config", "debug"] {
-            assert!(find(id).is_none(), "{id}");
-            assert!(crate::setnew::TABS.iter().chain(crate::setnew::ABOUT).any(|t| t.id == id), "{id}");
-        }
-    }
-
-    /// в списке прежнего окна — только то, что осталось перенести, и каждая вкладка рисуется
-    #[test]
-    fn leftovers() {
-        let mut st = State::new(Default::default(), crate::wm::Wm::default());
-        for tb in tabs() {
-            st.stab = tb.id;
-            let (w, h) = SIZE;
-            let mut px = vec![0; (w * h) as usize];
-            let mut f = crate::font::Fonts::new();
-            let mut icons = crate::icons::Icons::new("hicolor");
-            let mut ui = Ui {
-                cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut icons, t: st.t,
-                zones: vec![], ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
-            };
-            draw(&mut ui, &st, w, h);
-            for t in tabs() {
-                assert!(ui.zones.iter().any(|z| z.act == Act::STab(t.id)), "{}", t.id);
-            }
-            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
-                let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
-                    let p = px[(y as i32 * w + x as i32) as usize];
-                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
-                });
-                img.save(format!("{dir}/old-{}.png", tb.id)).unwrap();
-            }
-        }
     }
 }

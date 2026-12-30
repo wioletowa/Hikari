@@ -1799,8 +1799,8 @@ mod tests {
         assert_eq!(s.island_mods, ["bt", "clock"]);
         assert_eq!(s.island_left, ["walls"]);
         assert_eq!(s.island_right, ["kb"]);
-        assert!(crate::settings::find("phone").is_none());
-        assert!(crate::settings::find("flow").is_some());
+        assert!(!crate::setnew::has("phone"));
+        assert!(crate::setnew::has("flow"));
     }
 
     #[test]

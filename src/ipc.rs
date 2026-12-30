@@ -359,13 +359,9 @@ impl crate::app::App {
 
     /// настройки на вкладке (`hikari msg settings color`)
     pub fn open_settings_tab(&mut self, tab: &str) {
-        // чего в новом окне ещё нет, открывается в прежнем
-        let own = crate::setnew::all().find(|x| x.id == tab).map(|x| x.id);
-        let old = || crate::settings::find(tab).map(|x| x.id);
-        let Some(t) = own.or_else(old) else {
+        let Some(t) = crate::setnew::all().find(|x| x.id == tab).map(|x| x.id) else {
             return;
         };
-        self.st.set_new = own.is_some();
         self.st.stab = t;
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if t != "connect" && self.st.stab == "connect" {

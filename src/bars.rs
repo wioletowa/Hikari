@@ -16,7 +16,7 @@ use std::time::Instant;
 pub enum Bar {
     /// страница настроек
     Page,
-    /// вкладки прежнего окна настроек
+    /// список вкладок настроек
     Side,
     /// журнал сборки
     Log,
@@ -206,7 +206,7 @@ impl App {
         match who {
             Bar::Page => {
                 self.drop_close();
-                self.st.flash_off.set(None);
+                self.st.page_off.set(None);
                 self.st.sscroll = (n, self.st.stab);
             }
             Bar::Side => self.st.stab_scroll.set(n),

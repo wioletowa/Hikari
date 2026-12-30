@@ -971,7 +971,7 @@ pub(crate) fn settings_of(act: &Act, zone: R, y: f64) -> Option<&'static str> {
         _ => return None,
     };
     // раздела может не быть в этой сборке — тогда это обычное нажатие
-    (crate::setnew::has(tab) || crate::settings::find(tab).is_some()).then_some(tab)
+    crate::setnew::has(tab).then_some(tab)
 }
 
 /// куда ведёт подпись широкой плитки: к быстрым настройкам, если они у неё есть

@@ -834,7 +834,7 @@ mod tests {
         let mut st = State::new(Default::default(), Default::default());
         st.flow = Flow::detached();
         st.flow.error = None;
-        (st.set_new, st.stab) = (true, "flow");
+        st.stab = "flow";
         st.set.light = light;
         st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
         for i in 0..Flow::TEMPLATES {

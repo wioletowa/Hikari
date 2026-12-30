@@ -137,7 +137,7 @@ fn paint(ui: &mut Ui, st: &State, frame: R, bg: Option<&Backdrop>) {
     ui.cv.pop_clip();
 }
 
-/// Пример дока для нового окна: тот же, что в прежнем, на гладком фоне со скруглёнными углами
+/// Пример дока для окна настроек: на гладком фоне со скруглёнными углами
 pub(crate) fn stage(ui: &mut Ui, st: &State, r: R) {
     let under = ui.cv.snap(r);
     let bg = (!ui.cv.clip_rect().empty()).then(|| backdrop(ui.t));

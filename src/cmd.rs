@@ -325,7 +325,7 @@ pub fn msg_ok(cmd: &str) -> bool {
                 .is_none_or(|k| crate::island::big_kind(k).is_some())
                 && one(&mut w)
         }
-        "settings" => w.next().is_none_or(|t| crate::settings::find(t).is_some() || crate::setnew::has(t)) && one(&mut w),
+        "settings" => w.next().is_none_or(crate::setnew::has) && one(&mut w),
         "popup" => {
             w.next()
                 .is_some_and(|k| crate::popups::KINDS.contains(&k) && crate::features::popup_on(k))

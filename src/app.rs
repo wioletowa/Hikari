@@ -391,8 +391,6 @@ pub struct Popup {
 pub struct State {
     /// сколько поверхностей открыто (вкладка «отладка»)
     pub dbg_surfaces: usize,
-    /// новое окно настроек (setnew.rs); false — прежнее, со всеми вкладками
-    pub set_new: bool,
     pub(crate) flow: crate::flow::Flow,
     #[cfg(all(feature = "connect-preview", target_os = "linux"))]
     pub(crate) connect_discovery: crate::connect_ui::Session,
@@ -443,11 +441,7 @@ pub struct State {
     /// окна «картинка в картинке», уже закреплённые на всех столах
     #[cfg(feature = "umbriel")]
     pub pip_pinned: Vec<u64>,
-    /// подсветка настройки после перехода по ссылке: ключ и когда началась
-    pub flash: Option<(&'static str, std::time::Instant)>,
-    /// найти подсвеченную строку и долистать до неё (следующий кадр); куда долистали
-    pub flash_seek: std::cell::Cell<bool>,
-    pub flash_off: std::cell::Cell<Option<i32>>,
+    pub page_off: std::cell::Cell<Option<i32>>,
     pub hex: Field,
     pub field_focus: Option<&'static str>,
     pub bar_ed: crate::settings::BarEd,
@@ -915,7 +909,6 @@ impl State {
     pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
         State {
             dbg_surfaces: 0,
-            set_new: false,
             flow: crate::flow::Flow::load_default(),
             #[cfg(all(feature = "connect-preview", target_os = "linux"))]
             connect_discovery: Default::default(),
@@ -966,9 +959,7 @@ impl State {
             news_ask: None,
             #[cfg(feature = "umbriel")]
             pip_pinned: vec![],
-            flash: None,
-            flash_seek: Default::default(),
-            flash_off: Default::default(),
+            page_off: Default::default(),
             hex: Field::default(),
             field_focus: None,
             bar_ed: Default::default(),
@@ -1262,7 +1253,6 @@ pub fn run() {
     let wm = Wm::new();
 
     let mut st = State::new(set, wm);
-    st.set_new = true;
     // «вход в сессию» — только при настоящем запуске, не после hikari restart
     if !inherited_shell { st.flow.start_login(); }
     st.night.gamma_available = globals.contents().with_list(|list| {

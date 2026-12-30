@@ -420,32 +420,6 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         self.zone(r, act, Cur::Text);
     }
 
-    /// шапка панели: квадрат-маркер, заголовок, справа — кнопки
-    pub fn header(&mut self, r: R, icon: &str, title: &str, sub: &str) {
-        let t = self.t;
-        let mut x = r.x + 10;
-        if icon.is_empty() {
-            x += 6;
-        } else {
-            self.cv.icon(icon, x, r.cy() - 7, 2, t.red);
-            x += 22;
-        }
-        let w = self.text_in(
-            font::PX,
-            R::new(x, r.y, r.w - x - 40, r.h - 1),
-            title,
-            t.text,
-        );
-        if !sub.is_empty() {
-            self.text_in(
-                font::PX,
-                R::new(x + w + 8, r.y, r.w / 2, r.h - 1),
-                sub,
-                t.text_faint,
-            );
-        }
-    }
-
     /// подложка окошка: стекло и тень
     pub fn frame(&mut self, r: R) {
         let t = self.t;

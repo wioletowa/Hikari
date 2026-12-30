@@ -48,7 +48,7 @@ impl App {
                     self.st.screen_time.clear_pending = false;
                 }
                 self.st.notif_settings_focus = 0;
-                self.st.flash_off.set(None);
+                self.st.page_off.set(None);
                 self.st.stab = id;
                 self.st.field_focus = None;
                 self.st.bar_ed.add = None;

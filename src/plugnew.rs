@@ -235,7 +235,7 @@ type = "bool"
     fn plugins_page() {
         for light in [false, true] {
             let mut st = State::new(Default::default(), Default::default());
-            (st.set_new, st.stab, st.set.light) = (true, "plugins", light);
+            (st.stab, st.set.light) = ("plugins", light);
             st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
             let mut bad = sample("broken", "name = \"Сломанный\"\nexec = \"x\"");
             bad.status = Status::Crashed("ModuleNotFoundError: No module named 'requests'".into());
