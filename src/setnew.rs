@@ -1619,10 +1619,12 @@ pub(crate) mod tests {
         st.set_search.set("отладка");
         assert!(crate::settings::visible(&st).is_empty());
         assert_eq!([(); 3].map(|_| st.about.tap()), [false, false, true]);
-        assert!(!st.about.tap(), "уже открыта");
         assert_eq!(crate::settings::visible(&st).len(), 1);
         st.set_search.set("");
         assert!(zones(&st, 899, 1300).contains(&Act::STab("debug")));
+        // ещё три — снова спрятана
+        assert_eq!([(); 3].map(|_| st.about.tap()), [false, false, true]);
+        assert!(!zones(&st, 899, 1300).contains(&Act::STab("debug")));
         st.about.lit.set(Some(std::time::Instant::now() - std::time::Duration::from_millis(330)));
         for _ in 0..20 {
             st.about.ripple();

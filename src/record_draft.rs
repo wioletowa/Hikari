@@ -682,7 +682,16 @@ mod tests {
                 assert!(private_dir(&parent.path().join(".hikari-record-drafts")).is_ok());
             }
             drop(draft);
-            let d = Draft::open(directory(reg.path()).unwrap(), &id).unwrap();
+            // соседний тест мог как раз запускать программу: до exec она держит копию замка
+            let d = (0..100)
+                .find_map(|_| match Draft::open(directory(reg.path()).unwrap(), &id) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        None
+                    }
+                    got => Some(got.unwrap()),
+                })
+                .expect("замок не отпустили");
             assert_eq!(fs::read(d.data_path()).unwrap(), b"synthetic test data");
             d.remove(1).unwrap();
             assert!(!reg.path().join(&id).exists());

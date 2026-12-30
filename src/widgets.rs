@@ -937,8 +937,8 @@ pub fn viz(ui: &mut Ui, r: R, bands: &[f32], style: &str, c: C, idle: bool) {
         return;
     }
     let n = bands.len().max(1);
-    // полосы не уже 3 px и не чаще, чем помещается; тишина — ряд точек
-    let cols = if idle || bands.is_empty() { r.w / 6 } else { (n as i32).min(r.w / 4) }.max(1);
+    // полосы не уже 3 px и не чаще, чем помещается; на паузе те же полосы сжимаются в точки
+    let cols = if bands.is_empty() { r.w / 6 } else { (n as i32).min(r.w / 4) }.max(1);
     let step = r.w as f32 / cols as f32;
     let val = |i: i32| {
         if idle || bands.is_empty() { 0.0 } else { bands[(i as usize * n / cols as usize).min(n - 1)].clamp(0.0, 1.0) }
@@ -2121,6 +2121,29 @@ mod tests {
         let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
         let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
         image::RgbImage::from_raw(sw as u32, sh as u32, rgb).unwrap().save(format!("{dir}/plain-clock.png")).unwrap();
+    }
+
+    /// на паузе в баре столько же точек, сколько полос при игре, и на тех же местах
+    #[test]
+    fn paused_bars_stay_in_place_as_dots() {
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("");
+        let t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, false);
+        for (style, _) in STYLES.iter().filter(|s| s.0 != "line") {
+            let mut spots = |idle: bool| {
+                let mut px = vec![0u32; 15 * 14];
+                let mut ui = Ui {
+                    cv: crate::gfx::Canvas::new(&mut px, 15, 14), f: &mut f, ic: &mut ic, t, zones: vec![], ptr: None,
+                    down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                };
+                viz(&mut ui, R::new(0, 0, 15, 14), &[0.9; 5], style, t.red, idle);
+                drop(ui);
+                (0..15).map(|x| (0..14).any(|y| px[y * 15 + x] != 0)).collect::<Vec<_>>()
+            };
+            let (play, idle) = (spots(false), spots(true));
+            assert_eq!(play, idle, "{style}");
+            assert_eq!(idle.windows(2).filter(|w| !w[0] && w[1]).count() + usize::from(idle[0]), 3, "{style}");
+        }
     }
 
     #[test]

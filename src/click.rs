@@ -192,7 +192,8 @@ impl App {
         }
         if button == RMB && a == Act::SCycle("about_light") {
             self.st.about.ripple();
-            if self.st.about.tap() {
+            // открылась — сразу на неё; спряталась — остаёмся у логотипа
+            if self.st.about.tap() && self.st.about.debug {
                 self.open_settings_tab("debug");
             }
             self.dirty(&SKind::Settings);
