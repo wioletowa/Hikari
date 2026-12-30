@@ -109,6 +109,8 @@ pub enum Act {
     Config(&'static str),
     /// «новое»: ссылка журнала (адрес), выбранный релиз, фильтр по виду строк, ответ на «добавить модуль в бар?»
     NewsLink(&'static str),
+    /// показать или спрятать прошлые релизы
+    NewsAll,
     NewsPick(usize),
     NewsKind(crate::news::Kind),
     NewsAsk(bool),

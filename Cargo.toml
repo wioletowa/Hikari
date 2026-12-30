@@ -2,7 +2,7 @@
 name = "hikari"
 version = "1.0.0"
 edition = "2021"
-description = "A personal, single-binary cut of the hikari pixel shell for niri"
+description = "Hikari: a single-binary Wayland shell in the spirit of Nothing OS"
 keywords = ["wayland", "niri", "shell", "layer-shell", "desktop"]
 categories = ["gui"]
 license = "MIT"

@@ -206,25 +206,35 @@ pub fn update(ui: &mut Ui, st: &State, b: R) {
 
 // ── что нового ──────────────────────────────────────────────────────────────
 
-/// Сколько последних версий встаёт в один ряд
-fn one_row(widths: &[i32], room: i32) -> usize {
-    let mut x = 0;
-    widths.iter().take_while(|w| { x += *w + 8; x - 8 <= room }).count().max(1)
+/// Какие версии видны: последняя (и выбранная старая), прочие спрятаны за «ещё N»
+fn seen_versions(all: usize, pick: usize, open: bool) -> Vec<usize> {
+    (0..all).filter(|i| open || *i == 0 || *i == pick).collect()
 }
 
-/// последние версии в ряд; одна — выбирать не из чего
 fn versions(ui: &mut Ui, st: &State, b: R, all: &[Release], pick: usize) -> i32 {
     if all.len() < 2 {
         return b.y;
     }
-    let widths: Vec<i32> = all.iter().map(|r| ui.f.width(PX, r.version()) + 26).collect();
-    let (mut x, y) = (b.x, b.y);
+    let seen = seen_versions(all.len(), pick, st.news_all);
+    let left = all.len() - seen.len();
+    let mut list: Vec<(String, bool, Act)> =
+        seen.into_iter().map(|i| (all[i].version().to_string(), i == pick, Act::NewsPick(i))).collect();
+    if st.news_all {
+        list.push((crate::i18n::tr("свернуть").to_string(), false, Act::NewsAll));
+    } else if left > 0 {
+        list.push((crate::tf!("ещё {}", "{} more", left), false, Act::NewsAll));
+    }
+    let (mut x, mut y) = (b.x, b.y);
     let mut at: Vec<(R, String, bool)> = vec![];
-    for i in 0..one_row(&widths, b.w) {
-        let r = R::new(x, y, widths[i], PILL);
-        pill(ui, r, all[i].version(), false, true, Act::NewsPick(i));
-        at.push((r, all[i].version().to_string(), i == pick));
-        x += widths[i] + 8;
+    for (s, on, act) in list {
+        let w = pill_w(ui, &s);
+        if x + w > b.right() && x > b.x {
+            (x, y) = (b.x, y + PILL + 8);
+        }
+        let r = R::new(x, y, w, PILL);
+        pill(ui, r, &s, false, true, act);
+        at.push((r, s, on));
+        x += w + 8;
     }
     // выбранная — заливкой поверх; в одном ряду она перетекает к новой
     if let Some(r) = at.iter().find(|v| v.2).map(|v| v.0) {
@@ -522,10 +532,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_take_one_row() {
-        assert_eq!(one_row(&[50; 33], 600), 10);
-        assert_eq!(one_row(&[50; 3], 600), 3);
-        // совсем узко — хотя бы последняя
-        assert_eq!(one_row(&[50; 3], 20), 1);
+    fn old_versions_hide_behind_more() {
+        assert_eq!(seen_versions(34, 0, false), [0]);
+        // выбранная из спрятанных остаётся видна
+        assert_eq!(seen_versions(34, 20, false), [0, 20]);
+        assert_eq!(seen_versions(34, 0, true).len(), 34);
     }
 }

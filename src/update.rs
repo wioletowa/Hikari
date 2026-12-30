@@ -194,6 +194,19 @@ fn src_dir() -> PathBuf {
     hikari_px::paths::cache_dir().join("hikari/src")
 }
 
+/// папка, из которой собран этот шелл, если это не копия, скачанная обновлением
+fn home_dir() -> Option<PathBuf> {
+    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    (d != src_dir() && d.join("install.sh").is_file() && d.join("Cargo.toml").is_file()).then_some(d)
+}
+
+/// Собралось ли то, что просили: версия файла — та же, что в исходниках. У старых версий программа
+/// звалась иначе, и на её месте мог остаться файл от прошлой сборки
+fn same_version(manifest: &str, said: &str) -> bool {
+    let want = manifest.lines().find_map(|l| l.strip_prefix("version = ")).map(|v| v.trim().trim_matches('"'));
+    want.is_some() && said.split_whitespace().nth(1) == want
+}
+
 /// папка локальной сборки: из настроек или та, из которой собран этот шелл
 pub fn local_dir(set: &crate::config::Settings) -> Option<PathBuf> {
     let own = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -379,8 +392,11 @@ impl App {
         if self.st.upd.building() {
             return;
         }
-        let local = self.st.set.upd_channel == "local" && !rebuild;
-        let folder = if local { local_dir(&self.st.set) } else { None };
+        // «пересобрать текущую» у шелла, собранного из своей папки, — из неё же: его коммита на
+        // GitHub может не быть
+        let own = rebuild.then(home_dir).flatten();
+        let local = own.is_some() || self.st.set.upd_channel == "local" && !rebuild;
+        let folder = own.or_else(|| if local { local_dir(&self.st.set) } else { None });
         if local && folder.is_none() {
             self.st.upd.status =
                 crate::i18n::select("нет папки с исходниками", "no source folder").into();
@@ -390,11 +406,8 @@ impl App {
         let refs = if local {
             "local".to_string()
         } else if rebuild {
-            [COMMIT.to_string(), format!("v{VERSION}"), "origin/main".into()]
-                .into_iter()
-                .filter(|r| !r.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
+            // только этот самый коммит: по номеру версии или в main лежит уже другой шелл
+            COMMIT.to_string()
         } else {
             match &u.avail {
                 Some(a) if a.starts_with("main") => "origin/main".into(),
@@ -541,6 +554,12 @@ impl App {
     /// собранное — на место работающего, прошлое — в .old
     fn upd_install(&mut self) -> Result<PathBuf, String> {
         let built = self.st.upd.built.clone();
+        // …/target/release/hikari → папка исходников
+        let manifest = built.ancestors().nth(3).and_then(|d| std::fs::read_to_string(d.join("Cargo.toml")).ok()).unwrap_or_default();
+        let said = std::process::Command::new(&built).arg("version").output().map_err(|e| e.to_string())?;
+        if !same_version(&manifest, &String::from_utf8_lossy(&said.stdout)) {
+            return Err(crate::i18n::select("собралась другая версия, ничего не заменено", "a different version was built, nothing was replaced").into());
+        }
         let dst = install_path();
         if let Some(d) = dst.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -893,6 +912,15 @@ fn log_wrap(s: &str, max: i32, hang: i32, mut width: impl FnMut(&str) -> i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// файл от прошлой сборки на место шелла не встаёт
+    #[test]
+    fn stale_binary_is_refused() {
+        let toml = "[package]\nname = \"hikari\"\nversion = \"1.0.0\"\n[dependencies]\nx = { version = \"2.2.0\" }\n";
+        assert!(same_version(toml, "hikari 1.0.0 (umbriel, snap)\n"));
+        assert!(!same_version(toml, "hikari 2.2.0 (fan)\n"));
+        assert!(!same_version(toml, "") && !same_version("", ""));
+    }
 
     /// теги до редизайна — не обновление, даже с номером больше
     #[test]

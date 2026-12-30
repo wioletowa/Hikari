@@ -1674,12 +1674,17 @@ pub(crate) mod tests {
     #[test]
     fn about_pages_keep_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
-        // релиз один: выбирать не из чего, страница — просто его список
+        // виден только последний релиз, прошлые — за «ещё»
         st.stab = "news";
+        let picks = |z: &[Act]| z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count();
         let z = zones(&st, 899, 2600);
-        assert_eq!(crate::news::log().len(), 1);
-        assert!(!z.iter().any(|a| matches!(a, Act::NewsPick(_) | Act::NewsKind(_))));
-        assert!(z.iter().any(|a| matches!(a, Act::NewsLink(_))));
+        let all = crate::news::log().len();
+        assert!(all > 30 && picks(&z) == 1 && z.contains(&Act::NewsAll), "{} из {all}", picks(&z));
+        st.news_all = true;
+        assert_eq!(picks(&zones(&st, 900, 2600)), all);
+        (st.news_all, st.news_pick) = (false, all - 1);
+        assert_eq!(picks(&zones(&st, 640, 1300)), 2);
+        st.news_pick = 0;
 
         st.stab = "update";
         for channel in ["release", "local"] {
