@@ -272,6 +272,24 @@ fn git(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// Теги hikari до редизайна (1.0.0 … 2.2.0). Счёт версий начат заново, и по номеру они казались бы
+/// новее; узнаём их по коммиту, чтобы сами номера можно было занять снова
+const OLD_TAGS: &str = "\
+     0df605ab5 36df32f7c 3a39f8f18 401dad7ae 47ba861e4 4ac398df6 571a0c5f2 5db14c18f \
+     5f163aba3 5fb96f821 68d302e6c 6eb2d752d 7754bd3e5 909b5becf 93f98c93a 94926a4af \
+     94a4bf8a4 a31fe5777 a8ed717cc b304aef0e be019f418 bf0c8d9ef cd74f22fa d248aedeb \
+     d31889feb d89e0a48d e1ef946ef e322022b1 e8b371664 e9e0fbd61 ee8383625 \
+";
+
+/// самый новый тег из ответа `git ls-remote`, прежние не в счёт
+fn newest(out: &str) -> Option<((u32, u32, u32), String)> {
+    out.lines()
+        .filter_map(|l| l.split_once("refs/tags/"))
+        .filter(|(id, _)| !id.get(..9).is_some_and(|id| OLD_TAGS.contains(id)))
+        .filter_map(|(_, t)| ver(t).map(|v| (v, t.trim().to_string())))
+        .max_by_key(|x| x.0)
+}
+
 /// что новее на GitHub (в нити): None — ничего
 fn probe(main: bool) -> Result<Option<String>, String> {
     if main {
@@ -284,12 +302,7 @@ fn probe(main: bool) -> Result<Option<String>, String> {
     } else {
         let out = git(&["ls-remote", "--tags", "--refs", REPO])?;
         let me = ver(VERSION).unwrap_or_default();
-        let best = out
-            .lines()
-            .filter_map(|l| l.split("refs/tags/").nth(1))
-            .filter_map(|t| ver(t).map(|v| (v, t.trim().to_string())))
-            .max_by_key(|x| x.0);
-        Ok(best.filter(|b| b.0 > me).map(|b| b.1))
+        Ok(newest(&out).filter(|b| b.0 > me).map(|b| b.1))
     }
 }
 
@@ -880,6 +893,16 @@ fn log_wrap(s: &str, max: i32, hang: i32, mut width: impl FnMut(&str) -> i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// теги до редизайна — не обновление, даже с номером больше
+    #[test]
+    fn old_tags_are_not_updates() {
+        let old = "b304aef0e1111111111111111111111111111111\trefs/tags/v2.2.0\n";
+        assert_eq!(newest(old), None);
+        let new = format!("{old}1234567890111111111111111111111111111111\trefs/tags/v1.0.1\n");
+        assert_eq!(newest(&new), Some(((1, 0, 1), "v1.0.1".into())));
+        assert_eq!(OLD_TAGS.split_whitespace().count(), 31);
+    }
 
     #[test]
     fn long_log_lines_wrap_and_lose_nothing() {

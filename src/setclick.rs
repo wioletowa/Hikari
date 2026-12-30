@@ -67,9 +67,7 @@ impl App {
                     self.toast_note("лог не скопирован", "hikari log");
                 }
             }
-            Act::NewsAll => self.st.news_all = !self.st.news_all,
             Act::NewsPick(i) => {
-                self.st.news_all = false;
                 self.st.news_pick = *i;
                 self.st.news_kind = None;
             }

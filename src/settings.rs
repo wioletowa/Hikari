@@ -72,7 +72,7 @@ pub fn search_hit(t: &Tab, q: &str) -> Option<&'static str> {
 pub fn visible(st: &State) -> Vec<&'static Tab> {
     let q = st.set_search.text.trim().to_lowercase();
     crate::setnew::all()
-        .filter(|t| search_hit(t, &q).is_some())
+        .filter(|t| search_hit(t, &q).is_some() && (t.id != "debug" || st.about.debug))
         .collect()
 }
 

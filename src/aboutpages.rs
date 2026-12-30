@@ -127,14 +127,15 @@ pub fn update(ui: &mut Ui, st: &State, b: R) {
 
     // пока собирается, менять сборку нельзя
     let act = |a: Act| if busy { Act::Block } else { a };
-    let mut rows = vec![row(
-        "откуда обновлять",
-        Kind::Choice(vec![
-            ("релизы", !main && !local, act(Act::Upd("ch_release"))),
-            ("main", main, act(Act::Upd("ch_main"))),
-            ("папка", local, act(Act::Upd("ch_local"))),
-        ]),
-    )];
+    let mut from = vec![
+        ("релизы", !main && !local, act(Act::Upd("ch_release"))),
+        ("main", main, act(Act::Upd("ch_main"))),
+    ];
+    // сборка из своей папки — для отладки и прячется вместе с ней; уже выбранную видно, чтобы с неё уйти
+    if local || st.about.debug {
+        from.push(("папка", local, act(Act::Upd("ch_local"))));
+    }
+    let mut rows = vec![row("откуда обновлять", Kind::Choice(from))];
     let path = dir.map(|d| d.display().to_string()).unwrap_or_default();
     if local {
         if !path.is_empty() {
@@ -205,58 +206,25 @@ pub fn update(ui: &mut Ui, st: &State, b: R) {
 
 // ── что нового ──────────────────────────────────────────────────────────────
 
-/// Что показать одним рядом: номера версий и сколько спрятано. Выбранная старая встаёт последней
-fn one_row(widths: &[i32], room: i32, more: i32, pick: usize) -> (Vec<usize>, usize) {
-    const GAP: i32 = 8;
-    let fits = |n: usize, tail: i32| widths[..n].iter().map(|w| w + GAP).sum::<i32>() - GAP + tail <= room;
-    let all = widths.len();
-    if fits(all, 0) {
-        return ((0..all).collect(), 0);
-    }
-    let mut n = (1..=all).rev().find(|n| fits(*n, more + GAP)).unwrap_or(1);
-    let mut v: Vec<usize> = (0..n).collect();
-    if pick >= n {
-        // старая может быть шире той, что уступает место
-        while n > 1 && !fits(n - 1, widths[pick] + GAP + more + GAP) {
-            n -= 1;
-        }
-        v.truncate(n - 1);
-        v.push(pick);
-    }
-    let left = all - v.len();
-    (v, left)
+/// Сколько последних версий встаёт в один ряд
+fn one_row(widths: &[i32], room: i32) -> usize {
+    let mut x = 0;
+    widths.iter().take_while(|w| { x += *w + 8; x - 8 <= room }).count().max(1)
 }
 
+/// последние версии в ряд; одна — выбирать не из чего
 fn versions(ui: &mut Ui, st: &State, b: R, all: &[Release], pick: usize) -> i32 {
-    let widths: Vec<i32> = all.iter().map(|r| ui.f.width(PX, r.version()) + 26).collect();
-    let more = |n: usize| crate::tf!("ещё {}", "{} more", n);
-    let tail = pill_w(ui, &more(all.len()));
-    let (shown, left) = one_row(&widths, b.w, tail, pick);
-    let ver = |i: usize| (all[i].version().to_string(), i == pick, true, Act::NewsPick(i));
-    let mut list: Vec<Btn>;
-    if left == 0 {
-        list = shown.into_iter().map(ver).collect();
-    } else if st.news_all {
-        list = (0..all.len()).map(ver).collect();
-        list.push(btn("свернуть", false, true, Act::NewsAll));
-    } else {
-        list = shown.into_iter().map(ver).collect();
-        list.push((more(left), false, true, Act::NewsAll));
+    if all.len() < 2 {
+        return b.y;
     }
-    let (mut x, mut y) = (b.x, b.y);
+    let widths: Vec<i32> = all.iter().map(|r| ui.f.width(PX, r.version()) + 26).collect();
+    let (mut x, y) = (b.x, b.y);
     let mut at: Vec<(R, String, bool)> = vec![];
-    for (s, main, live, act) in list {
-        let w = match &act {
-            Act::NewsPick(i) => widths[*i],
-            _ => pill_w(ui, &s),
-        };
-        if x + w > b.right() && x > b.x {
-            (x, y) = (b.x, y + PILL + 8);
-        }
-        let r = R::new(x, y, w, PILL);
-        pill(ui, r, &s, false, live, act);
-        at.push((r, s, main));
-        x += w + 8;
+    for i in 0..one_row(&widths, b.w) {
+        let r = R::new(x, y, widths[i], PILL);
+        pill(ui, r, all[i].version(), false, true, Act::NewsPick(i));
+        at.push((r, all[i].version().to_string(), i == pick));
+        x += widths[i] + 8;
     }
     // выбранная — заливкой поверх; в одном ряду она перетекает к новой
     if let Some(r) = at.iter().find(|v| v.2).map(|v| v.0) {
@@ -302,13 +270,17 @@ pub fn whats_new(ui: &mut Ui, st: &State, b: R) {
         let on = st.news_kind == Some(*k);
         (s.as_str(), on, if on { Act::Block } else { Act::NewsKind(*k) })
     }));
-    y = card(ui, st, b.x, y, b.w, vec![row(&name, Kind::Choice(opts))]);
+    // всё одного вида — отбирать нечего
+    let one = sorts.len() < 2;
+    y = card(ui, st, b.x, y, b.w, vec![row(&name, if one { Kind::Value(String::new()) } else { Kind::Choice(opts) })]);
     let mut tip = None;
     for (k, _) in &sorts {
         if st.news_kind.is_some_and(|f| f != *k) {
             continue;
         }
-        y = caption(ui, b.x, y, b.w, k.label());
+        if !one {
+            y = caption(ui, b.x, y, b.w, k.label());
+        }
         let inner = R::new(b.x + 8, y, b.w - 8 - PAD, 0);
         let paint = |ui: &mut Ui, tip: &mut _| {
             let mut y = y + 14;
@@ -550,18 +522,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_take_one_row_and_count_the_rest() {
-        let w = vec![50; 33];
-        // 58 на версию, хвост 70 и зазор: влезает девять
-        let (v, left) = one_row(&w, 600, 70, 0);
-        assert_eq!((v.len(), left), (9, 24));
-        assert_eq!(v, (0..9).collect::<Vec<_>>());
-        // выбранная из спрятанных видна, счёт тот же
-        let (v, left) = one_row(&w, 600, 70, 20);
-        assert_eq!((v.len(), left, v[8]), (9, 24, 20));
-        // всё влезло — хвоста нет
-        assert_eq!(one_row(&w[..3], 600, 70, 1), (vec![0, 1, 2], 0));
-        // совсем узко — хотя бы выбранная
-        assert_eq!(one_row(&w, 60, 70, 5).0, [5]);
+    fn versions_take_one_row() {
+        assert_eq!(one_row(&[50; 33], 600), 10);
+        assert_eq!(one_row(&[50; 3], 600), 3);
+        // совсем узко — хотя бы последняя
+        assert_eq!(one_row(&[50; 3], 20), 1);
     }
 }

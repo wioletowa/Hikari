@@ -362,6 +362,7 @@ impl crate::app::App {
         let Some(t) = crate::setnew::all().find(|x| x.id == tab).map(|x| x.id) else {
             return;
         };
+        self.st.about.debug |= t == "debug";
         self.st.stab = t;
         #[cfg(all(feature = "connect-preview", target_os = "linux"))]
         if t != "connect" && self.st.stab == "connect" {

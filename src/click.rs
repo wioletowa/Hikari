@@ -190,6 +190,14 @@ impl App {
             Act::DropClose | Act::DropScroll => return self.drop_close(),
             _ => {}
         }
+        if button == RMB && a == Act::SCycle("about_light") {
+            self.st.about.ripple();
+            if self.st.about.tap() {
+                self.open_settings_tab("debug");
+            }
+            self.dirty(&SKind::Settings);
+            return;
+        }
         if button == RMB && self.quick_open(&a) {
             return;
         }

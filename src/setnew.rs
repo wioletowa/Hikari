@@ -705,21 +705,22 @@ fn pct(v: f32) -> String {
 /// вкладки «О шелле»; где подписи не влезают, у невыбранных остаются значки
 fn about_tabs(ui: &mut Ui, st: &State, b: R, now: &str) -> R {
     let t = ui.t;
+    let tabs: Vec<&Tab> = ABOUT.iter().filter(|x| x.id != "debug" || st.about.debug).collect();
     let all = R::new(b.x, b.y, b.w, 44);
     ui.cv.pxbox(all, &BoxStyle::new(t.surface, CLEAR).radius(22));
-    let words: Vec<i32> = ABOUT.iter().map(|x| ui.w(PX, x.name) + 24).collect();
+    let words: Vec<i32> = tabs.iter().map(|x| ui.w(PX, x.name) + 24).collect();
     let room = b.w - 8;
     let wide = words.iter().sum::<i32>() <= room;
-    let n = ABOUT.len() as i32;
+    let n = tabs.len() as i32;
     let sizes: Vec<i32> = if wide {
         let spare = (room - words.iter().sum::<i32>()) / n;
         words.iter().map(|w| w + spare).collect()
     } else {
-        let own = ABOUT.iter().position(|x| x.id == now).map_or(0, |i| words[i] + 12);
-        ABOUT.iter().map(|x| if x.id == now { own } else { (room - own) / (n - 1) }).collect()
+        let own = tabs.iter().position(|x| x.id == now).map_or(0, |i| words[i] + 12);
+        tabs.iter().map(|x| if x.id == now { own } else { (room - own) / (n - 1) }).collect()
     };
     let mut x = all.x + 4;
-    let cells: Vec<(R, Act)> = ABOUT
+    let cells: Vec<(R, Act)> = tabs
         .iter()
         .zip(sizes)
         .map(|(tb, w)| {
@@ -727,16 +728,16 @@ fn about_tabs(ui: &mut Ui, st: &State, b: R, now: &str) -> R {
             (R::new(x - w, all.y + 4, w, 36), Act::STab(tb.id))
         })
         .collect();
-    let now = ABOUT.iter().position(|x| x.id == now);
+    let now = tabs.iter().position(|x| x.id == now);
     crate::glide::track(ui, st, "about", &cells, now, t.text, &|ui, i, c, ink| {
         if wide || Some(i) == now {
-            ui.text_center(PX, c, ABOUT[i].name, ink);
+            ui.text_center(PX, c, tabs[i].name, ink);
         } else {
-            ui.cv.icon_px(ABOUT[i].icon, c.x + (c.w - 20) / 2, c.cy() - 10, 20, ink);
+            ui.cv.icon_px(tabs[i].icon, c.x + (c.w - 20) / 2, c.cy() - 10, 20, ink);
         }
     });
-    for (tb, (c, _)) in ABOUT.iter().zip(&cells) {
-        if Some(tb.id) != now.map(|i| ABOUT[i].id) && crate::about::news(st, tb.id) {
+    for (tb, (c, _)) in tabs.iter().zip(&cells) {
+        if Some(tb.id) != now.map(|i| tabs[i].id) && crate::about::news(st, tb.id) {
             crate::about::dot(ui, st, tb.id, c.right() - 12, c.y + 9);
         }
     }
@@ -1612,8 +1613,16 @@ pub(crate) mod tests {
         let z = zones(&st, 899, 1300);
         assert!(z.contains(&Act::SCycle("about_light")) && z.contains(&Act::CopyLog));
         for tb in ABOUT {
-            assert!(z.contains(&Act::STab(tb.id)));
+            assert_eq!(z.contains(&Act::STab(tb.id)), tb.id != "debug", "{}", tb.id);
         }
+        // отладку открывают три щелчка подряд, и находит её тогда же поиск
+        st.set_search.set("отладка");
+        assert!(crate::settings::visible(&st).is_empty());
+        assert_eq!([(); 3].map(|_| st.about.tap()), [false, false, true]);
+        assert!(!st.about.tap(), "уже открыта");
+        assert_eq!(crate::settings::visible(&st).len(), 1);
+        st.set_search.set("");
+        assert!(zones(&st, 899, 1300).contains(&Act::STab("debug")));
         st.about.lit.set(Some(std::time::Instant::now() - std::time::Duration::from_millis(330)));
         for _ in 0..20 {
             st.about.ripple();
@@ -1663,22 +1672,18 @@ pub(crate) mod tests {
     #[test]
     fn about_pages_keep_every_control() {
         let mut st = State::new(Settings::default(), Wm::default());
+        // релиз один: выбирать не из чего, страница — просто его список
         st.stab = "news";
-        let z = zones(&st, 899, 847);
-        let shown = z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count();
-        let all = crate::news::log().len();
-        assert!(shown < all && z.contains(&Act::NewsAll), "{shown} из {all}");
-        st.news_all = true;
-        let z = zones(&st, 900, 1300);
-        assert_eq!(z.iter().filter(|a| matches!(a, Act::NewsPick(_))).count(), all);
-        (st.news_all, st.news_pick) = (false, all - 1);
-        assert!(zones(&st, 640, 1300).contains(&Act::NewsPick(all - 1)));
+        let z = zones(&st, 899, 2600);
+        assert_eq!(crate::news::log().len(), 1);
+        assert!(!z.iter().any(|a| matches!(a, Act::NewsPick(_) | Act::NewsKind(_))));
+        assert!(z.iter().any(|a| matches!(a, Act::NewsLink(_))));
 
         st.stab = "update";
         for channel in ["release", "local"] {
             st.set.upd_channel = channel.into();
             let z = zones(&st, 899, 1400);
-            for a in ["ch_release", "ch_main", "ch_local", "restart_toggle", "all", "as_built"] {
+            for a in ["ch_release", "ch_main", "restart_toggle", "all", "as_built"] {
                 assert!(z.contains(&Act::Upd(a)), "{a}");
             }
             for (m, _) in crate::update::MODS {
@@ -1687,6 +1692,11 @@ pub(crate) mod tests {
             for (w, _) in crate::update::WMS {
                 assert!(z.contains(&Act::UpdWm(w)), "{w}");
             }
+            // «папка» — часть отладки: видна, пока выбрана или отладку открыли
+            assert_eq!(z.contains(&Act::Upd("ch_local")), channel == "local");
+            st.about.debug = true;
+            assert!(zones(&st, 899, 1400).contains(&Act::Upd("ch_local")));
+            st.about.debug = false;
             assert_eq!(z.contains(&Act::Upd("fast")), channel == "local");
             assert_eq!(z.contains(&Act::Upd("check")), channel != "local");
         }

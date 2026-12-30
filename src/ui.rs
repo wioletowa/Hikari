@@ -110,7 +110,6 @@ pub enum Act {
     /// «новое»: ссылка журнала (адрес), выбранный релиз, фильтр по виду строк, ответ на «добавить модуль в бар?»
     NewsLink(&'static str),
     NewsPick(usize),
-    NewsAll,
     NewsKind(crate::news::Kind),
     NewsAsk(bool),
     /// сценка полки в настройках: слайд назад (-1) или вперёд (1)

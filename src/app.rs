@@ -434,8 +434,6 @@ pub struct State {
     /// «новое» (news.rs): какой релиз открыт (номер в журнале), какой вид строк оставлен; вопрос
     /// «добавить модуль в бар?» (адрес ссылки)
     pub news_pick: usize,
-    /// «ещё N»: показаны все версии
-    pub news_all: bool,
     pub news_kind: Option<crate::news::Kind>,
     pub news_ask: Option<&'static str>,
     /// окна «картинка в картинке», уже закреплённые на всех столах
@@ -958,7 +956,6 @@ impl State {
             stab_seen: std::cell::Cell::new(("", 0)),
             stab_h: Default::default(),
             news_pick: 0,
-            news_all: false,
             news_kind: None,
             news_ask: None,
             #[cfg(feature = "umbriel")]

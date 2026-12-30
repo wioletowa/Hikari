@@ -32,6 +32,9 @@ pub struct About {
     /// точка матрицы под курсором
     at: Cell<Option<(f32, f32)>>,
     loading: bool,
+    /// вкладка «отладка» спрятана: её открывают три щелчка подряд правой кнопкой по логотипу
+    pub debug: bool,
+    taps: Vec<Instant>,
     pub specs: Vec<Spec>,
     /// модель компьютера
     pub machine: String,
@@ -250,7 +253,22 @@ fn dotted(ui: &mut Ui, x: i32, y: i32, step: f32, s: &str, c: C) -> i32 {
     (7.0 * step) as i32
 }
 
+/// за столько надо успеть три щелчка
+const TAPS: f32 = 1.5;
+
 impl About {
+    /// щелчок правой кнопкой по логотипу; true — третий подряд, отладка открылась
+    pub fn tap(&mut self) -> bool {
+        self.taps.retain(|t| t.elapsed().as_secs_f32() < TAPS);
+        self.taps.push(Instant::now());
+        if self.debug || self.taps.len() < 3 {
+            return false;
+        }
+        self.taps.clear();
+        self.debug = true;
+        true
+    }
+
     /// щелчок по матрице: ещё одна волна из-под курсора поверх уже бегущих, знак не гаснет
     pub fn ripple(&self) {
         let mid = (DOTS - 1) as f32 / 2.0;
