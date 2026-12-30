@@ -45,7 +45,7 @@ pub(crate) fn options(key: &str, q: &str) -> Vec<String> {
     let q = q.trim().to_lowercase();
     let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
     let head: &[&str] = if key == "font_widgets" {
-        &["", "geist", crate::font::DIGITS, "sans"]
+        &["", "geist", crate::font::DIGITS, crate::font::DIGITS_BOLD, "sans"]
     } else {
         &["", "sans"]
     };

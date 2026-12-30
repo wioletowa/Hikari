@@ -10,8 +10,10 @@ use std::process::Command;
 pub enum Kind {
     Px,
     Jp,
-    /// крупные цифры часов замка (DIGITS)
+    /// крупные цифры часов замка (DIGITS_BOLD)
     Num,
+    /// Geist, каким бы ни был основной: дата замка
+    Geist,
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
@@ -90,6 +92,7 @@ pub struct Fonts {
     chain_px: Vec<usize>,
     chain_jp: Vec<usize>,
     chain_num: Vec<usize>,
+    chain_geist: Vec<usize>,
     cache: HashMap<(Face, char, u16), Option<Glyph>>,
     adv_cache: HashMap<(Face, char), i32>,
     /// общая рамка цифр по начертаниям (digit_box)
@@ -154,7 +157,10 @@ static INTER: &[u8] = include_bytes!("../../fonts/Inter-Lock.ttf");
 pub const LOCK: &str = "hikari lock";
 /// цифры с засечками: только 0–9, остальное — из следующего шрифта
 static NUMS: &[u8] = include_bytes!("../../fonts/GeometricDigits-Regular.ttf");
+/// они же жирные: вертикали толще на 36/1000 кегля, горизонтали тонкие, как были
+static NUMS_BOLD: &[u8] = include_bytes!("../../fonts/GeometricDigits-Bold.ttf");
 pub const DIGITS: &str = "Geometric Digits";
+pub const DIGITS_BOLD: &str = "Geometric Digits Bold";
 /// высота прописной, под которую сделана вёрстка: к ней подгоняется кегль любого шрифта
 const CAP: f32 = 0.625;
 
@@ -163,6 +169,7 @@ fn embedded(pat: &str) -> Option<FontRef<'static>> {
         "Geist" => FontRef::try_from_slice(GEIST).ok(),
         LOCK => FontRef::try_from_slice(INTER).ok(),
         DIGITS => FontRef::try_from_slice(NUMS).ok(),
+        DIGITS_BOLD => FontRef::try_from_slice(NUMS_BOLD).ok(),
         _ => None,
     }
 }
@@ -264,7 +271,7 @@ impl Fonts {
             return None;
         }
         let geist = add("Geist", Some("geist"), false, &mut srcs);
-        let nums = if family == DIGITS { custom } else { add(DIGITS, None, false, &mut srcs) };
+        let nums = if family == DIGITS_BOLD { custom } else { add(DIGITS_BOLD, None, false, &mut srcs) };
         for i in [custom, geist, nums].into_iter().flatten() {
             if !srcs[i].pixel {
                 if let Some(c) = cap(&srcs[i].font) {
@@ -320,6 +327,7 @@ impl Fonts {
             chain_px,
             chain_jp,
             chain_num,
+            chain_geist: chain(&[geist, sans]),
             cache: HashMap::new(),
             adv_cache: HashMap::new(),
             digit_boxes: HashMap::new(),
@@ -339,6 +347,7 @@ impl Fonts {
             Kind::Px => &self.chain_px,
             Kind::Jp => &self.chain_jp,
             Kind::Num => &self.chain_num,
+            Kind::Geist => &self.chain_geist,
         }
     }
 
