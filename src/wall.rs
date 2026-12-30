@@ -586,7 +586,7 @@ pub(crate) fn hsv(h: f32, s: f32, v: f32) -> u32 {
 const PARK: i32 = 640;
 
 /// уменьшение в целое число раз средним по квадрату k×k
-fn shrink(img: &Img, max: i32) -> Img {
+pub(crate) fn shrink(img: &Img, max: i32) -> Img {
     if img.w <= 0 || img.h <= 0 || img.px.len() < (img.w * img.h) as usize {
         return Img {
             w: 1,

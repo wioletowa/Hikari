@@ -167,9 +167,30 @@ pub struct Air {
     pub still: Rc<Img>,
 }
 
-/// грубый отпечаток картинки
+/// Грубый отпечаток картинки: средний цвет клеток. Именно средний, а не цвет редких точек: у полной
+/// картинки и её уменьшенной копии (wall_park) точки разные, и те же обои казались бы новыми
 fn print(img: &Img, ratio: f32) -> Vec<Rgb> {
-    Grid::of(img, ratio, 9).px
+    const FINE: usize = 40;
+    let rows = 9;
+    let cols = (rows as f32 * ratio).round().max(1.0) as usize;
+    let (iw, ih) = (img.w as f32, img.h as f32);
+    let k = (ratio / iw).max(1.0 / ih);
+    let (vw, vh) = (ratio / k, 1.0 / k);
+    let (x0, y0) = ((iw - vw) / 2.0, (ih - vh) / 2.0);
+    let (nx, ny) = (cols * FINE, rows * FINE);
+    let mut px = vec![[0.0; 3]; cols * rows];
+    for y in 0..ny {
+        let iy = ((y0 + (y as f32 + 0.5) / ny as f32 * vh) as i32).clamp(0, img.h - 1);
+        for x in 0..nx {
+            let ix = ((x0 + (x as f32 + 0.5) / nx as f32 * vw) as i32).clamp(0, img.w - 1);
+            let p = img.px[(iy * img.w + ix) as usize];
+            let cell: &mut Rgb = &mut px[y / FINE * cols + x / FINE];
+            for (c, s) in cell.iter_mut().zip([16, 8, 0]) {
+                *c += (p >> s & 255) as f32 / (FINE * FINE) as f32;
+            }
+        }
+    }
+    px
 }
 
 /// Кусочки, непохожие друг на друга, и основной цвет — тот, которого больше всего
@@ -402,7 +423,7 @@ impl App {
             return;
         }
         let names = self.output_names();
-        self.st.air.retain(|n, _| names.contains(n));
+        // монитор пропал ненадолго (сон, кабель): его атмосфера ждёт, а не строится потом заново
         let live = self.st.animations() && !self.st.flow_platform.pause_wallpaper;
         let mut changed = false;
         for out in names {
@@ -494,6 +515,34 @@ mod tests {
             if (x - 460).pow(2) + (y - 90).pow(2) < 2500 { 0xfff2d080 } else if y > 240 { 0xff2f5a38 } else { 0xff3f6fa8 + y as u32 / 4 }
         });
         Img { w: 640, h: 360, px: px.collect() }
+    }
+
+    /// обои отложили в уменьшенную копию и перечитали: это те же обои, перелёт не начинается
+    #[test]
+    fn parked_copy_is_the_same_wallpaper() {
+        let ratio = 16.0 / 9.0;
+        let mut d = Dice(7);
+        // мелкие резкие детали: соседние точки ничего не говорят друг о друге
+        let px = (0..1920 * 1080).map(|_| if d.roll(0.0, 1.0) < 0.5 { 0xff10_1820 } else { 0xffe0_d0c0 }).collect();
+        let mut all = vec![("шум".to_string(), Img { w: 1920, h: 1080, px })];
+        // свои картинки: AIR_WALLS=папка
+        if let Some(dir) = std::env::var_os("AIR_WALLS") {
+            for p in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                let Ok(i) = image::open(&p) else { continue };
+                let i = i.resize_to_fill(1920, 1080, image::imageops::FilterType::Triangle).to_rgb8();
+                let px = i.pixels().map(|p| u32::from_be_bytes([255, p[0], p[1], p[2]])).collect();
+                all.push((p.file_name().unwrap().to_string_lossy().into(), Img { w: 1920, h: 1080, px }));
+            }
+        }
+        let gap = |a: &[Rgb], b: &[Rgb]| a.iter().zip(b).map(|(a, b)| far(*a, *b)).sum::<f32>() / a.len() as f32;
+        for (name, img) in &all {
+            let small = crate::wall::shrink(img, 640);
+            let was = gap(&Grid::of(img, ratio, 9).px, &Grid::of(&small, ratio, 9).px);
+            println!("GAP {name}: точки {was:.1}, средние {:.2}", gap(&print(img, ratio), &print(&small, ratio)));
+            assert!(Air::new(&small, ratio).fits(img, ratio), "{name}");
+            assert!(Air::new(img, ratio).fits(&small, ratio), "{name}");
+        }
+        assert!(!Air::new(&wall(), ratio).fits(&all[0].1, ratio));
     }
 
     #[test]
