@@ -177,7 +177,12 @@ pub fn update(ui: &mut Ui, st: &State, b: R) {
             "потоки сборки",
             Kind::Slider(
                 (s.upd_threads.clamp(1, 3) - 1) as f32 / 2.0,
-                upd::threads(s.upd_threads).to_string(),
+                // у быстрой сборки LTO нет: там только потоки
+                if s.upd_threads <= 1 && !(local && s.upd_fast) {
+                    "fat LTO".into()
+                } else {
+                    upd::threads(s.upd_threads).to_string()
+                },
                 // ввод квантуется вверх: каждой трети ползунка своё значение
                 Act::SSlider("upd_threads", 0.0, 3.0, 3),
             ),

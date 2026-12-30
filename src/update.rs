@@ -180,14 +180,21 @@ impl Upd {
     }
 }
 
-/// сколько потоков даёт ползунок «потоки сборки»: 1, половина ядер, все
+/// сколько потоков даёт ползунок «потоки сборки»: половина ядер (и у fat LTO), на последнем — все
 pub fn threads(level: u8) -> usize {
     let n = std::thread::available_parallelism().map_or(1, |n| n.get());
-    match level {
-        1 => 1,
-        2 => (n / 2).max(1),
-        _ => n,
-    }
+    if level <= 2 { (n / 2).max(1) } else { n }
+}
+
+/// релизная сборка для cargo: 1 — fat LTO одним куском (дольше, бинарник меньше), дальше thin LTO.
+/// codegen-units постоянный — чтобы бинарник не зависел от числа ядер
+fn release_env(level: u8) -> [(&'static str, String); 3] {
+    let (lto, units) = if level <= 1 { ("fat", "1") } else { ("thin", "16") };
+    [
+        ("CARGO_PROFILE_RELEASE_LTO", lto.into()),
+        ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", units.into()),
+        ("CARGO_BUILD_JOBS", threads(level).to_string()),
+    ]
 }
 
 /// шелл из nix: обновляет его пакетный менеджер, в /nix/store писать нельзя
@@ -450,14 +457,10 @@ impl App {
         let level = self.st.set.upd_threads;
         let mut cmd = std::process::Command::new("sh");
         // через окружение, не флагом: старый install.sh (откат, прошлый тег) флага не знает.
-        // 1 — профиль как в Cargo.toml (fat LTO); иначе thin LTO и потоки по ползунку,
-        // codegen-units постоянный — чтобы бинарник не зависел от числа ядер
         if fast {
             cmd.env("CARGO_BUILD_JOBS", threads(level).to_string());
-        } else if level >= 2 {
-            cmd.env("CARGO_PROFILE_RELEASE_LTO", "thin")
-                .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
-                .env("CARGO_BUILD_JOBS", threads(level).to_string());
+        } else {
+            cmd.envs(release_env(level));
         }
         if local {
             cmd.arg("-c")
@@ -495,11 +498,7 @@ impl App {
             "$ install.sh --no-install {}   ({}, {})",
             flags.join(" "),
             refs.split(' ').next().unwrap_or(""),
-            if level >= 2 {
-                format!("thin LTO, -j {}", threads(level))
-            } else {
-                "fat LTO".into()
-            }
+            format!("{} LTO, -j {}", if level <= 1 { "fat" } else { "thin" }, threads(level))
         )});
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -932,6 +931,16 @@ mod tests {
     use super::*;
 
     /// файл от прошлой сборки на место шелла не встаёт
+    /// минимум ползунка — fat LTO, но не на всех ядрах
+    #[test]
+    fn lowest_level_is_fat_lto() {
+        let get = |level| release_env(level).map(|e| e.1);
+        let half = threads(2).to_string();
+        assert_eq!(get(1), ["fat".to_string(), "1".into(), half.clone()]);
+        assert_eq!(get(2), ["thin".to_string(), "16".into(), half]);
+        assert_eq!(get(3)[0], "thin");
+    }
+
     #[test]
     fn nix_store_build_is_recognised() {
         assert!(super::in_store(std::path::Path::new("/nix/store/abc-hikari/libexec/hikari/hikari")));

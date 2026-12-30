@@ -399,7 +399,7 @@ pub struct Settings {
     pub upd_check: String,
     pub upd_restart: bool,
     pub upd_last: u64,
-    /// потоки сборки при обновлении: 1 — fat LTO как в Cargo.toml (дольше, код быстрее всего),
+    /// потоки сборки при обновлении: 1 — fat LTO на половине ядер (дольше, бинарник меньше),
     /// 2 — thin LTO на половине ядер, 3 — thin LTO на всех
     pub upd_threads: u8,
     /// на сколько минут включается кофеин; 0 — пока не выключат
