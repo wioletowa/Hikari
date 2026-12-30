@@ -894,7 +894,7 @@ fn apps(ui: &mut Ui, st: &State, b: R) {
         3,
     );
     let mut y = b.y + h + 8;
-    let all: Vec<_> = crate::recolor::apps().filter(|a| a.0 != "templates").collect();
+    let all: Vec<_> = crate::recolor::apps().filter(|a| a.0 != "templates" && a.0 != "matugen").collect();
     let known = |id: &str| APP_GROUPS.iter().any(|g| g.1.iter().any(|x| x.0 == id));
     let rest: Vec<(&str, &str)> = all.iter().filter(|a| !known(a.0)).map(|a| (a.0, "term")).collect();
     let groups = APP_GROUPS.iter().map(|g| (g.0, g.1)).chain([("остальные", rest.as_slice())]);
@@ -918,15 +918,20 @@ fn apps(ui: &mut Ui, st: &State, b: R) {
             .collect();
         y = card(ui, st, b.x, y, b.w, rows);
     }
-    templates(ui, st, b, y, on("templates"));
+    templates(ui, st, b, y, on("templates"), on("matugen"));
 }
 
 /// свои шаблоны: файлы из папки, где вместо цветов {{accent}}, {{bg}}…
-fn templates(ui: &mut Ui, st: &State, b: R, y: i32, on: bool) {
+fn templates(ui: &mut Ui, st: &State, b: R, y: i32, on: bool, matugen: bool) {
     let t = ui.t;
     let tr = crate::i18n::tr;
     let mut y = caption(ui, b.x, y, b.w, "свои шаблоны");
     let mut rows = vec![Row {
+        name: "шаблоны matugen",
+        sub: "из твоего конфига, в цветах шелла",
+        kind: Kind::Toggle(matugen, Act::SThemeApp("matugen")),
+        icon: "",
+    }, Row {
         name: "перекрашивать по шаблонам",
         sub: "для программ, которых нет в списке",
         kind: Kind::Toggle(on, Act::SThemeApp("templates")),
