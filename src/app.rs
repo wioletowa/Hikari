@@ -305,6 +305,7 @@ pub enum Msg {
     TextCopied(crate::launcher::CopyDone, bool),
     /// строка от плагина: папка, поколение процесса, строка (None — вышел)
     Plug(String, u64, Option<String>),
+    PlugImg(std::path::PathBuf, Option<crate::gfx::Img>),
     /// курсы по кнопке «обновить сейчас»: время загрузки или ошибка
     LaunchRates(Result<u64, String>),
     /// рабочий стол (desk.rs): список папки, миниатюра картинки, итог действия с файлами

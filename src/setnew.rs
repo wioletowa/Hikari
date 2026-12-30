@@ -32,6 +32,7 @@ pub const TABS: &[Tab] = &[
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
     tab("shelf", "карман", "folder", crate::shelfnew::tab, "карман, полка, веер, корзина, сжать видео, угол, файлы, форматы, качество, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
+    tab("plugins", "плагины", "puzzle", crate::plugnew::tab, "плагины, расширения, песочница, разрешения, интернет плагинам, скрипты, модули бара, команды лаунчера, папка плагинов"),
     tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
     tab("bt", "Bluetooth", "bt", crate::sysnew::bt, "bluetooth, блютуз, наушники, колонки, мышь, клавиатура, сопряжение, подключить, забыть, заряд"),
     tab("system", "блокировка", "lock", crate::sysnew::lock, "заблокировать через, погасить экран, простой, блокировка, процессы, перечитать"),
@@ -51,7 +52,7 @@ pub const ABOUT: &[Tab] = &[
 ];
 
 /// карточки списка: сколько вкладок в каждой подряд
-const GROUPS: &[usize] = &[5, 6, 4, 7];
+const GROUPS: &[usize] = &[5, 6, 5, 7];
 
 /// меньше этого окно не сжать
 pub const MIN: (i32, i32) = (640, 420);
@@ -1345,11 +1346,11 @@ fn osd_place(ui: &mut Ui, st: &State, b: R) -> i32 {
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{config::Settings, font::Fonts, gfx::Canvas, wm::Wm};
 
-    fn zones(st: &State, w: i32, h: i32) -> Vec<Act> {
+    pub(crate) fn zones(st: &State, w: i32, h: i32) -> Vec<Act> {
         let mut f = Fonts::new();
         // снимок с настоящими значками — по просьбе стенда
         let theme = std::env::var("HIKARI_TEST_ICONS").unwrap_or("hicolor".into());

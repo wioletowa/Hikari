@@ -627,6 +627,10 @@ impl App {
                 }
                 return;
             }
+            Act::PlugSlide(who, id) => {
+                self.plug_ui_slide(&who, &id, frac);
+                return;
+            }
             Act::SSlider(key, from, to, seg) => {
                 let f = (frac * seg as f32).ceil() / seg as f32;
                 self.slider_set(key, from + f * (to - from));

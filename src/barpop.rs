@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 /// виды всплывашек, у которых есть новое окошко
-pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat"];
+pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug"];
 
 const W: i32 = 396;
 const PAD: i32 = 20;
@@ -66,6 +66,14 @@ fn room(st: &State) -> i32 {
     if st.ctl_room > 0 { st.ctl_room } else { 1000 }
 }
 
+/// открытое окошко плагина: его имя и содержимое
+fn plug(st: &State) -> Option<(&str, std::borrow::Cow<'_, crate::plugins::Out>)> {
+    let (pid, mid) = st.plug.popup.as_ref()?;
+    let p = st.plug.list.iter().find(|p| p.id == *pid)?;
+    let o = p.popups.get(mid).map_or_else(|| std::borrow::Cow::Owned(Default::default()), std::borrow::Cow::Borrowed);
+    Some((p.man.title(pid), o))
+}
+
 /// нижняя кнопка: куда за подробностями
 fn foot(kind: &str) -> Option<(&'static str, Act)> {
     match kind {
@@ -84,6 +92,7 @@ fn full(st: &State, kind: &str) -> i32 {
         "cal" => CAL,
         "media" => media_h(st),
         "sys" => sys_h(st, procs(st)),
+        "plug" => plug(st).map_or(60, |o| crate::plugui::height(&o.1.ui).max(60)),
         "sound" => crate::quick::body_h(st, crate::quick::What::Sound) + apps_h(st),
         "net" => crate::quick::body_h(st, crate::quick::What::Wifi),
         "bat" => crate::quick::body_h(st, crate::quick::What::Battery),
@@ -133,6 +142,18 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
         }
         "media" => media(ui, st, head, area),
         "sys" => system(ui, st, head, area),
+        "plug" => {
+            let Some((name, o)) = plug(st) else { return };
+            // слова плагина — без перевода: из одного лишь имени заголовок не получился бы
+            let (top, sub) = if o.title.is_empty() { (name, o.text.as_str()) } else { (o.title.as_str(), o.text.as_str()) };
+            title(ui, head, top, sub, 0);
+            if o.ui.is_empty() {
+                ui.text_center(PX, R::new(area.x, area.y, area.w, 60), "ждём данные", ui.t.text_dim);
+            }
+            if let Some((pid, mid)) = &st.plug.popup {
+                crate::plugui::draw(ui, st, &format!("p:{pid}:{mid}"), area, &o.ui);
+            }
+        }
         _ => sheet(ui, st, kind, head, area),
     }
 }

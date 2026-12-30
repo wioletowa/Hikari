@@ -139,7 +139,7 @@ fn op(t: &crate::theme::Theme, v: &Value, own: C, size: i32) -> Option<Op> {
     Some(Op::Text(nums(&v["at"])?, text, c, s.unwrap_or(16.0).clamp(8.0, 256.0)))
 }
 
-fn load(p: &Path) -> Result<Img, String> {
+pub(crate) fn load(p: &Path) -> Result<Img, String> {
     let size = std::fs::metadata(p).map_err(|e| e.to_string())?.len();
     if size > 64 << 20 {
         return Err("image is too big".into());
@@ -229,13 +229,11 @@ fn png(px: &image::RgbaImage, to: &Path) -> Result<(), String> {
 
 impl App {
     /// новый файл для плагина; старые сотрёт plug_shots_clean
-    fn plug_shot_file(&mut self, live: Duration) -> Option<(u32, PathBuf)> {
+    fn plug_shot_file(&mut self, pid: &str, live: Duration) -> Option<(u32, PathBuf)> {
+        let share = self.plug_share(pid)?;
         let hub = &mut self.st.plug;
-        if hub.shots.as_ref().is_none_or(|d| !d.is_dir()) {
-            hub.shots = hikari_px::paths::private_tmp("hikari-shots").ok();
-        }
         hub.req = hub.req.wrapping_add(1).max(1);
-        let p = hub.shots.as_ref()?.join(format!("{}.png", hub.req));
+        let p = share.join(format!("{}.png", hub.req));
         hub.files.push((p.clone(), Instant::now() + live));
         Some((hub.req, p))
     }
@@ -273,7 +271,7 @@ impl App {
             return self.snap_plug_drop(at, None);
         };
         let px = if shape == Shape::Point { None } else { self.snap_area(&out, r, at) };
-        let Some((req, file)) = self.plug_shot_file(MARK_FILE) else {
+        let Some((req, file)) = self.plug_shot_file(&pid, MARK_FILE) else {
             return self.snap_plug_drop(at, None);
         };
         if let Some(p) = self.st.snap.as_mut().and_then(|s| s.marks[at].plug.as_mut()) {
@@ -320,7 +318,12 @@ impl App {
         let Some(dir) = self.st.plug.list.iter().find(|p| p.id == pid).map(|p| p.dir.clone()) else {
             return;
         };
-        let (path, pid, tx) = (dir.join(file), pid.to_string(), self.tx.clone());
+        let (data, share) = (crate::plugbox::data_of(pid), self.plug_share(pid));
+        let roots: Vec<&Path> = [Some(dir.as_path()), Some(data.as_path()), share.as_deref()].into_iter().flatten().collect();
+        let Some(path) = crate::plugbox::own_file(&roots, file) else {
+            return self.on_snap_plug(pid.into(), req, Err("the image is not in the plugin folders".into()));
+        };
+        let (pid, tx) = (pid.to_string(), self.tx.clone());
         std::thread::spawn(move || {
             let r = load(&path).map(|img| Reply { ops, img: Some(img) });
             let _ = tx.send(Msg::SnapPlug(pid, req, r));
@@ -407,7 +410,7 @@ impl App {
             return;
         };
         let Some(px) = self.snap_pixels() else { return };
-        let Some((_, file)) = self.plug_shot_file(SHOT_FILE) else { return };
+        let Some((_, file)) = self.plug_shot_file(&pid, SHOT_FILE) else { return };
         self.snap_close();
         std::thread::spawn(move || {
             if let Err(e) = png(&px, &file) {

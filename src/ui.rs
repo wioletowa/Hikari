@@ -303,6 +303,18 @@ pub enum Act {
     PlugWidget(String),
     PlugToggle(String),
     PlugRetry(String),
+    /// дать или забрать разрешение (plugbox::PERMS)
+    PlugGrant(String, &'static str),
+    /// раскрыть настройки плагина
+    PlugOpen(String),
+    /// место модуля в баре: 0 нет, 1 слева, 2 по центру, 3 справа
+    PlugPlace(String, u8),
+    /// элемент интерфейса плагина (plugui.rs): чей, id, что с ним сделали
+    PlugUi(String, String, crate::plugui::Val),
+    PlugSlide(String, String),
+    PlugInput(String, String),
+    /// плитка плагина в панели управления
+    PlugTile(String),
     PlugBarPlace(String),
     PlugWidgetAdd(String),
     PlugParam(String, String),
@@ -394,6 +406,7 @@ impl Act {
             self,
             Act::SSlider(..)
                 | Act::Roll(_)
+                | Act::PlugSlide(..)
                 | Act::Ctl(crate::ctlpanel::CtlAct::Move(_) | crate::ctlpanel::CtlAct::Slide(_) | crate::ctlpanel::CtlAct::OsdPlace)
                 | Act::CtlVol
                 | Act::CtlBright

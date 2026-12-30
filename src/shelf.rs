@@ -86,6 +86,34 @@ pub(crate) fn formats(p: &Path, on: &[String]) -> Vec<&'static str> {
     }
 }
 
+/// всё, что можно сделать с файлом: форматы, за ними — действия плагинов
+pub(crate) fn offers(st: &State, p: &Path) -> Vec<&'static str> {
+    let mut v = formats(p, &st.set.shelf_formats);
+    let kind = match kind(p) {
+        Kind::Video => "video",
+        Kind::Image => "image",
+        Kind::Audio => "audio",
+        Kind::Other => "",
+    };
+    let own = crate::plugins::file_actions(st, kind, &ext(p));
+    // дуга вмещает восемь карт: форматы уступают плагинам
+    v.truncate(8usize.saturating_sub(own.len().min(4)));
+    v.extend(own.into_iter().take(4));
+    v
+}
+
+/// Сделанное плагином — рядом с исходным: имя исходного, расширение нового. Запускаемым оно не бывает
+pub(crate) fn adopt(src: &Path, made: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let e: String = ext(made).chars().filter(char::is_ascii_alphanumeric).take(8).collect();
+    let dir = target_dir(src);
+    let out = free_name(&dir, src, if e.is_empty() { "bin" } else { &e });
+    std::fs::copy(made, &out).map_err(|e| e.to_string())?;
+    let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o644));
+    let _ = std::fs::remove_file(made);
+    Ok(out)
+}
+
 /// что нажато во всплывашке и переключателе страниц
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FanAct {
@@ -257,6 +285,8 @@ pub enum ShelfMsg {
     Prog(u32, f32),
     Thumb(PathBuf, Vec<u32>),
     Done(u32, Outcome),
+    /// плагин закончил, но файла не делал
+    Quiet(u32),
     /// старая колода сложилась
     Swap,
 }
@@ -1185,11 +1215,18 @@ impl App {
             return;
         }
         let Some(src) = s.items.get(s.cur).cloned() else { return };
-        let Some(to) = formats(&src, &self.st.set.shelf_formats).get(i).copied() else { return };
+        let Some(to) = offers(&self.st, &src).get(i).copied() else { return };
+        let s = &mut self.st.shelf;
         static ID: AtomicU32 = AtomicU32::new(1);
         let id = ID.fetch_add(1, Ordering::Relaxed);
         s.set_mode(Mode::Work { id, src: src.clone(), to, k: 0.0 });
         s.chosen = Some(i);
+        if to.starts_with("plugin:") {
+            if !self.plug_file_start(id, &src, to) {
+                self.shelf_msg(ShelfMsg::Done(id, Err(crate::i18n::tr("плагин не работает").into())));
+            }
+            return self.shelf_dirty();
+        }
         let stop = Arc::new(Stop::default());
         s.stop = Some(stop.clone());
         let q = quality(&self.st.set.shelf_quality);
@@ -1209,7 +1246,8 @@ impl App {
         if let Some(s) = self.st.shelf.stop.take() {
             s.kill();
         }
-        if matches!(self.st.shelf.mode, Mode::Work { .. }) {
+        if let Mode::Work { id, .. } = self.st.shelf.mode {
+            self.plug_file_cancel(id);
             self.st.shelf.set_mode(Mode::Pick);
         }
         self.shelf_dirty();
@@ -1295,6 +1333,11 @@ impl App {
                 s.thumbs.insert(p, img);
             }
             ShelfMsg::Done(id, r) => self.shelf_done(id, r),
+            ShelfMsg::Quiet(id) => {
+                if matches!(&self.st.shelf.mode, Mode::Work { id: now, .. } if *now == id) {
+                    self.shelf_back();
+                }
+            }
             ShelfMsg::Swap => {
                 if let Some(to) = self.st.shelf.swap.take() {
                     self.st.shelf.motion = Default::default();
@@ -1598,9 +1641,11 @@ impl App {
         if !self.st.shelf.open {
             return;
         }
+        let s = &self.st.shelf;
+        let keys = if s.mode == Mode::Pick { s.items.get(s.cur).map_or(0, |p| offers(&self.st, p).len()) } else { 0 };
         let s = &mut self.st.shelf;
         let (cur, clips) = (s.cur, s.clips);
-        let n = if s.mode == Mode::Pick { s.items.get(cur).map_or(0, |p| formats(p, &self.st.set.shelf_formats).len()) } else { 0 };
+        let n = keys;
         let centre = s.off.round().max(0.0) as usize;
         let mode = s.mode.clone();
         match e.keysym {

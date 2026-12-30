@@ -11,11 +11,23 @@ events = ["track", "notify", "workspace"]
 id = "count"
 name = "счётчик"
 name_en = "counter"
+popup = true
 
 [[widget]]
 id = "card"
 name = "карточка"
 name_en = "card"
+
+[[tile]]
+id = "step"
+name = "счётчик"
+name_en = "counter"
+icon = "count"
+
+[[file_action]]
+id = "zip"
+name = "zip"
+types = ["*"]
 
 [launcher]
 prefix = "!"

@@ -50,8 +50,12 @@ pub fn slot(c: Corner, i: usize, n: usize) -> Tilt {
 }
 
 /// что написано на карте формата
-fn label(f: &str) -> &str {
-    if f == crate::shelf::SMALL { crate::i18n::tr("сжать") } else { f }
+fn label(f: &str, st: &State) -> String {
+    match f {
+        crate::shelf::SMALL => crate::i18n::tr("сжать").into(),
+        f if f.starts_with("plugin:") => crate::plugins::file_action_name(st, f),
+        f => f.into(),
+    }
 }
 
 /// Лицо маленькой карты, вдвое крупнее. Надпись идёт вдоль карты — туда, где она не вверх ногами
@@ -62,7 +66,13 @@ fn mini(ui: &mut Ui, f: &str, hot: bool, ang: f32) -> crate::gfx::Img {
         let all = R::new(0, 0, w, h);
         let (back, ink) = if hot { (t.red, t.on_accent) } else { (t.surface_hi, t.text_hi) };
         ui.cv.fill(all, back.alpha(1.0));
-        ui.cv.text_center(ui.f, px(32), all, label(f), ink);
+        // длинное имя действия — мельче, а совсем длинное обрежется
+        let face = if ui.f.width(px(32), f) > w - 12 { px(26) } else { px(32) };
+        if ui.f.width(face, f) > w - 12 {
+            ui.cv.text_in(ui.f, face, all.inset(8), f, ink);
+        } else {
+            ui.cv.text_center(ui.f, face, all, f, ink);
+        }
     });
     let mut px = vec![0u32; (w * h) as usize];
     for y in 0..h {
@@ -96,7 +106,7 @@ pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Vec<R> {
         s.motion.forget(kh);
         return vec![];
     }
-    let formats = s.items.get(s.cur).map(|p| crate::shelf::formats(p, &st.set.shelf_formats)).unwrap_or_default();
+    let formats = s.items.get(s.cur).map(|p| crate::shelf::offers(st, p)).unwrap_or_default();
     let n = formats.len();
     let secs = s.since.map_or(9.0, |x| x.elapsed().as_secs_f32());
     let secs = if st.animations() { secs / st.set.anim_speed.max(0.1) / crate::debug::slow() } else { 9.0 };
@@ -120,7 +130,7 @@ pub fn draw(ui: &mut Ui, st: &State, c: Corner) -> Vec<R> {
         Mode::Work { to, k: done, .. } => {
             link = Some(("отмена", FanAct::Cancel));
             bar = Some(s.motion.one(ui, st, crate::motion::key(0x5e1f, 2), 0.0, *done, QUICK).clamp(0.0, 1.0));
-            if *to == crate::shelf::SMALL { label(to).to_string() } else { crate::tf!("в {}", "to {}", to) }
+            if *to == crate::shelf::SMALL || to.starts_with("plugin:") { label(to, st) } else { crate::tf!("в {}", "to {}", to) }
         }
         Mode::Done { out: file, .. } => name(file),
         Mode::Err { text, .. } => {
@@ -194,7 +204,7 @@ fn deal(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f32)
         let up = s.motion.one(ui, st, crate::motion::key(0x5e20, i as u32), 0.0, if over { 1.0 } else { 0.0 }, QUICK);
         let axis = cardfan::axis(&to, c);
         let at = between((card.cx, card.cy), (to.cx + axis.0 * 7.0 * up, to.cy + axis.1 * 7.0 * up), o);
-        put(ui, f, over, at, 0.5 + 0.5 * o + 0.06 * up, card.ang + (to.ang - card.ang) * o, (o * 2.0).min(1.0));
+        put(ui, &label(f, st), over, at, 0.5 + 0.5 * o + 0.06 * up, card.ang + (to.ang - card.ang) * o, (o * 2.0).min(1.0));
         if o > 0.6 {
             ui.zone(R::new(to.cx as i32 - 23, to.cy as i32 - 25, 46, 50), Act::Fan(FanAct::Format(i)), Cur::Pointer);
         }
@@ -213,7 +223,7 @@ fn gather(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f3
         let at = between((from.cx, from.cy), (card.cx, card.cy), e);
         let (scale, alpha) = if chosen { (1.0 - 0.3 * e, 1.0 - e * e * e) } else { (1.0 - 0.5 * e, 1.0 - e) };
         if alpha > 0.01 {
-            put(ui, f, chosen, at, scale, from.ang + (card.ang - from.ang) * e, alpha);
+            put(ui, &label(f, st), chosen, at, scale, from.ang + (card.ang - from.ang) * e, alpha);
         }
     }
     ui.anim = true;

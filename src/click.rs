@@ -198,6 +198,12 @@ impl App {
         if button == RMB && self.quick_open(&a) {
             return;
         }
+        if let (Act::PlugBar(m), LMB) = (&a, button) {
+            if let Some(who) = self.plug_popup_of(m) {
+                let (out, _, _) = self.anchor(sid, zone);
+                return self.plug_popup_open(who, &out, self.at_mid(sid, zone));
+            }
+        }
         if self.snapbar_click(&a, button) || self.plug_click(&a, button) {
             return;
         }

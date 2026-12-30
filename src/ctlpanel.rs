@@ -118,7 +118,33 @@ pub struct Tile {
 }
 
 fn find(key: &str) -> Option<&'static Kind> {
+    if key.starts_with("plugin/") {
+        return own(key);
+    }
     KINDS.iter().find(|k| k.key == key)
+}
+
+/// Плитка плагина: её ключ — строка из настроек, а вид живёт до конца работы, как и встроенные.
+/// Имя и значок — из объявления плагина (plugins::tile_of), здесь только размеры
+fn own(key: &str) -> Option<&'static Kind> {
+    use std::sync::Mutex;
+    static ALL: Mutex<Vec<&'static Kind>> = Mutex::new(vec![]);
+    crate::plugins::tile_split(key)?;
+    let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = all.iter().find(|k| k.key == key) {
+        return Some(k);
+    }
+    let k: &'static Kind = Box::leak(Box::new(kind(crate::snapbar::intern(key), "плагин", "puzzle", SMALL)));
+    all.push(k);
+    Some(k)
+}
+
+/// имя плитки: своё переводим, плагинное — как есть
+fn name_of(st: &State, k: &Kind) -> String {
+    match crate::plugins::tile_of(st, k.key) {
+        Some((p, _)) => crate::plugins::or_id(crate::plugins::lang(&p.name, &p.name_en), &p.id).to_string(),
+        None => crate::i18n::tr(k.name).to_string(),
+    }
 }
 
 /// «ключ:ШxВ» или «ключ:ШxВ@x,y» из настроек; чужие ключи, размеры и повторы отбрасываются
@@ -176,6 +202,7 @@ pub struct Drag {
 /// есть ли у машины то, чем управляет плитка
 fn available(st: &State, key: &str) -> bool {
     match key {
+        k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).is_some(),
         "wifi" => st.net.wifi_present,
         "bt" => st.bt.present,
         // вели только на страницы прежней панели: вернутся, когда те переделают
@@ -276,8 +303,15 @@ fn rows_of(tiles: &[Tile]) -> i32 {
 /// чего на панели ещё нет
 fn spare(st: &State) -> Vec<&'static Kind> {
     let used = tiles(st);
+    let mine: Vec<&'static Kind> = st
+        .plug
+        .list
+        .iter()
+        .flat_map(|p| p.man.tile.iter().filter_map(|t| find(&crate::plugins::tile_key(&p.id, &t.id))))
+        .collect();
     KINDS
         .iter()
+        .chain(mine)
         .filter(|k| available(st, k.key) && !used.iter().any(|t| t.key == k.key))
         .collect()
 }
@@ -890,6 +924,7 @@ fn lit(st: &State, key: &str) -> bool {
         "theme" => !st.set.light,
         "coffee" => st.caffeine.on,
         "rec" => st.record.is_some(),
+        k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).and_then(|t| t.1).is_some_and(|o| o.on),
         k => crate::control::on(st, k),
     }
 }
@@ -904,6 +939,7 @@ fn press(key: &'static str) -> Act {
         "wall" => Act::CtlWall,
         "bt" => Act::Ctl(CtlAct::BtKnob),
         "cal" | "weather" | "clock" | "calc" | "sys" => Act::CtlTab(key),
+        k if k.starts_with("plugin/") => Act::PlugTile(k.into()),
         k => Act::CtlTile(k.into()),
     }
 }
@@ -971,6 +1007,7 @@ fn note(st: &State, key: &str) -> String {
             crate::caffeine::dnd_left(true, st.set.dnd_until).map_or(String::new(), crate::caffeine::left_text)
         }
         "rec" => tr(if st.record.is_some() { "идёт" } else { "выключено" }),
+        k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).and_then(|t| t.1).map_or(String::new(), |o| o.text.clone()),
         k => tr(if lit(st, k) { "включено" } else { "выключено" }),
     }
 }
@@ -1027,7 +1064,7 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
             icon: icon_of(st, kd),
             knob: p.knob_off.lerp(on_c, g),
             ink: t.text.lerp(on_i, g),
-            name: crate::i18n::tr(kd.name).to_string(),
+            name: name_of(st, kd),
             sub: note(st, k.key),
         };
         return look.draw(ui, st, r, k, cell, base, small, st.ctl_anim.opened);
@@ -1068,6 +1105,10 @@ fn icon_of(st: &State, kd: &Kind) -> &'static str {
         "mic" if !lit(st, "mic") => "micx",
         "mute" if !lit(st, "mute") => "mute",
         "profile" => profile_icon(st.profiles.as_ref().map_or("", |p| p.active())),
+        k if k.starts_with("plugin/") => {
+            let icon = crate::plugins::tile_of(st, k).map_or("", |(p, o)| o.map(|o| o.icon.as_str()).filter(|i| !i.is_empty()).unwrap_or(&p.icon));
+            if hikari_px::glyphs::has_icon(icon) { crate::snapbar::intern(icon) } else { kd.icon }
+        }
         _ => kd.icon,
     }
 }
@@ -1403,8 +1444,9 @@ fn gallery(ui: &mut Ui, st: &State, r: R) {
         let knob = R::new(b.x + (cw - ks) / 2, b.y, ks, ks);
         let hov = ui.hover(b);
         blob(ui, knob, ks / 2, if hov { t.dim } else { t.surface_hi });
-        icon_mid(ui, knob, k.icon, 28, t.text_hi);
-        ui.text_center(px(14), R::new(b.x, b.y + ks + 6, cw, 20), k.name, t.text);
+        icon_mid(ui, knob, icon_of(st, k), 28, t.text_hi);
+        let name = name_of(st, k);
+        ui.cv.text_center(ui.f, px(14), R::new(b.x, b.y + ks + 6, cw, 20), &name, t.text);
         ui.zone(b, Act::Ctl(CtlAct::Add(k.key)), Cur::Pointer);
     }
 }

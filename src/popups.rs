@@ -1911,6 +1911,9 @@ impl App {
             self.dirty(&SKind::Popup);
             return;
         }
+        if self.plug_ui_key(e) {
+            return;
+        }
         if e.keysym == Keysym::Escape {
             // большой вид островка: Esc — сперва обратно к плиткам
             if self.st.popup_is("island") && self.st.island.big.as_ref().is_some_and(|b| !b.back) {

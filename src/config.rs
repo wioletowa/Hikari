@@ -370,6 +370,8 @@ pub struct Settings {
     pub bar_hidden: Vec<String>,
     /// плагины (plugins.rs), что лежат в папке, но выключены: имена их папок
     pub plugins_off: Vec<String>,
+    /// что плагину разрешено: папка плагина → ключи plugbox::PERMS
+    pub plugin_grants: std::collections::BTreeMap<String, Vec<String>>,
     /// параметры плагинов: папка → ключ → значение (по умолчанию — из plugin.toml)
     pub plugin_params: std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
     /// gauge | graph | number
@@ -887,6 +889,7 @@ impl Default for Settings {
             bar_center: v(&["tasks"]),
             bar_hidden: vec![],
             plugins_off: vec![],
+            plugin_grants: Default::default(),
             plugin_params: Default::default(),
             bar_right: v(&[
                 "privacy_mic",

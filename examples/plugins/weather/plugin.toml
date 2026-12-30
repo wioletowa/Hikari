@@ -1,0 +1,36 @@
+# Погода с open-meteo.com: модуль бара с окошком, виджет и плитка. Нужен интернет — плагин его просит,
+# а пользователь разрешает во вкладке «плагины». Без разрешения плагин это честно показывает.
+name = "Погода"
+name_en = "Weather"
+description = "температура в баре, прогноз в окошке и на столе"
+description_en = "temperature in the bar, the forecast in a popup and on the desktop"
+exec = "main.py"
+
+[permissions]
+network = "прогноз с open-meteo.com"
+
+[[bar]]
+id = "temp"
+name = "температура"
+name_en = "temperature"
+popup = true
+
+[[widget]]
+id = "card"
+name = "прогноз"
+name_en = "forecast"
+allowed_spans = [[2, 1], [2, 2], [3, 2]]
+default_span = [2, 2]
+
+[[tile]]
+id = "now"
+name = "погода"
+name_en = "weather"
+icon = "cloudsun"
+
+[[param]]
+key = "city"
+name = "город"
+name_en = "city"
+type = "text"
+default = "Москва"

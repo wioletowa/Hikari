@@ -67,6 +67,12 @@ pub struct Part {
     // Метаданные сетки необязательны: ошибочное объявление не ломает сам плагин.
     pub allowed_spans: Option<toml::Value>,
     pub default_span: Option<toml::Value>,
+    /// щелчок по модулю бара открывает его окошко
+    pub popup: bool,
+    /// значок плитки
+    pub icon: String,
+    /// какие файлы берёт действие кармана: image, video, audio, «*» или расширения
+    pub types: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -130,14 +136,20 @@ pub struct Manifest {
     pub events: Vec<String>,
     pub bar: Vec<Part>,
     pub widget: Vec<Part>,
+    /// плитки панели управления
+    pub tile: Vec<Part>,
+    /// действия с файлом в кармане
+    pub file_action: Vec<Part>,
     pub launcher: Option<Launch>,
     pub shot_tool: Vec<ShotPart>,
     pub shot_action: Vec<ShotPart>,
     pub param: Vec<Param>,
+    /// чего просит: ключ plugbox::PERMS → зачем (строка) или true
+    pub permissions: HashMap<String, toml::Value>,
 }
 
 /// часть без подписи — под своим id
-fn or_id<'a>(name: &'a str, id: &'a str) -> &'a str {
+pub fn or_id<'a>(name: &'a str, id: &'a str) -> &'a str {
     if name.is_empty() {
         id
     } else {
@@ -155,6 +167,14 @@ pub fn lang<'a>(ru: &'a str, en: &'a str) -> &'a str {
 }
 
 impl Manifest {
+    /// просит ли разрешение и зачем
+    pub fn asks(&self, perm: &str) -> Option<&str> {
+        match self.permissions.get(perm)? {
+            toml::Value::String(s) => Some(s),
+            toml::Value::Boolean(true) => Some(""),
+            _ => None,
+        }
+    }
     pub fn title<'a>(&'a self, id: &'a str) -> &'a str {
         let n = lang(&self.name, &self.name_en);
         if n.is_empty() {
@@ -174,6 +194,10 @@ pub struct Out {
     pub title: String,
     pub lines: Vec<String>,
     pub value: Option<f32>,
+    /// свои элементы вместо строк (plugui.rs)
+    pub ui: Vec<crate::plugui::El>,
+    /// плитка горит
+    pub on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,10 +225,14 @@ pub struct Plugin {
     pub status: Status,
     pub bars: HashMap<String, Out>,
     pub widgets: HashMap<String, Out>,
+    pub popups: HashMap<String, Out>,
+    pub tiles: HashMap<String, Out>,
     sig: Vec<(PathBuf, Option<SystemTime>, u64)>,
     proc: Option<Proc>,
     gen: u64,
     fails: Vec<Instant>,
+    /// с какими разрешениями запущен
+    grants: Vec<String>,
 }
 
 /// общее с поставщиком лаунчера (он живёт в Engine, а ответы приходят в главную нить)
@@ -227,6 +255,15 @@ impl Shared {
     }
 }
 
+/// файл, который сейчас делает плагин
+pub struct Job {
+    pub id: u32,
+    pub pid: String,
+    pub src: PathBuf,
+    /// папка со ссылкой на него
+    dir: PathBuf,
+}
+
 #[derive(Default)]
 pub struct Hub {
     pub list: Vec<Plugin>,
@@ -240,6 +277,14 @@ pub struct Hub {
     pub(crate) files: Vec<(PathBuf, Instant)>,
     pub(crate) req: u32,
     quiet: bool,
+    /// чьи настройки раскрыты во вкладке
+    pub(crate) opened: Option<String>,
+    /// чьё окошко открыто у бара: плагин и модуль
+    pub(crate) popup: Option<(String, String)>,
+    /// файлы из кармана в работе
+    pub(crate) jobs: Vec<Job>,
+    /// картинки плагинов: когда изменён файл и он сам
+    pub(crate) imgs: HashMap<PathBuf, (Option<SystemTime>, Option<std::rc::Rc<crate::gfx::Img>>)>,
 }
 
 impl Drop for Hub {
@@ -313,34 +358,33 @@ pub fn params(st: &State, p: &Plugin) -> Map<String, Value> {
     out
 }
 
-/// команда запуска: исполняемый файл — сам, иначе по расширению
-fn command(dir: &Path, exec: &str) -> Command {
+/// чем запускать: исполняемый файл — сам, иначе по расширению
+fn command(dir: &Path, exec: &str) -> Vec<std::ffi::OsString> {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(exec);
     let runnable = std::fs::metadata(&path)
         .map(|m| m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let mut c = match (runnable, ext) {
-        (true, _) => Command::new(&path),
-        (false, "py") => {
-            let mut c = Command::new("python3");
-            c.arg("-u").arg(&path);
-            c
-        }
-        (false, "js") => {
-            let mut c = Command::new("node");
-            c.arg(&path);
-            c
-        }
-        _ => {
-            let mut c = Command::new("sh");
-            c.arg(&path);
-            c
-        }
-    };
-    c.current_dir(dir);
-    c
+    match (runnable, ext) {
+        (true, _) => vec![path.into()],
+        (false, "py") => vec!["python3".into(), "-u".into(), path.into()],
+        (false, "js") => vec!["node".into(), path.into()],
+        _ => vec!["sh".into(), path.into()],
+    }
+}
+
+/// разрешения, которые и просит плагин, и дал пользователь
+pub fn granted(st: &State, p: &Plugin) -> Vec<String> {
+    let mine = st.set.plugin_grants.get(&p.id);
+    let has = |k: &str| p.man.asks(k).is_some() && mine.is_some_and(|m| m.iter().any(|x| x == k));
+    crate::plugbox::PERMS.iter().filter(|x| has(x.0)).map(|x| x.0.to_string()).collect()
+}
+
+/// просит то, чего ещё не дали
+pub fn wants(st: &State, p: &Plugin) -> bool {
+    let have = granted(st, p);
+    crate::plugbox::PERMS.iter().any(|x| p.man.asks(x.0).is_some() && !have.iter().any(|h| h == x.0))
 }
 
 /// stdout и stderr плагина построчно: длинное пропускаем, испорченный UTF-8 не обрывает чтение
@@ -406,7 +450,7 @@ fn reap(mut child: Child) {
 }
 
 /// текст плагина одной строкой не длиннее n знаков
-fn clip(s: String, n: usize) -> String {
+pub(crate) fn clip(s: String, n: usize) -> String {
     if s.len() <= n && !s.contains(char::is_control) {
         return s;
     }
@@ -429,7 +473,7 @@ pub(crate) fn color_of(t: &crate::theme::Theme, c: &str) -> crate::gfx::C {
 
 
 impl Plugin {
-    fn send(&self, v: Value) {
+    pub(crate) fn send(&self, v: Value) {
         if let Some(p) = &self.proc {
             let _ = p.tx.try_send(v.to_string());
         }
@@ -448,6 +492,8 @@ impl Plugin {
         }
         self.bars.clear();
         self.widgets.clear();
+        self.popups.clear();
+        self.tiles.clear();
     }
 }
 
@@ -460,6 +506,12 @@ impl App {
             self.plug_scan();
         }
         self.plug_events();
+        self.plug_popup_tick();
+        // выключили посреди работы с файлом — карман не должен ждать вечно
+        let lost: Vec<String> = self.st.plug.jobs.iter().filter(|j| !self.plug_by(&j.pid).is_some_and(|p| p.running())).map(|j| j.pid.clone()).collect();
+        for pid in lost {
+            self.plug_files_lost(&pid);
+        }
         self.plug_shots_clean();
     }
 
@@ -488,6 +540,12 @@ impl App {
             .list
             .retain(|p| found.iter().any(|f| f.0 == p.id));
         changed |= before != self.st.plug.list.len();
+        // плагин удалили: другому с тем же именем его разрешения не достанутся
+        let gone = self.st.set.plugin_grants.len();
+        self.st.set.plugin_grants.retain(|id, _| found.iter().any(|f| f.0 == *id));
+        if gone != self.st.set.plugin_grants.len() {
+            self.settings_changed();
+        }
         for (id, path) in found {
             let off = self.st.set.plugins_off.contains(&id);
             let i = match self.st.plug.list.iter().position(|p| p.id == id) {
@@ -500,10 +558,13 @@ impl App {
                         status: Status::Off,
                         bars: HashMap::new(),
                         widgets: HashMap::new(),
+                        popups: HashMap::new(),
+                        tiles: HashMap::new(),
                         sig: vec![],
                         proc: None,
                         gen: 0,
                         fails: vec![],
+                        grants: vec![],
                     });
                     self.st.plug.list.len() - 1
                 }
@@ -539,6 +600,11 @@ impl App {
                 p.stop();
                 p.status = Status::Off;
                 changed = true;
+            } else if !off && p.running() && p.grants != granted(&self.st, p) {
+                // разрешения сменились: они действуют только с запуска
+                self.st.plug.list[i].stop();
+                self.plug_start(i);
+                changed = true;
             } else if !off && !p.running() {
                 self.plug_start(i);
                 changed = true;
@@ -559,8 +625,29 @@ impl App {
         let gen = self.st.plug.gen;
         let prm = params(&self.st, &self.st.plug.list[i]);
         let tx_main = self.tx.clone();
+        let grants = granted(&self.st, &self.st.plug.list[i]);
+        let share = self.plug_share(&self.st.plug.list[i].id.clone());
         let p = &mut self.st.plug.list[i];
-        let mut cmd = command(&p.dir, &p.man.exec);
+        if !crate::plugbox::available() {
+            p.status = Status::Crashed(crate::tf!("нужен пакет bubblewrap: без него плагины не запускаются", "install bubblewrap: plugins do not run without it"));
+            return;
+        }
+        let data = crate::plugbox::data_of(&p.id);
+        let inbox = crate::plugbox::inbox_of(&p.id);
+        // от прошлого запуска
+        let _ = std::fs::remove_dir_all(&inbox);
+        let dirs = std::fs::create_dir_all(&data).and_then(|_| std::fs::create_dir_all(&inbox)).map_err(|e| e.to_string());
+        let ready = share.ok_or_else(|| "XDG_RUNTIME_DIR".to_string()).and_then(|s| dirs.map(|_| s));
+        let share = match ready {
+            Ok(s) => s,
+            Err(e) => {
+                p.status = Status::Crashed(e);
+                return;
+            }
+        };
+        p.grants = grants.clone();
+        let cage = crate::plugbox::Cage { dir: &p.dir, data: &data, share: &share, inbox: &inbox, home: hikari_px::paths::home(), grants: &grants };
+        let mut cmd = cage.command(&command(&p.dir, &p.man.exec));
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
@@ -574,9 +661,7 @@ impl App {
         }
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("HIKARI_LANG", if crate::i18n::en() { "en" } else { "ru" })
-            .env("HIKARI_PLUGIN", &p.id);
+            .stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -657,10 +742,24 @@ impl App {
             "event": "start",
             "lang": if crate::i18n::en() { "en" } else { "ru" },
             "params": prm,
+            "data": data,
+            "granted": grants,
         }));
         for v in now {
             p.send(v);
         }
+    }
+
+    /// папка обмена с плагином: своя у каждого, 0700
+    pub(crate) fn plug_share(&mut self, id: &str) -> Option<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        let hub = &mut self.st.plug;
+        if hub.shots.as_ref().is_none_or(|d| !d.is_dir()) {
+            hub.shots = hikari_px::paths::private_tmp("hikari-plugins").ok();
+        }
+        let d = hub.shots.as_ref()?.join(id);
+        std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&d).ok()?;
+        Some(d)
     }
 
     /// лаунчер открыт заново: прошлые ответы устарели, спросить ещё раз
@@ -704,6 +803,8 @@ impl App {
                 .and_then(|pr| pr.err.lock().ok().map(|e| e.clone()))
                 .unwrap_or_default();
             p.stop();
+            self.plug_files_lost(&id);
+            let p = &mut self.st.plug.list[i];
             let now = Instant::now();
             p.fails.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
             p.fails.push(now);
@@ -743,8 +844,28 @@ impl App {
             self.st.plug.list[i].bars.insert(b.to_string(), o);
             self.dirty(&SKind::Bar);
         }
+        let list = v.get("ui").map(|u| self.plug_ui_parse(i, u)).unwrap_or_default();
+        if let Some(b) = v.get("popup").and_then(|x| x.as_str()) {
+            let o = Out { title: clip(s("title"), 80), text: clip(s("text"), 120), ui: list.clone(), ..Default::default() };
+            self.st.plug.list[i].popups.insert(b.to_string(), o);
+            if self.st.plug.popup.as_ref().is_some_and(|p| p.0 == id && p.1 == b) {
+                self.resize_popup();
+                self.dirty(&SKind::Popup);
+            }
+        }
+        if let Some(k) = v.get("tile").and_then(|x| x.as_str()) {
+            let o = Out {
+                text: clip(s("text"), 60),
+                icon: s("icon"),
+                on: v.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
+                ..Default::default()
+            };
+            self.st.plug.list[i].tiles.insert(k.to_string(), o);
+            self.dirty(&SKind::Popup);
+        }
         if let Some(w) = v.get("widget").and_then(|x| x.as_str()) {
             let o = Out {
+                ui: list,
                 title: clip(s("title"), 200),
                 text: clip(s("text"), 200),
                 color: s("color"),
@@ -765,10 +886,11 @@ impl App {
             self.dirty_where(|k| matches!(k, SKind::Widget(_)));
         }
         if let Some(q) = v.get("results").and_then(|x| x.as_str()) {
+            let apps = self.st.plug.list[i].grants.iter().any(|g| g == "apps");
             let items = v
                 .get("items")
                 .and_then(|x| x.as_array())
-                .map(|a| a.iter().take(30).filter_map(|it| launch_item(&id, it)).collect())
+                .map(|a| a.iter().take(30).filter_map(|it| launch_item(&id, it, apps)).collect())
                 .unwrap_or_default();
             if let Ok(mut sh) = self.st.plug.shared.lock() {
                 sh.results.insert(id.clone(), (q.to_string(), items));
@@ -786,8 +908,142 @@ impl App {
             let c = c.to_string();
             std::thread::spawn(move || crate::snap::copy_text(&c));
         }
+        if let Some(n) = v.get("file").and_then(|x| x.as_u64()) {
+            self.plug_file_reply(i, n as u32, &v);
+        }
         if v.get("shot").is_some() {
             self.snap_plug_reply(&id, &v);
+        }
+    }
+
+    /// элементы интерфейса от плагина; картинки — только из его папок
+    fn plug_ui_parse(&mut self, i: usize, v: &Value) -> Vec<crate::plugui::El> {
+        let id = self.st.plug.list[i].id.clone();
+        let share = self.plug_share(&id);
+        let (dir, data) = (self.st.plug.list[i].dir.clone(), crate::plugbox::data_of(&id));
+        let roots: Vec<&Path> = [Some(dir.as_path()), Some(data.as_path()), share.as_deref()].into_iter().flatten().collect();
+        let list = crate::plugui::parse(v, &|name| crate::plugbox::own_file(&roots, name));
+        self.plug_ui_images(&list);
+        list
+    }
+
+    // ── файлы из кармана ────────────────────────────────────────────────────
+
+    /// отдать файл действию плагина («plugin:папка:id»); false — плагин не работает
+    pub fn plug_file_start(&mut self, job: u32, src: &Path, action: &str) -> bool {
+        let Some((pid, aid)) = split(action) else { return false };
+        let Some(tx) = self.plug_by(pid).and_then(|p| p.tx()) else { return false };
+        let dir = crate::plugbox::inbox_of(pid).join(job.to_string());
+        self.st.plug.jobs.push(Job { id: job, pid: pid.into(), src: src.into(), dir: dir.clone() });
+        let (src, aid, main) = (src.to_path_buf(), aid.to_string(), self.tx.clone());
+        std::thread::spawn(move || {
+            let name = src.file_name().unwrap_or_default().to_os_string();
+            let to = dir.join(&name);
+            // ссылка; другой диск — копия
+            let put = std::fs::create_dir_all(&dir).and_then(|_| std::fs::hard_link(&src, &to).or_else(|_| std::fs::copy(&src, &to).map(|_| ())));
+            let sent = put.map_err(|e| e.to_string()).and_then(|_| {
+                let ev = json!({"event": "file", "action": aid, "file": job, "path": to, "name": name.to_string_lossy()});
+                tx.try_send(ev.to_string()).map_err(|_| crate::i18n::tr("плагин не отвечает").to_string())
+            });
+            if let Err(e) = sent {
+                let _ = main.send(Msg::Shelf(crate::shelf::ShelfMsg::Done(job, Err(e))));
+            }
+        });
+        true
+    }
+
+    fn plug_file_take(&mut self, job: u32) -> Option<Job> {
+        let i = self.st.plug.jobs.iter().position(|j| j.id == job)?;
+        let j = self.st.plug.jobs.remove(i);
+        let _ = std::fs::remove_dir_all(&j.dir);
+        Some(j)
+    }
+
+    /// «отмена» в кармане
+    pub fn plug_file_cancel(&mut self, job: u32) {
+        if let Some(j) = self.plug_file_take(job) {
+            if let Some(p) = self.plug_by(&j.pid) {
+                p.send(json!({"event": "file_cancel", "file": job}));
+            }
+        }
+    }
+
+    /// плагин вышел или упал посреди работы
+    fn plug_files_lost(&mut self, pid: &str) {
+        let lost: Vec<u32> = self.st.plug.jobs.iter().filter(|j| j.pid == pid).map(|j| j.id).collect();
+        for id in lost {
+            self.plug_file_take(id);
+            self.shelf_msg(crate::shelf::ShelfMsg::Done(id, Err(crate::i18n::tr("плагин закрылся").into())));
+        }
+    }
+
+    /// {"file":N, "progress":0.4 | "done":"имя" | "done":true | "error":"…"}
+    fn plug_file_reply(&mut self, i: usize, job: u32, v: &Value) {
+        use crate::shelf::ShelfMsg;
+        let p = &self.st.plug.list[i];
+        let (pid, dir) = (p.id.clone(), p.dir.clone());
+        // чужую работу плагин не закончит
+        if !self.st.plug.jobs.iter().any(|j| j.id == job && j.pid == pid) {
+            return;
+        }
+        if let Some(k) = v["progress"].as_f64() {
+            return self.shelf_msg(ShelfMsg::Prog(job, k.clamp(0.0, 1.0) as f32));
+        }
+        if let Some(e) = v["error"].as_str() {
+            self.plug_file_take(job);
+            return self.shelf_msg(ShelfMsg::Done(job, Err(clip(e.into(), 160))));
+        }
+        if v["done"].as_bool() == Some(true) {
+            self.plug_file_take(job);
+            return self.shelf_msg(ShelfMsg::Quiet(job));
+        }
+        let Some(name) = v["done"].as_str() else { return };
+        let (data, share) = (crate::plugbox::data_of(&pid), self.plug_share(&pid));
+        let roots: Vec<&Path> = [Some(dir.as_path()), Some(data.as_path()), share.as_deref()].into_iter().flatten().collect();
+        let made = crate::plugbox::own_file(&roots, name);
+        let Some(j) = self.plug_file_take(job) else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let r = made.ok_or_else(|| crate::i18n::tr("плагин не оставил файла").to_string()).and_then(|m| crate::shelf::adopt(&j.src, &m));
+            let _ = tx.send(Msg::Shelf(ShelfMsg::Done(job, r)));
+        });
+    }
+
+    /// есть ли у модуля бара окошко
+    pub fn plug_popup_of(&self, m: &str) -> Option<(String, String)> {
+        let (pid, mid) = split(m)?;
+        let p = self.plug_by(pid).filter(|p| p.running())?;
+        p.man.bar.iter().any(|b| b.id == mid && b.popup).then(|| (pid.to_string(), mid.to_string()))
+    }
+
+    /// окошко модуля: открыть или закрыть, а если открыто чужое — сменить
+    pub fn plug_popup_open(&mut self, who: (String, String), out: &str, at: (i32, i32)) {
+        if self.st.popup_is("plug") && self.st.plug.popup.as_ref() != Some(&who) {
+            self.close_popup_now();
+            self.plug_popup_tick();
+        }
+        if !self.st.popup_is("plug") {
+            self.st.plug.popup = Some(who.clone());
+            if let Some(p) = self.plug_by(&who.0) {
+                p.send(json!({"event": "popup", "popup": who.1, "open": true}));
+            }
+        }
+        self.open_popup("plug", out, at);
+        self.plug_popup_tick();
+    }
+
+    /// окошко закрыли — сказать плагину: обновлять его больше незачем
+    pub fn plug_popup_tick(&mut self) {
+        if self.st.plug.popup.is_none() || self.st.popup_is("plug") {
+            return;
+        }
+        if let Some((pid, mid)) = self.st.plug.popup.take() {
+            if self.st.field_focus == Some("plugin_ui") {
+                (self.st.field_focus, self.st.plug_edit) = (None, None);
+            }
+            if let Some(p) = self.plug_by(&pid) {
+                p.send(json!({"event": "popup", "popup": mid, "open": false}));
+            }
         }
     }
 
@@ -871,6 +1127,54 @@ impl App {
                 self.settings_changed();
                 self.st.plug.scanned = None;
                 self.plug_scan();
+            }
+            Act::PlugUi(who, id, v) => {
+                if button == 0x110 {
+                    self.plug_ui_press(who, id, v);
+                }
+                return true;
+            }
+            // ползунок уже разобран, пока его вели
+            Act::PlugSlide(..) => return true,
+            Act::PlugInput(who, id) => {
+                self.plug_ui_edit(who, id);
+                return true;
+            }
+            Act::PlugTile(k) => {
+                if let Some((pid, tid)) = tile_split(k) {
+                    if let Some(p) = self.plug_by(pid) {
+                        p.send(json!({"event": "tile", "tile": tid, "button": btn}));
+                    }
+                }
+                return true;
+            }
+            Act::PlugGrant(pid, perm) => {
+                let g = self.st.set.plugin_grants.entry(pid.clone()).or_default();
+                match g.iter().position(|x| x == perm) {
+                    Some(i) => {
+                        g.remove(i);
+                    }
+                    None => g.push(perm.to_string()),
+                }
+                self.settings_changed();
+                self.plug_scan();
+            }
+            Act::PlugOpen(pid) => {
+                let o = &mut self.st.plug.opened;
+                *o = if o.as_ref() == Some(pid) { None } else { Some(pid.clone()) };
+            }
+            Act::PlugPlace(m, at) => {
+                let s = &mut self.st.set;
+                for l in [&mut s.bar_left, &mut s.bar_center, &mut s.bar_right] {
+                    l.retain(|x| x != m);
+                }
+                match at {
+                    1 => s.bar_left.push(m.clone()),
+                    2 => s.bar_center.push(m.clone()),
+                    3 => s.bar_right.insert(0, m.clone()),
+                    _ => {}
+                }
+                self.settings_changed();
             }
             Act::PlugRetry(pid) => {
                 if let Some(p) = self.st.plug.list.iter_mut().find(|p| &p.id == pid) {
@@ -1026,20 +1330,63 @@ pub fn split(m: &str) -> Option<(&str, &str)> {
     m.strip_prefix("plugin:")?.split_once(':')
 }
 
+/// ключ плитки плагина в раскладке панели: «plugin/папка/id» (двоеточие там отделяет размер)
+pub fn tile_key(pid: &str, id: &str) -> String {
+    format!("plugin/{pid}/{id}")
+}
+
+pub fn tile_split(k: &str) -> Option<(&str, &str)> {
+    k.strip_prefix("plugin/")?.split_once('/')
+}
+
+/// плитка работающего плагина: её объявление и что он прислал
+pub fn tile_of<'a>(st: &'a State, k: &str) -> Option<(&'a Part, Option<&'a Out>)> {
+    let (pid, id) = tile_split(k)?;
+    let p = st.plug.list.iter().find(|p| p.id == pid && matches!(p.status, Status::Running))?;
+    Some((p.man.tile.iter().find(|t| t.id == id)?, p.tiles.get(id)))
+}
+
+/// действия плагинов для этого файла: ключи «plugin:папка:id»
+pub fn file_actions(st: &State, kind: &str, ext: &str) -> Vec<&'static str> {
+    let fits = |t: &str| t == "*" || t == kind || t.eq_ignore_ascii_case(ext);
+    st.plug
+        .list
+        .iter()
+        .filter(|p| matches!(p.status, Status::Running))
+        .flat_map(|p| p.man.file_action.iter().filter(|a| a.types.iter().any(|t| fits(t))).map(move |a| (p, a)))
+        .map(|(p, a)| crate::snapbar::intern(&format!("plugin:{}:{}", p.id, a.id)))
+        .collect()
+}
+
+/// подпись действия на маленькой карте
+pub fn file_action_name(st: &State, key: &str) -> String {
+    let find = || {
+        let (pid, id) = split(key)?;
+        let a = st.plug.list.iter().find(|p| p.id == pid)?.man.file_action.iter().find(|a| a.id == id)?;
+        Some(or_id(lang(&a.name, &a.name_en), &a.id).to_string())
+    };
+    find().unwrap_or_default()
+}
+
 /// метка в argv: такой «запуск» лаунчер отдаёт плагину (launcher.rs)
 pub const PICK: &str = "\u{0}plugin";
 
-fn launch_item(pid: &str, v: &Value) -> Option<hikari_launch::Item> {
+/// apps — разрешён ли запуск программ: они работают уже вне песочницы
+fn launch_item(pid: &str, v: &Value, apps: bool) -> Option<hikari_launch::Item> {
     use hikari_launch::{Action, Icon, Item, Spawn};
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
     let title = s("title")?;
     let action = if let Some(c) = s("copy") {
         Action::Copy(c)
     } else if let Some(u) = s("open") {
+        // только страницы: file:// и свои схемы запустили бы программу
+        if !u.starts_with("https://") && !u.starts_with("http://") {
+            return None;
+        }
         Action::Open(u)
     } else if let Some(a) = v.get("exec").and_then(|x| x.as_array()) {
         let argv: Vec<String> = a.iter().filter_map(|x| x.as_str().map(String::from)).collect();
-        if argv.is_empty() {
+        if argv.is_empty() || !apps {
             return None;
         }
         Action::Spawn(Spawn::new(argv))
@@ -1211,6 +1558,10 @@ pub fn widget(ui: &mut Ui, st: &State, src: &str, r: R, c: crate::gfx::C, framed
         ui.text_in(PX, R::new(r.x, r.y, r.w, 18), &msg, t.text_faint);
         return;
     };
+    if !o.ui.is_empty() {
+        ui.zone(r, Act::PlugWidget(src.to_string()), Cur::Pointer);
+        return crate::plugui::draw(ui, st, &format!("w:{src}"), r, &o.ui);
+    }
     let mut y = r.y;
     if !o.title.is_empty() {
         ui.text_in(PX, R::new(r.x, y, r.w, 18), &o.title, t.text_dim);
@@ -1230,8 +1581,11 @@ pub fn widget(ui: &mut Ui, st: &State, src: &str, r: R, c: crate::gfx::C, framed
     }
     if let Some(v) = o.value {
         let b = R::new(r.x, r.bottom() - 6, r.w, 6);
-        ui.cv.fill(b, t.border);
-        ui.cv.fill(R::new(b.x, b.y, (b.w as f32 * v.clamp(0.0, 1.0)) as i32, b.h), c);
+        crate::ctlpanel::blob(ui, b, 3, t.surface_hi.alpha(1.0));
+        let w = (b.w as f32 * v.clamp(0.0, 1.0)) as i32;
+        if w > 0 {
+            crate::ctlpanel::blob(ui, R::new(b.x, b.y, w.max(6), b.h), 3, c);
+        }
     }
     ui.zone(r, Act::PlugWidget(src.to_string()), Cur::Pointer);
 }
@@ -1443,6 +1797,16 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
+/// плагин из текста plugin.toml: для снимков и тестов
+#[cfg(test)]
+pub(crate) fn sample(id: &str, toml: &str) -> Plugin {
+    let man: Manifest = toml::from_str(toml).unwrap();
+    Plugin {
+        id: id.into(), dir: PathBuf::from("/нет").join(id), man, status: Status::Running, bars: HashMap::new(),
+        widgets: HashMap::new(), popups: HashMap::new(), tiles: HashMap::new(), sig: vec![], proc: None, gen: 0, fails: vec![], grants: vec![],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1522,11 +1886,13 @@ mod tests {
             }
             let m = read_manifest(&e.path()).unwrap_or_else(|x| panic!("{:?}: {x}", e.path()));
             assert!(e.path().join(&m.exec).is_file());
+            assert!(m.permissions.keys().all(|k| crate::plugbox::PERMS.iter().any(|p| p.0 == k)), "{:?}", m.permissions);
+            assert!(m.tile.iter().all(|x| crate::gfx::has_icon(&x.icon)) && m.file_action.iter().all(|x| !x.types.is_empty()));
             for x in m.shot_tool.iter().chain(&m.shot_action) {
                 assert!(!x.id.is_empty() && crate::gfx::has_icon(&x.icon), "{}", x.icon);
             }
             n += 1;
         }
-        assert!(n >= 3);
+        assert!(n >= 4);
     }
 }

@@ -318,6 +318,7 @@ impl App {
             Msg::LaunchWake => self.launcher_woke(),
             Msg::TextCopied(action, ok) => self.text_copied(action, ok),
             Msg::Plug(id, gen, line) => self.plug_msg(id, gen, line),
+            Msg::PlugImg(path, img) => self.plug_img(path, img),
             Msg::Clip(e) => self.clip_event(e),
             Msg::SnapGrabbed(imgs) => self.on_grabbed(imgs),
             Msg::SnapNiri(info) => self.on_niri(info),
