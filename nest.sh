@@ -104,9 +104,9 @@ shell_cmd() {
 
 build() {
     mkdir -p "$nest"
-    # своя копия: правки и пересборки проекта эту песочницу не трогают
+    # своя копия: правки и пересборки проекта эту песочницу не трогают, свежую берут start и reload
     if [ -n "$base" ]; then
-        [ -x "$bin" ] || cp "$root/target/debug/hikari" "$bin"
+        cp "$root/target/debug/hikari" "$bin.new" && mv -f "$bin.new" "$bin"
         return
     fi
     if cargo build --features "$features" >"$nest/build.log" 2>&1; then

@@ -607,7 +607,8 @@ const NOTE: [&[u8; 8]; 9] = [
 fn dotted_note(ui: &mut Ui, r: R, color: C) {
     let p = (r.w.min(r.h) / 13).max(1);
     let d = (p * 4 / 5).max(1);
-    let (x, y) = (r.x + (r.w - 8 * p) / 2, r.y + (r.h - 9 * p) / 2);
+    // за последней точкой зазора нет: иначе нота стоит левее и выше середины
+    let (x, y) = (r.x + (r.w - 7 * p - d) / 2, r.y + (r.h - 8 * p - d) / 2);
     for (j, row) in NOTE.iter().enumerate() {
         for (i, &on) in row.iter().enumerate() {
             if on == b'#' {
@@ -922,6 +923,8 @@ fn dot_large(ui: &mut Ui, st: &State, r: R) {
         art_into(&mut ui.cv, r, img);
     } else {
         let n = px_fraction(r.w, 64);
+        // той же чётности, что плитка: иначе середина уходит на точку от двойного округления
+        let n = n + (r.w - n) % 2;
         dot_placeholder(
             ui,
             R::new(r.x + (r.w - n) / 2, r.y + (r.h - n) / 2, n, n),
