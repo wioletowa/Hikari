@@ -679,7 +679,7 @@ impl Sys {
             self.bat = read_bat();
         }
         if self.tick % 30 == 1 {
-            if let Ok(st) = nix_statvfs("/") {
+            if let Ok(st) = nix_statvfs(&disk_dir(&hikari_px::paths::home())) {
                 self.disk = st;
             }
             self.ip = local_ip(&self.iface);
@@ -709,8 +709,18 @@ impl Sys {
     }
 }
 
-fn nix_statvfs(path: &str) -> Result<f32, ()> {
-    let c = std::ffi::CString::new(path).map_err(|_| ())?;
+/// Место на каком разделе показывать: домашняя папка на своём — она, иначе корень. Спрашиваем каждый
+/// раз: раздел могут подключить уже при работающем шелле
+fn disk_dir(home: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let root = std::path::Path::new("/");
+    let dev = |p: &std::path::Path| fs::metadata(p).ok().map(|m| m.dev());
+    let own = dev(home).is_some_and(|d| Some(d) != dev(root));
+    if own { home } else { root }.to_path_buf()
+}
+
+fn nix_statvfs(path: &std::path::Path) -> Result<f32, ()> {
+    let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).map_err(|_| ())?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
         return Err(());
@@ -1215,5 +1225,23 @@ mod net_tests {
         rates(&sys, (200.0, 0.0), "TX counter reset, valid RX");
         sample(&mut sys, start, 3, Some("eth0"), &[("eth0", 600, 700)]);
         rates(&sys, (300.0, 600.0), "counter reset rebased");
+    }
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn separate_home_is_measured_instead_of_root() {
+        // /proc — всегда отдельная файловая система, как вынесенный /home
+        assert_eq!(disk_dir(Path::new("/proc")), Path::new("/proc"));
+        assert_eq!(disk_dir(Path::new("/")), Path::new("/"));
+        // папки нет — корень
+        assert_eq!(disk_dir(Path::new("/no/such/home")), Path::new("/"));
+        let used = nix_statvfs(&disk_dir(&hikari_px::paths::home())).unwrap();
+        println!("DISK {:?} {:.0}%", disk_dir(&hikari_px::paths::home()), used * 100.0);
+        assert!((0.0..=1.0).contains(&used));
     }
 }
