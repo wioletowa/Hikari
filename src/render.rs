@@ -101,6 +101,11 @@ impl Surf {
 }
 
 impl App {
+    /// монитор, закрытый окном на весь экран: стол на нём не рисуется
+    pub(crate) fn covered(&self) -> Option<String> {
+        self.st.game.fullscreen.then(|| self.focus_out())
+    }
+
     // ── рисование ───────────────────────────────────────────────────────────
     pub fn flush(&mut self) {
         // закрывающееся под закрытым столом кадров не получает: доиграть ему нечем — просто убрать
@@ -109,11 +114,7 @@ impl App {
         // Бар и док — рисуем: окно, развёрнутое до краёв, того же размера, но они над ним видны, и
         // без кадров застывали посреди анимации. Под настоящим полноэкранным кадры придержит сам
         // компоновщик. Закрывающееся рисуем всегда, иначе оно не закроется
-        let covered = if self.st.game.fullscreen {
-            Some(self.focus_out())
-        } else {
-            None
-        };
+        let covered = self.covered();
         let under = |s: &Surf| {
             !s.closing
                 && covered.as_deref() == Some(s.output.as_str())

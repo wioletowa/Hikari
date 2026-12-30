@@ -207,6 +207,13 @@ fn found(st: &State, find: &str) -> Vec<usize> {
     all
 }
 
+impl Scene {
+    /// держит картинки во весь экран
+    pub(crate) fn heavy(&self) -> bool {
+        self.base.is_some() || self.flat.borrow().is_some()
+    }
+}
+
 impl App {
     /// картинки пути для слоёв
     pub(crate) fn scene_way(&mut self, out: &str, size: (i32, i32), closing: bool) -> Option<Way> {

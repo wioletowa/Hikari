@@ -153,7 +153,8 @@ pub struct Air {
     ratio: f32,
     /// чем похожа на другую картинку: перечитанные те же обои атмосферу не сбрасывают
     print: Vec<Rgb>,
-    near: Grid,
+    /// чуть размытая картинка: нужна только на пути от чёткой к пятнам, в покое её нет (1.5 МБ)
+    near: Option<Grid>,
     soft: Grid,
     ground: Rgb,
     pieces: [Piece; N],
@@ -243,7 +244,7 @@ fn scatter(d: &mut Dice, ratio: f32) -> [Spot; N] {
 
 impl Air {
     pub fn new(img: &Img, ratio: f32) -> Air {
-        let near = Grid::of(img, ratio, NEAR).blur(3);
+        let near = Some(Grid::of(img, ratio, NEAR).blur(3));
         let soft = Grid::of(img, ratio, ROWS).blur(3);
         let (ground, pieces) = pick(&soft);
         let mut d = Dice::new();
@@ -292,6 +293,13 @@ impl Air {
         self.bend = [0; N].map(|_| d.roll(0.18, 0.42) * if d.roll(0.0, 1.0) < 0.5 { -1.0 } else { 1.0 });
         self.fly = animated.then(|| (Instant::now(), sharp));
         self.settle();
+    }
+
+    /// перед уходом от чёткой картинки: размытая копия, если её уже отпустили
+    fn warm(&mut self, img: &Img) {
+        if self.near.is_none() {
+            self.near = Some(Grid::of(img, self.ratio, NEAR).blur(3));
+        }
     }
 
     /// летит ли ещё
@@ -392,13 +400,15 @@ fn paint(ui: &mut Ui, a: &Air, img: &Img, (w, h): (i32, i32), secs: Option<f32>,
     if melt < 0.5 {
         // сперва картинка теряет резкость
         crate::wall::cover(ui, img, w, h);
-        lay(ui.cv.buf, uw, uh, &a.near, smooth(melt * 2.0), 0.0);
+        if let Some(near) = &a.near {
+            lay(ui.cv.buf, uw, uh, near, smooth(melt * 2.0), 0.0);
+        }
         return;
     }
     let loose = if secs.is_some() { smooth(way * 1.5) } else { 1.0 };
     let field = a.field(loose, &a.spots_at(way), ROWS);
-    if melt < 1.0 {
-        lay(ui.cv.buf, uw, uh, &a.near, 1.0, 0.0);
+    if let Some(near) = a.near.as_ref().filter(|_| melt < 1.0) {
+        lay(ui.cv.buf, uw, uh, near, 1.0, 0.0);
     }
     lay(ui.cv.buf, uw, uh, &field, smooth(melt * 2.0 - 1.0), GRAIN * smooth(melt * 2.0 - 1.0));
 }
@@ -463,8 +473,22 @@ impl App {
             return;
         }
         let live = self.st.animations() && !self.st.flow_platform.pause_wallpaper;
+        if sharp {
+            self.air_warm();
+        }
         self.st.air.values_mut().for_each(|a| a.hop(sharp, live));
         self.air_changed();
+    }
+
+    /// размытые копии для ухода от чёткой картинки: хватает и отложенных обоев
+    fn air_warm(&mut self) {
+        let mut air = std::mem::take(&mut self.st.air);
+        for (out, a) in &mut air {
+            if let Some(img) = crate::wall::image_on(&self.st, out).filter(|i| i.w > 1 && i.h > 1) {
+                a.warm(img);
+            }
+        }
+        self.st.air = air;
     }
 
     /// заперли: пока стола не видно, положить на него чёткую картинку — вход начнётся с неё
@@ -473,6 +497,8 @@ impl App {
             a.fly = None;
         }
         if self.st.set.wall_air {
+            // заранее: вход не должен ждать размытия
+            self.air_warm();
             for s in self.surfs.values_mut().filter(|s| s.kind == SKind::Wall) {
                 s.dirty = true;
                 s.frame_pending = false;
@@ -489,6 +515,12 @@ impl App {
             // долетели или стол закрыт целиком — дорисовать застывшее один раз
             if hidden || !a.flying() {
                 a.fly = None;
+            }
+        }
+        // долетели: до следующей блокировки размытая копия не нужна
+        if !self.st.locked {
+            for a in self.st.air.values_mut().filter(|a| a.fly.is_none()) {
+                a.near = None;
             }
         }
         if on {
@@ -543,6 +575,16 @@ mod tests {
             assert!(Air::new(img, ratio).fits(&small, ratio), "{name}");
         }
         assert!(!Air::new(&wall(), ratio).fits(&all[0].1, ratio));
+    }
+
+    /// размытую копию в покое отпускают; перед уходом от чёткой картинки она та же самая
+    #[test]
+    fn near_is_rebuilt_on_demand() {
+        let img = wall();
+        let mut a = Air::new(&img, 16.0 / 9.0);
+        let was = a.near.take().unwrap().px;
+        a.warm(&img);
+        assert_eq!(a.near.as_ref().unwrap().px, was);
     }
 
     #[test]
