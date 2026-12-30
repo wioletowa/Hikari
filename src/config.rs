@@ -112,8 +112,6 @@ pub struct Widget {
     pub look: String,
     /// музыка-карточка: пройденная часть полосы snake | flat | pixel; пусто — snake
     pub progress: String,
-    /// музыка-карточка: обложка пиксельной сеткой (иначе гладкая)
-    pub pixel_art: bool,
     #[serde(default, skip_serializing_if = "tile_clock_default")]
     pub tile_clock: crate::widget_clock_tiles::TileClock,
     #[serde(default, skip_serializing_if = "folder_default")]
@@ -174,7 +172,6 @@ impl Default for Widget {
             plate_shadow: String::new(),
             look: String::new(),
             progress: String::new(),
-            pixel_art: false,
             tile_clock: Default::default(),
             visual: Default::default(),
             clock_vertical: false,
@@ -190,7 +187,7 @@ impl Default for Widget {
 
 impl Widget {
     pub fn clock_date(&self) -> bool {
-        self.date.unwrap_or_else(|| !crate::widgets::modern_clock_face(self))
+        self.date.unwrap_or_else(|| self.style == "serif" || !crate::widgets::modern_clock_face(self))
     }
 
     pub fn new(id: u32, kind: &str) -> Widget {
@@ -265,9 +262,6 @@ pub struct Settings {
     pub anim_speed: f32,
     /// закрывать панели с анимацией (иначе — сразу)
     pub anim_close: bool,
-    /// снегопад на столе (snow.rs): когда (off | winter | always), скин, плотность 0.1–1,
-    /// скорость 0.3–2, цвет (white | accent), над значками и виджетами, кадров в секунду (0 — как у монитора)
-    pub snow_skin: String,
     #[serde(skip_serializing)]
     pub snow_density: f32,
     #[serde(skip_serializing)]
@@ -326,7 +320,7 @@ pub struct Settings {
     pub icon_style: String,
     /// тема значков системы до нашей hikari-icons (icontheme.rs): «как в теме» возвращает её
     pub icon_theme_prev: String,
-    /// свои обои (путь); пусто — пиксельные обои из палитры
+    /// свои обои (путь); пусто — обои из палитры
     pub wallpaper: String,
     /// Монитор для палитры из обоев, часов и маски; пусто — автоматически.
     pub wall_primary: String,
@@ -344,9 +338,6 @@ pub struct Settings {
     /// смена обоев: узор (wall::FADES; none — сразу), сколько идёт, крупность клеток (точек экрана)
     pub wall_fade: String,
     pub wall_fade_time: f32,
-    pub wall_fade_cell: i32,
-    /// пикселизация своих обоев: 1 — как есть, дальше клетки крупнее (wall::cell)
-    pub wall_pixel: i32,
     /// "fill" — заполнить экран (лишнее обрезать), "fit" — вписать целиком, поля цвета фона
     pub wall_fit: String,
     /// окраска своих обоев: "" — как есть, "tint" — оттенок акцента, "palette" — тона палитры с дизерингом
@@ -382,7 +373,7 @@ pub struct Settings {
     pub gpu_show_temp: bool,
     /// off | used | total | percent — отображение видеопамяти
     pub gpu_vram: String,
-    /// пиксельный значок вместо подписи gpu
+    /// значок вместо подписи gpu
     pub gpu_icon: bool,
     /// модуль fan: gauge | graph | number — как цп и память (процент работы), rpm — значок и обороты
     pub fan_style: String,
@@ -392,8 +383,6 @@ pub struct Settings {
     pub temp_style: String,
     /// трей: "icons" — значки в баре, "arrow" — одна стрелка, значки во всплывашке
     pub tray_mode: String,
-    /// значки трея клетками в тонах палитры, как пиксельные значки дока и лаунчера (#19)
-    pub tray_pixel: bool,
     /// трей «смешанный»: эти программы (по Id или процессу) — значками в баре, остальные под стрелкой
     pub tray_pinned: Vec<String>,
     /// модуль bat прячется от сети без зарядки: полная или держит порог заряда (#21)
@@ -571,7 +560,8 @@ pub struct Settings {
     pub dock_opacity: f32,
     /// размывать то, что под панелью
     pub dock_blur: bool,
-    /// углы: pixel — пиксельная фаска, steps — скругление ступенями, round — гладкое (macOS)
+    /// прежний вид углов: читается один раз, чтобы перевести в скругление, и больше не пишется
+    #[serde(skip_serializing)]
     pub dock_shape: String,
     /// радиус углов, px (steps и round)
     pub dock_radius: i32,
@@ -806,7 +796,6 @@ pub const NUMS: &[(&str, i32, i32, i32)] = &[
     ("notif_offset", 0, 400, 2),
     ("notif_offset_x", 0, 800, 2),
     ("osd_offset", 0, 400, 4),
-    ("wall_fade_cell", 2, 48, 2),
 ];
 
 impl Default for Settings {
@@ -827,7 +816,6 @@ impl Default for Settings {
             animations: true,
             anim_speed: 1.0,
             anim_close: true,
-            snow_skin: "pixel".into(),
             snow_density: 0.5,
             snow_speed: 1.0,
             snow_color: "white".into(),
@@ -865,8 +853,6 @@ impl Default for Settings {
             wallhaven_dir: String::new(),
             wall_fade: "fade".into(),
             wall_fade_time: 1.2,
-            wall_fade_cell: 8,
-            wall_pixel: 1,
             wall_fit: "fill".into(),
             wall_tone: String::new(),
             wall_dim: 0.0,
@@ -909,7 +895,6 @@ impl Default for Settings {
             ws_style: "boxes".into(),
             temp_style: "full".into(),
             tray_mode: "icons".into(),
-            tray_pixel: false,
             tray_pinned: vec![],
             bat_hide_full: false,
             news_seen: String::new(),
@@ -1019,8 +1004,8 @@ impl Default for Settings {
             dock_bg: "glass".into(),
             dock_opacity: 1.0,
             dock_blur: true,
-            dock_shape: "pixel".into(),
-            dock_radius: 12,
+            dock_shape: String::new(),
+            dock_radius: 20,
             dock_border: true,
             dock_shadow: true,
             dock_gap: 12,
@@ -1260,6 +1245,13 @@ impl Settings {
             if w.kind != "wallclock" {
                 w.weather = false;
             }
+            // «обычный» вид музыки убран: стал обложкой
+            if w.kind == "media" {
+                w.look = crate::widgets::media_look(w).to_string();
+                if w.size == "sq" {
+                    w.size = "m".into();
+                }
+            }
         }
         // «за началом» убран: был — станет «по центру»
         if self.bar_center_align != "clock" {
@@ -1278,16 +1270,12 @@ impl Settings {
         if !crate::wall::FADES.iter().any(|f| f.0 == self.wall_fade) {
             self.wall_fade = "fade".into();
         }
-        // пикселизации больше нет: прежние настройки её не вернут
-        self.wall_pixel = 1;
-        self.tray_pixel = false;
         for m in [&mut self.caffeine_mins, &mut self.dnd_mins] {
             if !crate::caffeine::MINS.contains(m) {
                 *m = 0;
             }
         }
         for w in &mut self.widgets {
-            w.pixel_art = false;
             if w.progress == "pixel" {
                 w.progress = "flat".into();
             }
@@ -1307,9 +1295,6 @@ impl Settings {
         });
         if !crate::cutout::TIERS.iter().any(|t| t.id == self.cut_tier) {
             self.cut_tier = "normal".into();
-        }
-        if !crate::snow::SKINS.iter().any(|m| m.0 == self.snow_skin) {
-            self.snow_skin = "pixel".into();
         }
         if self.snow_color != "accent" {
             self.snow_color = "white".into();
@@ -1362,7 +1347,12 @@ impl Settings {
         pick(&mut self.shelf_corner, &["br", "bl", "tr", "tl"]);
         pick(&mut self.dock_dot_style, &["squares", "dot", "line"]);
         pick(&mut self.dock_bg, &["glass", "solid", "none"]);
-        pick(&mut self.dock_shape, &["pixel", "steps", "round"]);
+        match std::mem::take(&mut self.dock_shape).as_str() {
+            // фаска рисовалась скруглением по размеру, ступени — по три точки на две
+            "pixel" => self.dock_radius = 20,
+            "steps" => self.dock_radius = (self.dock_radius / 2).clamp(1, 8) * 3,
+            _ => {}
+        }
         pick(&mut self.dock_label_style, &["box", "round", "plain"]);
         self.dock_opacity = self.dock_opacity.clamp(0.1, 1.0);
         self.dock_radius = self.dock_radius.clamp(0, 32);
@@ -1489,7 +1479,6 @@ impl Settings {
             "notif_offset" => self.notif_offset,
             "notif_offset_x" => self.notif_offset_x,
             "osd_offset" => self.osd_offset,
-            "wall_fade_cell" => self.wall_fade_cell,
             _ => 0,
         };
         NUMS.iter()
@@ -1523,7 +1512,6 @@ impl Settings {
             "notif_offset" => self.notif_offset = v,
             "notif_offset_x" => self.notif_offset_x = v,
             "osd_offset" => self.osd_offset = v,
-            "wall_fade_cell" => self.wall_fade_cell = v,
             _ => {}
         }
     }
@@ -1557,21 +1545,9 @@ impl Settings {
         self.widgets_shown && self.widgets.iter().any(|w| w.on && w.kind == crate::widget_viz::KIND)
     }
 
-    /// звук нужен вне всплывашек: эквалайзер в модуле `media` (если не выключен) или в виджете
-    /// музыки, пиксельная волна карточки (прыгает в такт)
+    /// звук нужен вне всплывашек: визуализатору или эквалайзеру в модуле `media` (если не выключен)
     pub fn viz_placed(&self) -> bool {
         self.viz_widget() || (self.on_bar("media") && self.media_viz != "off")
-            || self
-                .widgets
-                .iter()
-                .any(|w| {
-                    w.on && w.kind == "media"
-                        && match crate::widgets::media_look(w) {
-                            "eq" => true,
-                            "card" => w.progress == "pixel",
-                            _ => false,
-                        }
-                })
     }
 
     pub(crate) fn bar_module_hidden(&self, id: &str) -> bool {

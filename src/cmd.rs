@@ -339,7 +339,7 @@ pub fn msg_ok(cmd: &str) -> bool {
                 )
             }) && one(&mut w)
         }
-        // путь к картинке (с пробелами) или пусто — пиксельные из палитры
+        // путь к картинке (с пробелами) или пусто — из палитры
         "wallpaper" => true,
         "wallpapers" => cmd.strip_prefix("wallpapers ").and_then(crate::wall::parse_wall_set).is_some(),
         "wallpaper-output" => cmd.strip_prefix("wallpaper-output ").and_then(crate::wall::parse_wall_output).is_some(),

@@ -188,6 +188,7 @@ mod widget_layout;
 mod widget_clock_tiles;
 mod widget_clock_dial;
 mod widget_clock_matrix;
+mod widget_clock_serif;
 mod widget_clock_contrast;
 mod widget_clock_bold;
 mod widget_media_styles;

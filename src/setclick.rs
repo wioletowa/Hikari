@@ -153,9 +153,8 @@ impl App {
                 self.settings_changed();
             }
             Act::SDockShape(shape) => {
-                let (shape, radius) = crate::dock_preview::corner(shape, s.dock_radius);
-                if s.dock_shape != shape || s.dock_radius != radius {
-                    s.dock_shape = shape.into();
+                let radius = crate::dock_preview::corner(shape);
+                if s.dock_radius != radius {
                     s.dock_radius = radius;
                     self.settings_changed();
                 }
@@ -198,7 +197,6 @@ impl App {
                     "blur_shell" => s.blur_shell = !s.blur_shell,
                     "clock_seconds" => s.clock_seconds = !s.clock_seconds,
                     "clock_12h" => s.clock_12h = !s.clock_12h,
-                    "tray_pixel" => s.tray_pixel = !s.tray_pixel,
                     "gpu_show_load" => s.gpu_show_load = !s.gpu_show_load,
                     "gpu_show_temp" => s.gpu_show_temp = !s.gpu_show_temp,
                     "gpu_icon" => s.gpu_icon = !s.gpu_icon,

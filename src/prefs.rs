@@ -76,7 +76,7 @@ impl App {
         }
         self.res
             .icons
-            .set_style(self.st.t.icon_ramp(), false, false);
+            .set_ramp(self.st.t.icon_ramp());
         self.res
             .icons
             .set_look(&s.icon_style, s.accent_rgb(), s.light);
@@ -412,7 +412,6 @@ pub fn settings_set_f32(s: &mut Settings, key: &str, v: f32) {
         "osd_time" => s.osd_time = (v * 2.0).round() / 2.0,
         "wall_fade_time" => s.wall_fade_time = (v * 10.0).round() / 10.0,
         "task_width" => s.task_width = (v / 10.0).round() as i32 * 10,
-        "wall_pixel" => s.wall_pixel = v.round().max(1.0) as i32,
         "wall_dim" => s.wall_dim = (v * 20.0).round() / 20.0,
         "upd_threads" => s.upd_threads = (v.round() as u8).clamp(1, 3),
         // числа со стрелками (config::NUMS) — и ползунком: с тем же шагом и пределами
@@ -455,7 +454,6 @@ pub fn settings_get_f32(s: &Settings, key: &str) -> f32 {
         "osd_time" => s.osd_time,
         "wall_fade_time" => s.wall_fade_time,
         "task_width" => s.task_width as f32,
-        "wall_pixel" => s.wall_pixel as f32,
         "wall_dim" => s.wall_dim,
         "upd_threads" => s.upd_threads as f32,
         k => s.num(k) as f32,

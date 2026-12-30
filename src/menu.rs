@@ -299,7 +299,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) -> Option<R> {
             Some(MAct::TrayOpen(svc)) => st.tray.iter().find(|t| t.service == *svc),
             _ => None,
         } {
-            crate::bar::tray_icon(ui, t, ic.x + 2, r.cy() - 8, st.set.tray_pixel);
+            crate::bar::tray_icon(ui, t, ic.x + 2, r.cy() - 8);
         } else if !it.icon.is_empty() {
             if crate::gfx::has_icon(&it.icon) {
                 icon_mid(ui, ic, &it.icon, 18, ink);

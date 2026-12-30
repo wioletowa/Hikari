@@ -165,7 +165,6 @@ pub fn spec(st: &State, key: &str) -> Option<(Opts, String)> {
                 .collect(),
             s.cut_tier.clone(),
         ),
-        "snow_skin" => (list(crate::snow::SKINS), s.snow_skin.clone()),
         "snow_fps" => (list(crate::snow::FPS), s.fx_for(&st.fx_edit_out).snow_fps.to_string()),
         "cursor_theme" => {
             let cur = if s.cursor_theme.is_empty() {
@@ -471,7 +470,6 @@ impl App {
                 crate::atmo::set_mode(s.fx_for_mut(&self.st.fx_edit_out), k, &v);
             }
             "cut_tier" => s.cut_tier = v,
-            "snow_skin" => s.snow_skin = v,
             "snow_fps" => s.fx_for_mut(&self.st.fx_edit_out).snow_fps = num,
             "cursor_theme" => s.cursor_theme = v,
             "ws_style" => s.ws_style = v,

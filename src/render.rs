@@ -368,7 +368,7 @@ impl App {
             let st = &self.st;
             let paint_started = Instant::now();
             st.viz_live.set(false);
-            // появление: пиксельное проявление по Байеру + плавное всплытие
+            // появление: проступает и плавно всплывает
             let (k, finished) = match s.kind {
                 _ if slides => crate::notif::osd_slide(st, s.born, s.closing),
                 _ if shade => crate::ctlpanel::shade_at(st, s.born, s.closing),
@@ -423,7 +423,7 @@ impl App {
                 (0.35 + 0.65 * k).min(1.0)
             };
             ui.cv.oy = rise - ((1.0 - k) * rise as f32).round() as i32;
-            // Не повторять текст поверх маски буфера обмена или пиксельных эффектов.
+            // Не повторять текст поверх маски буфера обмена или эффектов.
             ui.cv.text_layer.enabled = up
                 && pw > bw
                 && finished

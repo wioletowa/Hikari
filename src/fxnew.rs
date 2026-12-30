@@ -258,15 +258,12 @@ fn fall(ui: &mut Ui, st: &State, b: R, id: &'static str) -> i32 {
     let now = crate::snow::kind(&fx).map(|(k, s)| crate::snow::kind_id(k, s)) == Some(id);
     let mut y = card(ui, st, b.x, b.y, b.w, vec![row("идёт сейчас", Kind::Toggle(now, Act::SPick("snow_mode", if now { "off" } else { id })))]);
     y = caption(ui, b.x, y, b.w, "частицы");
-    let mut rows = vec![
+    let rows = vec![
         slide("плотность", p.density, 0.1, 1.0, 18, pct(p.density), k.density),
         slide("скорость", p.speed, 0.3, 2.0, 17, times(p.speed), k.speed),
         slide("ветер", p.wind, 0.0, 2.0, 20, times(p.wind), k.wind),
         slide("размер", p.size, 0.5, 2.0, 15, times(p.size), k.size),
     ];
-    if id == "snow" && crate::snow::SKINS.len() > 1 {
-        rows.push(choice(st, "вид снега", "snow_skin"));
-    }
     y = color(ui, st, b, y, id, rows);
     let (y, open) = more(ui, st, b, y);
     if !open {

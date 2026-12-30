@@ -379,6 +379,12 @@ pub fn paint(ui: &mut Ui, img: &Img, [x, y, w, h]: [f32; 4], edge: f32, grow: f3
     ui.cv.image_quick(img, cx - w * grow / 2.0, cy - h * grow / 2.0, iw, ih, a);
 }
 
+/// подложка часов за объектом
+pub fn behind(ui: &mut Ui, r: R, a: f32, k: f32) {
+    let line = ui.t.text_hi.alpha(0.22 * a);
+    ui.cv.smooth_rect(r, 14.0 / k, C(0xff000000).alpha(0.32 * a), line, 1.0 / k);
+}
+
 /// мягкая тень под поднятым
 pub fn shade(ui: &mut Ui, [x, y, w, h]: [f32; 4], grow: f32, a: f32) {
     let (gw, gh) = (w * grow, h * grow);

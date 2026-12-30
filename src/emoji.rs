@@ -39,7 +39,7 @@ const RECENT: usize = COLS;
 const RECENT_H: i32 = CELL + 8;
 /// ряд категорий
 const CATS_H: i32 = 40;
-/// категории: значок (эмодзи или пиксельный) и группа Unicode из emoji.tsv; первая — «все»
+/// категории: значок (эмодзи или свой) и группа Unicode из emoji.tsv; первая — «все»
 pub const CATS: [(&str, &str); 10] = [
     ("grid", ""),
     ("😀", "Smileys & Emotion"),

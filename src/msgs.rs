@@ -161,8 +161,7 @@ impl App {
                     s.widgets
                         .iter()
                         .filter(|w| {
-                            w.on && (w.kind == crate::widget_viz::KIND
-                                || (playing && w.kind == "media" && crate::widgets::media_look(w) == "eq"))
+                            w.on && w.kind == crate::widget_viz::KIND
                         })
                         .map(|w| w.id)
                         .collect()

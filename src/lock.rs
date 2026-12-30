@@ -148,7 +148,7 @@ fn shades(ui: &mut Ui, img: Option<&Img>, w: i32, h: i32) {
     }
 }
 
-fn date(tm: &crate::clock::Tm) -> String {
+pub(crate) fn date(tm: &crate::clock::Tm) -> String {
     // коротко: «Ср, 30 дек.»
     const MON: [&str; 12] = ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."];
     let day = crate::i18n::tr(crate::clock::RU_DAY[tm.wday as usize % 7]);
@@ -161,27 +161,45 @@ fn date(tm: &crate::clock::Tm) -> String {
     s
 }
 
-/// Крупное время: просвет между цифрами один и тот же, как бы широк ни был их шаг в шрифте
-fn clock(ui: &mut Ui, w: i32, cy: i32, size: i32, s: &str, c: C) {
+/// Знаки крупного времени: что рисовать, левый отступ знака в шрифте, его ширина
+fn marks(f: &mut crate::font::Fonts, size: i32, s: &str) -> Vec<(String, i32, i32)> {
     let face = Face { kind: crate::font::Kind::Num, px: size as u16 };
-    let gap = size * 45 / 1000;
     // двоеточия в этом шрифте нет: две маленькие точки, вокруг них чуть просторнее
-    let (dot, side) = ((size * 35 / 1000).max(2), size * 15 / 1000);
-    let marks: Vec<(String, i32, i32)> = s
-        .chars()
+    let (dot, side) = colon(size);
+    s.chars()
         .map(|c| {
             if c == ':' {
                 return (c.to_string(), 0, dot + 2 * side);
             }
             // своя ширина знака, а не общая рамка цифр: иначе «1» отстаёт от соседей
-            let (lo, iw) = ui.f.glyph(face, c).map_or((0, 0), |g| (g.left, g.w));
+            let (lo, iw) = f.glyph(face, c).map_or((0, 0), |g| (g.left, g.w));
             (c.to_string(), lo, iw)
         })
-        .collect();
-    let full = marks.iter().map(|m| m.2 + gap).sum::<i32>() - gap;
-    let mut x = (w - full) / 2;
+        .collect()
+}
+
+/// точка двоеточия и поле по бокам от неё
+fn colon(size: i32) -> (i32, i32) {
+    ((size * 35 / 1000).max(2), size * 15 / 1000)
+}
+
+/// просвет между цифрами один и тот же, как бы широк ни был их шаг в шрифте
+fn gap(size: i32) -> i32 {
+    size * 45 / 1000
+}
+
+/// ширина крупного времени
+pub(crate) fn clock_w(f: &mut crate::font::Fonts, size: i32, s: &str) -> i32 {
+    marks(f, size, s).iter().map(|m| m.2 + gap(size)).sum::<i32>() - gap(size)
+}
+
+/// Крупное время серединой в (cx, cy)
+pub(crate) fn clock(ui: &mut Ui, cx: i32, cy: i32, size: i32, s: &str, c: C) {
+    let face = Face { kind: crate::font::Kind::Num, px: size as u16 };
+    let (dot, side) = colon(size);
+    let mut x = cx - clock_w(ui.f, size, s) / 2;
     let y = cy - ui.f.line(face) / 2;
-    for (m, lo, iw) in marks {
+    for (m, lo, iw) in marks(ui.f, size, s) {
         if m == ":" {
             // цифры высотой 0.625 кегля стоят на строке шрифта: точки — на четверти и двух третях
             let foot = y + ui.f.ascent(face);
@@ -192,7 +210,7 @@ fn clock(ui: &mut Ui, w: i32, cy: i32, size: i32, s: &str, c: C) {
         } else {
             ui.text(face, x - lo, y, &m, c);
         }
-        x += iw + gap;
+        x += iw + gap(size);
     }
 }
 
@@ -255,7 +273,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
 fn stamp(ui: &mut Ui, w: i32, k: f32, day: &str, time: &str) {
     let l = |v: i32| (v as f32 * k).round() as i32;
     vibrant(ui, R::new(w / 2 - l(260), l(86), l(520), l(44)), |ui| middle(ui, Face { kind: crate::font::Kind::Geist, px: l(29) as u16 }, w, l(108), day, white(1.0)));
-    vibrant(ui, R::new(w / 2 - l(360), l(128), l(720), l(196)), |ui| clock(ui, w, l(230), l(210), time, white(1.0)));
+    vibrant(ui, R::new(w / 2 - l(360), l(128), l(720), l(196)), |ui| clock(ui, w / 2, l(230), l(210), time, white(1.0)));
 }
 
 /// аватар, имя и пароль

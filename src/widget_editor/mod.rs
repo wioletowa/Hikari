@@ -1188,7 +1188,7 @@ mod tests {
         ] {
             let mut w = Widget::new(id, kind);
             if kind == "media" {
-                w.look = "eq".into();
+                w.look = "cover".into();
             }
             let r = g.rect(1, 1, span).unwrap();
             st.set.widgets = vec![w.clone()];
@@ -1221,7 +1221,7 @@ mod tests {
         };
         st.widget_grids.insert("fixture".into(), g);
         let mut w = Widget::new(1, "media");
-        w.look = "eq".into();
+        w.look = "cover".into();
         st.set.widgets = vec![w.clone()];
         let former = g.rect(1, 1, Span::new(2, 1)).unwrap();
         st.widget_frames.insert(1, ("fixture".into(), former));

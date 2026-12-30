@@ -773,7 +773,7 @@ fn sep(ui: &mut Ui, st: &State, x: i32, w: i32) {
     };
     let cx = x + w / 2 - 1;
     match st.set.bar_sep.as_str() {
-        "line" => ui.cv.fill(R::new(cx, 9, 1, H - 19), c),
+        "line" => crate::ctlpanel::blob(ui, R::new(cx, 9, 2, H - 19), 1, c),
         "blocks" => {
             for i in -1..=1 {
                 crate::ctlpanel::blob(ui, R::new(cx - 1, (H - 1) / 2 - 1 + i * 6, 3, 3), 1, c);
@@ -784,15 +784,48 @@ fn sep(ui: &mut Ui, st: &State, x: i32, w: i32) {
     }
 }
 
-/// значок программы трея 16×16 с левым верхним углом в x, y (бар и всплывашка `tray`)
-/// значок программы трея; `pixel` (trayPixel, #19) — клетками в тонах палитры, как в доке и
-/// лаунчере со «значками пиксельными»
-pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32, pixel: bool) {
+/// стоячая шкала-капсула: заполняется снизу
+fn vgauge(ui: &mut Ui, r: R, v: f32, c: C) {
+    let rad = r.w as f32 / 2.0;
+    let well = ui.t.surface_hi.lerp(ui.t.border, 0.45);
+    ui.cv.smooth_rect(r, rad, well, crate::theme::CLEAR, 0.0);
+    let v = v.clamp(0.0, 1.0);
+    if v > 0.0 {
+        let h = ((r.h as f32 * v).round() as i32).max(r.w);
+        ui.cv.smooth_rect(R::new(r.x, r.bottom() - h, r.w, h), rad, c, crate::theme::CLEAR, 0.0);
+    }
+}
+
+/// график в строке бара: плавная линия с бледной заливкой, последнее значение — точкой
+fn spark(ui: &mut Ui, r: R, pts: &[f32], c: C) {
+    if pts.is_empty() {
+        return;
+    }
+    let step = (r.w as f32 - 4.0) / 23.0;
+    let foot = r.bottom() as f32 - 1.0;
+    let at = |i: usize| {
+        (r.x as f32 + i as f32 * step, foot - 1.5 - pts[i].clamp(0.0, 1.0) * (r.h as f32 - 5.0))
+    };
+    let mut shape: Vec<_> = (0..pts.len()).map(at).collect();
+    let last = shape[shape.len() - 1];
+    if shape.len() > 1 {
+        let first = shape[0];
+        let line = shape.clone();
+        shape.extend([(last.0, foot), (first.0, foot)]);
+        crate::smooth::poly(ui, &shape, 0.0, c.fade(0.22));
+        for w in line.windows(2) {
+            crate::smooth::line(ui, w[0], w[1], 1.4, c.fade(0.8));
+        }
+    }
+    ui.cv.smooth_dot(last.0 - 1.5, last.1 - 1.5, 4.0, c);
+}
+
+/// значок программы трея 16×16
+pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32) {
     let t = ui.t;
     // свой файл программы, потом имя в теме значков, потом её картинка (IconPixmap)
     let name = &it.icon;
-    // пиксельному — исходник крупнее: сетка усредняется по площади
-    let src = if pixel { 64 } else { 16 };
+    let src = 16;
     let img = it
         .file
         .as_ref()
@@ -806,10 +839,6 @@ pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32, pixel:
         })
         .or_else(|| it.pixmap.clone());
     match img {
-        Some(img) if pixel => {
-            let p = ui.ic.pixeled(&img, 16);
-            ui.cv.image(&p, x, y, 1.0);
-        }
         Some(img) => ui.cv.image(&img, x, y, 1.0),
         None => ui.cv.icon("dots", x + 1, y + 1, 2, t.text_dim),
     }
@@ -1148,7 +1177,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 if ui.hover(r) {
                     hot_plate(ui, r);
                 }
-                tray_icon(ui, it, ix + 3, cy - 8, st.set.tray_pixel);
+                tray_icon(ui, it, ix + 3, cy - 8);
                 ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
                 ix += 24;
             }
@@ -1274,14 +1303,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             }
             let r = R::new(x, 0, w, H - 1);
             let hov = ui.hover(r);
-            // 7 клеток по 2 px: целые пиксели, без полутонов
-            let cells = ((st.sys.temp / 100.0).clamp(0.0, 1.0) * 7.0).round() as i32;
-            ui.cv
-                .fill(R::new(x, cy - 7, 4, 14), t.surface_hi.lerp(t.border, 0.45));
-            ui.cv.fill(
-                R::new(x, cy + 7 - cells * 2, 4, cells * 2),
-                if hot { t.alert } else { t.red },
-            );
+            vgauge(ui, R::new(x, cy - 7, 4, 14), st.sys.temp / 100.0, if hot { t.alert } else { t.red });
             ui.text_in(
                 PX,
                 R::new(x + 9, 0, tw, H - 1),
@@ -1377,18 +1399,8 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 };
                 let (ser, full) = st.sys.series(src);
                 let pts = ser.tail(24);
-                for (i, p) in pts.iter().enumerate() {
-                    let hh = ((p / full).clamp(0.0, 1.0) * 14.0).round() as i32;
-                    ui.cv.fill(
-                        R::new(gx + i as i32 * 2, cy + 7 - hh.max(1), 2, hh.max(1)),
-                        if i == pts.len() - 1 {
-                            t.alert
-                        } else {
-                            col.fade(0.8)
-                        },
-                    );
-                }
-                ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
+                let pts: Vec<f32> = pts.iter().map(|p| p / full).collect();
+                spark(ui, R::new(gx, cy - 7, 48, 15), &pts, col);
             } else if style == "gauge" && can_draw {
                 ui.cv.gauge(
                     R::new(gx, cy - 5, 48, 10),
@@ -1584,18 +1596,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                 let col = if f.critical { t.alert } else { t.red };
                 if st.set.fan_style == "graph" {
                     let pts = f.h_pct.tail(24);
-                    for (i, p) in pts.iter().enumerate() {
-                        let hh = ((p.clamp(0.0, 1.0) * 14.0).round() as i32).max(1);
-                        ui.cv.fill(
-                            R::new(gx + i as i32 * 2, cy + 7 - hh, 2, hh),
-                            if i == pts.len() - 1 {
-                                t.alert
-                            } else {
-                                col.fade(0.8)
-                            },
-                        );
-                    }
-                    ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
+                    spark(ui, R::new(gx, cy - 7, 48, 15), &pts, col);
                 } else if gw > 0 {
                     ui.cv.gauge(
                         R::new(gx, cy - 5, 48, 10),
@@ -2027,7 +2028,7 @@ fn vsep(ui: &mut Ui, st: &State, y: i32, h: i32) {
     };
     let (x, cy) = (vx(&st.set), y + h / 2 - 1);
     match st.set.bar_sep.as_str() {
-        "line" => ui.cv.fill(R::new(x + 7, cy, W - 14, 1), c),
+        "line" => crate::ctlpanel::blob(ui, R::new(x + 7, cy, W - 14, 2), 1, c),
         "blocks" => {
             for i in -1..=1 {
                 crate::ctlpanel::blob(ui, R::new(x + W / 2 - 1 + i * 6, cy - 1, 3, 3), 1, c);
@@ -2168,7 +2169,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 if ui.hover(r) {
                     hot_plate(ui, r);
                 }
-                tray_icon(ui, it, r.x + 3, r.y + 3, st.set.tray_pixel);
+                tray_icon(ui, it, r.x + 3, r.y + 3);
                 ui.zone(r, Act::Tray(it.service.clone()), Cur::Pointer);
                 iy += 24;
             }
@@ -2287,19 +2288,13 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let r = R::new(x0, y, W, h);
             let hov = ui.hover(r);
             let col = if hot { t.alert } else { t.red };
-            let well = t.surface_hi.lerp(t.border, 0.45);
             if compact {
-                let cells = ((s.temp / 100.0).clamp(0.0, 1.0) * 7.0).round() as i32;
-                ui.cv.fill(R::new(cx - 2, y, 4, 14), well);
-                ui.cv.fill(R::new(cx - 2, y + 14 - cells * 2, 4, cells * 2), col);
+                vgauge(ui, R::new(cx - 2, y, 4, 14), s.temp / 100.0, col);
             } else if meter {
                 let ic = if hov { t.text_dim } else { t.text_faint };
                 ui.cv.icon(icon, cx - 10, y, 2, ic);
-                // 7 клеток по 2 px снизу вверх; нечем мерить (видеокарта спит) — пустой
-                let k = if can_draw { v.clamp(0.0, 1.0) } else { 0.0 };
-                let cells = (k * 7.0).round() as i32;
-                ui.cv.fill(R::new(cx + 6, y, 4, 14), well);
-                ui.cv.fill(R::new(cx + 6, y + 14 - cells * 2, 4, cells * 2), col);
+                // нечем мерить (видеокарта спит) — пустой
+                vgauge(ui, R::new(cx + 6, y, 4, 14), if can_draw { v } else { 0.0 }, col);
             } else {
                 vicon(ui, st, icon, y, if hov { t.text_dim } else { t.text_faint });
             }
@@ -2437,7 +2432,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 }
                 if date {
                     let dy = y + lines * 16;
-                    ui.cv.fill(R::new(cx - 5, dy + 1, 10, 1), t.border);
+                    crate::ctlpanel::blob(ui, R::new(cx - 5, dy + 1, 10, 2), 1, t.border);
                     let wd = crate::i18n::tr(RU_DAY[tm.wday as usize]);
                     vtext(ui, st, dy + 6, wd, t.text_dim);
                     vtext(ui, st, dy + 22, &format!("{:02}", tm.day), t.text_dim);
@@ -3053,5 +3048,42 @@ mod gpu_tests {
         cfg.gpu_show_temp = false;
         cfg.gpu_vram = "off".into();
         assert_eq!(gpu_text(&cfg, &s), "");
+    }
+}
+
+#[cfg(test)]
+mod gauge_looks {
+    use super::*;
+
+    #[test]
+    fn gauges_are_round_and_fill_from_the_bottom() {
+        let st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("");
+        let (w, h) = (160, 30);
+        let mut px = vec![st.t.bg.alpha(1.0).0; (w * h) as usize];
+        let mut ui = Ui {
+            cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![], ptr: None,
+            down: false, anim: false, blink: false, tr: crate::i18n::tr,
+        };
+        for (i, v) in [0.0, 0.1, 0.5, 1.0].into_iter().enumerate() {
+            vgauge(&mut ui, R::new(8 + 10 * i as i32, 8, 4, 14), v, st.t.red);
+        }
+        let pts: Vec<f32> = (0..24).map(|i| 0.5 + 0.4 * (i as f32 * 0.5).sin()).collect();
+        spark(&mut ui, R::new(56, 8, 48, 15), &pts, st.t.red);
+        spark(&mut ui, R::new(110, 8, 48, 15), &pts[..1], st.t.red);
+        drop(ui);
+        // половина: низ полон, верх пуст
+        let at = |x: i32, y: i32| px[(y * w + x) as usize];
+        assert_eq!(at(30, 18), at(40, 18));
+        assert_ne!(at(30, 10), at(40, 10));
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let k = 4u32;
+        image::RgbImage::from_fn(w as u32 * k, h as u32 * k, |x, y| {
+            let p = px[(y / k * w as u32 + x / k) as usize];
+            image::Rgb([(p >> 16) as u8, (p >> 8) as u8, p as u8])
+        })
+        .save(format!("{dir}/bar-gauges.png"))
+        .unwrap();
     }
 }

@@ -360,7 +360,7 @@ mod tests {
         settings.widgets = crate::widgets::KINDS.iter().enumerate()
             .map(|(i, &(kind, _))| Widget::new(i as u32 + 1, kind)).collect();
         let wc = settings.widgets.iter_mut().find(|w| w.kind == "wallclock").unwrap();
-        wc.style = "tonal".into();
+        wc.style = "serif".into();
         let mut st = State::new(settings, crate::wm::Wm::default());
         let mut fonts = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("");
@@ -424,7 +424,7 @@ mod tests {
             Widget::new(2, "media"),
             Widget::new(3, "cal"),
         ];
-        settings.widgets[1].look = "eq".into();
+        settings.widgets[1].look = "cover".into();
         let mut st = State::new(settings, crate::wm::Wm::default());
         st.media.title = "Demo track".into();
         st.media.artist = "Demo artist".into();

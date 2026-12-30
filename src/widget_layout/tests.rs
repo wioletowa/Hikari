@@ -159,7 +159,7 @@ fn nine_catalogs_and_plugin_metadata_are_discrete_and_valid() {
         "wallclock",
     ] {
         for style in [
-            "plain", "stack", "matrix", "monoblock", "standby", "tonal",
+            "plain", "stack", "matrix", "monoblock", "standby", "serif",
         ] {
             let mut w = Widget::new(1, k);
             w.style = style.into();
@@ -295,12 +295,11 @@ fn dense_720_with_bar_and_dock_still_supports_compact_variants() {
     for (kind, style, look, span) in [
         ("clock", "stack", "", (1, 2)),
         ("clock", "matrix", "", (2, 1)),
-        ("clock", "tonal", "", (2, 2)),
+        ("clock", "serif", "", (2, 1)),
         ("wallclock", "stack", "", (2, 2)),
         ("graph", "", "", (2, 1)),
         ("net", "", "", (2, 1)),
-        ("media", "", "eq", (2, 1)),
-        ("media", "", "eq", (2, 2)),
+        ("media", "", "cover", (2, 1)),
         ("media", "", "card", (3, 1)),
         ("cal", "", "", (1, 1)),
         ("notes", "", "", (2, 2)),
@@ -319,7 +318,7 @@ fn dense_720_with_bar_and_dock_still_supports_compact_variants() {
 #[test]
 fn content_fit_falls_back_then_restores_the_original_span() {
     let wide = grid(Preset::Dense, 1280, 720);
-    let tiny = grid(Preset::Dense, 320, 185);
+    let tiny = grid(Preset::Dense, 320, 120);
     let wanted = Span::new(1, 1);
     let kind = crate::screen_time_ui::KIND;
     let small = catalog(&Widget::new(2, kind));
@@ -328,11 +327,10 @@ fn content_fit_falls_back_then_restores_the_original_span() {
     assert_eq!(small.closest(&tiny, 1, 1), Some(Span::new(2, 1)));
     assert_eq!(effective_span(&wide, &small, wanted), Some(wanted));
 
-    let mut tall = Widget::new(1, "clock");
-    tall.style = "tonal".into();
+    let mut tall = Widget::new(1, "media");
+    tall.look = "card".into();
     tall.x = 100;
     tall.y = 70;
-    assert!(tiny.size(catalog(&tall).default).is_some());
     assert_eq!(catalog(&tall).closest(&tiny, 500, 500), None);
     let mut graph = Widget::new(3, "graph");
     graph.x = tall.x;
@@ -343,7 +341,7 @@ fn content_fit_falls_back_then_restores_the_original_span() {
         .unwrap()
         .1;
     let mut s = settings(vec![tall, Widget::new(2, kind), graph]);
-    // Часы не влезают, но не занимают место читаемого графика.
+    // Плеер не влезает, но не занимает место читаемого графика.
     assert!(seed_widgets(&mut s, "A", &tiny, &[]));
     let rooms = resolve_widgets(&s, "A", &tiny, &[], false);
     assert!(!rooms.contains_key(&1));

@@ -1,5 +1,5 @@
 // Виджет «заметки»: файл markdown (по умолчанию ~/Documents/notes.md, свой путь — w.text) красиво:
-// заголовки, списки и нумерация, дела [ ] / [x] (щелчок по квадратику ставит и снимает галочку
+// заголовки, списки и нумерация, дела [ ] / [x] (щелчок по кружку ставит и снимает галочку
 // прямо в файле), цитаты, разделители, **жирный** (акцентом), `код`, ~~зачёркнутое~~. Колесо
 // листает. Двойной щелчок — правка как есть: курсор, Enter (список продолжается), стрелки, Home/End,
 // Backspace/Delete; Esc, щелчок мимо или уход фокуса — снова красивый вид. Пишется сразу в файл;
@@ -7,7 +7,7 @@
 
 use crate::app::{App, SKind, State};
 use crate::font::{self, PX};
-use crate::gfx::{BoxStyle, C, R};
+use crate::gfx::{C, R};
 use crate::ui::{Act, Cur, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::path::PathBuf;
@@ -225,8 +225,7 @@ fn rich(
                     _ => base,
                 };
                 if kind == Span::Code {
-                    ui.cv
-                        .fill(R::new(x - 1, y + 2, ww + 2, LINE - 4), t.code_bg);
+                    crate::ctlpanel::blob(ui, R::new(x - 3, y + 1, ww + 6, LINE - 2), 5, t.code_bg);
                 }
                 ui.cv
                     .text_in(ui.f, PX, R::new(x, y, ww + 2, LINE), word.trim_end(), c);
@@ -258,12 +257,13 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
                 Block::Blank => 8,
                 Block::Rule => {
                     if visible {
-                        ui.cv.fill(R::new(r.x, y + 8, r.w, 1), t.border);
+                        crate::ctlpanel::blob(ui, R::new(r.x, y + 8, r.w, 2), 1, t.border);
                     }
                     18
                 }
                 Block::Head(1, s) => {
-                    let f = font::px(24);
+                    // в тесной плитке заголовок меньше
+                    let f = font::px(if r.w < 180 { 18 } else { 24 });
                     if visible {
                         ui.text_in(f, R::new(x, y, w, 30), s, t.text_hi);
                     }
@@ -276,35 +276,21 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
                         c
                     };
                     if visible {
-                        ui.cv.fill(R::new(x, y + 6, 3, LINE - 10), c);
+                        crate::ctlpanel::blob(ui, R::new(x, y + 4, 3, LINE - 8), 1, c);
                     }
                     rich(ui, x + 8, y, w - 8, s, col, c, false, visible) + 2
                 }
                 Block::Todo(done, s) => {
-                    let bx = R::new(x, y + 4, 12, 12);
+                    let bx = R::new(x, y + 3, 14, 14);
                     if visible {
                         let hov = ui.hover(bx);
-                        ui.cv.pxbox(
-                            bx,
-                            &BoxStyle::new(
-                                if *done { c } else { t.code_bg },
-                                if hov || *done { c } else { t.border },
-                            ),
-                        );
+                        let edge = if hov || *done { c } else { t.text_faint };
+                        let fill = if *done { c } else { crate::theme::CLEAR };
+                        ui.cv.smooth_rect(bx, 7.0, fill, edge, 1.5);
                         if *done {
-                            for (dx, dy) in [
-                                (2, 6),
-                                (3, 7),
-                                (4, 8),
-                                (5, 7),
-                                (6, 6),
-                                (7, 5),
-                                (8, 4),
-                                (9, 3),
-                            ] {
-                                ui.cv
-                                    .fill(R::new(bx.x + dx, bx.y + dy - 1, 1, 2), t.on_accent);
-                            }
+                            let p = |dx: f32, dy: f32| (bx.x as f32 + dx, bx.y as f32 + dy);
+                            crate::smooth::line(ui, p(4.0, 7.3), p(6.2, 9.5), 1.6, t.on_accent);
+                            crate::smooth::line(ui, p(6.2, 9.5), p(10.2, 4.9), 1.6, t.on_accent);
                         }
                         ui.zone(
                             R::new(bx.x - 3, bx.y - 3, 18, 18),
@@ -326,7 +312,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
                 }
                 Block::Bullet(s) => {
                     if visible {
-                        ui.cv.fill(R::new(x + 3, y + 8, 4, 4), c);
+                        ui.cv.smooth_dot(x as f32 + 2.0, y as f32 + 7.0, 5.0, c);
                     }
                     rich(ui, x + 14, y, w - 14, s, t.text, c, false, visible)
                 }
@@ -340,7 +326,7 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
                 Block::Quote(s) => {
                     let h = rich(ui, x + 12, y, w - 12, s, t.text_dim, c, false, false);
                     if visible {
-                        ui.cv.fill(R::new(x + 2, y + 2, 2, h - 4), c.fade(0.7));
+                        crate::ctlpanel::blob(ui, R::new(x + 2, y + 2, 3, h - 4), 1, c.fade(0.7));
                         rich(ui, x + 12, y, w - 12, s, t.text_dim, c, false, true);
                     }
                     h
@@ -368,7 +354,8 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, r: R, c: C) {
 /// правка: текст как есть, перенос по буквам, курсор; видимая часть — вокруг курсора
 fn draw_edit(ui: &mut Ui, n: &Note, r: R, c: C) {
     let t = ui.t;
-    ui.cv.fill(r, t.code_bg.fade(0.6));
+    // правка видна по мягкой подложке
+    ui.cv.smooth_rect(r, 10.0, t.code_bg.fade(0.6), crate::theme::CLEAR, 0.0);
     // раскладка: позиция каждой буквы
     let mut pos: Vec<(i32, i32, usize)> = vec![];
     let (mut x, mut y) = (r.x + 4, 0);
@@ -419,8 +406,7 @@ fn draw_edit(ui: &mut Ui, n: &Note, r: R, c: C) {
     // конец текста — тоже место для курсора
     glyphs.push((x, r.y + y - off, n.text.len()));
     let (cx, cy) = (cur_xy.0, r.y + cur_xy.1 - off);
-    ui.cv.fill(R::new(cx, cy + 3, 2, LINE - 6), c);
-    ui.cv.outline(r, c, 1);
+    crate::ctlpanel::blob(ui, R::new(cx, cy + 2, 2, LINE - 4), 1, c);
 }
 
 impl App {
@@ -704,6 +690,33 @@ mod tests {
         let other = n.save().unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(other).unwrap(), "mine");
         assert_eq!(std::fs::read_to_string(path).unwrap(), "outside");
+    }
+
+    /// заметки 1×1, 2×1, 3×2 и в правке
+    #[test]
+    fn looks() {
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let mut st = crate::app::State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let mut f = crate::font::Fonts::new();
+        let mut ic = crate::icons::Icons::new("");
+        let text = "# заметки\n\n- [ ] первое дело\n- [x] сделанное\n- молоко, `код`\n> цитата в две строки, чтобы полоска была длиннее\n---\n**жирный**, ~~зачёркнуто~~\n";
+        let (w, h) = (900, 400);
+        let mut px = vec![0xff50_6070u32; (w * h) as usize];
+        let mut ui = Ui {
+            cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![], ptr: None,
+            down: false, anim: false, blink: false, tr: crate::i18n::tr,
+        };
+        for (id, r, editing) in [
+            (1, R::new(10, 10, 110, 110), false), (2, R::new(130, 10, 230, 110), false),
+            (3, R::new(10, 130, 350, 230), false), (4, R::new(380, 10, 350, 230), true), (5, R::new(380, 250, 110, 110), true),
+        ] {
+            st.notes.insert(id, super::Note { text: text.into(), editing, cur: 14, ..Default::default() });
+            crate::ctlpanel::blob(&mut ui, r, 20, st.t.bg.alpha(1.0));
+            super::draw(&mut ui, &st, id, r.inset(12), st.t.red);
+        }
+        drop(ui);
+        let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(format!("{dir}/notes-looks.png")).unwrap();
     }
 
     #[test]

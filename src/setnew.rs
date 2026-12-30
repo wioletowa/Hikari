@@ -1237,18 +1237,15 @@ fn dock(ui: &mut Ui, st: &State, b: R) {
         ));
         rows.push(flag("размытие", s.dock_blur, "dock_blur"));
     }
-    let round = s.dock_shape == "round";
-    let corners = [("straight", "прямые", 0), ("soft", "мягкие", 6), ("smooth", "круглые", 12), ("capsule", "капсула", 24)];
+    let corners = [("straight", "прямые"), ("soft", "мягкие"), ("smooth", "круглые"), ("capsule", "капсула")];
     rows.push(row(
         "углы",
         Kind::Pics(
             "dock_shape",
-            corners.map(|(v, name, r)| (v, name, round && s.dock_radius == r, Act::SDockShape(v))).into(),
+            corners.map(|(v, name)| (v, name, s.dock_radius == crate::dock_preview::corner(v), Act::SDockShape(v))).into(),
         ),
     ));
-    if round {
-        rows.push(row("скругление", pixels(s.dock_radius.min(24), 0, 24, 1, "dock_radius")));
-    }
+    rows.push(row("скругление", pixels(s.dock_radius.min(24), 0, 24, 1, "dock_radius")));
     rows.push(row("поля", pixels(s.dock_pad, 4, 24, 2, "dock_pad")));
     rows.push(flag("рамка", s.dock_border, "dock_border"));
     rows.push(flag("тень", s.dock_shadow, "dock_shadow"));
@@ -2175,7 +2172,6 @@ pub(crate) mod tests {
     fn dock_tab_has_every_setting_and_hides_what_does_nothing() {
         let mut st = State::new(Settings::default(), Wm::default());
         st.stab = "dock";
-        st.set.dock_shape = "round".into();
         st.set.dock_anim = "magnify".into();
         for (i, icon) in ["telegram", "firefox", "org.gnome.Nautilus", "spotify", "steam"].iter().enumerate() {
             st.dock_items.push(crate::dock::Item {

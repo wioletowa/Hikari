@@ -1,54 +1,36 @@
-// Звуки шелла без файлов в комплекте: сигнал таймера синтезируется здесь же — чиптюн квадратной
-// волной со скважностью 25% (как у старых приставок): арпеджио до-ми-соль-до вверх и долгая верхняя
-// до с лёгким вибрато и затуханием. WAV пишется один раз в кеш, играет pw-play (или paplay, aplay).
+// Звуки шелла без файлов в комплекте: сигнал таймера синтезируется здесь же — три мягких удара, как
+// по деревянным брускам, и последний звенит дольше. WAV пишется один раз в кеш, играет pw-play (или
+// paplay, aplay).
 
 use std::path::PathBuf;
 
 const RATE: u32 = 44_100;
 
-/// ноты: частота (0 — пауза) и длительность, мс
-const TUNE: &[(f32, u32)] = &[
-    (1046.5, 70),
-    (1318.5, 70),
-    (1568.0, 70),
-    (2093.0, 70),
-    (0.0, 40),
-    (1568.0, 60),
-    (2093.0, 320),
+/// удары: когда (с), частота, за сколько стихает (с), громкость
+const HITS: &[(f32, f32, f32, f32)] = &[
+    (0.0, 659.3, 0.16, 0.75),
+    (0.15, 830.6, 0.16, 0.8),
+    (0.30, 1318.5, 0.34, 1.0),
 ];
+const LONG: f32 = 1.6;
 
 /// отсчёты сигнала (16 бит, моно)
 pub fn chime_pcm() -> Vec<i16> {
-    let mut out = vec![];
-    let total = TUNE.len();
-    for (k, &(f, ms)) in TUNE.iter().enumerate() {
-        let n = (RATE * ms / 1000) as usize;
-        let last = k + 1 == total;
-        for i in 0..n {
-            if f == 0.0 {
-                out.push(0);
-                continue;
-            }
+    let tone = |t: f32, f: f32, fade: f32| {
+        let wave = |k: f32| (t * f * k * std::f32::consts::TAU).sin();
+        // сам тон, тихая октава и короткий призвук удара
+        let body = (wave(1.0) + 0.18 * wave(2.0)) * (-t / fade).exp();
+        let knock = 0.22 * wave(3.93) * (-t / 0.03).exp();
+        (body + knock) * (t / 0.004).min(1.0)
+    };
+    (0..(RATE as f32 * LONG) as usize)
+        .map(|i| {
             let t = i as f32 / RATE as f32;
-            // долгая нота — с вибрато ±0.6%
-            let freq = if last {
-                f * (1.0 + 0.006 * (t * 2.0 * std::f32::consts::PI * 6.0).sin())
-            } else {
-                f
-            };
-            let phase = (t * freq).fract();
-            let sq = if phase < 0.25 { 1.0 } else { -1.0 };
-            // огибающая: короткая атака, у долгой — затухание до нуля
-            let attack = (i as f32 / (RATE as f32 * 0.004)).min(1.0);
-            let decay = if last {
-                1.0 - i as f32 / n as f32
-            } else {
-                1.0 - 0.3 * i as f32 / n as f32
-            };
-            out.push((sq * attack * decay * 0.22 * i16::MAX as f32) as i16);
-        }
-    }
-    out
+            let sum: f32 = HITS.iter().filter(|h| t >= h.0).map(|h| h.3 * tone(t - h.0, h.1, h.2)).sum();
+            // к самому концу — ровно в тишину
+            (sum * ((LONG - t) / 0.2).min(1.0) * 0.4 * i16::MAX as f32) as i16
+        })
+        .collect()
 }
 
 /// WAV: заголовок RIFF и отсчёты
@@ -74,9 +56,12 @@ pub fn wav(pcm: &[i16]) -> Vec<u8> {
 }
 
 fn chime_file() -> Option<PathBuf> {
-    let p = hikari_px::paths::cache_dir().join("hikari/timer-chime.wav");
+    let dir = hikari_px::paths::cache_dir().join("hikari");
+    let p = dir.join("timer-bell.wav");
     if !p.exists() {
-        std::fs::create_dir_all(p.parent()?).ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        // прежний сигнал
+        let _ = std::fs::remove_file(dir.join("timer-chime.wav"));
         std::fs::write(&p, wav(&chime_pcm())).ok()?;
     }
     Some(p)
@@ -117,12 +102,13 @@ mod tests {
     fn chime_is_short_and_wav_is_well_formed() {
         let pcm = super::chime_pcm();
         let secs = pcm.len() as f32 / super::RATE as f32;
-        assert!(secs > 0.5 && secs < 1.0, "{secs}");
+        assert!(secs > 0.5 && secs < 2.0, "{secs}");
         let w = super::wav(&pcm);
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(&w[8..16], b"WAVEfmt ");
         assert_eq!(w.len(), 44 + pcm.len() * 2);
-        // последний отсчёт затух
+        // не хрипит и к концу затухает
+        assert!(pcm.iter().all(|v| v.abs() < 32_000));
         assert!(pcm.last().unwrap().abs() < 200);
     }
 }

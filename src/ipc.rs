@@ -298,7 +298,7 @@ impl crate::app::App {
             }
             c if c.starts_with("wallpapers ") => self.set_wall_set(&c["wallpapers ".len()..]),
             c if c.starts_with("wallpaper-output ") => self.set_wall_output(&c["wallpaper-output ".len()..]),
-            // свои обои: путь; без пути — пиксельные из палитры
+            // свои обои: путь; без пути — из палитры
             c if c == "wallpaper" || c.starts_with("wallpaper ") => {
                 self.set_wall(&c["wallpaper".len()..])
             }

@@ -48,17 +48,10 @@ pub const ANIMS: &[(&str, &str)] = &[
     ("none", "без анимации"),
 ];
 pub const SIZES: &[(&str, &str)] = &[("s", "маленький"), ("m", "средний"), ("l", "большой")];
-/// у виджета музыки есть ещё квадратный: шириной с календарь и средние часы
-pub const MEDIA_SIZES: &[(&str, &str)] = &[
-    ("s", "маленький"),
-    ("m", "средний"),
-    ("l", "большой"),
-    ("sq", "квадратный"),
-];
 
 /// стили виджета музыки
 pub const MEDIA_LOOKS: &[(&str, &str)] = &[
-    ("eq", "обычный"), ("card", "карточка"), ("cover", "обложка"), ("poster", "постер"), ("dot", "точечный"),
+    ("card", "карточка"), ("cover", "обложка"), ("poster", "постер"), ("dot", "точечный"),
 ];
 pub const TILE_DIRECTIONS: &[(&str, &str)] = &[
     ("horizontal", "горизонтально"), ("vertical", "вертикально"),
@@ -73,21 +66,19 @@ pub const PROGRESS: &[(&str, &str)] = &[
     ("flat", "плоская"),
 ];
 
-/// стиль виджета музыки (пусто — обычный)
+/// стиль виджета музыки; прежний «обычный» и пустой — обложка
 pub fn media_look(w: &Widget) -> &str {
-    if w.look.is_empty() {
-        "eq"
-    } else {
+    if MEDIA_LOOKS.iter().any(|x| x.0 == w.look) {
         &w.look
+    } else {
+        "cover"
     }
 }
 
 /// размеры, что есть у этого виджета
 pub fn sizes_of(w: &Widget) -> &'static [(&'static str, &'static str)] {
     let kind = w.kind.as_str();
-    if kind == "media" && media_look(w) == "eq" {
-        MEDIA_SIZES
-    } else if kind == "wallclock" {
+    if kind == "wallclock" {
         crate::wallclock::SIZES
     } else {
         SIZES
@@ -194,12 +185,12 @@ const GAP: i32 = 10;
 /// стили часов (поле style)
 pub const CLOCK_STYLES: &[(&str, &str)] = &[
     ("plain", "простые"),
+    ("serif", "с засечками"),
     ("stack", "стопка"),
     ("matrix", "Терминал"),
     ("monoblock", "Моноблок"),
     ("standby", "StandBy"),
     ("dial", "циферблат"),
-    ("tonal", "тональный"),
 ];
 
 pub fn clock_style_of(w: &Widget) -> &str {
@@ -209,6 +200,8 @@ pub fn clock_style_of(w: &Widget) -> &str {
 fn clock_style(w: &Widget) -> &str {
     let s = match w.style.as_str() {
         "terminal" => "matrix",
+        // тональных часов больше нет
+        "tonal" => "plain",
         s => s,
     };
     if CLOCK_STYLES.iter().any(|x| x.0 == s) {
@@ -220,7 +213,7 @@ fn clock_style(w: &Widget) -> &str {
 
 pub(crate) fn modern_clock_face(w: &Widget) -> bool {
     matches!(w.kind.as_str(), "clock" | "wallclock")
-        && matches!(clock_style(w), "matrix" | "monoblock" | "standby" | "dial")
+        && matches!(clock_style(w), "matrix" | "monoblock" | "standby" | "dial" | "serif")
 }
 
 pub(crate) fn clock_face_shows_seconds(w: &Widget) -> bool {
@@ -304,14 +297,6 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         0
     };
     match clock_style(w) {
-        "tonal" => {
-            let i = ink(f, font::px([48, 64, 96][k]), "00:00");
-            let chip = if w.clock_date() { GAP + 22 } else { 0 };
-            (
-                (i.3 + 40).max(dw + 40) + 2 * pad,
-                i.1 + 28 + GAP + 6 + chip + 2 * pad,
-            )
-        }
         "dial" => {
             let s = [140, 190, 260][k];
             (s, s)
@@ -324,6 +309,7 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
                 5 * c - 2 + date_h + 2 * pad,
             )
         }
+        "serif" => ([280, 380, 520][k] + 2 * pad, [140, 190, 260][k] + 2 * pad),
         "monoblock" | "standby" => {
             ([260, 340, 460][k] + 2 * pad, [92, 130, 170][k] + date_h + 2 * pad)
         }
@@ -345,7 +331,7 @@ pub fn clock_size(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
 /// меньше не сжимается: цифры ещё читаются
 pub const CLOCK_MIN: (i32, i32) = (96, 56);
 
-/// самый крупный пиксельный кегль (шаг 8 px), при котором s влезает в maxw×maxh
+/// самый крупный кегль (шаг 8 px), при котором s влезает в maxw×maxh
 fn fit_face(f: &mut crate::font::Fonts, s: &str, maxw: i32, maxh: i32) -> crate::font::Face {
     let i = ink(f, font::px(16), s);
     let k = (maxw as f32 / i.3.max(1) as f32).min(maxh as f32 / i.1.max(1) as f32);
@@ -398,6 +384,7 @@ pub(crate) fn clock_fit_with_contrast(
             "standby" => crate::widget_clock_bold::draw_standby(ui, inner, hm, date.as_deref(), c),
             // риски идут по самой рамке, без полей
             "dial" => crate::widget_clock_dial::draw(ui, w, r, c),
+            "serif" => crate::widget_clock_serif::draw(ui, inner, &tm, w.clock_date(), c),
             _ => {}
         }
         ui.cv.pop_clip();
@@ -406,7 +393,6 @@ pub(crate) fn clock_fit_with_contrast(
     let pad = if w.frame {(r.w.min(r.h)/10).clamp(4,16)} else {4};
     let inner = R::new(r.x + pad, r.y + pad, r.w - 2 * pad, r.h - 2 * pad);
     let (hh, mm) = (format!("{:02}", hikari_px::time::hour(&tm)), format!("{:02}", tm.min));
-    let hm = format!("{}:{}", hh, mm);
     let date = w.clock_date().then(|| date_fit(ui.f, inner.w));
     let date_h = if date.is_some() { GAP + 12 } else { 0 };
     // блок часов (без даты): высота считается заранее — всё вместе ставится по середине
@@ -419,7 +405,7 @@ pub(crate) fn clock_fit_with_contrast(
     };
     match style {
         "plain" => plain(ui, w, &tm, inner, c),
-        "stack" => {
+        _ => {
             // секунды — третьей строкой вдвое мельче, цветом акцента
             let parts = if w.seconds { 5 } else { 4 };
             let face = fit_face(
@@ -450,7 +436,6 @@ pub(crate) fn clock_fit_with_contrast(
             }
             draw_date(ui, y + 2 * h1 + GAP + sh);
         }
-        _ => tonal(ui, w, &tm, inner, c, &hm),
     }
 }
 
@@ -503,70 +488,6 @@ fn plain(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, r: R, c: C) {
     }
 }
 
-/// тональные, в духе Material: контейнер в цвет палитры со скруглёнными углами, крупное время,
-/// полоска прогресса (секунды или минуты часа) и чип с датой (и AM/PM)
-fn tonal(ui: &mut Ui, w: &Widget, tm: &crate::clock::Tm, inner: R, c: C, hm: &str) {
-    let t = ui.t;
-    let chip_h = 22;
-    let chip = if w.clock_date() { GAP + chip_h } else { 0 };
-    let face = fit_face(ui.f, hm, inner.w - 40, inner.h - 28 - GAP - 6 - chip);
-    let i = ink(ui.f, face, hm);
-    let bw = (i.3 + 40).min(inner.w);
-    let bh = i.1 + 28 + GAP + 6;
-    let total = bh + chip;
-    let cx = inner.x + inner.w / 2;
-    let y0 = inner.y + (inner.h - total) / 2;
-    let boxr = R::new(cx - bw / 2, y0, bw, bh);
-    let tint = |a: f32| C(crate::gfx::over(t.surface.premul(), c.alpha(a).premul()));
-    ui.cv.round_box(
-        boxr,
-        &RoundBox {
-            cell: 2,
-            rad: 6,
-            corners: [true; 4],
-            fill: tint(0.30),
-            outline: tint(0.30),
-            shadow: 0,
-        },
-    );
-    ink_center(ui, face, cx, y0 + 14, hm, t.text_hi);
-    // прогресс: секунды минуты или минуты часа
-    let frac = if w.seconds {
-        tm.sec as f32 / 60.0
-    } else {
-        tm.min as f32 / 60.0
-    };
-    let pr = R::new(boxr.x + 16, y0 + 14 + i.1 + GAP, boxr.w - 32, 6);
-    let pill = |ui: &mut Ui, r: R, col: C| {
-        if r.w > 0 {
-            ui.cv.round_box(
-                r,
-                &RoundBox {
-                    cell: 1,
-                    rad: 3,
-                    corners: [true; 4],
-                    fill: col,
-                    outline: col,
-                    shadow: 0,
-                },
-            );
-        }
-    };
-    pill(ui, pr, tint(0.55));
-    pill(
-        ui,
-        R::new(pr.x, pr.y, ((pr.w as f32 * frac) as i32).max(6), pr.h),
-        c,
-    );
-    if w.clock_date() {
-        let d = date_line();
-        let dw = ui.w(PX, &d) + 20;
-        let cr = R::new(cx - dw / 2, boxr.bottom() + GAP, dw, chip_h);
-        pill(ui, cr, tint(0.45));
-        ui.text_center(PX, cr, &d, t.text);
-    }
-}
-
 /// виджет всплывает при появлении на столько px (render.rs): подложка — ниже этого поля
 pub const RISE: i32 = 16;
 
@@ -577,7 +498,7 @@ pub fn min_size(kind: &str) -> (i32, i32) {
         "graph" | "net" | "script" | "plugin" => (160, 72),
         "media" => (240, 96),
         "cal" => (96, 96),
-        "notes" => (160, 100),
+        "notes" => (80, 72),
         _ => (120, 72),
     }
 }
@@ -633,7 +554,7 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         (200, 100)
     } else if w.w > 0 && w.h > 0 {
         // растянутый за угол — свой размер, у любого вида
-        let (a, b) = if w.kind == "media" && media_look(w) != "eq" {
+        let (a, b) = if w.kind == "media" {
             (240, 96)
         } else {
             min_size(&w.kind)
@@ -641,9 +562,7 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         (w.w.max(a), w.h.max(b))
     } else if w.kind == "clock" {
         clock_size(w, f)
-    } else if w.kind == "media" && w.size == "sq" {
-        (280, 280)
-    } else if w.kind == "media" && media_look(w) == "card" {
+    } else if w.kind == "media" {
         crate::vinyl::card_size(&w.size)
     } else if w.kind == "notes" {
         crate::notes::size(&w.size)
@@ -655,7 +574,6 @@ pub fn size_of(w: &Widget, f: &mut crate::font::Fonts) -> (i32, i32) {
         };
         let (a, b, c) = match w.kind.as_str() {
             "graph" | "net" => ((220, 96), (300, 124), (440, 180)),
-            "media" => ((320, 112), (400, 136), (500, 170)),
             crate::widget_viz::KIND => ((320, 90), (440, 110), (640, 150)),
             "cal" => ((96, 96), (96, 96), (96, 96)),
             "script" | "plugin" => ((220, 96), (300, 130), (400, 170)),
@@ -756,18 +674,13 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
         "plate_shape" => w.plate_shape = val.into(),
         "plate_tone" => w.plate_tone = val.into(),
         "plate_shadow" => w.plate_shadow = val.into(),
-        // стиль музыки: размер «квадратный» есть только у обычного
         "look" => {
             w.look = val.into();
-            if val != "eq" && w.size == "sq" {
-                w.size = "m".into();
-            }
             w.w = 0;
             w.h = 0;
         }
         "progress" => w.progress = val.into(),
         "label" => w.label = !w.label,
-        "pixel_art" => w.pixel_art = !w.pixel_art,
         "seconds" => w.seconds = !w.seconds,
         "date" => w.date = Some(!w.clock_date()),
         "on" => w.on = !w.on,
@@ -822,7 +735,6 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
             items.push(MItem::head("вид"));
             items.push(MItem::chips("стиль", ch("look", MEDIA_LOOKS, media_look(w))));
             match media_look(w) {
-                "eq" => items.push(MItem::chips("эквалайзер", ch("style", STYLES, &w.style))),
                 "card" => {
                     items.push(MItem::chips(
                         "прогресс",
@@ -1113,7 +1025,7 @@ pub(crate) fn plate_shadow(w: &Widget) -> &str {
     or(&w.plate_shadow, if tile_plate(w) { "none" } else { "hard" })
 }
 
-/// гладкие углы, как у календаря 1×1, а не пиксельная лесенка
+/// гладкие углы, как у календаря 1×1
 pub(crate) fn plate_smooth(w: &Widget) -> bool {
     plate_shape(w) == "round" && (tile_plate(w) || plate_tone(w) == "calendar")
 }
@@ -1410,7 +1322,8 @@ fn draw_widget(
     let c = widget_color(&t, st, w);
     let custom_panel = w.kind == crate::screen_time_ui::KIND || w.kind == "photo" || w.kind == "tileclock" || styled_media(w)
         || w.kind == crate::widget_viz::KIND || w.kind == crate::widget_folder::KIND;
-    if !custom_panel {
+    // часы за объектом подложку не рисуют (wallclock.rs)
+    if !custom_panel && w.kind != "wallclock" {
         panel(ui, w, r);
     }
     // Тень может выступать, содержимое и его реальные зоны ввода — никогда.
@@ -1450,7 +1363,7 @@ fn draw_widget_content(
     let t = ui.t;
     let phase = st.sys_phase();
     match w.kind.as_str() {
-        "clock" => {
+        "clock" | "wallclock" => {
             clock_fit_with_contrast(ui, w, r, c, contrast);
         }
         "graph" => {
@@ -1539,26 +1452,7 @@ fn draw_widget_content(
                 Some((&tx, t.text_dim)),
             );
         }
-        "media" if media_look(w) == "card" => {
-            crate::vinyl::card(ui, st, w, r, c);
-        }
-        "media" => {
-            if r.w != r.h && (r.h < 108 || r.w < 228) {
-                compact_media(ui,st,w,r,c);
-            } else if r.w == r.h {
-                media_square(ui, st, R::new(12, 12, r.w - 24, r.h - 24), &w.style, c);
-            } else {
-                media_card(
-                    ui,
-                    st,
-                    R::new(10, 10, r.w - 20, r.h - 20),
-                    &w.style,
-                    c,
-                    w.label,
-                    true,
-                );
-            }
-        }
+        "media" => crate::vinyl::card(ui, st, w, r, c),
         "plugin" => {
             crate::plugins::widget(ui, st, &w.source, r, c, w.frame);
         }
@@ -1575,116 +1469,6 @@ fn draw_widget_content(
         _ => {}
     }
 
-}
-
-/// карточка музыки: обложка, трек, полоса, кнопки, эквалайзер
-/// плеер: обложка (show_art; без неё строки начинаются от края), название, исполнитель, кнопки,
-/// полоса позиции и под ними эквалайзер стилем style ("off" — без него)
-#[allow(clippy::too_many_arguments)]
-pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool, show_art: bool) {
-    let t = ui.t;
-    let m = &st.media;
-    if m.title.is_empty() {
-        ui.cv.icon("music", r.x, r.y + 2, 2, t.text_faint);
-        ui.text_in(
-            PX,
-            R::new(r.x + 22, r.y, r.w, 18),
-            "тишина — ничего не играет",
-            t.text_faint,
-        );
-        if style != "off" {
-            viz(
-                ui,
-                R::new(r.x, r.bottom() - 24, r.w, 24),
-                &[],
-                style,
-                t.border,
-                true,
-            );
-        }
-        return;
-    }
-    let art = st.art.get(&m.art).cloned().flatten();
-    let side = (r.h - 30).clamp(32, 64);
-    let mut x = r.x;
-    if show_art {
-        let a = R::new(r.x, r.y, side, side);
-        match &art {
-            Some(img) => {
-                crate::barpop::picture(ui, a, 12, |ui| ui.cv.image_scaled(img, a, 1.0));
-            }
-            None => {
-                ui.cv.pxbox(a, &BoxStyle::new(t.surface, t.border));
-                ui.cv.icon_in("music", a, 3, t.dim);
-            }
-        }
-        x += side + 10;
-    }
-    let tw = r.right() - x;
-    ui.text_in(PX, R::new(x, r.y, tw, 18), &m.title, t.text);
-    if label || !m.artist.is_empty() {
-        ui.text_in(
-            PX,
-            R::new(x, r.y + 20, tw, 18),
-            if m.artist.is_empty() {
-                &m.player
-            } else {
-                &m.artist
-            },
-            t.text_dim,
-        );
-    }
-    // кнопки
-    let by = r.y + side - 22;
-    ui.button(
-        R::new(x, by, 26, 22),
-        "",
-        "prev",
-        Tone::Ghost,
-        false,
-        true,
-        Act::MediaPrev,
-    );
-    ui.button(
-        R::new(x + 30, by, 30, 22),
-        "",
-        if m.playing() { "pause" } else { "play" },
-        Tone::Primary,
-        false,
-        true,
-        Act::MediaPlay,
-    );
-    ui.button(
-        R::new(x + 64, by, 26, 22),
-        "",
-        "next",
-        Tone::Ghost,
-        false,
-        true,
-        Act::MediaNext,
-    );
-    if m.length > 0.0 && r.right() - x - 100 > 40 {
-        seek_bar(
-            ui,
-            st,
-            R::new(x + 100, by, r.right() - x - 100, 22),
-            c,
-            false,
-        );
-    } else if m.live && r.right() - x - 100 > 40 {
-        live_mark(ui, R::new(x + 100, by, r.right() - x - 100, 22), c, t.text_dim, t.border);
-    }
-    let vy = r.y + side + 6;
-    if style != "off" && r.bottom() - vy >= 8 {
-        viz(
-            ui,
-            R::new(r.x, vy, r.w, r.bottom() - vy),
-            &st.viz_now(),
-            style,
-            c,
-            st.viz.is_empty() || !m.playing(),
-        );
-    }
 }
 
 /// Компактная полоса для плотной сетки: управление не перекрывает длинное название.
@@ -1714,103 +1498,9 @@ pub(crate) fn compact_media(ui:&mut Ui, st:&State,w:&Widget,r:R,c:C) {
     let sw=col.right()-x;
     if live && st.media.length>0.0 && sw>=24 {
         let seek=R::new(x,play.y,sw,bw);
-        if media_look(w)=="card" {
-            crate::vinyl::compact_progress(ui,st,w,seek,c);
-        } else { seek_bar(ui,st,seek,c,false); }
+        crate::vinyl::compact_progress(ui,st,w,seek,c);
     } else if live && st.media.live && sw>=60 {
         live_mark(ui,R::new(x+4,play.y,sw-4,bw),c,t.text_dim,t.border);
-    }
-    if media_look(w)=="eq" && w.style!="off" && play.y-col.y>44 {
-        viz(ui,R::new(col.x,col.y+38,col.w,play.y-col.y-40),&st.viz_now(),&w.style,c,
-            st.viz.is_empty() || !st.media.playing());
-    }
-}
-
-/// квадратный виджет музыки: обложка по центру, название и исполнитель, кнопки, перемотка,
-/// внизу — эквалайзер
-fn media_square(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
-    let t = ui.t;
-    let m = &st.media;
-    if m.title.is_empty() {
-        ui.cv
-            .icon_in("music", R::new(r.x, r.y, r.w, r.h - 30), 6, t.text_faint);
-        ui.text_center(
-            PX,
-            R::new(r.x, r.bottom() - 24, r.w, 18),
-            "тишина — ничего не играет",
-            t.text_faint,
-        );
-        return;
-    }
-    let side = (r.h-105).clamp(28,112).min(r.w.max(1));
-    let a = R::new(r.x + (r.w - side) / 2, r.y, side, side);
-    match st.art.get(&m.art).cloned().flatten() {
-        Some(img) => {
-            crate::barpop::picture(ui, a, 16, |ui| ui.cv.image_scaled(&img, a, 1.0));
-        }
-        None => {
-            ui.cv.pxbox(a, &BoxStyle::new(t.surface, t.border));
-            ui.cv.icon_in("music", a, 4, t.dim);
-        }
-    }
-    let mut y = a.bottom() + 8;
-    ui.text_center(PX, R::new(r.x, y, r.w, 18), &m.title, t.text);
-    y += 20;
-    ui.text_center(
-        PX,
-        R::new(r.x, y, r.w, 18),
-        if m.artist.is_empty() {
-            &m.player
-        } else {
-            &m.artist
-        },
-        t.text_dim,
-    );
-    y += 24;
-    let bx = r.x + (r.w - 98) / 2;
-    ui.button(
-        R::new(bx, y, 30, 24),
-        "",
-        "prev",
-        Tone::Ghost,
-        false,
-        true,
-        Act::MediaPrev,
-    );
-    ui.button(
-        R::new(bx + 34, y, 30, 24),
-        "",
-        if m.playing() { "pause" } else { "play" },
-        Tone::Primary,
-        false,
-        true,
-        Act::MediaPlay,
-    );
-    ui.button(
-        R::new(bx + 68, y, 30, 24),
-        "",
-        "next",
-        Tone::Ghost,
-        false,
-        true,
-        Act::MediaNext,
-    );
-    y += 28;
-    if m.length > 0.0 {
-        seek_bar(ui, st, R::new(r.x, y, r.w, 16), c, false);
-    } else if m.live {
-        live_mark(ui, R::new(r.x, y, r.w, 16), c, t.text_dim, t.border);
-    }
-    y += 20;
-    if style != "off" && r.bottom() - y >= 8 {
-        viz(
-            ui,
-            R::new(r.x, y, r.w, r.bottom() - y),
-            &st.viz_now(),
-            style,
-            c,
-            st.viz.is_empty() || !m.playing(),
-        );
     }
 }
 
@@ -2438,6 +2128,7 @@ mod tests {
             add("clock", &|w| w.style = style.to_string());
         }
         add("clock", &|w| (w.style, w.clock_vertical, w.date) = ("plain".into(), true, Some(false)));
+        add("clock", &|w| (w.style, w.date) = ("serif".into(), Some(true)));
         for (look, _) in MEDIA_LOOKS {
             add("media", &|w| w.look = look.to_string());
         }

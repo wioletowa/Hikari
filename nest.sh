@@ -12,15 +12,19 @@
 # FEATURES=desktop,recolor ./nest.sh start — другие модули (по умолчанию full).
 # WM=umbriel ./nest.sh start — вложенный umbriel и сборка под него (./nest.sh umbriel … — его команды);
 # остальные команды сами видят, какой компоновщик поднят.
+# NEST=base ./nest.sh start — отдельная песочница с пустыми настройками (target/nest-base) на копии уже
+# собранного шелла: в ней собирают настройки по умолчанию. С NEST=base — и остальные команды к ней.
 set -eu
 
 cd "$(dirname "$0")"
 root="$PWD"
-nest="$root/target/nest"
+base="${NEST:-}"
+nest="$root/target/nest${base:+-$base}"
 # вне $HOME: иначе порталы (doc, gvfs) вложенного сеанса монтируются сюда и лезут в файловый менеджер
 # своя папка у каждой копии проекта (worktree): иначе `start` в одной стирает сокеты другой
-run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hikari-nest-$(printf %s "$root" | cksum | cut -d' ' -f1)"
+run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hikari-nest-$(printf %s "$root" | cksum | cut -d' ' -f1)${base:+-$base}"
 bin="$root/target/debug/hikari"
+[ -n "$base" ] && bin="$nest/hikari"
 features="${FEATURES:-full}"
 # какой вложенный компоновщик: из WM или по тому, что уже поднято
 wm="${WM:-$(cat "$nest/wm" 2>/dev/null || echo niri)}"
@@ -100,6 +104,11 @@ shell_cmd() {
 
 build() {
     mkdir -p "$nest"
+    # своя копия: правки и пересборки проекта эту песочницу не трогают
+    if [ -n "$base" ]; then
+        [ -x "$bin" ] || cp "$root/target/debug/hikari" "$bin"
+        return
+    fi
     if cargo build --features "$features" >"$nest/build.log" 2>&1; then
         grep -E '^warning:' -A5 "$nest/build.log" || true
     else
@@ -158,7 +167,7 @@ case "${1:-}" in
         rm -rf "$run"
         mkdir -p -m 700 "$run"
         mkdir -p "$nest/config" "$nest/state" "$nest/cache" "$nest/data"
-        if [ ! -e "$nest/config/hikari" ] && [ -d "$HOME/.config/hikari" ]; then
+        if [ -z "$base" ] && [ ! -e "$nest/config/hikari" ] && [ -d "$HOME/.config/hikari" ]; then
             cp -r "$HOME/.config/hikari" "$nest/config/hikari"
         fi
         echo "$wm" >"$nest/wm"

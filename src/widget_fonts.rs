@@ -238,11 +238,12 @@ mod tests {
             "terminal",
             "monoblock",
             "standby",
+            "serif",
         ] {
             w.style = style.into();
             assert!(!supports(&w), "{style}");
         }
-        for style in ["plain", "stack", "tonal"] {
+        for style in ["plain", "stack"] {
             w.style = style.into();
             assert!(supports(&w), "{style}");
         }

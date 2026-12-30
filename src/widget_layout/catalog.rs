@@ -18,11 +18,6 @@ impl SpanSpec {
                 }
     }
 
-    fn with_square_min(mut self, side: i32) -> Self {
-        self.square_min = Some(side);
-        self
-    }
-
     /// Метаданные плагина необязательны: битые размеры не отключают сам плагин.
     pub fn plugin(allowed: &[[u8; 2]], default: Option<[u8; 2]>) -> Self {
         // Рамка, заголовок, основная строка и индикатор. Длинные списки
@@ -109,42 +104,32 @@ pub fn catalog(widget: &Widget) -> SpanSpec {
             S::new(if widget.clock_vertical { (2, 2) } else { (3, 1) }, &all, (48, 40))
         }
         ("clock" | "wallclock", "dial") => S::new((2, 2), &[(1, 1), (2, 2), (3, 3)], (72, 72)),
-        ("clock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2)], (138, 120)),
         // Терминал сохраняет все прежние размеры Matrix, в том числе старые 2×1.
         ("clock", "matrix" | "terminal") => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (124, 76)),
+        ("clock" | "wallclock", "serif") =>
+            S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2), (5, 2), (6, 3)], (96, 48)),
         ("clock" | "wallclock", "monoblock" | "standby") =>
             S::new((3, 1), &[(3, 1), (4, 2)], (135, 62)),
         ("clock", _) => S::new((1, 2), &[(1, 2), (2, 2), (2, 3)], (72, 92)),
         ("wallclock", "matrix" | "terminal") =>
             S::new((3, 2), &[(2, 2), (3, 1), (3, 2), (4, 2), (5, 2)], (124, 76)),
-        ("wallclock", "tonal") => S::new((3, 2), &[(2, 2), (3, 2), (4, 2), (5, 2)], (138, 120)),
         ("wallclock", _) => S::new((2, 3), &[(2, 2), (2, 3), (3, 3)], (72, 92)),
         ("graph", _) => S::new((2, 1), &[(2, 1), (3, 1), (3, 2), (4, 2)], (100, 56)),
         ("net", _) => S::new((2, 1), &[(2, 1), (3, 1), (3, 2)], (100, 56)),
         ("photo", _) => S::new((2,2), &[(1,1),(2,2),(3,2),(2,3),(3,3)], (48,48)),
         (crate::screen_time_ui::KIND, _) => S::new((1, 1), &[(1, 1), (2, 1), (2, 2)], (68, 50)),
-        ("media", _) if widget.look == "cover" => {
-            S::new((2, 1), &[(2, 1), (3, 1), (4, 2), (6, 3)], (108, 48))
-        }
-        ("media", _) if widget.look == "poster" => {
-            S::new((3, 1), &[(2, 1), (3, 1), (4, 1), (4, 2), (5, 2), (6, 2)], (156, 76))
-        }
-        ("media", _) if widget.look == "dot" => S::new((1, 1), &[(1, 1), (2, 2)], (48, 48)),
-        ("media", _) if widget.look == "card" => {
-            S::new((3, 2), &[(3, 1), (3, 2), (4, 2)], (156, 82))
-        }
-        ("media", _) => S::new(
-            if widget.size == "sq" { (2, 2) } else { (2, 1) },
-            &[(2, 1), (3, 1), (3, 2), (2, 2), (3, 3)],
-            (156, 82),
-        )
-        .with_square_min(148),
+        ("media", _) => match crate::widgets::media_look(widget) {
+            "poster" => S::new((3, 1), &[(2, 1), (3, 1), (4, 1), (4, 2), (5, 2), (6, 2)], (156, 76)),
+            "dot" => S::new((1, 1), &[(1, 1), (2, 2)], (48, 48)),
+            "card" => S::new((3, 2), &[(3, 1), (3, 2), (4, 2)], (156, 82)),
+            _ => S::new((2, 1), &[(2, 1), (3, 1), (4, 2), (6, 3)], (108, 48)),
+        },
         (crate::widget_folder::KIND, _) => S::new((1, 1), &[(1, 1)], (24, 24)),
         (crate::widget_viz::KIND, "ring") => S::new((2, 2), &[(1, 1), (2, 2), (3, 3)], (48, 48)),
         (crate::widget_viz::KIND, _) =>
             S::new((4, 1), &[(2, 1), (3, 1), (4, 1), (6, 1), (2, 2), (4, 2), (6, 2)], (100, 40)),
         ("cal", _) => S::new((1, 1), &[(1, 1)], (36, 32)),
-        ("notes", _) => S::new((3, 2), &[(2, 2), (3, 2), (3, 3), (4, 3)], (125, 110)),
+        ("notes", _) => S::new((3, 2), &[(1, 1), (2, 1), (1, 2), (2, 2), (3, 2), (3, 3), (4, 3)], (80, 72)),
         ("plugin", _) => S::plugin(&[], None),
         _ => S::new((1, 1), &[(1, 1)], (1, 1)),
     }
@@ -195,7 +180,7 @@ mod tests {
             assert!(spans.allowed.iter().all(|s| u16::from(s.w) * u16::from(default.h) == u16::from(s.h) * u16::from(default.w)));
         }
         let mut media = Widget::new(2, "media");
-        for (look, span, options) in [("dot", (1,1), 2),("cover", (2,1), 4),("poster", (3,1), 6),("eq",(2,1),5),("card",(3,2),3)] {
+        for (look, span, options) in [("dot", (1,1), 2),("cover", (2,1), 4),("poster", (3,1), 6),("card",(3,2),3)] {
             media.look = look.into();
             let spans = catalog(&media);
             assert_eq!(spans.default, Span::new(span.0, span.1));

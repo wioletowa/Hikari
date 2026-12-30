@@ -340,7 +340,7 @@ pub fn apply(name: &str) -> Result<(), String> {
             set.insert(k.clone(), v.clone());
         }
     }
-    // своя картинка — в папку обоев; темы без картинки — пиксельные обои из её палитры
+    // своя картинка — в папку обоев; темы без картинки — обои из её палитры
     let wall = b
         .get("wallpaper")
         .and_then(|w| Some((w["name"].as_str()?, w["data"].as_str().and_then(unb64)?)))

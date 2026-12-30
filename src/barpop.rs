@@ -88,7 +88,7 @@ fn tray_list(ui: &mut Ui, st: &State, head: R, b: R) {
         let r = R::new(b.x, b.y + i as i32 * (TRAY + 6), b.w, TRAY);
         let tile = pal(ui).tile;
         blob(ui, r, 22, if ui.hover(r) { t.surface_hi.alpha(1.0) } else { tile });
-        crate::bar::tray_icon(ui, it, r.x + 18, r.cy() - 8, st.set.tray_pixel);
+        crate::bar::tray_icon(ui, it, r.x + 18, r.cy() - 8);
         let name = crate::popups::tray_name(st, it);
         ui.cv.text_in(ui.f, PX, R::new(r.x + 48, r.y, r.w - 84, r.h), &name, t.text);
         if it.status == "NeedsAttention" {

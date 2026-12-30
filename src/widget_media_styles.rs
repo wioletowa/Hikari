@@ -598,9 +598,9 @@ const NOTE: [&[u8; 8]; 9] = [
     b".#.....#",
     b".#.....#",
     b".#.....#",
+    b".#.....#",
     b".#...###",
-    b".#...###",
-    b"##......",
+    b"##...###",
     b"##......",
 ];
 
@@ -648,7 +648,7 @@ fn dot_placeholder(ui: &mut Ui, r: R, has_track: bool) {
             let at = x + i as i32 * step;
             ui.cv.fill(R::new(at, y + offset * amplitude, step, stroke), ink);
             if offset != last {
-                // На вертикальном перепаде соединяем соседние пиксельные отрезки.
+                // На вертикальном перепаде соединяем соседние отрезки.
                 let top = y + offset.min(last) * amplitude;
                 let rise = (offset - last).abs() * amplitude + stroke;
                 ui.cv.fill(R::new(at, top, stroke, rise), ink);

@@ -163,7 +163,6 @@ fn rows(w: &Widget, contrast_def: bool) -> Vec<Row> {
         "media" => {
             v.push(Row::Seg("стиль", "look", crate::widgets::MEDIA_LOOKS));
             match crate::widgets::media_look(w) {
-                "eq" => v.push(Row::Seg("эквалайзер", "style", STYLES)),
                 "card" => {
                     v.push(Row::Seg("прогресс", "progress", crate::widgets::PROGRESS));
                 }
@@ -464,9 +463,6 @@ pub fn draw(ui: &mut Ui, st: &State, id: u32, sw: i32, sh: i32) -> Option<R> {
                     // Небольшой схематичный образец, без запуска плеера или получения обложки.
                     let q=specimen.inset(6);
                     match crate::widgets::media_look(&w) {
-                        "eq" => for (i,f) in [5,13,22,10,16,6,20,12,8].iter().enumerate() {
-                            ui.cv.fill(R::new(q.x+i as i32*8,q.bottom()-f,5,*f),ink);
-                        },
                         "dot" => { for i in 0..7 {for j in 0..4 {
                             if (i+j)%3!=0{ui.cv.fill(R::new(q.x+i*8,q.y+j*7,4,4),ink);}
                         }} }
@@ -929,8 +925,8 @@ mod presentation_tests {
     #[test]
     fn all_original_controls_are_present_without_exposing_their_choices_on_open() {
         for kind in KINDS {
-            for st in ["plain","stack","matrix","monoblock","tonal"] {
-                for look in ["eq","card","dot","cover","poster"] {
+            for st in ["plain","stack","matrix","monoblock","serif"] {
+                for look in ["card","dot","cover","poster"] {
                     for has_plate in [false,true] {
                         let mut w=Widget::new(1,kind.0); w.style=st.into(); w.look=look.into();w.frame=has_plate;w.tile_clock.show_seconds=true;
                         let before:BTreeSet<_>=rows(&w,true).iter().flat_map(actions).collect();
@@ -1069,7 +1065,7 @@ mod presentation_tests {
         }
         let mut cfg=crate::config::Settings::default();cfg.accent="#7588ef".into();cfg.lang="ru".into();
         let mut clock=Widget::new(21,"wallclock");clock.style="monoblock".into();clock.color="wall".into();
-        let mut player=Widget::new(22,"media");player.look="card".into();player.frame=true;player.label=true;player.pixel_art=true;
+        let mut player=Widget::new(22,"media");player.look="card".into();player.frame=true;player.label=true;
         cfg.widgets=vec![clock.clone(),player.clone()];let mut st=State::new(cfg,crate::wm::Wm::default());
         let mut fonts=crate::font::Fonts::with("sans-serif");let mut icons=crate::icons::Icons::new("");
         for lang in ["ru","en"] {

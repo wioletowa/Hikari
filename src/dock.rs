@@ -1,5 +1,5 @@
 // Док: закреплённые программы и открытые окна на краю экрана (снизу, сверху, слева, справа).
-// Значки программ из темы, под ними — пиксельные огоньки окон; наведение — значки под курсором
+// Значки программ из темы, под ними — огоньки окон; наведение — значки под курсором
 // плавно крупнеют волной cos², ряд раздвигается (как в macOS), запуск — прыжки до окна. Скрытие: никогда (занимает
 // место), всегда (выезжает у края), умно (виден на пустом столе, иначе — у края).
 // ЛКМ — открыть или переключиться (ещё раз — свернуть, несколько окон — по кругу),
@@ -807,7 +807,6 @@ pub fn draw(
         &ui.t,
         &st.set,
         p,
-        &st.set.dock_shape,
         st.set.dock_radius,
         None,
     );
@@ -905,48 +904,19 @@ pub fn draw(
         match tile {
             Tile::Gap(..) => {}
             Tile::Launcher => {
-                let q = (isz / 2 - 3).max(4);
-                for n in 0..4 {
-                    let col = if n == 0 || hov { t.red } else { t.dim };
-                    ui.cv.pxbox(
-                        R::new(
-                            ic.x + 2 + (n % 2) * (q + 4),
-                            ic.y + 2 + (n / 2) * (q + 4),
-                            q,
-                            q,
-                        ),
-                        &BoxStyle::new(col, crate::theme::CLEAR),
-                    );
-                }
+                own_tile(ui, icf, isz_f, "grid", hov);
                 if hov {
                     tip = Some((i, ic, crate::i18n::tr("программы").to_string()));
                 }
             }
             Tile::Trash => {
-                let full = st.trash_full;
-                let kk = (isz / 7).max(2);
-                let ti = R::new(
-                    ic.x + (isz - 7 * kk) / 2,
-                    ic.y + (isz - 7 * kk) / 2,
-                    7 * kk,
-                    7 * kk,
-                );
-                ui.cv.icon(
-                    "trash",
-                    ti.x,
-                    ti.y,
-                    kk,
-                    if hov {
-                        t.ember
-                    } else if full {
-                        t.red
-                    } else {
-                        t.text_dim
-                    },
-                );
-                if full {
-                    ui.cv
-                        .fill(R::new(ti.right() - kk, ti.y - kk, kk * 2, kk * 2), t.ember);
+                own_tile(ui, icf, isz_f, "trash", hov);
+                if st.trash_full {
+                    // в корзине что-то есть: точка у края кружка, отделённая от него полоской фона
+                    let d = (isz_f * 0.24).max(7.0);
+                    let (x, y) = (icf.0 + isz_f - d * 1.05, icf.1 + d * 0.05);
+                    ui.cv.smooth_dot(x - 2.0, y - 2.0, d + 4.0, t.bg.alpha(1.0));
+                    ui.cv.smooth_dot(x, y, d, t.red);
                 }
                 if hov {
                     tip = Some((i, ic, crate::i18n::tr("корзина").to_string()));
@@ -1128,13 +1098,21 @@ fn drag_box(st: &State) -> i32 {
 }
 
 /// фон панели по настройкам: стекло темы / сплошной / без фона, прозрачность, размытие под ней,
-/// углы (пиксельная фаска, ступени или гладкое скругление), рамка и тень
+/// свои плитки дока — лаунчер и корзина: кружок размером со значок программы, рисунок посередине
+fn own_tile(ui: &mut Ui, at: (f32, f32), side: f32, icon: &str, hot: bool) {
+    let t = ui.t;
+    ui.cv.smooth_dot(at.0, at.1, side, if hot { t.red } else { t.surface_hi.alpha(1.0) });
+    let size = (side * 0.54).round() as i32;
+    let mid = |v: f32| (v + (side - size as f32) / 2.0).round() as i32;
+    ui.cv.icon_px(icon, mid(at.0), mid(at.1), size, if hot { t.on_accent } else { t.text_hi });
+}
+
+/// подложка дока: заливка, скругление, рамка и тень
 pub(crate) fn panel_bg(
     cv: &mut Canvas,
     t: &Theme,
     s: &Settings,
     p: R,
-    shape: &str,
     radius: i32,
     guide: Option<C>,
 ) {
@@ -1154,59 +1132,30 @@ pub(crate) fn panel_bg(
     // Размытие за прямоугольными полями круглого дока просвечивало обоями поверх окон.
     let blur = s.dock_blur && s.blur_on() && fill.a() > 0 && fill.a() < 255;
     let before = cv.blur.len();
-    match shape {
-        "round" => {
-            if blur {
-                cv.blur_rounded(p, rad);
-            }
-            if s.dock_shadow {
-                // мягкая тень: несколько всё более широких полупрозрачных слоёв ниже панели
-                for k in 1..=4 {
-                    let sh = R::new(p.x - k + 2, p.y + k + 1, p.w + 2 * k - 4, p.h);
-                    cv.smooth_rect(
-                        sh,
-                        (rad + k) as f32,
-                        crate::gfx::C(0x000000).alpha(0.05),
-                        crate::theme::CLEAR,
-                        0.0,
-                    );
-                }
-            }
+    if blur {
+        cv.blur_rounded(p, rad);
+    }
+    if s.dock_shadow {
+        // мягкая тень: несколько всё более широких полупрозрачных слоёв ниже панели
+        for k in 1..=4 {
+            let sh = R::new(p.x - k + 2, p.y + k + 1, p.w + 2 * k - 4, p.h);
             cv.smooth_rect(
-                p,
-                rad as f32,
-                fill,
-                line,
-                if line.a() > 0 { 1.0 } else { 0.0 },
+                sh,
+                (rad + k) as f32,
+                crate::gfx::C(0x000000).alpha(0.05),
+                crate::theme::CLEAR,
+                0.0,
             );
         }
-        "steps" => {
-            let cell = 2;
-            let b = crate::gfx::RoundBox {
-                cell,
-                rad: (rad / cell).clamp(1, 8),
-                corners: [true; 4],
-                fill,
-                outline: line,
-                shadow: if s.dock_shadow { 4 } else { 0 },
-            };
-            if blur && b.shadow == 0 {
-                cv.blur_rounded(p, crate::gfx::auto_radius(p, 0));
-            }
-            cv.round_box(p, &b);
-        }
-        _ => {
-            let mut b = BoxStyle::new(fill, line);
-            if blur && !s.dock_shadow {
-                cv.blur_rounded(p, crate::gfx::auto_radius(p, 0));
-            }
-            if s.dock_shadow {
-                b = b.shadow(4);
-            }
-            cv.pxbox(p, &b);
-        }
     }
-    // pxbox и round_box автоматически добавляют регион под полупрозрачной панелью с тенью.
+    cv.smooth_rect(
+        p,
+        rad as f32,
+        fill,
+        line,
+        if line.a() > 0 { 1.0 } else { 0.0 },
+    );
+    // холст сам добавляет регион под полупрозрачной панелью с тенью.
     if !blur {
         cv.blur.truncate(before);
     }

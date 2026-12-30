@@ -63,7 +63,7 @@ pub fn draw_tip(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let fr = R::new(0, 0, w - 4, h - 4);
     ui.cv
         .pxbox(fr, &BoxStyle::new(t.glass_panel(), RED).shadow(4));
-    ui.cv.fill(R::new(10, 13, 6, 6), RED);
+    ui.cv.smooth_dot(9.0, 12.0, 8.0, RED);
     ui.text_in(PX, R::new(22, 6, fr.w - 30, 20), title(kind), t.text);
     let list = users(st, kind).join(", ");
     ui.cv

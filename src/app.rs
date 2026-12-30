@@ -269,8 +269,7 @@ pub enum Msg {
     /// большой просмотр обоев: чей, картинка и её настоящий размер
     WallBig(Instant, Option<(crate::gfx::Img, String)>),
     WhApplied(Result<std::path::PathBuf, String>),
-    /// обложка: пикселизованная и гладкая (для плашки в обзоре)
-    /// обложка: пиксельная, гладкая маленькая (обзор), гладкая крупная (виджет)
+    /// обложка: крупная, маленькая (мелкие виджеты плеера), крупная для виджета
     Art(String, Option<(crate::gfx::Img, crate::gfx::Img, crate::gfx::Img)>),
     /// свои шаблоны программ (tmpltab.rs): заметка (Ok("") — ничего не выбрали) и нужна ли
     /// перекраска — после включения или удаления, но не после добавления
@@ -1229,7 +1228,7 @@ pub fn run() {
     // исходники — из прежней темы, если системная уже наша (иначе стиль лёг бы дважды)
     let iset = crate::icontheme::source_theme(&set.icon_theme_prev);
     let mut icons = Icons::new(&iset);
-    icons.set_style(
+    icons.set_ramp(
         Theme::new(
             set.accent_rgb(),
             set.tint,
@@ -1239,8 +1238,6 @@ pub fn run() {
             set.light,
         )
         .icon_ramp(),
-        false,
-        false,
     );
     icons.set_look(&set.icon_style, set.accent_rgb(), set.light);
     let set_font = set.font_shell.clone();

@@ -73,6 +73,8 @@ const TILE: u32 = 1;
 const GROW: u32 = 2;
 const ALPHA: u32 = 3;
 const HANDLES: u32 = 4;
+/// подложка часов за объектом
+const BEHIND: u32 = 20;
 /// по одной на экран
 const GLOW: u64 = key(5, 0);
 const TARGET: u64 = key(6, 0);
@@ -436,6 +438,13 @@ fn whole([x, y, w, h]: [f32; 4]) -> R {
     R::new(x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32)
 }
 
+/// насколько видны в редакторе часы, ушедшие под картинку
+const DEEP: f32 = 0.45;
+
+fn under(st: &State, id: u32) -> bool {
+    st.set.widgets.iter().any(|w| w.id == id && w.kind == "wallclock")
+}
+
 /// Виджеты на столе редактора снизу вверх: номер, рамка, показан ли
 fn stack(st: &State, out: &str) -> Vec<(u32, R, bool)> {
     let mut all: Vec<_> = st
@@ -534,7 +543,12 @@ fn way(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), closin
             for (id, r, on) in stack(st, out) {
                 let Some(img) = sc.raws.get(&id) else { continue };
                 // спрятанного на обычном столе нет: он проступает вместе с редактором
-                stage::paint(own, img, quad(r), 4.0, 1.0, if on { 1.0 } else { 0.35 });
+                let deep = under(st, id);
+                let a = if on { 1.0 } else { 0.35 };
+                if deep {
+                    stage::behind(own, r, a, s.k);
+                }
+                stage::paint(own, img, quad(r), 4.0, 1.0, if deep { a * DEEP } else { a });
                 if !on {
                     let ink = own.t.text_hi;
                     crate::ctlpanel::icon_mid(own, r, "eye_off", (24.0 / s.k) as i32, ink);
@@ -629,7 +643,7 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
         let a = m.one(ui, st, key(ALPHA, id), 1.0, 0.0, CALM);
         if a <= 0.01 {
             sc.faces.borrow_mut().remove(&id);
-            [TILE, GROW, ALPHA, HANDLES].iter().for_each(|p| m.forget(key(*p, id)));
+            [TILE, GROW, ALPHA, HANDLES, BEHIND].iter().for_each(|p| m.forget(key(*p, id)));
         } else {
             fading.push((img, at, grow, a));
         }
@@ -659,7 +673,13 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
         if lift > 0.02 {
             stage::shade(ui, at, grow, lift);
         }
-        stage::paint(ui, img, at, edge, grow, a);
+        // часы за объектом: темнее и на подложке, чтобы было видно, что они ушли под картинку
+        let back = shown(under(st, id));
+        let deep = m.one(ui, st, key(BEHIND, id), back, back, QUICK);
+        if deep > 0.01 {
+            stage::behind(ui, whole(at), deep * a, 1.0);
+        }
+        stage::paint(ui, img, at, edge, grow, a * (1.0 - (1.0 - DEEP) * deep));
         sc.faces.borrow_mut().insert(id, img.clone());
         let r = whole(at);
         ui.zone(r, Act::WDrag(id), Cur::Grab);
@@ -826,7 +846,7 @@ mod tests {
             ("clock", "stack", 0, 0, 2, 2, None), ("cal", "", 2, 0, 1, 1, None), ("graph", "bars", 0, 3, 2, 1, None),
             ("viz", "wave", 5, 3, 4, 1, None), ("folder", "", 3, 3, 1, 1, None), ("folder", "ring", 4, 3, 1, 1, None),
             ("folder", "", 4, 1, 1, 1, Some(0)), ("folder", "cover", 4, 1, 1, 1, Some(1)), ("folder", "", 4, 1, 1, 1, Some(2)),
-            ("media", "bars", 7, 0, 3, 1, None),
+            ("media", "bars", 7, 0, 3, 1, None), ("wallclock", "serif", 7, 1, 2, 1, None),
         ].into_iter().enumerate() {
             let id = i as u32 + 1;
             let mut w = Widget::new(id, kind);

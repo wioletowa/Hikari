@@ -7,16 +7,13 @@ use crate::ui::Ui;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// У прямых углов уже есть представление в конфиге: гладкая форма с радиусом 0.
-pub(crate) fn corner(key: &'static str, radius: i32) -> (&'static str, i32) {
+/// готовые скругления угла дока плитками в настройках
+pub(crate) fn corner(key: &str) -> i32 {
     match key {
-        "straight" => ("round", 0),
-        // плитки нового окна: гладкие углы готовых размеров
-        "soft" => ("round", 6),
-        "smooth" => ("round", 12),
-        "capsule" => ("round", 24),
-        "round" | "steps" if radius == 0 => (key, 8),
-        _ => (key, radius),
+        "straight" => 0,
+        "soft" => 6,
+        "capsule" => 24,
+        _ => 12,
     }
 }
 
@@ -85,7 +82,7 @@ fn paint(ui: &mut Ui, st: &State, frame: R, bg: Option<&Backdrop>) {
         long,
         size + 2 * pad + 5,
     );
-    crate::dock::panel_bg(&mut layer, &t, s, p, &s.dock_shape, s.dock_radius, None);
+    crate::dock::panel_bg(&mut layer, &t, s, p, s.dock_radius, None);
     let fallback = ["utilities-terminal", "web-browser", "system-file-manager"];
     for i in 0..count {
         let name = st
@@ -244,12 +241,7 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
         }
         // правый нижний угол панели, крупно
         "dock_shape" => {
-            let (_, rad) = corner(match v {
-                "straight" => "straight",
-                "soft" => "soft",
-                "capsule" => "capsule",
-                _ => "smooth",
-            }, 0);
+            let rad = corner(v);
             let q = R::new(r.x - 60, r.y - 60, r.w * 2 / 3 + 60, r.h * 2 / 3 + 60);
             blob(ui, q, rad, ink.fade(0.8));
             blob(ui, R::new(q.x, q.y, q.w - 2, q.h - 2), (rad - 2).max(0), t.bg.alpha(1.0));
@@ -309,18 +301,4 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
     }
     ui.cv.pop_clip();
     ui.cv.unsnap_corners(&under, r, 16);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::corner;
-
-    #[test]
-    fn corner_tiles_use_compatible_settings() {
-        assert_eq!(corner("straight", 18), ("round", 0));
-        assert_eq!(corner("round", 0), ("round", 8));
-        assert_eq!(corner("steps", 0), ("steps", 8));
-        assert_eq!(corner("steps", 20), ("steps", 20));
-        assert_eq!(corner("pixel", 15), ("pixel", 15));
-    }
 }

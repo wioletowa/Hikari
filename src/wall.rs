@@ -1,4 +1,4 @@
-// Обои: своя картинка или пиксельные из палитры (generate: свечение акцента дизерингом). Своя
+// Обои: своя картинка или из палитры (generate: свечение акцента дизерингом). Своя
 // готовится в нити — декод, обрезка или вписывание под экран, клетки, окраска в палитру,
 // затемнение — и приходит в Msg::Wall уже готовой: экран рисует её без пересчёта. Здесь же
 // вкладка «обои».
@@ -60,7 +60,7 @@ pub fn parse_wall_set(txt: &str) -> Option<WallSet> {
     Some(s)
 }
 
-/// Без пути — вернуть общие обои, --palette — свои пиксельные.
+/// Без пути — вернуть общие обои, --palette — свои из палитры.
 pub fn parse_wall_output(txt: &str) -> Option<(String, Option<String>)> {
     let txt = txt.trim();
     let (out, path) = txt.split_once(char::is_whitespace).unwrap_or((txt, ""));
@@ -122,11 +122,6 @@ pub const TONES: &[(&str, &str)] = &[
 ];
 const BAYER4: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
-/// размер клетки в пикселях экрана для wallPixel 1..8
-pub fn cell(p: i32) -> u32 {
-    [1, 2, 3, 4, 6, 8, 12, 16][(p.clamp(1, 8) - 1) as usize]
-}
-
 /// картинки, которые шелл декодирует сам: обои, выбор обоев
 pub const IMAGES: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -146,7 +141,7 @@ pub fn cover_rect(sw: u32, sh: u32, tw: u32, th: u32) -> (u32, u32, u32, u32) {
     ((sw - cw.min(sw)) / 2, (sh - ch.min(sh)) / 2, cw, ch)
 }
 
-/// своя картинка (с раскрытым ~) или None — пиксельные из палитры
+/// своя картинка (с раскрытым ~) или None — из палитры
 pub fn own(s: &Settings) -> Option<PathBuf> {
     let p = s.wallpaper.trim();
     if p.is_empty() {
@@ -155,7 +150,7 @@ pub fn own(s: &Settings) -> Option<PathBuf> {
     Some(hikari_px::paths::expand(p))
 }
 
-/// что рисовать: своя картинка или None — пиксельные из палитры
+/// что рисовать: своя картинка или None — из палитры
 pub fn source(st: &State) -> Option<PathBuf> {
     source_on(&st.set, &st.wall_main_out)
 }
@@ -190,20 +185,19 @@ pub struct Job {
     own: bool,
     w: u32,
     h: u32,
-    cell: u32,
     fit: bool,
     tone: String,
     dim: f32,
     accent: bool,
     /// тона палитры от фона к тексту
     ramp: [u32; 6],
-    /// точки сетки пиксельных обоев и светлая ли тема
+    /// точки сетки обоев из палитры и светлая ли тема
     border: u32,
     light: bool,
 }
 
 impl Job {
-    /// src — картинка (wall::source) или None: пиксельные из палитры
+    /// src — картинка (wall::source) или None: из палитры
     pub fn new(s: &Settings, t: &Theme, w: i32, h: i32, src: Option<PathBuf>) -> Job {
         let own = src;
         Job {
@@ -211,7 +205,6 @@ impl Job {
             path: own.unwrap_or_default(),
             w: w.max(1) as u32,
             h: h.max(1) as u32,
-            cell: cell(s.wall_pixel),
             fit: s.wall_fit == "fit",
             tone: s.wall_tone.clone(),
             dim: s.wall_dim.clamp(0.0, 0.8),
@@ -237,12 +230,11 @@ impl Job {
         };
         // и «палитра из обоев»: включили её на той же картинке — акцент надо вычислить заново
         format!(
-            "{:?}|{m:?}|{}|{}x{}|{}|{}|{}|{}|{}|{theme}",
+            "{:?}|{m:?}|{}|{}x{}|{}|{}|{}|{}|{theme}",
             self.path,
             self.own,
             self.w,
             self.h,
-            self.cell,
             self.fit,
             self.tone,
             self.dim,
@@ -316,7 +308,7 @@ fn prepare_from(
         return None;
     }
     let (sw, sh) = src.dimensions();
-    let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
+    let (tw, th) = (j.w, j.h);
     let filt = image::imageops::FilterType::Triangle;
     let mut out = if j.fit {
         let k = (tw as f32 / sw as f32).min(th as f32 / sh as f32);
@@ -1575,7 +1567,6 @@ mod tests {
         std::os::unix::fs::symlink(&b, &alias).unwrap();
 
         let settings = Settings {
-            wall_pixel: 1,
             wall_fit: "fill".into(),
             wall_tone: String::new(),
             wall_dim: 0.0,

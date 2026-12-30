@@ -828,7 +828,7 @@ fn menu_item(v: &Value, svc: &str, mpath: &str) -> Option<MItem> {
     })
 }
 
-/// ПКМ по значку: dbusmenu → пиксельное меню
+/// ПКМ по значку: dbusmenu → наше меню
 pub fn tray_menu(service: &str, bus: &str, menu: &str, tx: Sender<Msg>) {
     let (svc, bus, menu) = (service.to_string(), bus.to_string(), menu.to_string());
     std::thread::spawn(move || {

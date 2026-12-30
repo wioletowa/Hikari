@@ -1,4 +1,4 @@
-// Снегопад на столе: пиксельные снежинки в три слоя глубины (дальние мельче, тусклее и медленнее),
+// Снегопад на столе: круглые снежинки в три слоя глубины (дальние мельче, тусклее и медленнее),
 // ветер порывами, сугроб у нижнего края и шапки на виджетах с подложкой и значках стола; курсор
 // расталкивает снег, резкое движение мыши закручивает его следом, а проведённый по сугробу или
 // шапке курсор раскидывает снег. Сугроб и шапки невысокие и понемногу тают.
@@ -10,8 +10,8 @@
 // микросекунд, а не перерисовку экрана. Кадры — своим таймером (15 / 30 / 60 / частота монитора);
 // стол закрыт окнами или окном на весь экран, экран заперт — снег замирает и не считается.
 //
-// Вид — скин (SKINS): пока пиксельный снег, дальше — узорные снежинки, дождь, листопад, по погоде.
-// Настройки — во вкладке «стол».
+// Вид — снег, дождь, гроза, листья, сакура, по сезону или по погоде (MODES). Всё рисуется гладко:
+// снежинка — кружок, струя — тающая черта, лист — лист. Настройки — во вкладке «стол».
 
 use crate::app::{App, SKind};
 use crate::fxset::View;
@@ -137,7 +137,6 @@ const LEAVES: [u32; 5] = [0xd9822b, 0xc0392b, 0xe5b437, 0x9c5a2b, 0xb5651d];
 const PETALS: [u32; 3] = [0xf7c6d9, 0xf4a7c1, 0xffe0ec];
 /// сколько листьев лежит одновременно
 const REST_MAX: usize = 160;
-pub const SKINS: &[(&str, &str)] = &[("pixel", "пиксельный снег")];
 pub const FPS: &[(&str, &str)] = &[
     ("15", "15 кадров"),
     ("30", "30 кадров"),
@@ -1657,6 +1656,69 @@ fn blend(px: &mut [u32], pw: i32, r: R, c: u32) {
     }
 }
 
+/// цвет c поверх точки, видимый на долю k
+fn over(px: &mut u32, c: C, k: f32) {
+    let v = c.alpha((c.0 >> 24) as f32 / 255.0 * k).premul();
+    let (a, d) = (255 - (v >> 24), *px);
+    let mix = |s: u32| (((d >> s) & 255) * a / 255 + ((v >> s) & 255)).min(255) << s;
+    *px = mix(24) | mix(16) | mix(8) | mix(0);
+}
+
+/// Гладкая фигура в рамке (x0, y0)–(x1, y1): cover — какая доля точки закрыта. Возвращает занятое место
+fn shape(px: &mut [u32], (pw, ph): (i32, i32), at: [f32; 4], c: C, cover: impl Fn(f32, f32) -> f32) -> Option<R> {
+    let (x0, y0) = ((at[0].floor() as i32 - 1).max(0), (at[1].floor() as i32 - 1).max(0));
+    let (x1, y1) = ((at[2].ceil() as i32 + 1).min(pw), (at[3].ceil() as i32 + 1).min(ph));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = cover(x as f32 + 0.5, y as f32 + 0.5).min(1.0);
+            if k > 0.01 {
+                over(&mut px[(y * pw + x) as usize], c, k);
+            }
+        }
+    }
+    Some(R::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+/// круглая снежинка: середина (x, y), радиус r
+fn dot(px: &mut [u32], size: (i32, i32), (x, y): (f32, f32), r: f32, c: C) -> Option<R> {
+    shape(px, size, [x - r, y - r, x + r, y + r], c, |a, b| r + 0.5 - (a - x).hypot(b - y))
+}
+
+/// струя дождя: тонкая черта от головы a к хвосту b, к хвосту тает
+fn streak(px: &mut [u32], size: (i32, i32), a: (f32, f32), b: (f32, f32), r: f32, c: C) -> Option<R> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let full = (dx * dx + dy * dy).max(0.01);
+    let at = [a.0.min(b.0) - r, a.1.min(b.1) - r, a.0.max(b.0) + r, a.1.max(b.1) + r];
+    shape(px, size, at, c, |x, y| {
+        let k = (((x - a.0) * dx + (y - a.1) * dy) / full).clamp(0.0, 1.0);
+        (r + 0.5 - (x - a.0 - dx * k).hypot(y - a.1 - dy * k)).min(1.0) * (1.0 - 0.85 * k)
+    })
+}
+
+/// Лист или лепесток: половина длины и ширины, поворот; vein — цвет жилки
+fn leaf(px: &mut [u32], size: (i32, i32), (x, y): (f32, f32), (l, w): (f32, f32), turn: f32, c: C, vein: Option<C>) -> Option<R> {
+    let (sin, cos) = turn.sin_cos();
+    let own = |a: f32, b: f32| ((a - x) * cos + (b - y) * sin, (b - y) * cos - (a - x) * sin);
+    let at = [x - l, y - l, x + l, y + l];
+    let got = shape(px, size, at, c, |a, b| {
+        let (u, v) = own(a, b);
+        let k = u / l;
+        // шире к одному краю, к другому острый
+        let half = w * (1.0 - k * k).max(0.0) * (1.0 + 0.35 * k);
+        (half + 0.5 - v.abs()).min(l + 0.5 - u.abs())
+    });
+    if let Some(vein) = vein.filter(|_| l >= 3.0 && w >= 1.5) {
+        shape(px, size, at, vein, |a, b| {
+            let (u, v) = own(a, b);
+            (0.9 - v.abs()).min(l * 0.7 - u.abs())
+        });
+    }
+    got
+}
+
 /// нарисовать снег монитора в буфер (физические пиксели); painted — где что-то легло
 #[allow(clippy::too_many_arguments)]
 fn render(
@@ -1701,70 +1763,43 @@ fn render(
             }
         }
     }
-    let unit = (scale.round() as i32).max(1);
+    let size = (pw, ph);
+    let at = |x: f32, y: f32| (x * scale, y * scale);
     // дальние — первыми: ближние ложатся поверх
     for l in 0..3u8 {
         let li = l as usize;
         match f.kind {
             Kind::Snow => {
-                let lc = base.alpha(ALPHA[li]).premul();
-                let sz = ((SIZE[li] * p.size * scale).round() as i32).max(1);
+                let lc = base.alpha(ALPHA[li]);
                 let half = SIZE[li] * p.size / 2.0;
                 for fl in f.flakes.iter().filter(|fl| fl.layer == l) {
                     // за объектом обоев: снежинка летит дальше, но её не видно
                     if p.behind && f.hidden(fl.x + half, fl.y + half) > l {
                         continue;
                     }
-                    if let Some(r) = clip(R::new(sc(fl.x), sc(fl.y), sz, sz)) {
-                        fill(px, pw, ph, r, lc);
-                        painted.push(r);
-                    }
+                    // круг чуть больше клетки, в которой снежинка считается: иначе снег редеет
+                    painted.extend(dot(px, size, at(fl.x + half, fl.y + half), (half * 1.15 * scale).max(0.6), lc));
                 }
             }
             Kind::Rain => {
-                // струйка по наклону: точки снизу вверх, каждая сдвинута на наклон
-                let lc = custom_color(st)
-                    .unwrap_or(C::hex(0xb4c6e0))
-                    .alpha(RAIN_ALPHA[li])
-                    .premul();
-                let len = ((RAIN_LEN[li] as f32 * p.size).round() as i32).max(2);
+                let lc = custom_color(st).unwrap_or(C::hex(0xb4c6e0)).alpha(RAIN_ALPHA[li]);
+                let len = (RAIN_LEN[li] as f32 * p.size).max(2.0);
                 for fl in f.flakes.iter().filter(|fl| fl.layer == l) {
                     if p.behind && f.hidden(fl.x, fl.y) > l {
                         continue;
                     }
-                    let (mut x0, mut x1) = (i32::MAX, i32::MIN);
-                    for k in 0..len {
-                        let (x, y) = (fl.x - fl.slant * k as f32, fl.y - k as f32);
-                        if let Some(r) = clip(R::new(sc(x), sc(y), unit, unit)) {
-                            fill(px, pw, ph, r, lc);
-                            x0 = x0.min(r.x);
-                            x1 = x1.max(r.right());
-                        }
-                    }
-                    if x0 < x1 {
-                        if let Some(r) =
-                            clip(R::new(x0, sc(fl.y - len as f32), x1 - x0, (len + 1) * unit))
-                        {
-                            painted.push(r);
-                        }
-                    }
+                    let tail = at(fl.x - fl.slant * len, fl.y - len);
+                    painted.extend(streak(px, size, at(fl.x, fl.y), tail, 0.45 * scale, lc));
                 }
             }
             Kind::Leaves | Kind::Sakura => {
-                let pal: &[u32] = if f.kind == Kind::Leaves {
-                    &LEAVES
-                } else {
-                    &PETALS
-                };
+                let leaves = f.kind == Kind::Leaves;
+                let pal: &[u32] = if leaves { &LEAVES } else { &PETALS };
                 for fl in f.flakes.iter().filter(|fl| fl.layer == l) {
                     let half = LEAF_SIZE[li] * p.size / 2.0;
                     if p.behind && f.hidden(fl.x + half, fl.y + half) > l {
                         continue;
                     }
-                    // вертится: ширина ходит от полной до полоски
-                    let sz = ((LEAF_SIZE[li] * p.size * scale).round() as i32).max(1);
-                    let wv =
-                        ((sz as f32 * (fl.ph * 1.7).cos().abs()).round() as i32).max(unit.min(sz));
                     // свой цвет — оттенками вокруг него, а не палитрой вида
                     let col = match custom_color(st) {
                         Some(c) => c.lerp(
@@ -1773,28 +1808,12 @@ fn render(
                         ),
                         None => C::hex(pal[fl.col as usize % pal.len()]),
                     };
-                    let c = col.alpha(LEAF_ALPHA[li]).premul();
-                    let x = sc(fl.x) + (sz - wv) / 2;
-                    // лист шире, чем высок: тело и посередине светлее (жилка, блик лепестка)
-                    let hh = (sz * 2 / 3).max(1);
-                    if let Some(r) = clip(R::new(x, sc(fl.y), wv, hh)) {
-                        fill(px, pw, ph, r, c);
-                        painted.push(r);
-                        if wv >= 3 * unit && hh >= 2 * unit {
-                            let mid = col
-                                .lerp(C::hex(0xffffff), 0.35)
-                                .alpha(LEAF_ALPHA[li])
-                                .premul();
-                            if let Some(q) = clip(R::new(
-                                x + wv / 3,
-                                sc(fl.y) + hh / 3,
-                                (wv / 3).max(unit),
-                                unit,
-                            )) {
-                                fill(px, pw, ph, q, mid);
-                            }
-                        }
-                    }
+                    let vein = leaves.then(|| col.lerp(C::hex(0xffffff), 0.35).alpha(LEAF_ALPHA[li] * 0.7));
+                    // вертится: ширина ходит от полной до полоски, сам лист покачивается
+                    let long = half * 1.3 * scale;
+                    let wide = long * if leaves { 0.5 } else { 0.62 } * (0.25 + 0.75 * (fl.ph * 1.7).cos().abs());
+                    let turn = fl.col as f32 * 1.3 + fl.ph.sin() * 0.9;
+                    painted.extend(leaf(px, size, at(fl.x + half, fl.y + half), (long, wide), turn, col.alpha(LEAF_ALPHA[li]), vein));
                 }
             }
         }
@@ -1802,70 +1821,75 @@ fn render(
     // лёгшие листья: последние секунды тают
     for r in &f.rest {
         let a = ((p.lie - r.age) / 5.0).clamp(0.0, 1.0);
-        let sz = ((r.size * scale).round() as i32).max(1);
-        if let Some(q) = clip(R::new(sc(r.x), sc(r.y), sz, (sz * 2 / 3).max(1))) {
-            fill(px, pw, ph, q, C::hex(r.col).alpha(a).premul());
-            painted.push(q);
-        }
+        let half = r.size / 2.0;
+        let long = half * 1.3 * scale;
+        // лежат почти плашмя, каждый по-своему
+        let turn = (r.x * 0.37).sin() * 0.5;
+        painted.extend(leaf(px, size, at(r.x + half, r.y + half * 0.67), (long, long * 0.45), turn, C::hex(r.col).alpha(a), None));
     }
     // капли на боку объекта и брызги
-    let drop = C::hex(0xdfe9f7).alpha(0.85).premul();
+    let drop = C::hex(0xdfe9f7).alpha(0.85);
     for r in &f.runners {
-        if let Some(q) = clip(R::new(sc(r.x), sc(r.y), unit, unit * 2)) {
-            fill(px, pw, ph, q, drop);
-            painted.push(q);
-        }
+        painted.extend(streak(px, size, at(r.x + 0.5, r.y + 1.5), at(r.x + 0.5, r.y - 1.0), 0.6 * scale, drop));
     }
     for sp in &f.sparks {
         let a = (1.0 - sp.age / 0.28).clamp(0.0, 1.0) * 0.8;
-        if let Some(q) = clip(R::new(sc(sp.x), sc(sp.y), unit, unit)) {
-            fill(px, pw, ph, q, C::hex(0xc8d6ea).alpha(a).premul());
-            painted.push(q);
-        }
+        painted.extend(dot(px, size, at(sp.x + 0.5, sp.y + 0.5), 0.6 * scale, C::hex(0xc8d6ea).alpha(a)));
     }
     // сугроб и шапки: тело чуть темнее, верхний ряд — ярким
     // лужи — полупрозрачная вода с бликом поверху; сугроб — тело чуть темнее, верх ярким
     let (body, top) = if f.kind == Kind::Rain {
         let w = custom_color(st).unwrap_or(C::hex(0x8fa8c8));
         (
-            w.alpha(0.35).premul(),
-            w.lerp(C::hex(0xffffff), 0.4).alpha(0.7).premul(),
+            w.alpha(0.35),
+            w.lerp(C::hex(0xffffff), 0.4).alpha(0.7),
         )
     } else {
         (
-            base.lerp(C::hex(0x8090a8), 0.18).alpha(0.94).premul(),
-            base.premul(),
+            base.lerp(C::hex(0x8090a8), 0.18).alpha(0.94),
+            base,
         )
     };
-    let row = (scale.round() as i32).max(1);
     let mut heap = |cols: &[f32], gnd: &[f32], x0: f32, cw: i32| {
+        let n = cols.len() as i32;
         let (mut hi, mut lo) = (f32::MAX, f32::MIN);
         for (v, g) in cols.iter().zip(gnd) {
-            if v.round() >= 1.0 {
-                hi = hi.min(g - v.round());
+            if *v > 0.3 {
+                hi = hi.min(g - v);
                 lo = lo.max(*g);
             }
         }
         if hi == f32::MAX {
             return;
         }
-        for (i, v) in cols.iter().enumerate() {
-            let hgt = v.round();
-            if hgt < 1.0 {
+        let (xa, xb) = ((x0 * scale).floor() as i32, ((x0 + (n * cw) as f32) * scale).ceil() as i32);
+        for x in xa.max(0)..xb.min(pw) {
+            // высота плавно переходит от столбика к столбику
+            let u = ((x as f32 + 0.5) / scale - x0) / cw as f32 - 0.5;
+            let i = (u.floor() as i32).clamp(0, n - 1) as usize;
+            let k = (u - i as f32).clamp(0.0, 1.0);
+            let j = (i + 1).min(n as usize - 1);
+            let near = if k < 0.5 { i } else { j };
+            // у края опоры соседний столбик стоит на другой высоте: с ним не смешивать
+            let same = (gnd[i] - gnd[j]).abs() < 3.0;
+            let (hgt, foot) = if same {
+                (cols[i] + (cols[j] - cols[i]) * k, gnd[i] + (gnd[j] - gnd[i]) * k)
+            } else {
+                (cols[near], gnd[near])
+            };
+            if hgt <= 0.3 {
                 continue;
             }
-            let bottom = gnd[i];
-            let xa = ((x0 + (i as i32 * cw) as f32) * scale).round() as i32;
-            let xb = ((x0 + ((i as i32 + 1) * cw) as f32) * scale).round() as i32;
-            let ya = ((bottom - hgt) * scale).round() as i32;
-            let yb = (bottom * scale).round() as i32;
-            fill(px, pw, ph, R::new(xa, ya, xb - xa, yb - ya), body);
-            fill(px, pw, ph, R::new(xa, ya, xb - xa, row), top);
+            let (ya, yb) = ((foot - hgt) * scale, (foot * scale).round() as i32);
+            for y in (ya.floor() as i32).max(0)..yb.min(ph) {
+                let deep = y as f32 + 1.0 - ya;
+                // верхняя кромка сглажена и ярче, дальше — тело
+                let c = if deep < 1.0 + scale { top } else { body };
+                over(&mut px[(y * pw + x) as usize], c, deep.min(1.0));
+            }
         }
-        let xa = (x0 * scale).floor() as i32;
-        let xb = ((x0 + (cols.len() as i32 * cw) as f32) * scale).ceil() as i32;
-        let ya = (hi * scale).floor() as i32;
-        if let Some(r) = clip(R::new(xa, ya, xb - xa, (lo * scale).ceil() as i32 - ya)) {
+        let ya = (hi * scale).floor() as i32 - 1;
+        if let Some(r) = clip(R::new(xa, ya, xb - xa, (lo * scale).ceil() as i32 + 1 - ya)) {
             painted.push(r);
         }
     };
@@ -1899,5 +1923,47 @@ mod coarse_tests {
         let one = coarse([R::new(1910, 1075, 5, 5)].iter(), 1920, 1080);
         assert_eq!(one.len(), 1);
         assert!(one[0].right() <= 1920 && one[0].bottom() <= 1080);
+    }
+}
+
+#[cfg(test)]
+mod looks {
+    use super::*;
+
+    #[test]
+    fn shapes_are_smooth_and_stay_inside() {
+        let size = (240, 80);
+        let mut px = vec![0u32; (size.0 * size.1) as usize];
+        let white = C(0xffffffff);
+        let mut got = vec![];
+        for (i, r) in [0.6, 1.2, 1.8, 3.0].into_iter().enumerate() {
+            got.extend(dot(&mut px, size, (12.0 + 14.0 * i as f32, 20.3), r, white));
+        }
+        for i in 0..5 {
+            let x = 80.0 + 12.0 * i as f32;
+            got.extend(streak(&mut px, size, (x, 34.0), (x - 4.0, 12.0 + i as f32 * 3.0), 0.5, white));
+        }
+        for i in 0..5 {
+            let c = C::hex(LEAVES[i]);
+            got.extend(leaf(&mut px, size, (20.0 + 24.0 * i as f32, 58.0), (9.0, 4.5), i as f32 * 0.7, c, Some(white.alpha(0.4))));
+        }
+        // за краем экрана — ничего и без паники
+        assert!(dot(&mut px, size, (-20.0, 10.0), 3.0, white).is_none());
+        assert!(streak(&mut px, size, (238.0, 2.0), (250.0, -9.0), 0.5, white).is_some());
+        // есть полутона, и всё нарисованное внутри занятого места
+        assert!(px.iter().any(|p| (40..200).contains(&(p >> 24))));
+        for (i, p) in px.iter().enumerate().filter(|(_, p)| **p != 0) {
+            let (x, y) = (i as i32 % size.0, i as i32 / size.0);
+            let near = x > 230 && y < 8;
+            assert!(near || got.iter().any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom()), "{x} {y} {p:x}");
+        }
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let k = 4;
+        image::RgbImage::from_fn(size.0 as u32 * k, size.1 as u32 * k, |x, y| {
+            let p = px[(y / k * size.0 as u32 + x / k) as usize];
+            image::Rgb([16, 8, 0].map(|s| ((p >> s & 255) + 40 * (255 - (p >> 24)) / 255).min(255) as u8))
+        })
+        .save(format!("{dir}/fall-shapes.png"))
+        .unwrap();
     }
 }
