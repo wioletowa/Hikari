@@ -95,4 +95,22 @@ spawn-at-startup "hikari"
 
 Все команды: `hikari help`.
 
+### Nix
+
+```nix
+inputs.hikari.url = "github:wioletowa/Hikari";
+```
+
+Модуль: `hikari.nixosModules.default`, `hikari.homeModules.default` или
+`hikari.hjemModules.default`.
+
+```nix
+programs.hikari = {
+  enable = true;
+  # под sway, Hyprland, umbriel, labwc: hikari.packages.${system}.hikari-sway и т. д.
+  # settings кладутся, только пока файла настроек нет
+  settings.lang = "en";
+};
+```
+
 MIT, шрифты — OFL, цифры Geometric Digits — Public Domain (`fonts/`).

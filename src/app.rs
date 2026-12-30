@@ -1511,7 +1511,7 @@ pub fn run() {
         let exe = app
             .restart_exe
             .take()
-            .unwrap_or_else(hikari_px::paths::self_exe);
+            .unwrap_or_else(crate::update::restart_target);
         let recorded = app.st.record_saved_on_restart.take();
         drop(app);
         let mut cmd = std::process::Command::new(exe);

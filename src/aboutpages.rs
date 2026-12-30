@@ -80,6 +80,10 @@ pub fn update(ui: &mut Ui, st: &State, b: R) {
     let main = s.upd_channel == "main";
     let local = s.upd_channel == "local";
     let dir = if local { upd::local_dir(s) } else { None };
+    if upd::from_nix() {
+        state_card(ui, b, &tr("обновляется через nix"), t.text, vec![]);
+        return;
+    }
 
     // что происходит и что с этим сделать
     let (text, ink, list) = if busy {

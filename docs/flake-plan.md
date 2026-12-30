@@ -3,6 +3,11 @@
 Просьба: «пакет и модуль». Какой модуль нужен, просивший не знает; у шеллов часто есть и NixOS, и
 Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
+## Состояние
+
+Код написан, nix-часть **ни разу не собиралась**: nix на машине разработки не было. `flake.lock` нет.
+Проверки есть только для пакета и модуля NixOS.
+
 ## Файлы
 
 | файл | что в нём |
@@ -45,7 +50,7 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
 Общие опции `programs.hikari`: `enable`, `package`, `settings` (attrset в `settings.json`).
 
-- **NixOS**: пакет в `systemPackages`, `security.pam.services.hikari-lock` для экрана блокировки.
+- **NixOS**: пакет в `systemPackages`.
   По умолчанию сервисы, от которых зависят виджеты (`upower`, `power-profiles-daemon`, bluetooth,
   NetworkManager), не включать.
 - **Home Manager** (`homeModules.default`): `home.packages`, `settings`, по желанию
@@ -64,9 +69,10 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
 ### Блокировка
 
-Шелл пишет свой PAM-файл в папку состояния (`auth required pam_unix.so`). На NixOS должно
-работать через `/run/wrappers/bin/unix_chkpwd`, но это надо проверить **в виртуальной машине** до
-того, как кто-то заблокирует настоящий экран.
+Шелл пишет свой PAM-файл в папку состояния и открывает его через `pam_start_confdir`, так что
+`security.pam.services.hikari-lock` не нужен. `pam_unix` на NixOS должен проверять пароль через
+`/run/wrappers/bin/unix_chkpwd`, но это надо проверить **в виртуальной машине** до того, как кто-то
+заблокирует настоящий экран.
 
 ## 4. Проверка
 

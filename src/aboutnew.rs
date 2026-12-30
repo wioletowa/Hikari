@@ -386,7 +386,9 @@ fn tiles(ui: &mut Ui, st: &State, b: R) -> i32 {
     let dh = dotted(ui, top.x + 22, y, step, "HIKARI", t.text_hi);
     dotted(ui, top.x + 22, y + dh + 10, step, env!("CARGO_PKG_VERSION"), t.text_dim);
     let u = &st.upd;
-    let status = if u.building() {
+    let status = if crate::update::from_nix() {
+        crate::i18n::tr("обновляется через nix").to_string()
+    } else if u.building() {
         crate::i18n::tr("идёт сборка").to_string()
     } else if let Some(v) = &u.avail {
         crate::tf!("есть обновление: {}", "Update available: {}", v)

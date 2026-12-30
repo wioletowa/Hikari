@@ -190,6 +190,23 @@ pub fn threads(level: u8) -> usize {
     }
 }
 
+/// шелл из nix: обновляет его пакетный менеджер, в /nix/store писать нельзя
+pub fn from_nix() -> bool {
+    in_store(&hikari_px::paths::self_exe())
+}
+
+fn in_store(exe: &std::path::Path) -> bool {
+    exe.starts_with("/nix/store")
+}
+
+/// чем перезапускаться: в сборке из nix свой путь — прошлое поколение, новое лежит в PATH
+pub fn restart_target() -> PathBuf {
+    from_nix()
+        .then(|| hikari_px::paths::find_exe("hikari"))
+        .flatten()
+        .unwrap_or_else(hikari_px::paths::self_exe)
+}
+
 fn src_dir() -> PathBuf {
     hikari_px::paths::cache_dir().join("hikari/src")
 }
@@ -369,7 +386,7 @@ fn mmss(d: Duration) -> String {
 
 impl App {
     pub fn upd_check(&mut self) {
-        if self.st.upd.checking() {
+        if from_nix() || self.st.upd.checking() {
             return;
         }
         let main = self.st.set.upd_channel == "main";
@@ -389,7 +406,7 @@ impl App {
 
     /// собрать и поставить: найденное обновление или (rebuild) ту же версию с другим выбором
     pub fn upd_build(&mut self, rebuild: bool) {
-        if self.st.upd.building() {
+        if from_nix() || self.st.upd.building() {
             return;
         }
         // «пересобрать текущую» у шелла, собранного из своей папки, — из неё же: его коммита на
@@ -681,6 +698,7 @@ impl App {
         }
         // сама раз в день
         if self.st.set.upd_check == "day"
+            && !from_nix()
             && self.st.set.upd_channel != "local"
             && !self.st.upd.busy()
             && unix_now().saturating_sub(self.st.set.upd_last) > 86_400
@@ -914,6 +932,12 @@ mod tests {
     use super::*;
 
     /// файл от прошлой сборки на место шелла не встаёт
+    #[test]
+    fn nix_store_build_is_recognised() {
+        assert!(super::in_store(std::path::Path::new("/nix/store/abc-hikari/libexec/hikari/hikari")));
+        assert!(!super::in_store(std::path::Path::new("/home/u/.local/bin/hikari")));
+    }
+
     #[test]
     fn stale_binary_is_refused() {
         let toml = "[package]\nname = \"hikari\"\nversion = \"1.0.0\"\n[dependencies]\nx = { version = \"2.2.0\" }\n";

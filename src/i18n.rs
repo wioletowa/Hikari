@@ -750,6 +750,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("ядро", "kernel"),
     ("идёт сборка", "building"),
     ("проверить обновления", "check for updates"),
+    ("обновляется через nix", "updated through nix"),
     ("снимок", "screenshot"),
     ("запись", "recording"),
     ("все плитки уже на панели", "all tiles are on the panel"),
