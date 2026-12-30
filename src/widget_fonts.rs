@@ -5,7 +5,7 @@ use crate::font::Fonts;
 use std::collections::{HashMap, HashSet};
 
 const SHELL: &str = "@shell";
-const BUILTIN: [&str; 4] = ["", SHELL, "tiny5", "sans"];
+const BUILTIN: [&str; 4] = ["", SHELL, "geist", "sans"];
 
 pub(crate) fn supports(w: &Widget) -> bool {
     match w.kind.as_str() {
@@ -48,7 +48,7 @@ pub(crate) fn label(value: &str) -> &str {
     crate::i18n::tr(match value {
         "" => "по умолчанию",
         SHELL => "шрифт шелла",
-        "tiny5" => "Geist",
+        "geist" => "Geist",
         "sans" => "системный",
         family => return family,
     })
@@ -121,7 +121,7 @@ impl Cache {
             use_shell |= supports(w) && w.font_family == SHELL;
             if let Some(family) = custom(w) {
                 if !self.loaded.contains_key(family) {
-                    let installed = matches!(family, "tiny5" | "sans")
+                    let installed = matches!(family, "geist" | "sans")
                         || crate::fonttab::installed()
                             .iter()
                             .any(|s| s.eq_ignore_ascii_case(family));
@@ -217,13 +217,13 @@ mod tests {
         let again = cache.pick(Some(&w), false, PX.px, &mut shell, &mut desktop);
         assert_eq!(std::ptr::from_mut(again), dp);
 
-        w.font_family = "tiny5".into();
+        w.font_family = "geist".into();
         cache.retain(std::slice::from_ref(&w));
         assert!(!cache.loaded.contains_key(missing));
-        let tiny = cache.pick(Some(&w), false, PX.px, &mut shell, &mut desktop);
-        let cjk = tiny.glyph(px(32), '界').unwrap();
+        let geist = cache.pick(Some(&w), false, PX.px, &mut shell, &mut desktop);
+        let cjk = geist.glyph(px(32), '界').unwrap();
         assert!(!cjk.cov.is_empty()); // запасной шрифт с иероглифами из системы
-        assert!(cache.loaded["tiny5"].is_some());
+        assert!(cache.loaded["geist"].is_some());
 
         let mut invalid = String::from("-h:foo");
         sanitize(&mut invalid);

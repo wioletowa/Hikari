@@ -79,7 +79,7 @@ pub fn clock<A: Action>(ui: &mut Ui<A>, w: i32, h: i32) -> i32 {
     let tm = local_now();
     let big = font::px(128);
     let s = crate::time::hm(&tm, false);
-    // по середине нарисованного: пустой столбец справа у Tiny5 при 128 — это 8 px сдвига
+    // по середине нарисованного, а не по шагу знаков
     let (lo, cw) = ui.f.ink(big, &s).unwrap_or((0, ui.w(big, &s)));
     let x = (w - cw) / 2 - lo;
     let cy = h / 2 - 150;

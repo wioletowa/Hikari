@@ -144,7 +144,7 @@ pub enum Act {
     SOsd(&'static str),
     /// формат конвертации полки: предлагать или нет
     ShelfFormat(&'static str),
-    /// шрифт шелла из списка ("" — Tiny5, "sans" — системный); колесо над списком
+    /// шрифт шелла из списка ("" — Geist, "sans" — системный); колесо над списком
     SFont(String),
     /// открыть список шрифтов: font_shell или font_widgets
     SFontOpen(&'static str),

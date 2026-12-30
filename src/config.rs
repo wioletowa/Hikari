@@ -603,7 +603,7 @@ pub struct Settings {
     pub dock_pins: Vec<String>,
 
     // шрифты (вкладка «шрифты»): семейства fontconfig, "" — по умолчанию
-    /// шелл: "" — Tiny5 (пиксельный)
+    /// шелл: "" — Geist
     pub font_shell: String,
     /// Базовый кегль интерфейса в логических пикселях.
     pub font_size: u16,

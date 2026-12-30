@@ -2968,7 +2968,7 @@ mod gpu_tests {
     fn gpu_readout_keeps_width_and_has_no_tail_for_digits_and_toggles() {
         use crate::font::Fonts;
         use crate::gfx::Canvas;
-        for family in ["Tiny5", "sans"] {
+        for family in ["", "sans"] {
             let mut fonts = Fonts::with(family);
             for size in [12, 16, 20] {
                 fonts.set_ui_size(size);
