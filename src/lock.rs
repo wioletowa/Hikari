@@ -161,11 +161,16 @@ fn date(tm: &crate::clock::Tm) -> String {
 
 /// Крупное время: просвет между цифрами один и тот же, как бы широк ни был их шаг в шрифте
 fn clock(ui: &mut Ui, w: i32, cy: i32, size: i32, s: &str, c: C) {
-    let face = px(size as u16);
+    let face = Face { kind: crate::font::Kind::Num, px: size as u16 };
     let gap = size * 7 / 100;
+    // двоеточия в этом шрифте нет: две точки толщиной с его штрих
+    let dot = size * 11 / 100;
     let marks: Vec<(String, i32, i32)> = s
         .chars()
         .map(|c| {
+            if c == ':' {
+                return (c.to_string(), 0, dot);
+            }
             // своя ширина знака, а не общая рамка цифр: иначе «1» отстаёт от соседей
             let (lo, iw) = ui.f.glyph(face, c).map_or((0, 0), |g| (g.left, g.w));
             (c.to_string(), lo, iw)
@@ -175,9 +180,16 @@ fn clock(ui: &mut Ui, w: i32, cy: i32, size: i32, s: &str, c: C) {
     let mut x = (w - full) / 2;
     let y = cy - ui.f.line(face) / 2;
     for (m, lo, iw) in marks {
-        // двоеточие у прописных стоит по их середине, а не у строчных
-        let up = if m == ":" { size * 6 / 100 } else { 0 };
-        ui.text(face, x - lo, y - up, &m, c);
+        if m == ":" {
+            // цифры высотой 0.625 кегля стоят на строке шрифта: точки — на трети и двух третях
+            let foot = y + ui.f.ascent(face);
+            for part in [30, 70] {
+                let mid = foot as f32 - size as f32 * 0.625 * part as f32 / 100.0;
+                ui.cv.smooth_dot(x as f32, mid - dot as f32 / 2.0, dot as f32, c);
+            }
+        } else {
+            ui.text(face, x - lo, y, &m, c);
+        }
         x += iw + gap;
     }
 }

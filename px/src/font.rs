@@ -10,6 +10,8 @@ use std::process::Command;
 pub enum Kind {
     Px,
     Jp,
+    /// крупные цифры часов замка (DIGITS)
+    Num,
 }
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
@@ -74,9 +76,10 @@ pub fn is_pixel_family(f: &str) -> bool {
     .any(|p| f.contains(p))
 }
 
-/// высота прописной H в долях кегля
+/// высота прописной H в долях кегля; у шрифта из одних цифр — высота «1»
 fn cap(font: &FontRef<'static>) -> Option<f32> {
-    let o = font.outline(font.glyph_id('H'))?;
+    let id = ['H', '1'].map(|c| font.glyph_id(c)).into_iter().find(|g| g.0 != 0)?;
+    let o = font.outline(id)?;
     Some((o.bounds.max.y - o.bounds.min.y).abs() / font.units_per_em()?)
 }
 
@@ -86,6 +89,7 @@ pub struct Fonts {
     // индексы в srcs: порядок поиска глифа для каждого вида
     chain_px: Vec<usize>,
     chain_jp: Vec<usize>,
+    chain_num: Vec<usize>,
     cache: HashMap<(Face, char, u16), Option<Glyph>>,
     adv_cache: HashMap<(Face, char), i32>,
     /// общая рамка цифр по начертаниям (digit_box)
@@ -148,6 +152,9 @@ static GEIST: &[u8] = include_bytes!("../../fonts/Geist-Regular.otf");
 static INTER: &[u8] = include_bytes!("../../fonts/Inter-Lock.ttf");
 /// имя, под которым его просят у Fonts::with
 pub const LOCK: &str = "hikari lock";
+/// цифры с засечками: только 0–9, остальное — из следующего шрифта
+static NUMS: &[u8] = include_bytes!("../../fonts/GeometricDigits-Regular.ttf");
+pub const DIGITS: &str = "Geometric Digits";
 /// высота прописной, под которую сделана вёрстка: к ней подгоняется кегль любого шрифта
 const CAP: f32 = 0.625;
 
@@ -155,6 +162,7 @@ fn embedded(pat: &str) -> Option<FontRef<'static>> {
     match pat {
         "Geist" => FontRef::try_from_slice(GEIST).ok(),
         LOCK => FontRef::try_from_slice(INTER).ok(),
+        DIGITS => FontRef::try_from_slice(NUMS).ok(),
         _ => None,
     }
 }
@@ -256,7 +264,8 @@ impl Fonts {
             return None;
         }
         let geist = add("Geist", Some("geist"), false, &mut srcs);
-        for i in [custom, geist].into_iter().flatten() {
+        let nums = if family == DIGITS { custom } else { add(DIGITS, None, false, &mut srcs) };
+        for i in [custom, geist, nums].into_iter().flatten() {
             if !srcs[i].pixel {
                 if let Some(c) = cap(&srcs[i].font) {
                     srcs[i].k = (CAP / c).clamp(0.5, 1.5);
@@ -304,11 +313,13 @@ impl Fonts {
         };
         let chain_px = chain(&[custom, geist, sans, cjk, emoji]);
         let chain_jp = chain(&[cjk, geist, sans]);
+        let chain_num = chain(&[nums, custom, geist]);
         let mut f = Fonts {
             ui_size: PX.px,
             srcs,
             chain_px,
             chain_jp,
+            chain_num,
             cache: HashMap::new(),
             adv_cache: HashMap::new(),
             digit_boxes: HashMap::new(),
@@ -327,6 +338,7 @@ impl Fonts {
         match k {
             Kind::Px => &self.chain_px,
             Kind::Jp => &self.chain_jp,
+            Kind::Num => &self.chain_num,
         }
     }
 

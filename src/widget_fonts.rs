@@ -5,7 +5,7 @@ use crate::font::Fonts;
 use std::collections::{HashMap, HashSet};
 
 const SHELL: &str = "@shell";
-const BUILTIN: [&str; 4] = ["", SHELL, "geist", "sans"];
+const BUILTIN: [&str; 5] = ["", SHELL, "geist", crate::font::DIGITS, "sans"];
 
 pub(crate) fn supports(w: &Widget) -> bool {
     match w.kind.as_str() {
@@ -121,7 +121,7 @@ impl Cache {
             use_shell |= supports(w) && w.font_family == SHELL;
             if let Some(family) = custom(w) {
                 if !self.loaded.contains_key(family) {
-                    let installed = matches!(family, "geist" | "sans")
+                    let installed = matches!(family, "geist" | "sans" | crate::font::DIGITS)
                         || crate::fonttab::installed()
                             .iter()
                             .any(|s| s.eq_ignore_ascii_case(family));

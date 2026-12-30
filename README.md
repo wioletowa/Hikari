@@ -90,4 +90,4 @@ spawn-at-startup "hikari"
 
 Все команды: `hikari help`.
 
-MIT, шрифты — OFL (`fonts/`).
+MIT, шрифты — OFL, цифры Geometric Digits — Public Domain (`fonts/`).
