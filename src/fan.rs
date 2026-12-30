@@ -168,6 +168,10 @@ fn now_secs() -> u64 {
 impl Fan {
     /// раз в секунду, пока модуль в баре или открыта всплывашка
     pub fn sample(&mut self) {
+        // модуль не собран — вентилятора для шелла нет: ни показа, ни управления
+        if !crate::features::FAN {
+            return;
+        }
         let Ok(text) = fs::read_to_string(PROC_FAN) else {
             self.present = false;
             return;
@@ -245,6 +249,9 @@ impl Fan {
 
     /// выбрать клетку: C — кривая демона (если он жив), A — прошивка, 0…7 и F — вручную
     pub fn apply(&mut self, cell: usize) {
+        if !crate::features::FAN {
+            return;
+        }
         let cell = cell.min(FULL);
         if cell == self.cell() || (cell == CURVE && !self.daemon) {
             return;
@@ -467,6 +474,21 @@ mod tests {
         );
         assert_eq!(with_enabled("", true), "enabled=true\n");
         assert_eq!(kv(conf, "curve"), Some("30:1,45:2"));
+    }
+
+    /// без модуля замер ничего не находит, а команды до вентилятора не доходят
+    #[test]
+    fn without_the_module_there_is_no_fan() {
+        if crate::features::FAN {
+            return;
+        }
+        let mut f = Fan::default();
+        f.sample();
+        assert!(!f.present && f.rpm.is_none() && f.h_pct.v.is_empty());
+        let before = fs::read_to_string(PROC_FAN).ok().and_then(|t| t.lines().find(|l| l.starts_with("level")).map(str::to_string));
+        f.step(true);
+        let after = fs::read_to_string(PROC_FAN).ok().and_then(|t| t.lines().find(|l| l.starts_with("level")).map(str::to_string));
+        assert_eq!(before, after);
     }
 
     #[test]
