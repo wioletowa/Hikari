@@ -216,6 +216,15 @@ pub(crate) fn modern_clock_face(w: &Widget) -> bool {
         && matches!(clock_style(w), "matrix" | "monoblock" | "standby" | "dial" | "serif")
 }
 
+pub(crate) fn is_serif_clock(w: &Widget) -> bool {
+    matches!(w.kind.as_str(), "clock" | "wallclock") && clock_style(w) == "serif"
+}
+
+/// место под циферблат внутри рамки виджета
+pub(crate) fn clock_room(w: &Widget, r: R) -> R {
+    r.inset((r.w.min(r.h) / 18).clamp(1, if w.frame { 12 } else { 6 }))
+}
+
 pub(crate) fn clock_face_shows_seconds(w: &Widget) -> bool {
     !modern_clock_face(w) || clock_style(w) == "matrix"
 }
@@ -369,8 +378,7 @@ pub(crate) fn clock_fit_with_contrast(
     let style = clock_style(w);
     if modern_clock_face(w) {
         let hm = [hikari_px::time::hour(&tm), tm.min];
-        let pad = (r.w.min(r.h) / 18).clamp(1, if w.frame { 12 } else { 6 });
-        let inner = r.inset(pad);
+        let inner = clock_room(w, r);
         if inner.empty() {
             return;
         }

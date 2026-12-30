@@ -264,7 +264,7 @@ impl App {
                 self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar)
                     || matches!(k, SKind::Widget(id) if batteries.contains(id)));
             }
-            Msg::Pam(ok) => self.on_pam(ok),
+            Msg::Pam(n, ok) => self.on_pam(n, ok),
             Msg::WhResults(gen, r) => self.wh_results(gen, r),
             Msg::WhThumb(gen, id, img) => self.wh_thumb(gen, id, img),
             Msg::WallBig(born, got) => self.wall_big_ready(born, got),

@@ -252,7 +252,8 @@ pub enum Msg {
     RecordDrafts(Vec<crate::record_draft::Notice>),
     RecordDraftDone(u32, String, crate::record_draft::Action),
     Bt(net::BtState),
-    Pam(bool),
+    /// номер попытки и подошёл ли пароль
+    Pam(u64, bool),
     /// яркость и лампочки клавиатуры (leds.rs)
     Leds(crate::leds::Leds, crate::leds::Changes),
     Lights(Vec<crate::leds::Light>),
@@ -606,6 +607,10 @@ pub struct State {
     pub lock_base: std::cell::RefCell<HashMap<String, crate::lock::Base>>,
     pub lock_seen: std::cell::Cell<usize>,
     pub lock_lost: usize,
+    /// проверки пароля: какая нужна и сколько ещё идёт
+    pub lock_tries: crate::lock::Tries,
+    /// часы на замке: там же и того же размера, что виджет «с засечками» (по мониторам)
+    pub lock_clock: HashMap<String, crate::lock::Spot>,
     pub lock_face: Option<std::rc::Rc<crate::gfx::Img>>,
     pub lock_status: String,
     pub lock_fails: u32,
@@ -1070,6 +1075,8 @@ impl State {
             lock_base: Default::default(),
             lock_seen: Default::default(),
             lock_lost: 0,
+            lock_tries: Default::default(),
+            lock_clock: HashMap::new(),
             lock_face: None,
             lock_status: String::new(),
             lock_fails: 0,

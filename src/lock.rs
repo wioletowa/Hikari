@@ -107,6 +107,70 @@ const GLOW: f32 = 98.0;
 const LIT: f32 = 196.0;
 
 /// размеры экрана, под которые свёрстано, — 1080 по высоте
+/// где стоят крупные часы: середина по ширине, строка цифр и кегль
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Spot {
+    pub cx: i32,
+    pub cy: i32,
+    pub size: i32,
+}
+
+impl Spot {
+    /// обычное место на экране w×h
+    fn usual(w: i32, h: i32) -> Spot {
+        let l = |v: i32| (v as f32 * scale(h)).round() as i32;
+        Spot { cx: w / 2, cy: l(230), size: l(210) }
+    }
+
+    /// По виджету часов: размер его, а стоит он сверху посередине — то и место его. Тогда при входе
+    /// часы не прыгают, меняется только фон. Виджет в углу или внизу места на замке не меняет
+    fn after(self, w: i32, h: i32) -> Spot {
+        let usual = Spot::usual(w, h);
+        let size = self.size.clamp(usual.size / 2, usual.size * 3 / 2);
+        let near = (self.cx - w / 2).abs() * 7 <= w && self.cy > self.size * 2 / 3 && self.cy + self.size / 2 < h / 2;
+        if near && size == self.size { self } else { Spot { size, ..usual } }
+    }
+}
+
+/// Проверки пароля. Отменённая ещё идёт в своей нити, но её ответ уже ничего не значит
+#[derive(Default)]
+pub struct Tries {
+    now: u64,
+    runs: usize,
+    waits: bool,
+}
+
+impl Tries {
+    /// Сколько проверок идёт разом: после отказа система нарочно медлит, и отменами эту паузу
+    /// не обойти
+    const MOST: usize = 3;
+
+    /// новая попытка: её номер, если запускать уже сейчас
+    fn go(&mut self) -> Option<u64> {
+        self.now += 1;
+        self.waits = self.runs >= Self::MOST;
+        (!self.waits).then(|| {
+            self.runs += 1;
+            self.now
+        })
+    }
+
+    fn cancel(&mut self) {
+        self.now += 1;
+        self.waits = false;
+    }
+
+    /// пришёл ответ: нужен ли он ещё и какую попытку теперь запустить из ожидавших
+    fn done(&mut self, n: u64) -> (bool, Option<u64>) {
+        self.runs = self.runs.saturating_sub(1);
+        let next = std::mem::take(&mut self.waits).then(|| {
+            self.runs += 1;
+            self.now
+        });
+        (n == self.now && next.is_none(), next)
+    }
+}
+
 fn scale(h: i32) -> f32 {
     (h as f32 / 1080.0).clamp(0.6, 1.8)
 }
@@ -215,15 +279,15 @@ pub(crate) fn clock(ui: &mut Ui, cx: i32, cy: i32, size: i32, s: &str, c: C) {
 }
 
 /// строка по середине нарисованного
-fn middle(ui: &mut Ui, face: Face, w: i32, cy: i32, s: &str, c: C) {
+pub(crate) fn middle(ui: &mut Ui, face: Face, cx: i32, cy: i32, s: &str, c: C) {
     let (lo, iw) = ui.f.ink(face, s).unwrap_or((0, ui.w(face, s)));
-    ui.text(face, (w - iw) / 2 - lo, cy - ui.f.line(face) / 2, s, c);
+    ui.text(face, cx - iw / 2 - lo, cy - ui.f.line(face) / 2, s, c);
 }
 
 /// Готовый фон экрана блокировки: обои с тенью, а когда надписи проступили — и со временем. От буквы
 /// к букве он не меняется, а рисовать его заново — десятки миллисекунд
 pub struct Base {
-    key: (usize, i32, i32, String),
+    key: (usize, i32, i32, String, Spot),
     img: Img,
 }
 
@@ -240,7 +304,8 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let day = date(&tm);
     let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
     // пока надписи проступают, в готовом фоне их нет
-    let key = (seen, w, h, if come < 1.0 { String::new() } else { format!("{day} {time}") });
+    let spot = st.lock_clock.get(out).map_or(Spot::usual(w, h), |s| s.after(w, h));
+    let key = (seen, w, h, if come < 1.0 { String::new() } else { format!("{day} {time}") }, spot);
     let mut all = st.lock_base.borrow_mut();
     if all.get(out).is_none_or(|b| b.key != key) {
         match wall {
@@ -249,7 +314,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
         }
         shades(ui, wall, w, h);
         if come >= 1.0 {
-            stamp(ui, w, k, &day, &time);
+            stamp(ui, spot, &day, &time);
         }
         all.insert(out.to_string(), Base { key, img: Img { w, h, px: ui.cv.buf.to_vec() } });
     } else if let Some(b) = all.get(out) {
@@ -259,7 +324,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let was = ui.cv.opacity;
     ui.cv.opacity = was * come * come * (3.0 - 2.0 * come);
     if come < 1.0 {
-        stamp(ui, w, k, &day, &time);
+        stamp(ui, spot, &day, &time);
     }
     if main {
         enter(ui, st, w, h, k);
@@ -269,11 +334,23 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     ui.cv.opacity = was;
 }
 
+/// дата стоит над цифрами: её кегль и на сколько выше их строки, в долях кегля цифр
+pub(crate) const DAY: (f32, f32) = (0.138, 0.581);
+
 /// дата и время
-fn stamp(ui: &mut Ui, w: i32, k: f32, day: &str, time: &str) {
-    let l = |v: i32| (v as f32 * k).round() as i32;
-    vibrant(ui, R::new(w / 2 - l(260), l(86), l(520), l(44)), |ui| middle(ui, Face { kind: crate::font::Kind::Geist, px: l(29) as u16 }, w, l(108), day, white(1.0)));
-    vibrant(ui, R::new(w / 2 - l(360), l(128), l(720), l(196)), |ui| clock(ui, w / 2, l(230), l(210), time, white(1.0)));
+fn stamp(ui: &mut Ui, at: Spot, day: &str, time: &str) {
+    let part = |v: f32| (at.size as f32 * v).round() as i32;
+    let (face, y) = day_at(at);
+    let half = part(1.24);
+    vibrant(ui, R::new(at.cx - half, y - part(0.105), half * 2, part(0.21)), |ui| middle(ui, face, at.cx, y, day, white(1.0)));
+    let half = part(1.72);
+    vibrant(ui, R::new(at.cx - half, at.cy - part(0.49), half * 2, part(0.94)), |ui| clock(ui, at.cx, at.cy, at.size, time, white(1.0)));
+}
+
+/// шрифт даты и середина её строки
+pub(crate) fn day_at(at: Spot) -> (Face, i32) {
+    let k = at.size as f32;
+    (Face { kind: crate::font::Kind::Geist, px: ((k * DAY.0).round() as i32).clamp(8, 90) as u16 }, at.cy - (k * DAY.1).round() as i32)
 }
 
 /// аватар, имя и пароль
@@ -544,6 +621,15 @@ fn lock_layout_combo(k: Keysym, m: &smithay_client_toolkit::seat::keyboard::Modi
 impl App {
     pub fn lock_key(&mut self, e: &KeyEvent) {
         if self.st.lock_status == CHECKING {
+            // передумали: проверка отброшена, набранное стёрто, можно писать заново
+            if e.keysym == Keysym::Escape {
+                self.st.lock_tries.cancel();
+                self.st.lock_status.clear();
+                self.st.lock_field.wipe();
+                for l in self.lock_surfs.iter_mut() {
+                    l.dirty = true;
+                }
+            }
             return;
         }
         match e.keysym {
@@ -564,23 +650,37 @@ impl App {
 
     /// проверить набранное: Enter или кнопка в капсуле
     pub(crate) fn lock_go(&mut self) {
-        let mut pass = self.st.lock_field.text.clone();
-        if pass.is_empty() || self.st.lock_status == CHECKING {
+        if self.st.lock_field.text.is_empty() || self.st.lock_status == CHECKING {
             return;
         }
         self.st.lock_status = CHECKING.into();
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            let ok = crate::pam::check(&pass);
-            hikari_px::ui::wipe(&mut pass);
-            let _ = tx.send(crate::app::Msg::Pam(ok));
-        });
+        if let Some(n) = self.st.lock_tries.go() {
+            self.lock_check(n);
+        }
         for l in self.lock_surfs.iter_mut() {
             l.dirty = true;
         }
     }
 
-    pub fn on_pam(&mut self, ok: bool) {
+    fn lock_check(&mut self, n: u64) {
+        let mut pass = self.st.lock_field.text.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let ok = crate::pam::check(&pass);
+            hikari_px::ui::wipe(&mut pass);
+            let _ = tx.send(crate::app::Msg::Pam(n, ok));
+        });
+    }
+
+    pub fn on_pam(&mut self, n: u64, ok: bool) {
+        let (needed, next) = self.st.lock_tries.done(n);
+        if let Some(next) = next {
+            self.lock_check(next);
+        }
+        // ответ отменённой проверки: даже верный пароль уже не открывает
+        if !needed || !self.st.locked {
+            return;
+        }
         self.st.lock_status.clear();
         if ok {
             self.st.lock_fails = 0;
@@ -607,6 +707,7 @@ impl App {
         if self.lock.is_some() || self.st.locked {
             return;
         }
+        self.st.lock_clock = self.widget_clock_spots();
         // Ending a settings preview refreshes Flow. Announce real lock intent first
         // so that refresh cannot arm a launch or restore a pending device write.
         self.st.locked = true;
@@ -642,6 +743,7 @@ impl App {
         }
         self.st.lock_field.wipe();
         self.st.lock_status.clear();
+        self.st.lock_tries.cancel();
         (self.st.lock_fails, self.st.lock_shake) = (0, None);
         self.st.lock_motion = Default::default();
         self.st.lock_seen.set(0);
@@ -929,6 +1031,67 @@ mod tests {
         if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
             sheet.save(format!("{dir}/lock-typing-frames.png")).unwrap();
         }
+    }
+
+    #[test]
+    fn cancelled_checks_do_not_open_or_pile_up() {
+        let mut t = Tries::default();
+        let a = t.go().unwrap();
+        t.cancel();
+        let b = t.go().unwrap();
+        // ответ отменённой не нужен, даже если пришёл последним
+        assert_eq!(t.done(a), (false, None));
+        assert_eq!(t.done(b), (true, None));
+        assert_eq!(t.done(a), (false, None));
+        // три идут — четвёртая ждёт, пока одна не закончится
+        let old: Vec<u64> = (0..3).map(|_| { let n = t.go().unwrap(); t.cancel(); n }).collect();
+        assert_eq!(t.go(), None);
+        let (needed, next) = t.done(old[0]);
+        assert!(!needed);
+        assert_eq!(t.done(old[1]), (false, None));
+        assert_eq!(t.done(next.unwrap()), (true, None));
+        // отменили ожидавшую — запускать нечего
+        let mut t = Tries::default();
+        let old: Vec<u64> = (0..3).map(|_| t.go().unwrap()).collect();
+        t.go();
+        t.cancel();
+        assert_eq!(t.done(old[2]), (false, None));
+    }
+
+    /// часы замка встают на место виджета, а от виджета в углу берут только размер
+    #[test]
+    fn clock_follows_the_widget() {
+        let (w, h) = (1920, 1080);
+        let top = Spot { cx: 960, cy: 250, size: 180 };
+        assert_eq!(top.after(w, h), top);
+        let side = Spot { cx: 300, cy: 250, size: 180 };
+        assert_eq!(side.after(w, h), Spot { size: 180, ..Spot::usual(w, h) });
+        assert_eq!(Spot { size: 20, ..top }.after(w, h).size, 105);
+        assert_eq!(Spot { cy: 900, ..top }.after(w, h), Spot { size: 180, ..Spot::usual(w, h) });
+        // виджет и замок рисуют цифры точка в точку
+        let mut f = crate::font::Fonts::with(crate::font::LOCK);
+        let mut icons = crate::icons::Icons::new("");
+        let st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+        let r = R::new(560, 80, 800, 260);
+        let spot = crate::widget_clock_serif::place(&mut f, r, true);
+        assert_eq!(spot.after(w, h), spot);
+        let tm = crate::clock::local_now();
+        let mut shot = |body: &mut dyn FnMut(&mut Ui)| {
+            let mut buf = vec![0xff101010u32; (w * h) as usize];
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut icons, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            body(&mut ui);
+            drop(ui);
+            let lit: Vec<(i32, i32)> = buf.iter().enumerate().filter(|(_, p)| (*p & 255) > 100).map(|(i, _)| (i as i32 % w, i as i32 / w)).collect();
+            let (x, y) = (lit.iter().map(|p| p.0), lit.iter().map(|p| p.1));
+            (x.clone().min(), x.max(), y.clone().min(), y.max())
+        };
+        let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
+        let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time));
+        let b = shot(&mut |ui| crate::widget_clock_serif::draw(ui, r, &tm, true, white(1.0)));
+        assert_eq!(a, b);
     }
 
     #[test]
