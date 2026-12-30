@@ -93,10 +93,10 @@ pub const KINDS: &[Kind] = &[
     kind("wall", "обои", "image", SMALL),
 ];
 
-/// раскладка из макета
+/// раскладка первого запуска
 const DEFAULT: &[&str] = &[
-    "wifi:2x1", "bt:2x2", "mic:1x1", "bright:1x2", "vol:1x2", "profile:2x1", "dnd:1x1", "night:1x1",
-    "theme:1x1", "coffee:2x1", "snap:1x1", "rec:1x1",
+    "bt:2x2@0,0", "mic:1x1@2,0", "bright:1x2@3,0", "vol:1x2@2,1", "profile:2x1@0,2", "dnd:1x1@3,2", "night:1x1@0,3",
+    "theme:1x1@1,3", "coffee:2x1@2,3", "snap:1x1@0,4", "rec:1x1@1,4", "wifi:2x1", "wall:1x1@2,4",
 ];
 
 pub fn default_tiles() -> Vec<String> {
@@ -1758,9 +1758,26 @@ pub(crate) mod tests {
         assert!(on_icon(r, 180.0) && !on_icon(r, 100.0));
     }
 
+    /// плитки без своих мест: встают сами
+    fn loose() -> Vec<String> {
+        ["wifi:2x1", "bt:2x2", "mic:1x1", "bright:1x2", "vol:1x2", "profile:2x1", "dnd:1x1", "night:1x1",
+            "theme:1x1", "coffee:2x1", "snap:1x1", "rec:1x1"].map(String::from).to_vec()
+    }
+
     #[test]
-    fn default_layout_matches_the_mockup() {
-        let (p, rows) = pack(&parse(&default_tiles()));
+    fn first_run_keeps_every_tile_in_its_place() {
+        let list = parse(&default_tiles());
+        assert_eq!(list.len(), DEFAULT.len());
+        let (p, _) = pack(&list);
+        assert_eq!(p.len(), DEFAULT.len());
+        for (t, x, y, ..) in &p {
+            assert!(t.at.is_none_or(|at| at == (*x, *y)), "{}", t.key);
+        }
+    }
+
+    #[test]
+    fn loose_tiles_fill_the_grid_by_themselves() {
+        let (p, rows) = pack(&parse(&loose()));
         assert_eq!(rows, 5);
         let at = |k: &str| p.iter().find(|t| t.0.key == k).map(|t| (t.1, t.2)).unwrap();
         for (k, pos) in [
@@ -1783,6 +1800,7 @@ pub(crate) mod tests {
     #[test]
     fn editing_changes_nothing_until_saved_and_every_tile_has_its_handles() {
         let mut st = state();
+        st.set.ctl_tiles = loose();
         let before = st.set.ctl_tiles.clone();
         let mut e = Edit::new(&st, parse(&before));
         e.change(CtlAct::Del("mic"));
@@ -1812,7 +1830,7 @@ pub(crate) mod tests {
     #[test]
     fn dragged_tile_pushes_neighbours_down_and_they_come_back() {
         let st = state();
-        let mut e = Edit::new(&st, parse(&default_tiles()));
+        let mut e = Edit::new(&st, parse(&loose()));
         let start = e.tiles.clone();
         let at = |e: &Edit, k: &str| e.tiles[e.at(k).unwrap()].at.unwrap();
         e.drag = Some(Drag { key: "vol", grab: (0.0, 0.0), ptr: (0.0, 0.0), base: start.clone() });
@@ -1867,7 +1885,7 @@ pub(crate) mod tests {
     #[test]
     fn lifted_tile_shows_the_net_and_the_spot() {
         let mut st = state();
-        let list = parse(&default_tiles());
+        let list = parse(&loose());
         st.ctl_edit = Some(Edit::new(&st, list));
         paint(&st, "edit-still");
         let e = st.ctl_edit.as_mut().unwrap();

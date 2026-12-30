@@ -861,30 +861,12 @@ impl Default for Settings {
             wall_pick: 0,
             accent2: String::new(),
             bar_left: v(&["launcher", "sep", "workspaces"]),
-            bar_center: v(&["tasks"]),
+            bar_center: v(&["privacy_cam", "clock", "privacy_mic", "privacy_screen"]),
             bar_hidden: vec![],
             plugins_off: vec![],
             plugin_grants: Default::default(),
             plugin_params: Default::default(),
-            bar_right: v(&[
-                "privacy_mic",
-                "privacy_screen",
-                "privacy_cam",
-                "tray",
-                "sep",
-                "net",
-                "kb",
-                "load",
-                "bat",
-                "sep",
-                "vol",
-                "sep",
-                "clock",
-                "sep",
-                "settings",
-                "power",
-                "shade",
-            ]),
+            bar_right: v(&["tray", "kb", "shade", "settings"]),
             cpu_style: "gauge".into(),
             gpu_style: "inherit".into(),
             gpu_show_load: true,
@@ -928,10 +910,10 @@ impl Default for Settings {
             bar_sep: "dots".into(),
             bar_sep_w: 10,
             bar_sep_color: "border".into(),
-            bar_gap: 8,
+            bar_gap: 18,
             bar_pad_l: 6,
             bar_pad_r: 6,
-            bar_mid: 12,
+            bar_mid: 14,
             bar_task_gap: 4,
             bar_v: 1,
             shade_show: ["net", "vol", "bat"].map(String::from).to_vec(),
@@ -947,7 +929,7 @@ impl Default for Settings {
             bar_radius: 0,
             bar_h: 32,
             bar_split: false,
-            bar_center_align: "center".into(),
+            bar_center_align: "clock".into(),
             bar_pos: "top".into(),
             bar_island: false,
             island_hang: true,
@@ -992,20 +974,20 @@ impl Default for Settings {
             osd_offset: 64,
             dock: true,
             dock_side: "bottom".into(),
-            dock_hide: "smart".into(),
-            dock_size: 40,
+            dock_hide: "never".into(),
+            dock_size: 36,
             dock_anim: "magnify".into(),
-            dock_magnify_size: 72,
+            dock_magnify_size: 96,
             dock_bounce: true,
             dock_labels: true,
             dock_running: true,
             dock_dots: true,
             dock_dot_style: "squares".into(),
             dock_bg: "glass".into(),
-            dock_opacity: 1.0,
+            dock_opacity: 0.5,
             dock_blur: true,
             dock_shape: String::new(),
-            dock_radius: 20,
+            dock_radius: 24,
             dock_border: true,
             dock_shadow: true,
             dock_gap: 12,
@@ -1014,7 +996,7 @@ impl Default for Settings {
             dock_sep: true,
             dock_locked: false,
             dock_urgent_bounce: true,
-            dock_label_style: "box".into(),
+            dock_label_style: "round".into(),
             dock_launcher: true,
             launcher_cmd: String::new(),
             launcher: serde_json::json!({}),
@@ -1035,10 +1017,12 @@ impl Default for Settings {
             .map(|s| s.to_string())
             .collect(),
             // одни часы: «за объектом» добавляют сами
+            // стоят сверху посередине (widget_layout/migrate.rs), как на экране блокировки
             widgets: vec![Widget {
-                id: 1,
-                x: 48,
-                y: 72,
+                x: -1,
+                y: -1,
+                style: "serif".into(),
+                contrast: Some(false),
                 frame: false,
                 ..Widget::new(1, "clock")
             }],
@@ -1905,5 +1889,25 @@ impl Settings {
         } else {
             self.glass
         }
+    }
+}
+
+#[cfg(test)]
+mod base_tests {
+    /// Первый запуск (файла настроек ещё нет) — то, что задумано, и переходы старых версий его не
+    /// меняют
+    #[test]
+    fn first_run_is_the_designed_one() {
+        let s = super::Settings::parse_disk(Default::default());
+        assert_eq!(s.bar_left, ["launcher", "sep", "workspaces"]);
+        assert_eq!(s.bar_center, ["privacy_cam", "clock", "privacy_mic", "privacy_screen"]);
+        assert_eq!(s.bar_right, ["tray", "kb", "shade", "settings"]);
+        assert_eq!((s.dock_hide.as_str(), s.dock_size, s.dock_radius), ("never", 36, 24));
+        assert_eq!(s.ctl_tiles, crate::ctlpanel::default_tiles());
+        let w: Vec<_> = s.widgets.iter().map(|w| (w.kind.as_str(), w.style.as_str(), w.clock_date())).collect();
+        assert_eq!(w, [("clock", "serif", true)]);
+        // и повторное чтение своего же файла ничего не сдвигает
+        let again = super::Settings::parse_disk(serde_json::from_str(&s.to_json()).unwrap());
+        assert_eq!(again.to_json(), s.to_json());
     }
 }

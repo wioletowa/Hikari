@@ -1719,6 +1719,7 @@ pub(crate) mod tests {
         st.set.bar_island = false;
         st.stab = "bar";
         st.bar_ed.zone = 2;
+        st.set.bar_right = ["tray", "load", "sep", "settings", "shade"].map(String::from).to_vec();
         let n = st.set.bar_right.len();
         for w in [899, 640] {
             let z = zones(&st, w, 3000);

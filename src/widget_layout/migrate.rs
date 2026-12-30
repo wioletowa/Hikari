@@ -98,6 +98,9 @@ pub fn seed_widgets_with_specs(
         let span = usable.unwrap_or(wanted);
         let (x, y) = if w.x != -1 || w.y != -1 {
             (w.x, w.y)
+        } else if let Some((sw, _)) = usable.and_then(|s| grid.size(s)).filter(|_| crate::widgets::is_serif_clock(w)) {
+            // часы с засечками без своего места — сверху посередине, как на экране блокировки
+            (grid.bounds.x + (grid.bounds.w - sw) / 2, grid.origin.1)
         } else {
             frame.map_or(grid.origin, |f| (f.x, f.y))
         };

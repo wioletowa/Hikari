@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(p.changes.len(), 1);
         assert_eq!(p.warnings.len(), 3);
         assert_eq!(p.candidate.bar_gap, 12);
-        assert_eq!(b.bar_gap, 8);
+        assert_eq!(b.bar_gap, Settings::default().bar_gap);
         let export = portable(&b).to_string();
         assert!(!export.contains("SECRET"));
         assert!(!export.contains("PRIVATE"));

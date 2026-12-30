@@ -529,3 +529,16 @@ fn queued_new_widget_never_steals_a_projected_or_fallback_frame() {
     assert_eq!(freed[&1], before[&1]);
     assert_eq!(freed[&3], before[&2]);
 }
+
+/// первый запуск: часы сверху ровно посередине (стоячий экран не в счёт, там колонок нечётное число)
+#[test]
+fn first_clock_stands_at_the_top_center() {
+    for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (1366, 768), (1280, 720), (3440, 1440)] {
+        let mut s = Settings::parse_disk(Default::default());
+        let g = Grid::new(Preset::default(), (w, h), R::new(0, 32, w, h - 32)).unwrap();
+        assert!(seed_widgets(&mut s, "A", &g, &[(1, R::new(48, 72, 380, 190))]));
+        let r = resolve_widgets(&s, "A", &g, &[], false)[&1];
+        assert!((r.x + r.w / 2 - w / 2).abs() <= 1, "{w}×{h}: {r:?}");
+        assert_eq!(r.y, g.origin.1, "{w}×{h}");
+    }
+}
