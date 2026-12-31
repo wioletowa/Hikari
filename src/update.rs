@@ -207,11 +207,11 @@ fn same_version(manifest: &str, said: &str) -> bool {
     want.is_some() && said.split_whitespace().nth(1) == want
 }
 
-/// папка локальной сборки: из настроек или та, из которой собран этот шелл
+/// Папка локальной сборки: из настроек или та, из которой собран этот шелл. Кэш обновлений — не она:
+/// там лежит скачанный релиз, и «папка» молча собирала бы его же
 pub fn local_dir(set: &crate::config::Settings) -> Option<PathBuf> {
-    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let d = match set.upd_dir.trim() {
-        "" => own,
+        "" => return home_dir(),
         s => match s.strip_prefix("~/") {
             Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
             None => PathBuf::from(s),
