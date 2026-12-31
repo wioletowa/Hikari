@@ -269,6 +269,11 @@ pub struct Shelf {
     pub(crate) holes: RefCell<Vec<R>>,
     /// отступ веера от краёв экрана у его угла: полоса бара
     inset: (i32, i32),
+    /// Мониторы, где веер отодвинут баром: угол экрана там ловят сам бар и поверхность ShelfEdge.
+    /// Здесь — её части, не закрытые баром
+    pub(crate) edges: HashMap<String, Vec<R>>,
+    /// веер раскрыт, а курсор ещё в углу экрана, на баре
+    at_edge: bool,
 }
 
 impl Default for Mode {
@@ -787,6 +792,7 @@ impl App {
         if !want || (self.st.shelf.open && !outs.contains(&self.st.shelf.out)) {
             self.shelf_reset();
         }
+        self.shelf_edges(want, &outs);
         if !want {
             return;
         }
@@ -799,6 +805,42 @@ impl App {
             let id = self.mk(SKind::Shelf, &out, Layer::Top, "hikari-shelf", anchor(c), (cardfan::W, cardfan::H), (y, x, y, x), -1, KeyboardInteractivity::None);
             if let Some(s) = self.surfs.get_mut(&id) {
                 s.anchor_side = keys.get(&out).cloned().unwrap_or_default();
+            }
+        }
+    }
+
+    /// Угол экрана у бара: сам бар слушает свою часть (shelf_edge_move), а зазор между ним и краем —
+    /// поверхность ShelfEdge. Веер под баром там свой угол не слушает
+    fn shelf_edges(&mut self, want: bool, outs: &[String]) {
+        let c = Corner::of(&self.st.set.shelf_corner);
+        let side = cardfan::HOT;
+        let mut edges = HashMap::new();
+        for out in outs.iter().filter(|o| want && self.shelf_inset(o) != (0, 0)) {
+            let (ow, oh) = self.output_size(out);
+            let (x, y) = (if c.right { ow - side } else { 0 }, if c.bottom { oh - side } else { 0 });
+            // островок занимает лишь середину своей полосы: угол весь свободен
+            let bar = self.bar_rect(out).filter(|_| !crate::island::on(&self.st.set));
+            let holes: Vec<R> = bar.iter().map(|b| R::new(b.x - x, b.y - y, b.w, b.h)).collect();
+            edges.insert(out.clone(), around(side, side, &holes));
+        }
+        let key = |r: &[R]| format!("{} {r:?}", self.st.set.shelf_corner);
+        let keys: HashMap<String, String> = edges.iter().filter(|e| !e.1.is_empty()).map(|(o, r)| (o.clone(), key(r))).collect();
+        for id in self.find(&SKind::ShelfEdge) {
+            if self.surfs.get(&id).is_some_and(|s| keys.get(&s.output) != Some(&s.anchor_side)) {
+                self.destroy(id);
+            }
+        }
+        if self.st.shelf.edges != edges {
+            self.st.shelf.edges = edges;
+            self.dirty(&SKind::Shelf);
+        }
+        for (out, key) in keys {
+            if self.find_on(&SKind::ShelfEdge, &out).is_some() {
+                continue;
+            }
+            let id = self.mk(SKind::ShelfEdge, &out, Layer::Top, "hikari-shelf-edge", anchor(c), (side, side), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
+            if let Some(s) = self.surfs.get_mut(&id) {
+                s.anchor_side = key;
             }
         }
     }
@@ -1427,6 +1469,75 @@ impl App {
         }
     }
 
+    /// Точка поверхности — в углу экрана, где веер отодвинут баром? Отвечают бар, ShelfEdge и ловец
+    /// щелчков мимо (он во весь экран); у остальных None
+    fn shelf_edge_at(&self, sid: u32, x: f64, y: f64) -> Option<bool> {
+        let s = self.surfs.get(&sid)?;
+        if !self.st.shelf.edges.contains_key(&s.output) {
+            return None;
+        }
+        let (mx, my) = match s.kind {
+            SKind::ShelfEdge => return Some(true),
+            SKind::ShelfCatch => (0, 0),
+            SKind::Bar => s.margin,
+            _ => return None,
+        };
+        let c = Corner::of(&self.st.set.shelf_corner);
+        Some(c.calls(self.output_size(&s.output), x + f64::from(mx), y + f64::from(my)))
+    }
+
+    /// мышь над баром, над углом рядом с ним или над ловцом: подержали в углу экрана — веер раскрылся
+    pub(crate) fn shelf_edge_pointer(&mut self, sid: u32, e: &PointerEvent) {
+        let (x, y) = e.position;
+        let Some(on) = self.shelf_edge_at(sid, x, y) else { return };
+        let Some((out, kind)) = self.surfs.get(&sid).map(|s| (s.output.clone(), s.kind.clone())) else { return };
+        match e.kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } if kind == SKind::ShelfCatch => {
+                // из угла ушли мимо веера — как если бы ушли с него самого
+                if !on {
+                    self.st.shelf.spent = false;
+                    if std::mem::take(&mut self.st.shelf.at_edge) {
+                        self.st.shelf.inside = false;
+                        self.shelf_leave(1500);
+                    }
+                }
+            }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } if on => {
+                if !self.st.shelf.open_on(&out) {
+                    self.shelf_hold(out);
+                    self.st.shelf.at_edge = true;
+                }
+            }
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                self.shelf_unhold();
+                (self.st.shelf.spent, self.st.shelf.at_edge) = (false, false);
+            }
+            // раскрывшись, веер кладёт поверх бара ловца: дальше за углом следит он
+            PointerEventKind::Leave { .. } if kind != SKind::ShelfCatch && !self.st.shelf.open => {
+                self.shelf_unhold();
+                (self.st.shelf.spent, self.st.shelf.at_edge) = (false, false);
+            }
+            // нажали кнопку бара в углу или закрыли веер щелчком: снова — когда курсор уйдёт и вернётся
+            PointerEventKind::Press { .. } if on => {
+                self.shelf_unhold();
+                self.st.shelf.spent = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// файл несут над углом экрана у бара: веер раскрывается навстречу. true — это угол
+    pub(crate) fn shelf_edge_drag(&mut self, s: &wayland_client::protocol::wl_surface::WlSurface, x: f64, y: f64) -> bool {
+        let Some(sid) = self.surf_of(s) else { return false };
+        if self.shelf_edge_at(sid, x, y) != Some(true) {
+            return false;
+        }
+        if let Some(out) = self.surfs.get(&sid).map(|s| s.output.clone()) {
+            self.shelf_drag_over(Some(out));
+        }
+        true
+    }
+
     pub(crate) fn shelf_pointer(&mut self, sid: u32, e: &PointerEvent) {
         let Some(out) = self.surfs.get(&sid).map(|s| s.output.clone()) else { return };
         let (x, y) = e.position;
@@ -1506,7 +1617,7 @@ impl App {
         let s = &mut self.st.shelf;
         s.ptr = Some((out.clone(), x, y));
         if open {
-            (s.inside, s.leave) = (true, None);
+            (s.inside, s.leave, s.at_edge, s.spent) = (true, None, false, false);
         }
         if self.st.shelf.grab.is_some() {
             self.shelf_drag(sid, x, y);

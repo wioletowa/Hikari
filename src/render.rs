@@ -463,6 +463,7 @@ impl App {
                     s.input = Some(input);
                 }
                 SKind::ShelfCatch => s.input = Some(crate::shelf::catch_input(st, w, h)),
+                SKind::ShelfEdge => s.input = Some(st.shelf.edges.get(&s.output).cloned().unwrap_or_default()),
                 SKind::Dim => {
                     // затемнение цветом фона темы, а не чёрным: стол остаётся виден
                     let a = if st.modal == Some(crate::app::Modal::Walls) {

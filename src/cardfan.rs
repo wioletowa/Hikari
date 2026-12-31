@@ -74,6 +74,12 @@ impl Corner {
         if self.bottom { x.atan2(-y) } else { (-x).atan2(y) }
     }
 
+    /// точка монитора ow×oh — в самом его углу, что зовёт веер
+    pub fn calls(&self, (ow, oh): (i32, i32), x: f64, y: f64) -> bool {
+        let near = |v: f64, far: bool, len: i32| if far { v >= f64::from(len - HOT) } else { v < f64::from(HOT) };
+        near(x, self.right, ow) && near(y, self.bottom, oh)
+    }
+
     /// прямоугольник со стороной side×side в самом углу
     pub fn square(&self, side: i32) -> R {
         R::new(if self.right { W - side } else { 0 }, if self.bottom { H - side } else { 0 }, side, side)
@@ -499,7 +505,9 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     }
     // у раскрытой угол шире: курсор, что ждал на кончиках, не должен считаться ушедшим — иначе
     // закрылась бы и раскрылась снова
-    input.push(c.square(if open { NEAR } else { HOT }));
+    if open || !s.edges.contains_key(out) {
+        input.push(c.square(if open { NEAR } else { HOT }));
+    }
     // лист над веером: здесь его видно поверх карт, дальше — несёт композитор. Область шире карт:
     // пока лист их касается, вести его надо самим
     let near = if open && s.carried.is_some() { 56 } else { 0 };

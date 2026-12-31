@@ -141,6 +141,7 @@ const NAMES: &[&str] = &[
     "shrink",
     "note_off",
     "ring",
+    "cell",
 ];
 
 /// покрытие значка; left/top — от левого верхнего угла его квадрата

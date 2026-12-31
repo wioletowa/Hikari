@@ -109,6 +109,8 @@ pub enum SKind {
     Shelf,
     /// ловец щелчков мимо раскрытой полки
     ShelfCatch,
+    /// угол экрана за баром: зовёт полку там, где бар до края не достаёт
+    ShelfEdge,
     /// снегопад на столе: одна поверхность на монитор (snow.rs)
     Snow,
     /// оверлей скриншота: замороженный экран, одна поверхность на монитор (snap.rs)
@@ -502,6 +504,8 @@ pub struct State {
     /// плитка Bluetooth и её окошко
     pub ctl_bt: crate::btsheet::Bt,
     pub ctl_quick: crate::quick::Quick,
+    /// калькулятор (calc.rs): выражение и история
+    pub calc: crate::calc::Calc,
     /// окошки модулей бара
     pub pop: crate::barpop::Pop,
     /// полосы прокрутки: где бегунки и какой в руке
@@ -1006,6 +1010,7 @@ impl State {
             ctl_waves: Default::default(),
             ctl_bt: Default::default(),
             ctl_quick: Default::default(),
+            calc: crate::calc::Calc::load(),
             pop: Default::default(),
             bars: Default::default(),
             dnd_seen: None,

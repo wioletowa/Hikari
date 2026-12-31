@@ -123,6 +123,10 @@ impl App {
             self.snap_on_pointer(sid, e);
             return;
         }
+        // угол экрана за баром зовёт веер; кнопкам бара это не мешает
+        if self.st.set.shelf {
+            self.shelf_edge_pointer(sid, e);
+        }
         // веер разбирает мышь сам
         match self.surf_kind(sid) {
             Some(SKind::Shelf) => {

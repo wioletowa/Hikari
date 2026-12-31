@@ -331,6 +331,15 @@ pub enum Act {
     NotifMuteApp(String),
     NotifStackOpen(String),
     NotifDel(u32),
+    /// крестик в списке уведомлений: убрать весь чат, строка улетает
+    NotifFly(u32),
+    /// калькулятор: кнопка, строка истории, курсор ввода (столько знаков за ним)
+    CalcKey(&'static str),
+    CalcHist(usize),
+    CalcCaret(usize),
+    CalcClear,
+    CalcPast,
+    CalcList,
     NotifAct(u32, String),
     NotifClick(u32),
     /// всплывашка звука: вкладка «звук»

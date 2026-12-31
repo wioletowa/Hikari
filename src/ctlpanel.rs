@@ -76,7 +76,7 @@ const fn kind(key: &'static str, name: &'static str, icon: &'static str, sizes: 
 }
 
 pub const KINDS: &[Kind] = &[
-    kind("wifi", "Wi-Fi", "wifi", SMALL),
+    kind("wifi", "сеть", "wifi", SMALL),
     kind("bt", "Bluetooth", "bt", &[(1, 1), (2, 1), (2, 2)]),
     kind("vol", "громкость", "music", &[(1, 2)]),
     kind("bright", "яркость", "sun", &[(1, 2)]),
@@ -91,6 +91,7 @@ pub const KINDS: &[Kind] = &[
     kind("rec", "запись", "rec", SMALL),
     kind("lock", "блокировка", "lock", SMALL),
     kind("wall", "обои", "image", SMALL),
+    kind("calc", "калькулятор", "calc", SMALL),
 ];
 
 /// раскладка первого запуска
@@ -199,7 +200,7 @@ fn available(st: &State, key: &str) -> bool {
     match key {
         k if k.starts_with("plugin/") => crate::plugins::tile_of(st, k).is_some(),
         // пока система не ответила, плитку не прячем: до сети добираются через неё
-        "wifi" => st.net.wifi_present || !st.net.loaded,
+        "wifi" => st.net.wifi_present || !st.net.loaded || wire(st).is_some(),
         "bt" => st.bt.present,
         "bright" => st.leds.bright.is_some(),
         "profile" => st.profiles.is_some(),
@@ -270,6 +271,21 @@ fn pack(tiles: &[Tile]) -> (Vec<(Tile, i32, i32)>, i32) {
     (out, busy.0.len() as i32)
 }
 
+/// Пустые ряды схлопываются: всё, что ниже, поднимается. Второе — сколько рядов осталось
+fn squeeze(mut placed: Vec<(Tile, i32, i32)>, rows: i32) -> (Vec<(Tile, i32, i32)>, i32) {
+    let empty: Vec<i32> = (0..rows).filter(|r| !placed.iter().any(|(t, _, y)| (*y..y + t.h).contains(r))).collect();
+    for p in &mut placed {
+        p.2 -= empty.iter().filter(|r| **r < p.2).count() as i32;
+    }
+    (placed, rows - empty.len() as i32)
+}
+
+/// где плитки стоят сейчас: в правке — как расставлены, иначе без пустых рядов
+fn placed(st: &State) -> (Vec<(Tile, i32, i32)>, i32) {
+    let (list, rows) = pack(&tiles(st));
+    if st.ctl_edit.is_some() { (list, rows) } else { squeeze(list, rows) }
+}
+
 /// Плитка key встаёт в клетку to, остальные — на своих местах из base; кому мешает — уходит ниже
 fn settle(base: &[Tile], key: &str, to: (i32, i32)) -> Vec<Tile> {
     let mut busy = Busy::default();
@@ -332,7 +348,7 @@ fn music_h(st: &State) -> i32 {
 
 /// на низком экране клетки мельчают
 fn layout(st: &State) -> Layout {
-    let rows = pack(&tiles(st)).1;
+    let rows = placed(st).1;
     let room = if st.ctl_room > 0 { st.ctl_room } else { 1000 };
     // музыка считается и в правке: клетки в ней того же размера
     let fixed = 2 * PAD + HEAD + GAP + music_h(st);
@@ -821,7 +837,7 @@ fn tile_rect(gx: i32, gy: i32, cell: i32, t: &(Tile, i32, i32)) -> R {
 }
 
 fn grid(ui: &mut Ui, st: &State, gx: i32, gy: i32, l: &Layout) {
-    let placed = pack(&tiles(st)).0;
+    let placed = placed(st).0;
     let edit = st.ctl_edit.as_ref();
     let drag = edit.and_then(|e| e.drag.as_ref());
     if edit.is_some() {
@@ -912,9 +928,15 @@ fn grid(ui: &mut Ui, st: &State, gx: i32, gy: i32, l: &Layout) {
     }
 }
 
+/// подключение не по Wi-Fi, через которое идёт интернет
+fn wire(st: &State) -> Option<&crate::net::ActiveNet> {
+    st.net.wire(&st.sys.iface, st.sys.mobile)
+}
+
 /// горит ли плитка
 fn lit(st: &State, key: &str) -> bool {
     match key {
+        "wifi" if wire(st).is_some() => true,
         "theme" => !st.set.light,
         "coffee" => st.caffeine.on,
         "rec" => st.record.is_some(),
@@ -930,6 +952,7 @@ fn press(key: &'static str) -> Act {
         "snap" => Act::Ctl(CtlAct::Snap),
         "rec" => Act::Ctl(CtlAct::Rec),
         "profile" => Act::Ctl(CtlAct::NextProfile),
+        "calc" => page(key),
         "wall" => Act::CtlWall,
         "bt" => Act::Ctl(CtlAct::BtKnob),
         k if k.starts_with("plugin/") => Act::PlugTile(k.into()),
@@ -948,6 +971,7 @@ pub(crate) fn sheet_of(key: &str) -> Option<crate::quick::What> {
         "night" => What::Night,
         "theme" => What::Theme,
         "rec" => What::Rec,
+        "calc" => What::Calc,
         _ => return None,
     })
 }
@@ -983,10 +1007,23 @@ fn page(key: &'static str) -> Act {
     }
 }
 
+/// Кружок плитки. У сети он выключает Wi-Fi, но интернет не по нему — открывает подключения
+fn knob(st: &State, key: &'static str) -> Act {
+    match key {
+        "wifi" if wire(st).is_some() || st.net.loaded && !st.net.wifi_present => page(key),
+        k => press(k),
+    }
+}
+
 /// подпись под названием
 fn note(st: &State, key: &str) -> String {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
     match key {
+        "wifi" if wire(st).is_some() => wire(st).map_or(String::new(), |n| match n.kind.as_str() {
+            // у модема имя подключения — оператор
+            crate::net::MOBILE => format!("{} · {}", st.net.kind_name(n), n.name),
+            _ => st.net.kind_name(n),
+        }),
         "wifi" if !st.net.wifi_on => tr("выключено"),
         "wifi" => st
             .net
@@ -994,7 +1031,7 @@ fn note(st: &State, key: &str) -> String {
             .map_or_else(|| tr("нет сети"), |n| n.name.clone()),
         "bt" if !st.bt.powered => tr("выключено"),
         "bt" => crate::btsheet::current(st).map_or_else(|| tr("не подключено"), |d| crate::btsheet::note(st, d)),
-        "snap" | "lock" | "wall" => String::new(),
+        "snap" | "lock" | "wall" | "calc" => String::new(),
         "coffee" if st.caffeine.left_note().is_some() => st.caffeine.left_note().unwrap_or_default(),
         "dnd" if crate::caffeine::dnd_left(st.set.dnd, st.set.dnd_until).is_some() => {
             crate::caffeine::dnd_left(true, st.set.dnd_until).map_or(String::new(), crate::caffeine::left_text)
@@ -1038,7 +1075,7 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
         blob(ui, r, cell / 2, c);
         icon_mid(ui, r, icon_of(st, kd), cell * 2 / 5, t.text.lerp(on_i, g));
         // маленькая плитка Bluetooth — просто значок: открывает окошко
-        let act = if k.key == "bt" { page(k.key) } else { press(k.key) };
+        let act = if k.key == "bt" { page(k.key) } else { knob(st, k.key) };
         ui.zone(r, act, Cur::Pointer);
         return;
     }
@@ -1049,7 +1086,7 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
     let rad = if k.h > 1 { 34.min(cell / 2) } else { cell / 2 };
     blob(ui, r, rad, base);
     ui.zone(r, page(k.key), Cur::Pointer);
-    ui.zone(knob_rect(r, k, cell), press(k.key), Cur::Pointer);
+    ui.zone(knob_rect(r, k, cell), knob(st, k.key), Cur::Pointer);
     let small = px(14);
     if dev.is_none() {
         let g = glow(ui, st, k.key, on);
@@ -1094,6 +1131,12 @@ fn tile(ui: &mut Ui, st: &State, r: R, k: Tile, cell: i32) {
 
 fn icon_of(st: &State, kd: &Kind) -> &'static str {
     match kd.key {
+        "wifi" => match wire(st) {
+            Some(n) if n.kind == crate::net::MOBILE => "cell",
+            Some(n) if n.kind == crate::net::BT_NET => "bt",
+            Some(_) => "lan",
+            None => kd.icon,
+        },
         "dnd" if !lit(st, "dnd") => "bell",
         "mic" if !lit(st, "mic") => "micx",
         "mute" if !lit(st, "mute") => "mute",
@@ -1809,6 +1852,48 @@ pub(crate) mod tests {
         ] {
             assert_eq!(at(k), pos, "{k}");
         }
+    }
+
+    #[test]
+    fn empty_rows_take_no_place() {
+        let mut st = state();
+        st.media.title.clear();
+        st.set.ctl_tiles = ["mic:1x1@0,1", "vol:1x2@3,3", "dnd:1x1@0,6"].map(String::from).to_vec();
+        let (p, rows) = placed(&st);
+        assert_eq!(p.iter().map(|t| (t.0.key, t.1, t.2)).collect::<Vec<_>>(), [("mic", 0, 0), ("vol", 3, 1), ("dnd", 0, 3)]);
+        assert_eq!((rows, size(&st).1), (4, 2 * PAD + HEAD + GAP + grid_h(CELL, 4)));
+        paint(&st, "squeezed");
+        // в правке ряды на своих местах: в пустой можно поставить плитку
+        st.ctl_edit = Some(Edit::new(&st, parse(&st.set.ctl_tiles)));
+        assert_eq!(placed(&st).1, 7);
+    }
+
+    #[test]
+    fn mobile_and_cable_are_shown_in_the_network_tile() {
+        use crate::net::{ActiveNet, CABLE, MOBILE};
+        let net = |kind: &str, name: &str, device: &str| ActiveNet {
+            name: name.into(), kind: kind.into(), device: device.into(), uuid: String::new(), path: String::new(),
+        };
+        let mut st = state();
+        st.set.ctl_tiles = ["wifi:2x1@0,0", "calc:1x1@2,0", "mic:1x1@3,0"].map(String::from).to_vec();
+        (st.net.loaded, st.net.wifi_present, st.net.wifi_on) = (true, false, false);
+        assert!(!available(&st, "wifi"));
+        st.net.active = vec![net(MOBILE, "Operator", "cdc-wdm0")];
+        st.net.tech = "LTE".into();
+        (st.sys.iface, st.sys.mobile, st.sys.online, st.sys.wifi) = ("wwan0".into(), true, true, false);
+        assert_eq!((note(&st, "wifi").as_str(), lit(&st, "wifi")), ("LTE · Operator", true));
+        assert_eq!((icon_of(&st, find("wifi").unwrap()), crate::status::net_icon(&st)), ("cell", "cell"));
+        let z = paint(&st, "net-lte");
+        assert!(!z.iter().any(|x| x.0 == Act::CtlTile("wifi".into())), "Wi-Fi нет, выключать нечего");
+        crate::quick::tests::opened(&mut st, crate::quick::What::Wifi);
+        paint(&st, "net-lte-sheet");
+        // Wi-Fi подключён, а интернет по кабелю — на плитке кабель; наоборот — Wi-Fi
+        (st.net.wifi_present, st.net.wifi_on, st.sys.mobile) = (true, true, false);
+        st.net.active = vec![net("wi-fi", "Home", "wlan0"), net(CABLE, "Wired", "eth0")];
+        st.sys.iface = "eth0".into();
+        assert_eq!(st.net.wire("eth0", false).map(|n| n.name.as_str()), Some("Wired"));
+        assert!(st.net.wire("wlan0", false).is_none());
+        paint(&st, "net-cable-sheet");
     }
 
     #[test]
