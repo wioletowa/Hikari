@@ -290,6 +290,7 @@ impl App {
             Act::SCycle(k) if k.starts_with("cut_") => {
                 self.cut_click(k);
             }
+            Act::SCycle(k) if k.starts_with("ocr_") => self.ocr_click(k),
             Act::SCycle(k) => match *k {
                 "clip_clear" => self.clip_clear_click(),
                 "bak_make" => self.bak_make(),

@@ -709,7 +709,7 @@ impl App {
             record_error: None,
             hint: None,
             translation: None,
-            ocr: crate::proc::which("tesseract"),
+            ocr: crate::ocr::available(),
             qr: None,
             bar: None,
             bar_rect: Default::default(),
@@ -1748,7 +1748,7 @@ impl App {
         Some((png, thumb))
     }
 
-    /// распознать выделенное: текст (ocr.rs: подготовка картинки и три прогона tesseract) или QR
+    /// распознать выделенное: текст (ocr.rs: PaddleOCR или tesseract) или QR
     /// (zbarimg); результат — в буфер обмена и уведомлением. Оверлей закрывается сразу, работа — в нити.
     pub fn snap_read(&mut self, qr: bool) {
         let Some((png, _)) = self.snap_render() else {

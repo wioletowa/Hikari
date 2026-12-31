@@ -606,6 +606,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         // текст с картинки в stdout (tesseract, тот же разбор, что у кнопки «текст» скриншота)
         Some("ocr") if crate::features::SNAP => crate::ocr::cli(&args[1..]),
+        Some("ocr-words") if crate::features::SNAP => crate::ocr::paddle::cli(&args[1..]),
         // для хоткея: то же, что `msg clipboard …`; list и clear — с диска, без шелла
         Some("clipboard") if crate::features::CLIPBOARD => match a.get(1).copied() {
             Some("list") => crate::clipboard::print_list(),

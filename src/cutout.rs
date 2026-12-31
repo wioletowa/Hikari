@@ -11,6 +11,7 @@
 // два PNG в ~/.cache/hikari/walls (ключ — путь, время и размер файла, уровень); шелл читает их.
 
 use crate::app::{App, Msg, SKind, State};
+use calloop::channel::Sender;
 use std::path::{Path, PathBuf};
 
 /// длинная сторона маски и глубины: эффектам больше не нужно
@@ -110,6 +111,55 @@ pub fn models_dir() -> PathBuf {
 
 fn cache_dir() -> PathBuf {
     hikari_px::paths::cache_dir().join("hikari/walls")
+}
+
+/// скачать модели в нити (curl, по файлу; ход — по размеру обрывка): msg(сколько есть, ок) по ходу и
+/// msg(None, итог) в конце
+pub fn fetch(tx: Sender<Msg>, files: &'static [File], msg: fn(Option<u64>, Result<(), String>) -> Msg) {
+    std::thread::spawn(move || {
+        let dir = models_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let mut done = 0u64;
+        for &File { name, url, size } in files {
+            let p = dir.join(name);
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if std::fs::metadata(&p).is_ok_and(|m| m.len() == size) {
+                done += size;
+                continue;
+            }
+            let tmp = p.with_extension("part");
+            let child = crate::proc::curl(3600, size + (1 << 20))
+                .args(["-f", "-L", "--retry", "3", "-o"])
+                .arg(&tmp)
+                .arg(url)
+                .stdin(std::process::Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else {
+                let _ = tx.send(msg(None, Err(crate::i18n::tr("нужен curl").to_string())));
+                return;
+            };
+            let ok = loop {
+                if let Ok(Some(st)) = child.try_wait() {
+                    break st.success();
+                }
+                let got = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+                let _ = tx.send(msg(Some(done + got), Ok(())));
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            };
+            if !ok
+                || std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) != size
+                || std::fs::rename(&tmp, &p).is_err()
+            {
+                let _ = std::fs::remove_file(&tmp);
+                let _ = tx.send(msg(None, Err(crate::tf!("не скачалось: {}", "download failed: {}", name))));
+                return;
+            }
+            done += size;
+        }
+        let _ = tx.send(msg(None, Ok(())));
+    });
 }
 
 /// модели уровня на месте (размер совпал — не обрывок)
@@ -765,59 +815,7 @@ impl App {
         let total: u64 = t.files.iter().map(|f| f.size).sum();
         self.st.cut.dl = Some((0, total));
         self.st.cut.err.clear();
-        let tx = self.tx.clone();
-        let files: Vec<(&'static str, &'static str, u64)> =
-            t.files.iter().map(|f| (f.name, f.url, f.size)).collect();
-        std::thread::spawn(move || {
-            let dir = models_dir();
-            let _ = std::fs::create_dir_all(&dir);
-            let mut done = 0u64;
-            for (name, url, size) in files {
-                let p = dir.join(name);
-                if let Some(d) = p.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                if std::fs::metadata(&p).is_ok_and(|m| m.len() == size) {
-                    done += size;
-                    continue;
-                }
-                let tmp = p.with_extension("part");
-                let child = crate::proc::curl(3600, size + (1 << 20))
-                    .args(["-f", "-L", "--retry", "3", "-o"])
-                    .arg(&tmp)
-                    .arg(url)
-                    .stdin(std::process::Stdio::null())
-                    .spawn();
-                let Ok(mut child) = child else {
-                    let _ = tx.send(Msg::CutDl(
-                        None,
-                        Err(crate::i18n::tr("нужен curl").to_string()),
-                    ));
-                    return;
-                };
-                let ok = loop {
-                    if let Ok(Some(st)) = child.try_wait() {
-                        break st.success();
-                    }
-                    let got = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-                    let _ = tx.send(Msg::CutDl(Some(done + got), Ok(())));
-                    std::thread::sleep(std::time::Duration::from_millis(400));
-                };
-                if !ok
-                    || std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0) != size
-                    || std::fs::rename(&tmp, &p).is_err()
-                {
-                    let _ = std::fs::remove_file(&tmp);
-                    let _ = tx.send(Msg::CutDl(
-                        None,
-                        Err(crate::tf!("не скачалось: {}", "download failed: {}", name)),
-                    ));
-                    return;
-                }
-                done += size;
-            }
-            let _ = tx.send(Msg::CutDl(None, Ok(())));
-        });
+        fetch(self.tx.clone(), t.files, Msg::CutDl);
         self.dirty(&SKind::Settings);
     }
 

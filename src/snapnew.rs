@@ -159,9 +159,9 @@ fn shot(ui: &mut Ui, st: &State, b: R) -> i32 {
         "шаблон strftime, как screenshot-path у niri (%d %m %y %Y %H %M %S); ~ — домашняя папка",
         "a strftime template like niri's screenshot-path (%d %m %y %Y %H %M %S); ~ is home",
     ));
+    y = text_models(ui, st, b, y);
     // каких кнопок не будет без внешних программ
     for (bin, text) in [
-        ("tesseract", select("нет tesseract: кнопки «текст» не будет", "no tesseract: no text button")),
         ("zbarimg", select("нет zbarimg: автоматическое чтение QR недоступно", "no zbarimg: automatic QR scanning unavailable")),
     ] {
         if !crate::proc::which(bin) {
@@ -169,6 +169,31 @@ fn shot(ui: &mut Ui, st: &State, b: R) -> i32 {
         }
     }
     y
+}
+
+/// чем читается текст со снимка: модели PaddleOCR (рус, англ) или tesseract
+fn text_models(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
+    use crate::{cutout::mb, ocr::paddle};
+    let (have, all) = (paddle::have(), paddle::size());
+    let y = caption(ui, b.x, y, b.w, select("текст со снимка", "text from a shot"));
+    let y = card(ui, st, b.x, y, b.w, vec![match st.ocr_dl {
+        Some(d) => row("скачиваю", Kind::Value(format!("{} / {}", mb(d), mb(all)))),
+        None if have => row(select("удалить PaddleOCR", "remove PaddleOCR"), Kind::Press(Act::SCycle("ocr_del"))),
+        None => row(select("скачать PaddleOCR", "download PaddleOCR"), Kind::Press(Act::SCycle("ocr_dl"))),
+    }]);
+    let old = crate::proc::which("tesseract");
+    let msg = if !st.ocr_err.is_empty() {
+        st.ocr_err.clone()
+    } else if have && crate::cutout::runtime().is_none() {
+        crate::i18n::tr("нет onnxruntime: поставь пакет onnxruntime-cpu (или -cuda / -rocm для видеокарты)").to_string()
+    } else if !have && !old {
+        select("без PaddleOCR или tesseract кнопки «текст» не будет", "without PaddleOCR or tesseract there is no text button").to_string()
+    } else if !have {
+        crate::tf!("точнее и быстрее tesseract на русском и английском · {}", "more accurate and faster than tesseract for Russian and English · {}", mb(all))
+    } else {
+        return y;
+    };
+    note(ui, b, y, &msg)
 }
 
 fn pick(name: &'static str, list: &[(&'static str, &'static str)], now: &'static str, key: &'static str) -> Row<'static> {

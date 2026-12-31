@@ -7,10 +7,14 @@
 // из прогона языка строки, если там чистое слово. Пути и имена со слешами меняются только по
 // кускам и только при низкой уверенности. Пробелы между словами — по расстоянию (выравнивание
 // кода), отступы строк — для моноширинного текста. Все файлы — в личной папке 0700, после — удаляются.
+// Русский и английский сначала читает PaddleOCR (paddle.rs), если его модели скачаны; tesseract —
+// запасной и для остальных языков.
 // i18n: inline pairs
 
 mod color;
 mod document;
+#[cfg_attr(not(feature = "snap"), allow(dead_code))]
+pub mod paddle;
 pub use document::WordBox;
 
 use image::{GrayImage, Luma};
@@ -117,12 +121,48 @@ fn prepare(img: &image::DynamicImage, up: u32) -> GrayImage {
     out
 }
 
+/// дождаться программы: не дольше минуты и пока ответ ещё нужен; true — закончила успешно
+fn finish(mut cmd: Command, live: &(dyn Fn() -> bool + Sync)) -> bool {
+    if !live() { return false; }
+    let Ok(mut child) = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+        else { return false; };
+    let start = std::time::Instant::now();
+    loop {
+        if !live() || start.elapsed().as_secs() >= 60 {
+            let _ = child.kill(); let _ = child.wait(); return false;
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => return s.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return false; }
+        }
+    }
+}
+
+/// есть чем читать текст: tesseract или модели PaddleOCR
+pub fn available() -> bool {
+    paddle::ready() || crate::proc::which("tesseract")
+}
+
+/// слова PaddleOCR — из отдельного процесса — и моноширинный ли текст; пусто — не вышло или текста нет
+fn run_paddle(img: &image::DynamicImage, dir: &Path, live: &(dyn Fn() -> bool + Sync)) -> (Vec<Word>, bool) {
+    let (png, out) = (dir.join("paddle.png"), dir.join("paddle.tsv"));
+    let Ok(exe) = std::env::current_exe() else { return (vec![], false); };
+    if img.to_rgb8().save(&png).is_err() { return (vec![], false); }
+    let mut cmd = Command::new(exe);
+    cmd.arg("ocr-words").arg(&png).arg(&out);
+    if !finish(cmd, live) { return (vec![], false); }
+    if std::fs::metadata(&out).map_or(true, |s| s.len() > 8 * 1024 * 1024) { return (vec![], false); }
+    let tsv = std::fs::read_to_string(out).unwrap_or_default();
+    (parse_tsv(&tsv), tsv.lines().next() == Some(paddle::MONO))
+}
+
 /// один прогон tesseract: слова с рамками и уверенностью (TSV). psm: 3 — сам находит колонки и
 /// блоки (интерфейс), 6 — один ровный блок (код, терминал: не теряет строки из одной «}»). Прогонов
 /// несколько сразу — каждому один поток (OMP_THREAD_LIMIT), иначе они толкаются
 fn run(png: &Path, out: &Path, lang: &str, psm: &str, live: &(dyn Fn() -> bool + Sync)) -> Vec<Word> {
-    if !live() { return vec![]; }
-    let Ok(mut child) = Command::new("tesseract")
+    let mut cmd = Command::new("tesseract");
+    cmd
         .arg(png)
         .arg(out)
         .args([
@@ -136,22 +176,8 @@ fn run(png: &Path, out: &Path, lang: &str, psm: &str, live: &(dyn Fn() -> bool +
             "preserve_interword_spaces=1",
             "tsv",
         ])
-        .env("OMP_THREAD_LIMIT", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn() else { return vec![]; };
-    let start = std::time::Instant::now();
-    loop {
-        if !live() || start.elapsed().as_secs() >= 60 {
-            let _ = child.kill(); let _ = child.wait(); return vec![];
-        }
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => break,
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return vec![]; }
-        }
-    }
+        .env("OMP_THREAD_LIMIT", "1");
+    if !finish(cmd, live) { return vec![]; }
     let path = out.with_extension("tsv");
     if std::fs::metadata(&path).map_or(true, |s| s.len() > 8 * 1024 * 1024) { return vec![]; }
     let tsv = std::fs::read_to_string(path).unwrap_or_default();
@@ -321,7 +347,8 @@ fn layout(lines: &[Vec<(Word, String)>], block: bool) -> String {
     for l in lines {
         let Some(first) = l.first() else { continue };
         let top = l.iter().map(|w| w.0.y).min().unwrap_or(0);
-        if prev_bottom.is_some_and(|b| top - b > lh * 3 / 2) {
+        // вторая колонка (PaddleOCR, par = 0) начинается выше конца первой
+        if prev_bottom.is_some_and(|b| top - b > lh * 3 / 2 || (first.0.line.1 == 0 && b - top > lh * 3 / 2)) {
             out.push('\n');
         }
         prev_bottom = Some(l.iter().map(|w| w.0.y + w.0.h).max().unwrap_or(top));
@@ -431,6 +458,9 @@ pub fn recognize_with(
         return Ok(recognize_pack(img, None, true, live));
     };
     let mut lang = pack(code).ok_or_else(|| code.to_owned())?;
+    if matches!(lang, "eng" | "rus") && paddle::ready() {
+        return Ok(recognize_pack(img, Some(lang), true, live));
+    }
     let list = installed(live);
     if !list.lines().any(|p| p.trim() == lang) {
         if code == "zh" && list.lines().any(|p| p.trim() == "chi_tra") {
@@ -470,7 +500,16 @@ fn recognize_pack(
     structured: bool, live: &(dyn Fn() -> bool + Sync),
 ) -> Option<Recognized> {
     let dir = hikari_px::paths::private_tmp("ysnap-ocr").ok()?;
-    let (words, block, up) = read(img, &dir, pack, live);
+    let (own, mono) = if matches!(pack, None | Some("eng" | "rus")) && paddle::ready() {
+        run_paddle(img, &dir, live)
+    } else {
+        (vec![], false)
+    };
+    let (words, block, up) = if own.is_empty() {
+        read(img, &dir, pack, live)
+    } else {
+        (own.into_iter().map(|w| (w.clone(), w.text)).collect(), mono, 1)
+    };
     let _ = std::fs::remove_dir_all(&dir);
     let mut lines: Vec<Vec<(Word, String)>> = vec![];
     for (w, t) in words {
@@ -770,10 +809,10 @@ pub fn cli(args: &[String]) -> i32 {
         eprintln!(" ✕ ysnap ocr FILE");
         return 2;
     };
-    if !crate::proc::which("tesseract") {
+    if !available() {
         eprintln!(
             " ✕ {}",
-            crate::tf!("нужен tesseract", "tesseract is needed")
+            crate::tf!("нужен tesseract или модели PaddleOCR (настройки → скриншоты)", "tesseract or the PaddleOCR models are needed (settings → screenshots)")
         );
         return 1;
     }

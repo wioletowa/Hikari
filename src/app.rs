@@ -289,6 +289,8 @@ pub enum Msg {
         Result<(crate::cutout::Cut, String), String>,
     ),
     CutDl(Option<u64>, Result<(), String>),
+    /// модели распознавания текста (ocr/paddle.rs): то же, что CutDl
+    OcrDl(Option<u64>, Result<(), String>),
     /// папка выбора обоев прочитана (walls.rs): номер открытия, папка, картинки, сколько сверх MAX
     WallsListed(
         u64,
@@ -742,6 +744,9 @@ pub struct State {
     pub snow: crate::snow::Snow,
     /// маска объекта и глубина обоев (cutout.rs)
     pub cut: crate::cutout::CutState,
+    /// модели PaddleOCR: идёт скачивание (сколько есть) и ошибка
+    pub ocr_dl: Option<u64>,
+    pub ocr_err: String,
     /// большие часы на обоях: место и заплатка объекта (wallclock.rs)
     pub wclock: crate::wallclock::WallClock,
     /// подвкладка «эффектов обоев» и поле своего hex-цвета погоды
@@ -1173,6 +1178,8 @@ impl State {
             peek: Default::default(),
             snow: Default::default(),
             cut: Default::default(),
+            ocr_dl: None,
+            ocr_err: String::new(),
             wclock: Default::default(),
             fx_tab: "general",
             fx_hex: Field::default(),

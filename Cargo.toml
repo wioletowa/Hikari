@@ -50,7 +50,7 @@ nucleo-matcher = "0.3"
 unicode-segmentation = "1"
 unicode-bidi = "0.3"
 cosmic-text = "0.19"
-# вырезка объектов на обоях (--features walldepth): onnxruntime из системы, подгружается при запуске
+# вырезка объектов на обоях (--features weather) и текст со снимка (snap): onnxruntime из системы, подгружается при запуске
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22", "cuda", "rocm", "openvino"], optional = true }
 
 # модули по выбору (install.sh --fan --wallhaven …); без фич — только ядро
@@ -64,7 +64,8 @@ recolor = []
 weather = ["dep:ort"]
 launcher = []
 clipboard = []
-snap = []
+# скриншоты; текст с них читают модели PaddleOCR через системный onnxruntime (нет — tesseract)
+snap = ["dep:ort"]
 # Предпросмотр Connect: приём объявлений после ручного выбора сети, вне full.
 connect-preview = ["dep:hikari-connect-core", "hikari-connect-core/linux-lan"]
 # переезд со старого имени yami-lite: install.sh включает сам, пока есть следы (или --rename)
