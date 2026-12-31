@@ -836,6 +836,9 @@ pub struct App {
     pub(crate) save_failed: Option<Instant>,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
     pub(crate) last_sample: Instant,
+    /// папки с .desktop, по которым прочитан st.apps, и как они выглядели секунду назад
+    pub(crate) apps_read: Vec<Option<std::time::SystemTime>>,
+    pub(crate) apps_seen: Vec<Option<std::time::SystemTime>>,
     pub(crate) desk_drawn_at: Option<Instant>,
     pub(crate) last_min: u32,
     pub(crate) palette_written: String,
@@ -1332,6 +1335,8 @@ pub fn run() {
             .and_then(|m| m.modified())
             .ok(),
         last_sample: Instant::now(),
+        apps_seen: crate::icons::apps_stamp(),
+        apps_read: crate::icons::apps_stamp(),
         desk_drawn_at: None,
         last_min: 99,
         palette_written: String::new(),
