@@ -170,8 +170,8 @@ pub struct Surf {
     pub(crate) inhibitor: Option<crate::caffeine::Inhibitor>,
     /// док: у какого края стоит
     pub anchor_side: String,
-    /// шторка: верх и высота видимого (ctl_shade своего последнего кадра)
-    pub shade: (i32, i32),
+    /// шторка: где на поверхности видимое (ctl_shade своего последнего кадра)
+    pub shade: R,
     /// физических пикселей на логический (wp_fractional_scale): буфер рисуется в нём,
     /// логический холст увеличивается ближайшим соседом — на HiDPI пиксели чёткие
     pub scale: f64,
@@ -513,7 +513,7 @@ pub struct State {
     /// «не беспокоить» в прошлом тике и его остаток в минутах
     pub dnd_seen: Option<(bool, Option<u64>)>,
     /// где в поверхности панели сама панель: верх и высота (для шторки)
-    pub ctl_shade: std::cell::Cell<(i32, i32)>,
+    pub ctl_shade: std::cell::Cell<R>,
     pub glide: crate::glide::Glide,
     /// экраны и клавиатуры с подсветкой
     pub lights: Vec<crate::leds::Light>,
@@ -1756,7 +1756,7 @@ impl App {
                 fx: None,
                 blur_set: vec![],
                 anchor_side: String::new(),
-                shade: (0, 0),
+                shade: R::default(),
                 scale: 1.0,
                 frac,
                 drawn: 0,

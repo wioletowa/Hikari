@@ -616,10 +616,9 @@ impl App {
             let mut shade_blur = None;
             if shade && k < 1.0 {
                 // у закрывающейся — свои размеры: рядом уже может открываться другое окошко
-                let (top, ph) = s.shade;
                 let up = crate::bar::low(&st.set);
-                let r = R::new(0, rise + top, w, ph);
-                let shown = (ph as f32 * k).round() as i32;
+                let r = R::new(s.shade.x, rise + s.shade.y, s.shade.w, s.shade.h);
+                let shown = (r.h as f32 * k).round() as i32;
                 ui.cv.curtain(r, shown, 38, up);
                 // размытие — только под открытой частью. Прежнюю область (blur_set) не трогаем: с ней
                 // сравнивается новая, иначе композитор не узнал бы, что она уменьшилась

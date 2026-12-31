@@ -391,7 +391,19 @@ fn most_rows(st: &State) -> i32 {
     ((room - 2 * (PAD + GAP) - HEAD - MUSIC + GAP) / (CELL + GAP)).clamp(1, MOST)
 }
 
+/// Размер поверхности: сразу с запасом, панель растёт и сжимается внутри неё. Композитор меняет размер
+/// рывком: пока не нарисован новый кадр, на новом месте стоит старый
 pub fn size(st: &State) -> (i32, i32) {
+    let (w, h) = goal(st);
+    let tall = h.max(st.ctl_anim.tall.get());
+    if st.ctl_anim.opened.is_some() {
+        st.ctl_anim.tall.set(tall);
+    }
+    (w.max(FULL), tall)
+}
+
+/// размер самой панели, к которому она едет
+fn goal(st: &State) -> (i32, i32) {
     let l = layout(st);
     let mut w = own_w(&l);
     let mut h = 2 * PAD + head_h(st, l.cols) + GAP;
@@ -475,22 +487,35 @@ pub(crate) fn icon_mid(ui: &mut Ui, r: R, icon: &str, size: i32, c: C) {
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let l = layout(st);
-    // поверхность меняет размер позже, чем пустеет список
-    let mut ph = size(st).1.min(h);
+    let mut to = goal(st);
     if let Some(e) = &st.ctl_edit {
         let inner = if e.gallery { gallery_h(st) } else { grid_h(l.cell, l.rows.max(1)) };
-        let to = R::new(0, 0, 0, (2 * PAD + HEAD + GAP + inner).min(h));
-        ph = glide(ui, st, "@height", to, CALM).h.min(h);
+        to.1 = 2 * PAD + HEAD + GAP + inner;
     }
+    // поверхность меняет размер позже, чем пустеет список
+    let to = R::new(0, 0, to.0.min(w), to.1.min(h));
+    st.ctl_anim.goal.set((w, to.h));
+    let now = if st.ctl_anim.opened.is_some() || st.ctl_edit.is_some() {
+        glide(ui, st, "@panel", to, if st.ctl_edit.is_some() { CALM } else { GROW })
+    } else {
+        to
+    };
+    let (pw, ph) = (now.w.min(w), now.h.min(h));
     // у нижнего бара панель стоит на нём, у верхнего — висит под ним; пустое место — мимо панели
-    if ph < h {
+    if ph < h || pw < w {
         ui.zone(R::new(0, 0, w, h), Act::Ctl(CtlAct::Close), Cur::Default);
     }
     let top = if crate::bar::low(&st.set) { h - ph } else { 0 };
-    st.ctl_shade.set((top, ph));
+    let fr = R::new(aside(st, w, pw), 0, pw, ph);
+    st.ctl_shade.set(R::new(fr.x, top, pw, ph));
     ui.cv.oy += top;
-    panel(ui, st, w, ph);
+    panel(ui, st, w, fr);
     ui.cv.oy -= top;
+}
+
+/// левый край панели шириной pw на поверхности шириной w: середина — под кнопкой, что её открыла
+fn aside(st: &State, w: i32, pw: i32) -> i32 {
+    (st.ctl_anim.mid - pw / 2).clamp(0, (w - pw).max(0))
 }
 
 /// Шторка панели: доля открытого. Замерено на телефоне: вниз за 240 мс с торможением, вверх за 220
@@ -535,8 +560,7 @@ fn shade_curve(t: f32, closing: bool) -> f32 {
     if closing { 1.0 - brake(t.powf(1.4)) } else { brake(t) }
 }
 
-fn panel(ui: &mut Ui, st: &State, w: i32, h: i32) {
-    let fr = R::new(0, 0, w, h);
+fn panel(ui: &mut Ui, st: &State, w: i32, fr: R) {
     ui.cv.pxbox(
         fr,
         &BoxStyle::new(ui.t.glass_bg(), CLEAR).shadow(4).radius(38),
@@ -545,20 +569,22 @@ fn panel(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // правка, список плиток и обратно: новое проступает на месте прежнего
     if let Some(at) = st.ctl_anim.turned.filter(|t| st.animations() && t.elapsed().as_secs_f32() < TURN) {
         let bare = ui.cv.snap(fr);
-        content(ui, st, fr);
+        content(ui, st, w, fr);
         ui.cv.unsnap(&bare, ease(at, TURN));
         ui.anim = true;
     } else {
-        content(ui, st, fr);
+        content(ui, st, w, fr);
     }
 }
 const TURN: f32 = 0.24;
 
-fn content(ui: &mut Ui, st: &State, fr: R) {
+fn content(ui: &mut Ui, st: &State, all: i32, fr: R) {
     let l = layout(st);
-    // окошко шире узкой панели: её содержимое под ним остаётся у своего края
-    let w = own_w(&l).min(fr.w);
-    let x = if st.ctl_anim.right { fr.w - w } else { (fr.w - w) / 2 };
+    // панель шире и уже, а плитки стоят на месте: их открывает и закрывает её край
+    let w = own_w(&l).min(all);
+    let x = aside(st, all, w);
+    ui.cv.push_clip(fr);
+    let own = ui.zones.len();
     let b = R::new(x + PAD, PAD, w - 2 * PAD, fr.h - 2 * PAD);
     let gx = b.x + (b.w - (l.cols * (l.cell + GAP) - GAP)) / 2;
     let hh = head_h(st, l.cols);
@@ -570,6 +596,7 @@ fn content(ui: &mut Ui, st: &State, fr: R) {
         } else {
             grid(ui, st, gx, y, &l);
         }
+        ui.cv.pop_clip();
         return;
     }
     head(ui, st, R::new(b.x, b.y, b.w, hh));
@@ -578,6 +605,10 @@ fn content(ui: &mut Ui, st: &State, fr: R) {
         y += music_h(st);
     }
     grid(ui, st, gx, y, &l);
+    for z in &mut ui.zones[own..] {
+        z.r = z.r.inter(&fr);
+    }
+    ui.cv.pop_clip();
     crate::btsheet::draw(ui, st, fr);
     crate::quick::draw(ui, st, fr);
 }
@@ -692,8 +723,12 @@ fn music(ui: &mut Ui, st: &State, r: R) {
 pub struct Anim {
     /// когда панель открыли: от него бегут длинные имена
     pub opened: Option<Instant>,
-    /// панель у правого края экрана: расширяется влево
-    pub right: bool,
+    /// точка поверхности, у которой стоит середина узкой панели; за краем — панель у края
+    pub mid: i32,
+    /// самая высокая, какой панель была с открытия: поверхность обратно не сжимается
+    pub tall: Cell<i32>,
+    /// ширина поверхности и высота, к которой панель едет: по ним стоит окошко поверх неё
+    pub goal: Cell<(i32, i32)>,
     /// когда вошли в правку, вышли или открыли список плиток
     pub turned: Option<Instant>,
     press: Cell<Option<(&'static str, f32, Instant)>>,
@@ -757,6 +792,8 @@ fn spring(v: f32, speed: f32, to: f32, w: f32, dt: f32) -> (f32, f32) {
     let (x, speed) = ((x + k * dt) * fade, (speed - w * k * dt) * fade);
     if x.abs() < 0.2 && speed.abs() < 4.0 { (to, 0.0) } else { (to + x, speed) }
 }
+/// панель меняет размер под окошко
+const GROW: f32 = 20.0;
 /// плитка едет на место; плитка идёт за рукой
 const CALM: f32 = 13.0;
 const HAND: f32 = 38.0;
@@ -932,7 +969,7 @@ fn grid(ui: &mut Ui, st: &State, gx: i32, gy: i32, l: &Layout) {
         put(ui, p);
     }
     if edit.is_none() {
-        st.ctl_anim.moves.borrow_mut().clear();
+        st.ctl_anim.moves.borrow_mut().retain(|m| m.key == "@panel");
         st.ctl_anim.net.set(None);
         return;
     }
@@ -1904,11 +1941,11 @@ pub(crate) mod tests {
         let (p, rows) = placed(&st);
         assert_eq!(p.iter().map(|t| (t.0.key, t.1, t.2)).collect::<Vec<_>>(), [("mic", 0, 0), ("vol", 1, 1), ("dnd", 0, 3)]);
         st.sys.bat = None;
-        assert_eq!((rows, size(&st).1), ((2, 4), 2 * PAD + HEAD + GAP + grid_h(CELL, 4)));
+        assert_eq!((rows, goal(&st).1), ((2, 4), 2 * PAD + HEAD + GAP + grid_h(CELL, 4)));
         paint(&st, "squeezed");
         // в правке ряды на своих местах: в пустой можно поставить плитку
         st.ctl_edit = Some(Edit::new(&st, parse(&st.set.ctl_tiles)));
-        assert_eq!((placed(&st).1, size(&st).0), ((COLS, 7), FULL));
+        assert_eq!((placed(&st).1, goal(&st).0), ((COLS, 7), FULL));
     }
 
     #[test]
@@ -1939,14 +1976,57 @@ pub(crate) mod tests {
                     assert!(head[i + 1..].iter().all(|b| a.inter(b).empty()), "{cols} {a:?}");
                 }
             }
-            let w = size(&st).0;
+            let w = goal(&st).0;
             assert!(w > last && w < FULL, "{w}");
             last = if cols == 1 { w - 1 } else { w };
             // окошку поверх нужна полная ширина
             crate::quick::tests::opened(&mut st, crate::quick::What::Calc);
-            assert_eq!(size(&st).0, FULL);
+            assert_eq!(goal(&st).0, FULL);
             paint(&st, &format!("cols-{cols}-sheet"));
         }
+    }
+
+    /// Окошко открылось: поверхность не меняется, панель растёт в ней влево, правый край стоит
+    #[test]
+    fn narrow_panel_grows_smoothly_under_a_sheet() {
+        let mut st = state();
+        st.media.title.clear();
+        st.set.ctl_tiles = ["wifi:2x1@0,0", "mic:1x1@0,1", "calc:1x1@1,1"].map(String::from).to_vec();
+        st.ctl_anim.opened = Some(Instant::now() - std::time::Duration::from_secs(5));
+        st.ctl_anim.mid = 9999;
+        let before = size(&st);
+        paint(&st, "grow-0");
+        let narrow = st.ctl_shade.get();
+        assert_eq!((before.0, narrow.right()), (FULL, FULL));
+        crate::quick::tests::opened(&mut st, crate::quick::What::Calc);
+        let (mut last, mut steps, mut shot) = (narrow, 0, 1);
+        for i in 0..120 {
+            let (_, moving) = paint_moving(&st, &format!("grow-{shot}"));
+            if i % 5 == 0 && shot < 5 {
+                shot += 1;
+            }
+            let r = st.ctl_shade.get();
+            assert!(r.w >= last.w && r.h >= last.h && r.w - last.w < 80 && r.right() == FULL, "{last:?} {r:?}");
+            steps += i32::from(r.w > last.w);
+            last = r;
+            if !moving {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(steps > 5, "{steps}");
+        assert_eq!((last.w, last.h), goal(&st));
+        // закрыли — поверхность прежняя, панель едет обратно
+        let tall = size(&st);
+        crate::quick::tests::closed(&mut st, crate::quick::What::Calc);
+        assert_eq!(size(&st), tall);
+        for _ in 0..120 {
+            if !paint_moving(&st, "grow-back").1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert_eq!(st.ctl_shade.get(), narrow);
     }
 
     #[test]

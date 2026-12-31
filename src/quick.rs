@@ -100,8 +100,7 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     };
     ui.anim |= late < 1.0;
     let k = if f.open { k } else { 1.0 - k };
-    // узкая панель уже сжалась обратно: гаснуть окошку негде
-    if k <= 0.0 || !f.open && panel.w < 332 {
+    if k <= 0.0 {
         return;
     }
     let t = ui.t;
@@ -110,14 +109,27 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     if f.open {
         ui.zone(panel, f.close, Cur::Default);
     }
-    let h = f.height.min(panel.h - 2 * OUT);
-    let y = panel.y + (panel.h - h) / 2 + ((1.0 - k) * 9.0).round() as i32;
-    let r = R::new(panel.x + OUT, y, panel.w - 2 * OUT, h);
+    // Панель ещё растёт или уже сжимается: содержимое окошка сразу на своём месте, а видно его
+    // настолько, насколько панель открылась
+    let (gw, gh) = st.ctl_anim.goal.get();
+    // закрытое гаснет там, где стояло, хоть панель уже едет к своей высоте
+    let gh = if f.open { gh } else { gh.max(f.height + 2 * OUT).min(st.ctl_anim.tall.get().max(gh)) };
+    let h = f.height.min(gh - 2 * OUT);
+    let y = (gh - h) / 2 + ((1.0 - k) * 9.0).round() as i32;
+    let r = R::new(OUT, y, gw - 2 * OUT, h);
+    let seen = r.inter(&R::new(panel.x + OUT, panel.y + OUT, panel.w - 2 * OUT, panel.h - 2 * OUT));
+    if seen.empty() {
+        if let Some(s) = under {
+            ui.cv.unsnap(&s, k);
+        }
+        return;
+    }
     ui.cv.push_clip(panel);
     let from = ui.zones.len();
     let tile = pal(ui).tile;
-    blob(ui, r, 32, tile);
+    blob(ui, seen, 32.min(seen.w / 2).min(seen.h / 2), tile);
     ui.zone(r, Act::Block, Cur::Default);
+    ui.cv.push_clip(seen);
     // без заголовка содержимое начинается сразу
     let top = if f.title.is_empty() { IN } else { TITLE };
     ui.text_center(px(19), R::new(r.x + IN, r.y + 4, r.w - 2 * IN, TITLE - 4), f.title, f.ink);
@@ -131,6 +143,10 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
         ui.zone(foot, act, Cur::Pointer);
     }
     ui.cv.pop_clip();
+    ui.cv.pop_clip();
+    for z in &mut ui.zones[from..] {
+        z.r = z.r.inter(&seen);
+    }
     if let Some(s) = under {
         ui.cv.unsnap(&s, k);
     }
@@ -1065,6 +1081,10 @@ pub(crate) mod tests {
 
     pub(crate) fn opened(st: &mut State, what: What) {
         st.ctl_quick.sheet = Some((what, true, Instant::now() - std::time::Duration::from_secs(2)));
+    }
+
+    pub(crate) fn closed(st: &mut State, what: What) {
+        st.ctl_quick.sheet = Some((what, false, Instant::now()));
     }
 
     #[test]

@@ -212,7 +212,6 @@ impl App {
             self.st.ctl_anim = Default::default();
             self.st.note_list = Default::default();
             self.st.ctl_anim.opened = Some(std::time::Instant::now());
-            self.st.ctl_anim.right = kind_main && at.0 > self.output_size(out).0 * 2 / 3;
         }
         // другая всплывашка вместо раскрытого островка: островок уходит сразу — сворачиваться
         // ему было бы нечем (одна всплывашка на шелл, его поверхность нарисовала бы чужую)
@@ -272,6 +271,12 @@ impl App {
         // Бар снизу — всплывашка над ним: низ содержимого и есть низ поверхности
         let low = self.bar_reserve_bottom(out);
         let (x, y) = self.bar_beside(out, at, w, h, 6);
+        if kind == "control" {
+            // узкая панель стоит внутри широкой поверхности: у бокового бара — вплотную к нему, иначе под
+            // своей кнопкой
+            let (_, right, _, left) = self.bar_reserve(out);
+            self.st.ctl_anim.mid = if left > 0 { 0 } else if right > 0 { w } else { at.0 - x };
+        }
         let (anchor, margin) = if low > 0 {
             (Anchor::BOTTOM | Anchor::LEFT, (0, 0, low + 6, x))
         } else {
@@ -358,25 +363,15 @@ impl App {
         let places: Vec<(u32, (i32, i32))> = self
             .surfs
             .iter()
-            .filter(|(_, s)| (side || p.kind == "control") && s.kind == SKind::Popup && !s.closing)
+            .filter(|(_, s)| side && s.kind == SKind::Popup && !s.closing)
             .map(|(id, s)| (*id, place(self, &s.output)))
             .collect();
-        let lows: std::collections::HashMap<u32, i32> =
-            places.iter().filter_map(|p| Some((p.0, self.bar_reserve_bottom(&self.surfs.get(&p.0)?.output)))).collect();
         for (id, s) in self.surfs.iter_mut() {
             if s.kind == SKind::Popup && !s.closing && (s.w != w || s.h != h) {
                 s.layer.set_size(w as u32, h as u32);
                 if let Some((_, (x, y))) = places.iter().find(|p| p.0 == *id) {
-                    if side {
-                        s.layer.set_margin(y - 12, 0, 0, *x);
-                        s.margin = (*x, y - 12);
-                    } else {
-                        // панель сменила ширину: от края экрана не отходит и за него не вылезает
-                        let low = lows.get(id).copied().unwrap_or(0);
-                        let top = if low > 0 { 0 } else { (y - 12).max(0) };
-                        s.layer.set_margin(top, 0, if low > 0 { low + 6 } else { 0 }, *x);
-                        s.margin = (*x, y - 12);
-                    }
+                    s.layer.set_margin(y - 12, 0, 0, *x);
+                    s.margin = (*x, y - 12);
                     s.applied = s.margin;
                 }
                 s.layer.commit();

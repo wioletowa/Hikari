@@ -157,7 +157,7 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
 
 pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
     // край шторки едет по всей высоте (render.rs)
-    st.ctl_shade.set((0, h));
+    st.ctl_shade.set(R::new(0, 0, w, h));
     let fr = R::new(0, 0, w, h);
     ui.cv.pxbox(fr, &BoxStyle::new(ui.t.glass_bg(), C(0)).shadow(4).radius(38));
     ui.zone(fr, Act::Block, Cur::Default);
