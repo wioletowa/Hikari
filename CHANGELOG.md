@@ -38,6 +38,16 @@
 - ru: [Плагины](tab.plugins): работают в песочнице, и каждому доступно только то, что ты разрешил | en: [Plugins](tab.plugins): run in a sandbox, and each one gets only what you allow
 - ru: umbriel: работают запись экрана, экранное время и снимок окна целиком | en: umbriel: screen recording, screen time and whole-window screenshots now work
 
+### Правки после выпуска · Fixes after the release
+- ru: AppImage: закрепи запущенную программу в доке, и шелл сам сделает ей ярлык с именем и значком | en: AppImage: pin a running app to the dock and the shell makes a shortcut with its name and icon
+- ru: Значки громкости и Wi-Fi: в баре показывают уровень — чем громче или сильнее сигнал, тем больше ярких дуг | en: Volume and Wi-Fi icons: show the level in the bar — the louder or stronger the signal, the more arcs light up
+- ru: Шаблоны matugen: можно включить свой конфиг matugen, и он получит цвета шелла | en: matugen templates: turn on your own matugen config and it gets the shell's colours
+- ~ ru: Память: в покое шелл возвращает её системе, а под полноэкранным окном не держит большую картинку обоев | en: Memory: when idle the shell gives it back to the system and keeps no large wallpaper picture under a fullscreen window
+- ~ ru: Место на диске: если `/home` на отдельном разделе, считается он, а не корень | en: Disk space: if `/home` is a separate partition, it is measured instead of the root
+- ~ ru: Панель управления: замок и шестерёнка в шапке поменялись местами | en: Control panel: the lock and the gear in the header have swapped places
+- ! ru: Док: больше не принимает одну программу за другую из-за похожего имени окна | en: Dock: no longer mistakes one app for another because of a similar window name
+- ! ru: Новые программы: появляются в доке со своим значком сразу, без перезапуска шелла | en: New apps: show up in the dock with their icon right away, without restarting the shell
+
 ## 2.2.0 — 2026-12-26
 
 ### Полка · Shelf
