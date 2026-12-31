@@ -39,13 +39,50 @@ pub struct NetState {
     pub wifi_on: bool,
     pub nets: Vec<WifiNet>,
     pub active: Vec<ActiveNet>,
+    /// поколение мобильной связи по словам модема: «LTE», «5G»…; пусто — не узнали
+    pub tech: String,
     pub busy: bool,
     pub msg: String,
     /// сети не хватило пароля: всплывашка открывает под ней поле
     pub ask: String,
 }
 
+/// виды подключений в ActiveNet::kind
+pub const CABLE: &str = "кабель";
+pub const MOBILE: &str = "мобильная сеть";
+pub const BT_NET: &str = "Bluetooth";
+pub const VPN: &str = "vpn";
+
 impl NetState {
+    /// Подключение не по Wi-Fi, через которое идёт интернет: кабель, модем, телефон по Bluetooth. У
+    /// модема NetworkManager называет не сетевой интерфейс, а порт (cdc-wdm0), поэтому mobile —
+    /// из маршрута (sys.rs)
+    pub fn wire(&self, iface: &str, mobile: bool) -> Option<&ActiveNet> {
+        let own = || self.active.iter().filter(|n| matches!(n.kind.as_str(), CABLE | MOBILE | BT_NET));
+        if mobile {
+            if let Some(n) = own().find(|n| n.kind == MOBILE) {
+                return Some(n);
+            }
+        }
+        own().find(|n| n.device == iface).or_else(|| {
+            let wifi = self.active.iter().any(|n| n.kind == "wi-fi");
+            own().next().filter(|_| !wifi)
+        })
+    }
+
+    /// всё подключённое, кроме Wi-Fi: главное первым. Мосты и виртуальные сети контейнеров не в счёт
+    pub fn wires(&self) -> Vec<&ActiveNet> {
+        self.active.iter().filter(|n| matches!(n.kind.as_str(), CABLE | MOBILE | BT_NET | VPN)).collect()
+    }
+
+    /// чем подключено, словами: «LTE», «кабель»…
+    pub fn kind_name(&self, n: &ActiveNet) -> String {
+        if n.kind == MOBILE && !self.tech.is_empty() {
+            return self.tech.clone();
+        }
+        crate::i18n::tr(if n.kind == VPN { "VPN" } else { &n.kind }).to_string()
+    }
+
     pub fn current_wifi(&self, iface: &str) -> Option<&ActiveNet> {
         if !self.wifi_on || self.busy { return None; }
         let wifi = || {
@@ -168,9 +205,11 @@ pub fn query_wifi(rescan: bool) -> NetState {
         let f = fields(l);
         if f.len() >= 3 && f[1] != "loopback" {
             let kind = match f[1].as_str() {
-                "802-3-ethernet" => "кабель",
+                "802-3-ethernet" => CABLE,
+                "gsm" | "cdma" => MOBILE,
+                "bluetooth" => BT_NET,
                 "802-11-wireless" => "wi-fi",
-                "wireguard" | "vpn" => "vpn",
+                "wireguard" | "vpn" => VPN,
                 "bridge" => "мост",
                 x => x,
             };
@@ -182,6 +221,9 @@ pub fn query_wifi(rescan: bool) -> NetState {
                 path: f.get(4).cloned().unwrap_or_default(),
             });
         }
+    }
+    if s.active.iter().any(|n| n.kind == MOBILE) {
+        s.tech = mobile_tech().unwrap_or_default().into();
     }
     if s.wifi_present && s.wifi_on {
         let known = known_wifi();
@@ -235,6 +277,38 @@ pub fn query_wifi(rescan: bool) -> NetState {
         s.nets.truncate(12);
     }
     s
+}
+
+/// поколение связи по маске ModemManager (MMModemAccessTechnology): берётся самое новое
+fn tech_name(mask: u32) -> &'static str {
+    match mask {
+        m if m & (1 << 15) != 0 => "5G",
+        m if m & (1 << 14 | 1 << 16 | 1 << 17) != 0 => "LTE",
+        // UMTS, HSDPA, HSUPA, HSPA, HSPA+, EV-DO
+        m if m & 0x3fe0 & !(1 << 10) != 0 => "3G",
+        m if m & 0x41e != 0 => "2G",
+        _ => "",
+    }
+}
+
+/// спросить у ModemManager, какая сейчас связь; его нет — None
+fn mobile_tech() -> Option<&'static str> {
+    type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+    let c = system()?;
+    let p = Proxy::new(
+        &c,
+        "org.freedesktop.ModemManager1",
+        "/org/freedesktop/ModemManager1",
+        "org.freedesktop.DBus.ObjectManager",
+    )
+    .ok()?;
+    let all: Objects = p.call("GetManagedObjects", &()).ok()?;
+    all.values()
+        .filter_map(|i| match i.get("org.freedesktop.ModemManager1.Modem")?.get("AccessTechnologies").map(|v| &**v) {
+            Some(Value::U32(m)) => Some(tech_name(*m)),
+            _ => None,
+        })
+        .find(|t| !t.is_empty())
 }
 
 pub fn refresh_wifi(tx: Sender<Msg>) {

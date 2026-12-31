@@ -251,7 +251,7 @@ fn has_more(f: &mut font::Fonts, c: &Chat, w: i32) -> bool {
         || lines(c).len() > 1
         || n.message().contains('\n')
         || f.width(PX, &n.message()) > tw
-        || f.width(PX, n.title()) > tw - 130
+        || f.width(PX, n.title()) > tw - 130 - CROSS
 }
 
 /// Сколько уведомлений стопки видно в раскрытой строке
@@ -496,6 +496,26 @@ fn face_rect(r: R) -> R {
     R::new(r.x + 14, r.y + (ROW - notif::FACE) / 2, notif::FACE, notif::FACE)
 }
 
+/// место крестика справа от стрелки
+const CROSS: i32 = 26;
+
+/// строка без места крестика
+fn free(r: R) -> R {
+    R::new(r.x, r.y, r.w - CROSS, r.h)
+}
+
+/// крестик в первой строке: убирает весь чат
+fn cross(ui: &mut Ui, r: R, y: i32, act: Act) {
+    let t = ui.t;
+    let c = R::new(r.right() - 36, y - 3, 26, 26);
+    let hov = ui.hover(c);
+    if hov {
+        blob(ui, c, 13, t.surface_hi.alpha(1.0));
+    }
+    crate::ctlpanel::icon_mid(ui, c, "close", 18, if hov { t.text_hi } else { t.seed });
+    ui.zone(c, act, Cur::Pointer);
+}
+
 /// стрелка со счётчиком; возвращает, сколько места остаётся слева от неё
 fn arrow(ui: &mut Ui, r: R, y: i32, count: usize, open: bool, act: Option<Act>) -> i32 {
     let t = ui.t;
@@ -522,7 +542,9 @@ fn closed(ui: &mut Ui, st: &State, n: &Note, count: usize, r: R) {
     let fill = pal(ui).tile;
     let secret = hidden(st);
     notif::avatar(ui, n, face_rect(r), !secret && st.set.notif_images, fill);
-    let right = arrow(ui, r, first_line(n, r, secret), count, false, None);
+    let y = first_line(n, r, secret);
+    let right = arrow(ui, free(r), y, count, false, None);
+    cross(ui, r, y, Act::NotifFly(n.id));
     let right = mini(ui, st, n, r, right, secret);
     closed_text(ui, n, r, right, secret);
 }
@@ -552,7 +574,7 @@ fn closed_text(ui: &mut Ui, n: &Note, r: R, right: i32, secret: bool) {
     notif::heading(ui, R::new(x, y, right - x, 20), title, &n.when(), t.text_hi);
     if !text.is_empty() {
         // текст идёт до края, под стрелкой; с картинкой — до неё
-        let end = if right < r.right() - 80 { right } else { r.right() - 16 };
+        let end = if right < r.right() - 80 - CROSS { right } else { r.right() - 16 };
         ui.cv
             .text_in(ui.f, PX, R::new(x, y + 23, end - x, 20), &text, t.text);
     }
@@ -566,7 +588,7 @@ fn content(ui: &mut Ui, st: &State, c: &Chat, r: R, open: f32) {
     let act = more.then(|| Act::NotifStackOpen(c.key.clone()));
     let y = first_line(n, r, secret);
     let y = y + ((r.y + 12 - y) as f32 * open).round() as i32;
-    let right = arrow(ui, r, y, c.notes.len(), open > 0.5, act);
+    let right = arrow(ui, free(r), y, c.notes.len(), open > 0.5, act);
     if open < 1.0 {
         let bare = (open > 0.0).then(|| ui.cv.snap(r));
         let right = mini(ui, st, n, r, right, secret);
@@ -584,6 +606,7 @@ fn content(ui: &mut Ui, st: &State, c: &Chat, r: R, open: f32) {
     }
     let fill = pal(ui).tile;
     notif::avatar(ui, n, face_rect(r), !secret && st.set.notif_images, fill);
+    cross(ui, r, y, Act::NotifFly(n.id));
     ui.cv.pop_clip();
 }
 
@@ -671,7 +694,13 @@ impl App {
             self.notif_throw(id, x);
             return true;
         }
-        let Some(head) = self.st.notifs.get(id).cloned() else { return true };
+        self.note_fly(id, x);
+        true
+    }
+
+    /// убрать из списка весь чат уведомления: строка улетает вбок с места x
+    pub(crate) fn note_fly(&mut self, id: u32, x: f32) {
+        let Some(head) = self.st.notifs.get(id).cloned() else { return };
         let full = Mode::get(&self.st.set).full();
         let key = head.chat_key(full);
         let chat = |n: &Note| n.app_key == head.app_key && n.chat_key(full) == key;
@@ -691,7 +720,7 @@ impl App {
             crate::dbus::notif_closed(id, 2);
         }
         self.sync_notifs();
-        true
+        self.dirty(&SKind::Popup);
     }
 
     pub(crate) fn note_scroll(&mut self, up: bool) {

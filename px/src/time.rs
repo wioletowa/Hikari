@@ -42,6 +42,15 @@ pub fn hour(tm: &Tm) -> u32 {
     }
 }
 
+/// крупные цифры часов, без AM и PM: 03:02, а в 12-часовом формате 3:02
+pub fn digits(tm: &Tm) -> String {
+    if is_12h() {
+        format!("{}:{:02}", hour(tm), tm.min)
+    } else {
+        format!("{:02}:{:02}", tm.hour, tm.min)
+    }
+}
+
 /// «AM» / «PM» в 12-часовом формате, иначе пусто
 pub fn ampm(tm: &Tm) -> &'static str {
     match (is_12h(), tm.hour < 12) {

@@ -239,6 +239,8 @@ pub struct Sys {
     pub online: bool,
     /// маршрут по умолчанию идёт через Wi-Fi (значок модуля `net`)
     pub wifi: bool,
+    /// маршрут по умолчанию идёт через модем (LTE и подобное)
+    pub mobile: bool,
     /// сколько дуг у значка Wi-Fi яркие (0–2); None — ядро уровня не говорит
     pub wifi_bars: Option<u8>,
     prev_cpu: Option<(u64, u64)>,
@@ -593,6 +595,7 @@ impl Sys {
                     .join("wireless")
                     .exists()
             });
+            self.mobile = iface.is_some_and(is_mobile);
             self.iface = iface.unwrap_or_default().to_owned();
             // Счётчики разных интерфейсов нельзя сравнивать между собой.
             self.prev_net = None;
@@ -715,6 +718,13 @@ impl Sys {
             _ => (&self.h_cpu, 1.0),
         }
     }
+}
+
+/// модем: ядро само помечает его интерфейс (DEVTYPE=wwan), имя выручает, если пометки нет
+fn is_mobile(iface: &str) -> bool {
+    iface.starts_with("wwan")
+        || fs::read_to_string(std::path::Path::new("/sys/class/net").join(iface).join("uevent"))
+            .is_ok_and(|t| t.lines().any(|l| l == "DEVTYPE=wwan"))
 }
 
 /// качество связи, %: второе число строки интерфейса в /proc/net/wireless, у ядра оно до 70

@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 /// виды всплывашек, у которых есть новое окошко
-pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray", "flow"];
+pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray", "flow", "calc"];
 
 const W: i32 = 396;
 const PAD: i32 = 20;
@@ -133,12 +133,18 @@ fn full(st: &State, kind: &str) -> i32 {
         "sound" => crate::quick::body_h(st, crate::quick::What::Sound) + apps_h(st),
         "net" => crate::quick::body_h(st, crate::quick::What::Wifi),
         "bat" => crate::quick::body_h(st, crate::quick::What::Battery),
+        "calc" => crate::calc::TALL,
         _ => crate::quick::SWITCH + GAP + crate::btsheet::list_h(st),
     }
 }
 
+/// место заголовка; калькулятору он не нужен
+fn top(kind: &str) -> i32 {
+    if kind == "calc" { 0 } else { HEAD + GAP }
+}
+
 fn around(kind: &str) -> i32 {
-    2 * PAD + HEAD + GAP + if foot(kind).is_some() { GAP + FOOT } else { 0 }
+    2 * PAD + top(kind) + if foot(kind).is_some() { GAP + FOOT } else { 0 }
 }
 
 pub fn size(kind: &str, st: &State) -> (i32, i32) {
@@ -165,7 +171,7 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
         None => b.bottom(),
     };
     let head = R::new(b.x + 4, b.y, b.w - 4, HEAD);
-    let y = b.y + HEAD + GAP;
+    let y = b.y + top(kind);
     let area = R::new(b.x, y, b.w, low - y);
     match kind {
         "cal" => {
@@ -189,6 +195,7 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
             crate::jobs::draw(ui, st, area);
         }
         "tray" => tray_list(ui, st, head, area),
+        "calc" => crate::calc::draw(ui, st, area),
         "flow" => {
             title(ui, head, "автоматизация", "", 0);
             crate::flownew::popup(ui, st, area);

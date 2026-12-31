@@ -390,6 +390,7 @@ fn hot_of(m: &str) -> Option<(i32, &'static str)> {
         "launcher" | "settings" | "power" => (1, ""),
         "net" | "netspeed" => (8, "net"),
         "bt" => (8, "bt"),
+        "calc" => (8, "calc"),
         "bat" => (8, "bat"),
         "cpu" | "ram" | "temp" | "gpu" | "disk" | "fan" => (8, "sys"),
         "vol" => (8, "sound"),
@@ -1186,8 +1187,6 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         "net" => {
             // значок wi-fi или кабеля: точка рядом с треем читалась как ещё один его значок (#8)
             let off = !st.sys.online;
-            // по маршруту по умолчанию (sys.rs), а не по списку nmcli: тот есть, только пока открыта всплывашка
-            let wifi = st.sys.wifi;
             let w = if off {
                 14 + 6 + ui.w(PX, "нет сети")
             } else {
@@ -1204,7 +1203,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     t.text
                 };
                 ui.cv
-                    .icon_px(if wifi { crate::status::wifi_icon(st) } else { "lan" }, x - 1, cy - 8, 16, c);
+                    .icon_px(crate::status::net_icon(st), x - 1, cy - 8, 16, c);
                 if off {
                     ui.text_in(PX, R::new(x + 20, 0, w, H - 1), "нет сети", t.alert);
                 }
@@ -1546,6 +1545,15 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
         }
         // задачи (jobs.rs): колесо задач
         "jobs" => crate::jobs::module(ui, st, x, H, measure),
+        "calc" => {
+            if !measure {
+                let r = R::new(x - 2, 0, 18, H - 1);
+                let c = if ui.hover(r) || st.popup_is("calc") { t.text_hi } else { t.text };
+                ui.cv.icon_px("calc", x - 1, cy - 8, 16, c);
+                ui.zone(r, Act::Popup("calc"), Cur::Pointer);
+            }
+            14
+        }
         "night" | "caffeine" => {
             if !measure {
                 let (active, icon, act) = if m == "caffeine" {
@@ -2185,8 +2193,12 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             } else {
                 t.text
             };
-            let icon = if st.sys.wifi { crate::status::wifi_icon(st) } else { "lan" };
+            let icon = crate::status::net_icon(st);
             vstack(ui, st, y, icon, c, "", c, Act::Popup("net"), measure)
+        }
+        "calc" => {
+            let c = if vhov(ui, st, y, 14, measure) { t.text_hi } else { t.text };
+            vstack(ui, st, y, "calc", c, "", c, Act::Popup("calc"), measure)
         }
         // принято и отдано — двумя строками, по три знака
         "netspeed" => {
