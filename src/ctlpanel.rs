@@ -271,19 +271,23 @@ fn pack(tiles: &[Tile]) -> (Vec<(Tile, i32, i32)>, i32) {
     (out, busy.0.len() as i32)
 }
 
-/// Пустые ряды схлопываются: всё, что ниже, поднимается. Второе — сколько рядов осталось
-fn squeeze(mut placed: Vec<(Tile, i32, i32)>, rows: i32) -> (Vec<(Tile, i32, i32)>, i32) {
-    let empty: Vec<i32> = (0..rows).filter(|r| !placed.iter().any(|(t, _, y)| (*y..y + t.h).contains(r))).collect();
+/// Пустые ряды и столбцы схлопываются: остальное сдвигается к левому верхнему углу. Второе —
+/// сколько осталось столбцов и рядов
+fn squeeze(mut placed: Vec<(Tile, i32, i32)>, rows: i32) -> (Vec<(Tile, i32, i32)>, (i32, i32)) {
+    let no_col: Vec<i32> = (0..COLS).filter(|c| !placed.iter().any(|(t, x, _)| (*x..x + t.w).contains(c))).collect();
+    let no_row: Vec<i32> = (0..rows).filter(|r| !placed.iter().any(|(t, _, y)| (*y..y + t.h).contains(r))).collect();
+    let before = |empty: &[i32], v: i32| empty.iter().filter(|e| **e < v).count() as i32;
     for p in &mut placed {
-        p.2 -= empty.iter().filter(|r| **r < p.2).count() as i32;
+        (p.1, p.2) = (p.1 - before(&no_col, p.1), p.2 - before(&no_row, p.2));
     }
-    (placed, rows - empty.len() as i32)
+    (placed, (COLS - no_col.len() as i32, rows - no_row.len() as i32))
 }
 
-/// где плитки стоят сейчас: в правке — как расставлены, иначе без пустых рядов
-fn placed(st: &State) -> (Vec<(Tile, i32, i32)>, i32) {
+/// где плитки стоят сейчас: в правке — как расставлены, иначе без пустых рядов и столбцов
+fn placed(st: &State) -> (Vec<(Tile, i32, i32)>, (i32, i32)) {
     let (list, rows) = pack(&tiles(st));
-    if st.ctl_edit.is_some() { (list, rows) } else { squeeze(list, rows) }
+    // плиток нет совсем — ширина обычная
+    if st.ctl_edit.is_some() || list.is_empty() { (list, (COLS, rows)) } else { squeeze(list, rows) }
 }
 
 /// Плитка key встаёт в клетку to, остальные — на своих местах из base; кому мешает — уходит ниже
@@ -328,6 +332,7 @@ fn spare(st: &State) -> Vec<&'static Kind> {
 
 struct Layout {
     cell: i32,
+    cols: i32,
     rows: i32,
 }
 
@@ -335,6 +340,21 @@ const GAL_ROW: i32 = 104;
 
 fn grid_h(cell: i32, rows: i32) -> i32 {
     (rows * (cell + GAP) - GAP).max(0)
+}
+
+/// ширина панели без открытого окошка
+fn own_w(l: &Layout) -> i32 {
+    let w = |cell: i32| l.cols * (cell + GAP) - GAP;
+    // кнопки шапки помещаются всегда
+    w(l.cell).max(w(64)).max(4 * SLIM) + 2 * PAD
+}
+
+/// сторона кнопки шапки на узкой панели
+const SLIM: i32 = 43;
+
+/// на двух столбцах батарея и кнопки в один ряд не помещаются: шапка в два ряда
+fn head_h(st: &State, cols: i32) -> i32 {
+    if cols < 3 && st.ctl_edit.is_none() && st.sys.bat.is_some() { 2 * HEAD } else { HEAD }
 }
 
 /// место под музыку вместе с зазором; ничего не играет — плашки нет совсем
@@ -348,10 +368,10 @@ fn music_h(st: &State) -> i32 {
 
 /// на низком экране клетки мельчают
 fn layout(st: &State) -> Layout {
-    let rows = placed(st).1;
+    let (cols, rows) = placed(st).1;
     let room = if st.ctl_room > 0 { st.ctl_room } else { 1000 };
     // музыка считается и в правке: клетки в ней того же размера
-    let fixed = 2 * PAD + HEAD + GAP + music_h(st);
+    let fixed = 2 * PAD + head_h(st, cols) + GAP + music_h(st);
     let cell = if rows > 0 {
         ((room - fixed + GAP) / rows - GAP).clamp(48, CELL)
     } else {
@@ -362,7 +382,7 @@ fn layout(st: &State) -> Layout {
         Some(e) => (rows + 1).min(e.most).max(e.rows).max(rows),
         None => rows,
     };
-    Layout { cell, rows }
+    Layout { cell, cols, rows }
 }
 
 /// сколько рядов влезает на экран вместе с музыкой
@@ -373,8 +393,8 @@ fn most_rows(st: &State) -> i32 {
 
 pub fn size(st: &State) -> (i32, i32) {
     let l = layout(st);
-    let w = COLS * l.cell + (COLS - 1) * GAP + 2 * PAD;
-    let mut h = 2 * PAD + HEAD + GAP;
+    let mut w = own_w(&l);
+    let mut h = 2 * PAD + head_h(st, l.cols) + GAP;
     match &st.ctl_edit {
         // в правке поверхность сразу на все ряды: панель растёт внутри неё плавно
         Some(e) => {
@@ -388,14 +408,18 @@ pub fn size(st: &State) -> (i32, i32) {
     if let Some(sheet) = sheet_h(st) {
         let room = if st.ctl_room > 0 { st.ctl_room } else { 1000 };
         h = h.max(sheet.min(room));
+        w = w.max(FULL);
     }
-    (w.max(4 * 64 + 3 * GAP + 2 * PAD), h)
+    (w, h)
 }
 
 fn gallery_h(st: &State) -> i32 {
     let n = spare(st).len() as i32;
     44 + ((n + COLS - 1) / COLS).max(1) * GAL_ROW
 }
+
+/// ширина на четыре столбца: столько нужно окошкам поверх панели
+pub(crate) const FULL: i32 = COLS * CELL + (COLS - 1) * GAP + 2 * PAD;
 
 /// высота открытого поверх панели окошка вместе с полями
 fn sheet_h(st: &State) -> Option<i32> {
@@ -531,25 +555,29 @@ fn panel(ui: &mut Ui, st: &State, w: i32, h: i32) {
 const TURN: f32 = 0.24;
 
 fn content(ui: &mut Ui, st: &State, fr: R) {
-    let (w, h) = (fr.w, fr.h);
     let l = layout(st);
-    let b = R::new(PAD, PAD, w - 2 * PAD, h - 2 * PAD);
-    let mut y = b.y + HEAD + GAP;
+    // окошко шире узкой панели: её содержимое под ним остаётся у своего края
+    let w = own_w(&l).min(fr.w);
+    let x = if st.ctl_anim.right { fr.w - w } else { (fr.w - w) / 2 };
+    let b = R::new(x + PAD, PAD, w - 2 * PAD, fr.h - 2 * PAD);
+    let gx = b.x + (b.w - (l.cols * (l.cell + GAP) - GAP)) / 2;
+    let hh = head_h(st, l.cols);
+    let mut y = b.y + hh + GAP;
     if let Some(e) = &st.ctl_edit {
         edit_head(ui, e, R::new(b.x, b.y, b.w, HEAD));
         if e.gallery {
             gallery(ui, st, R::new(b.x, y, b.w, b.bottom() - y));
         } else {
-            grid(ui, st, b.x, y, &l);
+            grid(ui, st, gx, y, &l);
         }
         return;
     }
-    head(ui, st, R::new(b.x, b.y, b.w, HEAD));
+    head(ui, st, R::new(b.x, b.y, b.w, hh));
     if music_h(st) > 0 {
         music(ui, st, R::new(b.x, y, b.w, MUSIC));
         y += music_h(st);
     }
-    grid(ui, st, b.x, y, &l);
+    grid(ui, st, gx, y, &l);
     crate::btsheet::draw(ui, st, fr);
     crate::quick::draw(ui, st, fr);
 }
@@ -568,16 +596,22 @@ fn round_btn(ui: &mut Ui, r: R, icon: &str, act: Act) {
 fn head(ui: &mut Ui, st: &State, r: R) {
     let t = ui.t;
     let p = pal(ui);
+    // узкая панель: поля и кнопки теснее, на двух столбцах кнопки под батареей
+    let slim = r.w < 320;
+    let two = r.h > HEAD;
+    let mut taken = 0;
     if let Some(b) = st.sys.bat {
         let num = format!("{}%", b.pct);
-        let w = 18 + crate::status::BAT + 8 + ui.f.width(px(17), &num) + 18;
+        let pad = if slim && !two { 11 } else { 18 };
+        let w = pad + crate::status::BAT + 8 + ui.f.width(px(17), &num) + pad;
+        taken = if two { 0 } else { w };
         let c = R::new(r.x, r.y + 2, w, 44);
         let c0 = if ui.hover(c) { p.off.lerp(t.dim, 0.35) } else { p.off };
         blob(ui, c, 22, c0);
         let low = b.pct <= 15 && !b.charging && !b.plugged;
         let ink = if low { t.alert } else { t.text_hi };
-        crate::status::battery(ui, c.x + 18, c.cy(), &b, ink, c0);
-        ui.cv.text_in(ui.f, px(17), R::new(c.x + 26 + crate::status::BAT, c.y, w, c.h), &num, ink);
+        crate::status::battery(ui, c.x + pad, c.cy(), &b, ink, c0);
+        ui.cv.text_in(ui.f, px(17), R::new(c.x + pad + 8 + crate::status::BAT, c.y, w, c.h), &num, ink);
         ui.zone(c, Act::Ctl(CtlAct::Quick(crate::quick::What::Battery, true)), Cur::Pointer);
     }
     let btns: [(&str, Act); 4] = [
@@ -586,10 +620,13 @@ fn head(ui: &mut Ui, st: &State, r: R) {
         ("lock", Act::CtlTile("lock".into())),
         ("power", Act::CtlTile("power".into())),
     ];
-    let (bw, gap) = (44, 8);
+    let n = btns.len() as i32;
+    let bw = if slim { ((r.w - taken) / n - 2).clamp(36, 44) } else { 44 };
+    let gap = if two { (r.w - n * bw) / (n - 1) } else { ((r.w - taken) / n - bw).clamp(0, 8) };
+    let top = r.bottom() - HEAD + 2 + (44 - bw) / 2;
     let mut x = r.right() - btns.len() as i32 * (bw + gap) + gap;
     for (icon, act) in btns {
-        let c = R::new(x, r.y + 2, bw, bw);
+        let c = R::new(x, top, bw, bw);
         let fill = if ui.hover(c) { p.off.lerp(t.dim, 0.35) } else { p.off };
         blob(ui, c, bw / 2, fill);
         icon_mid(ui, c, icon, 22, t.text_hi);
@@ -637,10 +674,13 @@ fn music(ui: &mut Ui, st: &State, r: R) {
     let bx = r.right() - 92;
     let tr = R::new(a.right() + 14, r.y, bx - a.right() - 18, r.h);
     // названия — как есть, без перевода интерфейса
-    ui.cv
-        .text_in(ui.f, px(18), R::new(tr.x, r.y + 20, tr.w, 24), &m.title, t.text_hi);
-    ui.cv
-        .text_in(ui.f, PX, R::new(tr.x, r.y + 45, tr.w, 20), &m.artist, t.text_dim);
+    // на двух столбцах остаются обложка и кнопки
+    if tr.w >= 40 {
+        ui.cv
+            .text_in(ui.f, px(18), R::new(tr.x, r.y + 20, tr.w, 24), &m.title, t.text_hi);
+        ui.cv
+            .text_in(ui.f, PX, R::new(tr.x, r.y + 45, tr.w, 20), &m.artist, t.text_dim);
+    }
     let play = R::new(bx, r.cy() - 20, 40, 40);
     let icon = if m.status == "Playing" { "pause" } else { "play" };
     round_btn(ui, play, icon, Act::MediaPlay);
@@ -652,6 +692,8 @@ fn music(ui: &mut Ui, st: &State, r: R) {
 pub struct Anim {
     /// когда панель открыли: от него бегут длинные имена
     pub opened: Option<Instant>,
+    /// панель у правого края экрана: расширяется влево
+    pub right: bool,
     /// когда вошли в правку, вышли или открыли список плиток
     pub turned: Option<Instant>,
     press: Cell<Option<(&'static str, f32, Instant)>>,
@@ -1860,12 +1902,51 @@ pub(crate) mod tests {
         st.media.title.clear();
         st.set.ctl_tiles = ["mic:1x1@0,1", "vol:1x2@3,3", "dnd:1x1@0,6"].map(String::from).to_vec();
         let (p, rows) = placed(&st);
-        assert_eq!(p.iter().map(|t| (t.0.key, t.1, t.2)).collect::<Vec<_>>(), [("mic", 0, 0), ("vol", 3, 1), ("dnd", 0, 3)]);
-        assert_eq!((rows, size(&st).1), (4, 2 * PAD + HEAD + GAP + grid_h(CELL, 4)));
+        assert_eq!(p.iter().map(|t| (t.0.key, t.1, t.2)).collect::<Vec<_>>(), [("mic", 0, 0), ("vol", 1, 1), ("dnd", 0, 3)]);
+        st.sys.bat = None;
+        assert_eq!((rows, size(&st).1), ((2, 4), 2 * PAD + HEAD + GAP + grid_h(CELL, 4)));
         paint(&st, "squeezed");
         // в правке ряды на своих местах: в пустой можно поставить плитку
         st.ctl_edit = Some(Edit::new(&st, parse(&st.set.ctl_tiles)));
-        assert_eq!(placed(&st).1, 7);
+        assert_eq!((placed(&st).1, size(&st).0), ((COLS, 7), FULL));
+    }
+
+    #[test]
+    fn empty_columns_make_the_panel_narrower() {
+        let list = [
+            (1, vec!["mic:1x1@2,0", "dnd:1x1@2,1"]),
+            (2, vec!["wifi:2x1@0,0", "mic:1x1@0,1", "vol:1x2@1,2"]),
+            (3, vec!["wifi:2x1@0,0", "vol:1x2@3,0", "mic:1x1@0,1", "calc:1x1@1,1"]),
+        ];
+        let mut last = 0;
+        for (cols, keys) in list {
+            let mut st = state();
+            st.set.ctl_tiles = keys.iter().map(|s| s.to_string()).collect();
+            st.sys.bat = Some(crate::sys::Bat { pct: 100, ..Default::default() });
+            assert_eq!(placed(&st).1.0, cols);
+            for (n, music) in [("", true), ("-quiet", false)] {
+                if !music {
+                    st.media.title.clear();
+                }
+                let (w, h) = size(&st);
+                let z = paint(&st, &format!("cols-{cols}{n}"));
+                assert!(z.iter().all(|(_, r)| r.x >= 0 && r.right() <= w && r.bottom() <= h), "{cols}");
+                // кнопки шапки и батарея друг на друга не заходят
+                let head: Vec<R> = z.iter().filter(|x| matches!(&x.0, Act::CtlSettings | Act::Ctl(CtlAct::Edit | CtlAct::Quick(crate::quick::What::Battery, _)))
+                    || matches!(&x.0, Act::CtlTile(k) if k == "lock" || k == "power")).map(|x| x.1).collect();
+                assert_eq!(head.len(), 5);
+                for (i, a) in head.iter().enumerate() {
+                    assert!(head[i + 1..].iter().all(|b| a.inter(b).empty()), "{cols} {a:?}");
+                }
+            }
+            let w = size(&st).0;
+            assert!(w > last && w < FULL, "{w}");
+            last = if cols == 1 { w - 1 } else { w };
+            // окошку поверх нужна полная ширина
+            crate::quick::tests::opened(&mut st, crate::quick::What::Calc);
+            assert_eq!(size(&st).0, FULL);
+            paint(&st, &format!("cols-{cols}-sheet"));
+        }
     }
 
     #[test]

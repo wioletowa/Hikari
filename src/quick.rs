@@ -100,7 +100,8 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     };
     ui.anim |= late < 1.0;
     let k = if f.open { k } else { 1.0 - k };
-    if k <= 0.0 {
+    // узкая панель уже сжалась обратно: гаснуть окошку негде
+    if k <= 0.0 || !f.open && panel.w < 332 {
         return;
     }
     let t = ui.t;
