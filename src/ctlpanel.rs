@@ -566,8 +566,8 @@ fn head(ui: &mut Ui, st: &State, r: R) {
     }
     let btns: [(&str, Act); 4] = [
         ("pen", Act::Ctl(CtlAct::Edit)),
-        ("gear", Act::CtlSettings),
         ("lock", Act::CtlTile("lock".into())),
+        ("gear", Act::CtlSettings),
         ("power", Act::CtlTile("power".into())),
     ];
     let (bw, gap) = (44, 8);

@@ -25,6 +25,29 @@ pub const ITEMS: &[(&str, &str)] = &[
     ("bat", "батарея"),
 ];
 
+/// значок громкости: чем громче, тем больше ярких волн
+pub fn sound_icon(v: f64, muted: bool) -> &'static str {
+    match (v * 100.0).round() as i32 {
+        _ if muted => "mute",
+        ..=0 => "speaker0",
+        1..=50 => "speaker1",
+        _ => "speaker",
+    }
+}
+
+/// значок Wi-Fi: дуги по силе сигнала; сети нет или уровень неизвестен — целиком
+pub fn wifi_icon(st: &State) -> &'static str {
+    let bars = st.sys.wifi_bars.or_else(|| {
+        let n = st.net.nets.iter().find(|n| n.active)?;
+        Some(crate::sys::bars(n.signal, None))
+    });
+    match bars.filter(|_| st.sys.online) {
+        Some(0) => "wifi0",
+        Some(1) => "wifi1",
+        _ => "wifi",
+    }
+}
+
 const ICON: i32 = 16;
 const GAP: i32 = 9;
 const PAD: i32 = 9;
@@ -74,7 +97,7 @@ fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
                 let on = st.bt.devices.iter().any(|d| d.connected);
                 bit("bt", String::new(), on)
             }
-            "net" => bit(if st.sys.wifi || !st.sys.online { "wifi" } else { "lan" }, String::new(), st.sys.online),
+            "net" => bit(if st.sys.wifi || !st.sys.online { wifi_icon(st) } else { "lan" }, String::new(), st.sys.online),
             "ssid" => {
                 let name = st.net.current_wifi(&st.sys.iface)?.name.clone();
                 // имена сетей прячет та же настройка, что и в панели
@@ -86,7 +109,7 @@ fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
             "vol" => {
                 let a = &st.audio;
                 let pct = format!("{:.0}%", a.volume * 100.0);
-                bit(if a.muted { "mute" } else { "speaker" }, if s.shade_vol_pct { pct } else { String::new() }, !a.muted)
+                bit(sound_icon(a.volume, a.muted), if s.shade_vol_pct { pct } else { String::new() }, !a.muted)
             }
             "bat" => {
                 let b = st.sys.bat?;
@@ -224,7 +247,13 @@ mod tests {
         st.sys.online = true;
         st.sys.wifi = true;
         st.sys.bat = None;
+        (st.audio.volume, st.sys.wifi_bars) = (0.8, Some(2));
         assert_eq!(icons(&st), ["wifi", "speaker"]);
+        // тише и дальше от точки доступа — дуг меньше
+        (st.audio.volume, st.sys.wifi_bars) = (0.3, Some(1));
+        assert_eq!(icons(&st), ["wifi1", "speaker1"]);
+        (st.audio.volume, st.sys.wifi_bars) = (0.0, Some(0));
+        assert_eq!(icons(&st), ["wifi0", "speaker0"]);
         st.set.shade_show = vec!["dnd".into(), "caffeine".into()];
         // режимы выключены — остаётся значок самой панели
         assert_eq!(icons(&st), ["faders"]);
@@ -235,6 +264,32 @@ mod tests {
         // чужие ключи из файла не мешают
         st.set.shade_show = vec!["nope".into()];
         assert_eq!(icons(&st), ["faders"]);
+    }
+
+    /// Снимок: громкость 0, 30, 80 % и без звука; сигнал слабый, средний, полный. Обе темы.
+    #[test]
+    fn levels() {
+        let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
+        let (w, h, z) = (260, 40, 4u32);
+        let (mut f, mut ic) = (crate::font::Fonts::new(), crate::icons::Icons::new("hicolor"));
+        for light in [false, true] {
+            let t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+            let mut buf = vec![0; (w * h) as usize];
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut ic, t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            ui.cv.fill(R::new(0, 0, w, h), t.bg.alpha(1.0));
+            let (loud, far) = ([(0.0, false), (0.3, false), (0.8, false), (0.8, true)], ["wifi0", "wifi1", "wifi"]);
+            for (i, icon) in loud.iter().map(|l| sound_icon(l.0, l.1)).chain(far).enumerate() {
+                ui.cv.icon_px(icon, 14 + i as i32 * 34, 12, ICON, t.text_hi);
+            }
+            let img = image::RgbaImage::from_fn(w as u32 * z, h as u32 * z, |x, y| {
+                let p = buf[(y / z * w as u32 + x / z) as usize];
+                image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255])
+            });
+            img.save(format!("{dir}/status-levels-{}.png", if light { "light" } else { "dark" })).unwrap();
+        }
     }
 
     #[test]

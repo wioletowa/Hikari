@@ -483,6 +483,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("Spotify (Spicetify)", "Spotify (Spicetify)"),
     ("тема hikari: spicetify config current_theme hikari", "a hikari theme: spicetify config current_theme hikari"),
     ("свои шаблоны", "own templates"),
+    ("шаблоны matugen", "matugen templates"),
+    ("из твоего конфига, в цветах шелла", "from your config, in the shell's colors"),
     ("~/.config/hikari/templates: {{accent}}, {{bg}}… → файл", "~/.config/hikari/templates: {{accent}}, {{bg}}… → a file"),
     ("import в alacritty.toml", "import in alacritty.toml"),
     ("include в fuzzel.ini", "include in fuzzel.ini"),

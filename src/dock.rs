@@ -120,22 +120,7 @@ impl Item {
     }
 }
 
-/// программа окна: .desktop с тем же id, StartupWMClass, последний кусок id
-pub fn app_for<'a>(apps: &'a [DApp], app_id: &str) -> Option<&'a DApp> {
-    let low = app_id.to_lowercase();
-    let tail = low.rsplit('.').next().unwrap_or(&low).to_string();
-    apps.iter()
-        .find(|a| a.id.to_lowercase() == low)
-        .or_else(|| {
-            apps.iter()
-                .find(|a| !a.wm_class.is_empty() && a.wm_class.to_lowercase() == low)
-        })
-        .or_else(|| {
-            apps.iter()
-                .find(|a| a.id.to_lowercase().rsplit('.').next() == Some(tail.as_str()))
-        })
-        .or_else(|| apps.iter().find(|a| a.name.to_lowercase() == low))
-}
+pub use icons::app_for;
 
 /// программа окна: по app_id, а если он ни с чем не сходится (Discord Phoenix: окно
 /// com.discord.libdiscord, .desktop discord-phoenix) — по исполняемому файлу процесса окна и Exec
@@ -1896,8 +1881,12 @@ impl App {
             next.insert(at.min(next.len()), d.id.clone());
         }
         if next != *pins {
+            let added = next.contains(&d.id) && !pins.contains(&d.id);
             self.st.set.dock_pins = next;
             self.settings_changed();
+            if added {
+                self.appimage_pinned(&d.id);
+            }
         }
         self.sync_dock();
     }
@@ -1918,6 +1907,7 @@ impl App {
                     pins.remove(i);
                 } else {
                     pins.push(id.to_string());
+                    self.appimage_pinned(id);
                 }
             }
             "close" => {

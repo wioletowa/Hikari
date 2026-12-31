@@ -764,17 +764,12 @@ fn on_path(bin: &str) -> bool {
 
 /// первое слово Exec без кавычек; `env VAR=x prog` — сама prog
 fn exec_program(exec: &str) -> Option<String> {
-    let mut words = exec.split_whitespace().map(|w| w.trim_matches('"'));
+    let mut words = exec_words(exec).into_iter();
     let mut first = words.next()?;
     if first == "env" || first.ends_with("/env") {
         first = words.find(|w| !w.contains('=') && !w.starts_with('-'))?;
     }
-    if exec.trim_start().starts_with('"') {
-        // путь в кавычках может содержать пробелы
-        let rest = exec.trim_start().strip_prefix('"')?;
-        return rest.split('"').next().map(str::to_string);
-    }
-    Some(first.to_string())
+    Some(first.replace("%%", "%"))
 }
 
 /// TryExec по спецификации; иначе — есть ли программа из Exec.
@@ -870,7 +865,41 @@ pub fn load_apps() -> Vec<App> {
     out
 }
 
-/// иконка окна по app_id: .desktop с тем же именем, StartupWMClass, последний кусок id
+/// Последний кусок id, если он что-то говорит о программе. Общие слова не в счёт: по «desktop»
+/// окно com.metrolist.desktop принималось за ai.opencode.desktop.
+fn telling_tail(low: &str) -> Option<&str> {
+    let tail = low.rsplit('.').next().unwrap_or(low);
+    let common = ["desktop", "app", "application", "client", "gui", "gtk", "linux", "main"];
+    (!tail.is_empty() && !common.contains(&tail)).then_some(tail)
+}
+
+/// программа окна: .desktop с тем же id, StartupWMClass, последний кусок id, имя
+pub fn app_for<'a>(apps: &'a [App], app_id: &str) -> Option<&'a App> {
+    let low = app_id.to_lowercase();
+    let tail = telling_tail(&low);
+    apps.iter()
+        .find(|a| a.id.to_lowercase() == low)
+        .or_else(|| {
+            apps.iter()
+                .find(|a| !a.wm_class.is_empty() && a.wm_class.to_lowercase() == low)
+        })
+        .or_else(|| {
+            let tail = tail?;
+            apps.iter()
+                .find(|a| a.id.to_lowercase().rsplit('.').next() == Some(tail))
+        })
+        .or_else(|| apps.iter().find(|a| a.name.to_lowercase() == low))
+}
+
+/// Когда менялись папки с .desktop: другое значение — программу поставили или убрали.
+pub fn apps_stamp() -> Vec<Option<std::time::SystemTime>> {
+    app_dirs()
+        .iter()
+        .map(|d| d.metadata().and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+/// иконка окна по app_id: из .desktop его программы, иначе сам app_id
 pub fn icon_for(apps: &[App], app_id: &str) -> String {
     if app_id.is_empty() {
         return String::new();
@@ -878,18 +907,7 @@ pub fn icon_for(apps: &[App], app_id: &str) -> String {
     if let Some(n) = app_id.strip_prefix("steam_app_") {
         return format!("steam_icon_{n}");
     }
-    let low = app_id.to_lowercase();
-    let tail = low.rsplit('.').next().unwrap_or(&low).to_string();
-    let hit = apps
-        .iter()
-        .find(|a| a.id.to_lowercase() == low)
-        .or_else(|| apps.iter().find(|a| a.wm_class.to_lowercase() == low))
-        .or_else(|| {
-            apps.iter()
-                .find(|a| a.id.to_lowercase().rsplit('.').next() == Some(&tail))
-        })
-        .or_else(|| apps.iter().find(|a| a.name.to_lowercase() == low));
-    match hit {
+    match app_for(apps, app_id) {
         Some(a) if !a.icon.is_empty() => a.icon.clone(),
         _ => app_id.to_string(),
     }
@@ -1077,7 +1095,24 @@ mod runnable_tests {
             exec_program("\"/opt/My App/run\" %f").as_deref(),
             Some("/opt/My App/run")
         );
+        assert_eq!(
+            exec_program("env A=b \"/opt/My App/100%%\" %u").as_deref(),
+            Some("/opt/My App/100%")
+        );
         assert_eq!(exec_program("").as_deref(), None);
+    }
+
+    #[test]
+    fn a_common_last_word_does_not_match_another_program() {
+        let app = |id: &str| App { id: id.into(), icon: id.into(), ..Default::default() };
+        let mut apps = vec![app("ai.opencode.desktop"), app("org.gnome.Nautilus")];
+        assert!(app_for(&apps, "com.metrolist.desktop").is_none());
+        assert_eq!(icon_for(&apps, "com.metrolist.desktop"), "com.metrolist.desktop");
+        // своё имя целиком и говорящий последний кусок — по-прежнему сходятся
+        assert_eq!(app_for(&apps, "ai.opencode.desktop").unwrap().id, "ai.opencode.desktop");
+        assert_eq!(app_for(&apps, "nautilus").unwrap().id, "org.gnome.Nautilus");
+        apps.push(app("com.metrolist.desktop"));
+        assert_eq!(app_for(&apps, "com.metrolist.desktop").unwrap().id, "com.metrolist.desktop");
     }
 
     #[test]

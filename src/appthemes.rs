@@ -44,6 +44,11 @@ pub const APPS: &[(&str, &str, &str)] = &[
         "тема hikari: spicetify config current_theme hikari",
     ),
     (
+        "matugen",
+        "шаблоны matugen",
+        "из твоего конфига, в цветах шелла",
+    ),
+    (
         "templates",
         "свои шаблоны",
         "~/.config/hikari/templates: {{accent}}, {{bg}}… → файл",
@@ -63,6 +68,10 @@ pub fn apply(p: &Pal, on: &dyn Fn(&str) -> bool) {
     firefox(p, on("firefox"));
     spicetify(p, on("spicetify"));
     templates(p, on("templates"));
+    // последним: где шаблоны пользователя пишут те же файлы, что и мы, выигрывают они
+    if on("matugen") {
+        matugen(p, None);
+    }
 }
 
 fn have(bin: &str) -> bool {
@@ -1090,6 +1099,101 @@ fn spicetify(p: &Pal, on: bool) {
     }
 }
 
+// ---------- шаблоны matugen ----------
+
+// Шаблоны разбирает сам matugen — по конфигу пользователя, со всеми фильтрами и post_hook. Мы
+// подменяем ему цвета своей палитрой (--import-json-string). Его выходы при выключении не убираем:
+// что он записал, знает только его конфиг.
+
+/// палитра шелла под именами ролей Material и base16; тема одна, так что все режимы одинаковые
+fn matugen_colors(p: &Pal) -> serde_json::Value {
+    let a = p.ansi();
+    let black = C(0xff000000);
+    let mut roles = vec![
+        ("background", p.bg),
+        ("on_background", p.text),
+        ("surface", p.bg),
+        ("surface_dim", p.bg),
+        ("surface_bright", p.surface_hi),
+        ("surface_container_lowest", p.bg),
+        ("surface_container_low", p.panel),
+        ("surface_container", p.surface),
+        ("surface_container_high", p.surface_hi),
+        ("surface_container_highest", p.surface_hi),
+        ("surface_variant", p.surface_hi),
+        ("surface_tint", p.accent),
+        ("on_surface", p.text),
+        ("on_surface_variant", p.text_dim),
+        ("outline", p.text_faint),
+        ("outline_variant", p.border),
+        ("shadow", black),
+        ("scrim", black),
+        ("inverse_surface", p.text),
+        ("inverse_on_surface", p.bg),
+        ("inverse_primary", p.deep),
+        ("source_color", p.accent),
+        ("error", p.warn),
+        ("on_error", p.bg),
+        ("error_container", p.surface_hi),
+        ("on_error_container", p.warn),
+    ]
+    .into_iter()
+    .map(|(n, c)| (n.to_string(), c))
+    .collect::<Vec<_>>();
+    // три цветные семьи: основной цвет, светлый и бирюзовый из терминальной палитры
+    for (family, main, container, on_container) in [
+        ("primary", p.accent, p.selection, p.text_hi),
+        ("secondary", p.bright, p.surface_hi, p.text),
+        ("tertiary", a[6], p.surface_hi, p.text),
+    ] {
+        roles.extend([
+            (family.to_string(), main),
+            (format!("on_{family}"), p.on_accent),
+            (format!("{family}_container"), container),
+            (format!("on_{family}_container"), on_container),
+            (format!("{family}_fixed"), main),
+            (format!("{family}_fixed_dim"), main),
+            (format!("on_{family}_fixed"), p.on_accent),
+            (format!("on_{family}_fixed_variant"), p.on_accent),
+        ]);
+    }
+    let base16 = [
+        p.bg, p.panel, p.selection, p.text_faint, p.text_dim, p.text, p.text_hi, p.bright,
+        a[1], a[11], a[3], a[2], a[6], a[4], a[5], a[9],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| (format!("base{i:02x}"), c));
+    let modes = |(name, c): (String, C)| {
+        let v = json!({ "color": h(c) });
+        (name, json!({ "default": v, "dark": v, "light": v }))
+    };
+    json!({
+        "colors": roles.into_iter().map(modes).collect::<serde_json::Map<_, _>>(),
+        "base16": base16.map(modes).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
+/// запустить matugen; config — None: его обычный ~/.config/matugen/config.toml
+fn matugen(p: &Pal, config: Option<&Path>) {
+    let mut cmd = std::process::Command::new("matugen");
+    if let Some(c) = config {
+        cmd.arg("-c").arg(c);
+    }
+    cmd.arg("--import-json-string")
+        .arg(matugen_colors(p).to_string())
+        .args(["-m", if p.light { "light" } else { "dark" }, "color", "hex"])
+        .arg(h(p.accent))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match cmd.status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => hikari_px::logln!("matugen: {s}"),
+        Err(e) => hikari_px::logln!("matugen: {e}"),
+    }
+}
+
 // ---------- свои шаблоны ----------
 
 pub fn templates_dir() -> PathBuf {
@@ -1410,6 +1514,25 @@ fn templates(p: &Pal, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matugen_gets_the_shell_palette() {
+        if !have("matugen") {
+            return;
+        }
+        let p = Pal::of(&crate::theme::Theme::new(0xd0352d, 0.5, 0.5, 0.5, 0.5, false));
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n).display().to_string();
+        std::fs::write(
+            at("c.toml"),
+            format!("[config]\n[templates.t]\ninput_path = '{}'\noutput_path = '{}'\n", at("in"), at("out")),
+        )
+        .unwrap();
+        std::fs::write(at("in"), "{{colors.primary.default.hex}} {{colors.surface.dark.hex}} {{base16.base05.default.hex}}").unwrap();
+        matugen(&p, Some(Path::new(&at("c.toml"))));
+        let want = format!("{} {} {}", h(p.accent), h(p.bg), h(p.text));
+        assert_eq!(std::fs::read_to_string(at("out")).unwrap(), want);
+    }
 
     #[test]
     fn render_vars() {

@@ -239,6 +239,8 @@ pub struct Sys {
     pub online: bool,
     /// маршрут по умолчанию идёт через Wi-Fi (значок модуля `net`)
     pub wifi: bool,
+    /// сколько дуг у значка Wi-Fi яркие (0–2); None — ядро уровня не говорит
+    pub wifi_bars: Option<u8>,
     prev_cpu: Option<(u64, u64)>,
     prev_net: Option<(u64, u64, std::time::Instant)>,
     temp_path: Option<String>,
@@ -672,6 +674,12 @@ impl Sys {
             fs::read_to_string("/proc/net/dev").ok().as_deref(),
             std::time::Instant::now(),
         );
+        self.wifi_bars = self
+            .wifi
+            .then(|| fs::read_to_string("/proc/net/wireless").ok())
+            .flatten()
+            .and_then(|t| wifi_quality(&t, &self.iface))
+            .map(|q| bars(q, self.wifi_bars));
         // nvidia-smi запускаем раз в 3 с и только если нужны показания.
         self.sample_gpu();
         // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
@@ -679,7 +687,7 @@ impl Sys {
             self.bat = read_bat();
         }
         if self.tick % 30 == 1 {
-            if let Ok(st) = nix_statvfs("/") {
+            if let Ok(st) = nix_statvfs(&disk_dir(&hikari_px::paths::home())) {
                 self.disk = st;
             }
             self.ip = local_ip(&self.iface);
@@ -709,8 +717,49 @@ impl Sys {
     }
 }
 
-fn nix_statvfs(path: &str) -> Result<f32, ()> {
-    let c = std::ffi::CString::new(path).map_err(|_| ())?;
+/// качество связи, %: второе число строки интерфейса в /proc/net/wireless, у ядра оно до 70
+fn wifi_quality(text: &str, iface: &str) -> Option<u8> {
+    let row = text.lines().find_map(|l| l.trim().strip_prefix(iface)?.strip_prefix(':'))?;
+    let q: f32 = row.split_whitespace().nth(1)?.trim_end_matches('.').parse().ok()?;
+    Some((q / 70.0 * 100.0).clamp(0.0, 100.0) as u8)
+}
+
+/// Дуги по силе сигнала. Рядом с границей держится прежнее число (was), чтобы значок не мигал.
+pub fn bars(pct: u8, was: Option<u8>) -> u8 {
+    let level = |p: i32| u8::from(p >= 34) + u8::from(p >= 67);
+    let p = i32::from(pct);
+    match was {
+        Some(w) if (level(p - 4)..=level(p + 4)).contains(&w) => w,
+        _ => level(p),
+    }
+}
+
+#[cfg(test)]
+mod wifi_tests {
+    use super::*;
+
+    #[test]
+    fn bars_follow_the_signal_and_do_not_flicker() {
+        let t = "Inter-| sta-|   Quality\n face | tus | link level\nwlp82s0: 0000   38.  -72.  -256  0\n";
+        assert_eq!(wifi_quality(t, "wlp82s0"), Some(54));
+        assert_eq!(wifi_quality(t, "wlp8"), None);
+        assert_eq!([10, 50, 90].map(|p| bars(p, None)), [0, 1, 2]);
+        assert_eq!((bars(68, Some(1)), bars(65, Some(2)), bars(75, Some(1))), (1, 2, 2));
+    }
+}
+
+/// Место на каком разделе показывать: домашняя папка на своём — она, иначе корень. Спрашиваем каждый
+/// раз: раздел могут подключить уже при работающем шелле
+fn disk_dir(home: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let root = std::path::Path::new("/");
+    let dev = |p: &std::path::Path| fs::metadata(p).ok().map(|m| m.dev());
+    let own = dev(home).is_some_and(|d| Some(d) != dev(root));
+    if own { home } else { root }.to_path_buf()
+}
+
+fn nix_statvfs(path: &std::path::Path) -> Result<f32, ()> {
+    let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).map_err(|_| ())?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
         return Err(());
@@ -1215,5 +1264,23 @@ mod net_tests {
         rates(&sys, (200.0, 0.0), "TX counter reset, valid RX");
         sample(&mut sys, start, 3, Some("eth0"), &[("eth0", 600, 700)]);
         rates(&sys, (300.0, 600.0), "counter reset rebased");
+    }
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn separate_home_is_measured_instead_of_root() {
+        // /proc — всегда отдельная файловая система, как вынесенный /home
+        assert_eq!(disk_dir(Path::new("/proc")), Path::new("/proc"));
+        assert_eq!(disk_dir(Path::new("/")), Path::new("/"));
+        // папки нет — корень
+        assert_eq!(disk_dir(Path::new("/no/such/home")), Path::new("/"));
+        let used = nix_statvfs(&disk_dir(&hikari_px::paths::home())).unwrap();
+        println!("DISK {:?} {:.0}%", disk_dir(&hikari_px::paths::home()), used * 100.0);
+        assert!((0.0..=1.0).contains(&used));
     }
 }

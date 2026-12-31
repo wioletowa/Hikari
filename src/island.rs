@@ -705,7 +705,7 @@ fn osd_val(st: &State, k: &str) -> (&'static str, f32, String, bool) {
     match k {
         // выключенный звук или микрофон — просто 0%, без надписи
         "volume" => (
-            if a.muted { "mute" } else { "speaker" },
+            crate::status::sound_icon(a.volume, a.muted),
             a.volume as f32,
             if a.muted { "0%".into() } else { pct(a.volume) },
             a.muted,
@@ -2121,7 +2121,7 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
     let a = &st.audio;
     // звук и яркость (если есть подсветка): значок, значение, ползунок
     let mut list: Vec<(&str, f32, bool, Act, Act)> = vec![(
-        if a.muted { "mute" } else { "speaker" },
+        crate::status::sound_icon(a.volume, a.muted),
         a.volume as f32,
         a.muted,
         Act::IslVol,
