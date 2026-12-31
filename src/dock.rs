@@ -1881,8 +1881,12 @@ impl App {
             next.insert(at.min(next.len()), d.id.clone());
         }
         if next != *pins {
+            let added = next.contains(&d.id) && !pins.contains(&d.id);
             self.st.set.dock_pins = next;
             self.settings_changed();
+            if added {
+                self.appimage_pinned(&d.id);
+            }
         }
         self.sync_dock();
     }
@@ -1903,6 +1907,7 @@ impl App {
                     pins.remove(i);
                 } else {
                     pins.push(id.to_string());
+                    self.appimage_pinned(id);
                 }
             }
             "close" => {
