@@ -48,6 +48,18 @@ pub fn wifi_icon(st: &State) -> &'static str {
     }
 }
 
+/// Значок сети: Wi-Fi, модем или кабель. По маршруту по умолчанию (sys.rs), а не по списку nmcli: тот
+/// есть, только пока открыта всплывашка
+pub fn net_icon(st: &State) -> &'static str {
+    if st.sys.wifi {
+        wifi_icon(st)
+    } else if st.sys.mobile {
+        "cell"
+    } else {
+        "lan"
+    }
+}
+
 const ICON: i32 = 16;
 const GAP: i32 = 9;
 const PAD: i32 = 9;
@@ -97,7 +109,7 @@ fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
                 let on = st.bt.devices.iter().any(|d| d.connected);
                 bit("bt", String::new(), on)
             }
-            "net" => bit(if st.sys.wifi || !st.sys.online { wifi_icon(st) } else { "lan" }, String::new(), st.sys.online),
+            "net" => bit(if st.sys.online { net_icon(st) } else { wifi_icon(st) }, String::new(), st.sys.online),
             "ssid" => {
                 let name = st.net.current_wifi(&st.sys.iface)?.name.clone();
                 // имена сетей прячет та же настройка, что и в панели

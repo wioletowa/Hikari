@@ -40,6 +40,7 @@ pub enum What {
     Theme,
     Battery,
     Rec,
+    Calc,
 }
 
 /// чем ведёт лежачий ползунок; у подсветки — номер в State.lights
@@ -99,7 +100,8 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     };
     ui.anim |= late < 1.0;
     let k = if f.open { k } else { 1.0 - k };
-    if k <= 0.0 {
+    // узкая панель уже сжалась обратно: гаснуть окошку негде
+    if k <= 0.0 || !f.open && panel.w < 332 {
         return;
     }
     let t = ui.t;
@@ -116,9 +118,11 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     let tile = pal(ui).tile;
     blob(ui, r, 32, tile);
     ui.zone(r, Act::Block, Cur::Default);
+    // без заголовка содержимое начинается сразу
+    let top = if f.title.is_empty() { IN } else { TITLE };
     ui.text_center(px(19), R::new(r.x + IN, r.y + 4, r.w - 2 * IN, TITLE - 4), f.title, f.ink);
     let low = r.bottom() - if f.foot.is_some() { FOOT } else { IN };
-    body(ui, R::new(r.x + IN, r.y + TITLE, r.w - 2 * IN, low - r.y - TITLE), late);
+    body(ui, R::new(r.x + IN, r.y + top, r.w - 2 * IN, low - r.y - top), late);
     if let Some((name, act)) = f.foot {
         let foot = R::new(r.x + IN, low, r.w - 2 * IN, FOOT);
         ui.cv.fill(R::new(foot.x + 16, foot.y, foot.w - 32, 1), t.dim);
@@ -163,6 +167,10 @@ pub fn rolled(ui: &mut Ui, st: &State, roll: &Roll, area: R, full: i32, late: f3
 
 pub fn is_open(st: &State) -> bool {
     st.ctl_quick.sheet.is_some_and(|s| s.1)
+}
+
+pub fn calc_open(st: &State) -> bool {
+    matches!(st.ctl_quick.sheet, Some((What::Calc, true, _)))
 }
 
 /// строка выбора устройства
@@ -276,10 +284,14 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         What::Theme => TIME + GAP + HEAD + TIME,
         What::Battery => battery_h(st),
         What::Rec => TIME,
+        What::Calc => crate::calc::TALL,
         What::Wifi => {
             let pass = if st.wifi_target.is_empty() { 0 } else { PASS + GAP };
             let n = if st.net.wifi_on { nets(st).len().max(1) as i32 } else { 0 };
-            SWITCH + GAP + pass + n * ROW
+            let wires = st.net.wires().len() as i32;
+            let wired = if wires > 0 { wires * ROW + GAP } else { 0 };
+            // без Wi-Fi остаётся список, а нет и его — строка «не подключено»
+            wired + if radio(st) { SWITCH + GAP + pass + n * ROW } else if wires > 0 { 0 } else { ROW }
         }
     }
 }
@@ -293,12 +305,13 @@ fn foot(w: What) -> Option<(&'static str, Act)> {
         What::Night => tab("время и место", "place"),
         What::Theme => tab("тема и цвет", "color"),
         What::Wifi => Some(("все подключения", Act::NetEditor)),
-        What::Light | What::Coffee | What::Battery | What::Rec => None,
+        What::Light | What::Coffee | What::Battery | What::Rec | What::Calc => None,
     }
 }
 
 pub fn height(st: &State) -> i32 {
     match st.ctl_quick.sheet {
+        Some((What::Calc, ..)) => 2 * IN + body_h(st, What::Calc),
         Some((w, ..)) => TITLE + body_h(st, w) + if foot(w).is_some() { GAP + FOOT } else { IN },
         None => 0,
     }
@@ -318,7 +331,8 @@ pub fn draw(ui: &mut Ui, st: &State, panel: R) {
             What::Rec => "запись",
             // чем занят или почему не вышло — на месте заголовка
             What::Wifi if !st.net.msg.is_empty() => &st.net.msg,
-            What::Wifi => "Wi-Fi",
+            What::Wifi => "сеть",
+            What::Calc => "",
         },
         ink: if what == What::Wifi && !st.net.msg.is_empty() && !st.net.busy { ui.t.alert } else { ui.t.text_hi },
         height: height(st),
@@ -358,6 +372,7 @@ pub(crate) fn body(ui: &mut Ui, st: &State, what: What, r: R) {
                 choice(ui, st, r, r.y, "fps", &list, Some(usize::from(st.set.record_settings.rate() == 60)));
             }
             What::Wifi => wifi_body(ui, st, r),
+            What::Calc => crate::calc::draw(ui, st, r),
     }
 }
 
@@ -673,11 +688,46 @@ pub fn wifi_open(st: &State) -> bool {
     st.popup_is("net") || st.popup_is("control") && matches!(st.ctl_quick.sheet, Some((What::Wifi, true, _)))
 }
 
+/// есть ли Wi-Fi; пока система не ответила — считаем, что есть
+fn radio(st: &State) -> bool {
+    st.net.wifi_present || !st.net.loaded
+}
+
+/// кабель, модем, VPN строками; с галочкой то, через которое идёт интернет
+fn wire_rows(ui: &mut Ui, st: &State, r: R) -> i32 {
+    let main = st.net.wire(&st.sys.iface, st.sys.mobile);
+    let list: Vec<Pick> = st
+        .net
+        .wires()
+        .into_iter()
+        .map(|n| Pick {
+            icon: match n.kind.as_str() {
+                crate::net::MOBILE => "cell",
+                crate::net::BT_NET => "bt",
+                crate::net::VPN => "lock",
+                _ => "lan",
+            },
+            name: n.name.clone(),
+            sub: st.net.kind_name(n),
+            on: main == Some(n),
+            act: Act::Block,
+        })
+        .collect();
+    if list.is_empty() { r.y } else { rows(ui, st, "wires", R::new(r.x, r.y, r.w, 0), list) + GAP }
+}
+
 fn wifi_body(ui: &mut Ui, st: &State, r: R) {
     let t = ui.t;
     let on = st.net.wifi_on;
-    switch_row(ui, R::new(r.x, r.y, r.w, SWITCH), "Wi-Fi", on, Act::Wifi(!on));
-    let mut y = r.y + SWITCH + GAP;
+    let top = wire_rows(ui, st, r);
+    if !radio(st) {
+        if top == r.y {
+            ui.text_center(PX, R::new(r.x, r.y, r.w, ROW), "не подключено", t.text_dim);
+        }
+        return;
+    }
+    switch_row(ui, R::new(r.x, top, r.w, SWITCH), "Wi-Fi", on, Act::Wifi(!on));
+    let mut y = top + SWITCH + GAP;
     if !on {
         return;
     }

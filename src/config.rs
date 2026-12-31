@@ -722,7 +722,7 @@ fn group(m: &str) -> i32 {
         "tray" => 3,
         "net" | "netspeed" | "bt" | "kb" | "cpu" | "ram" | "temp" | "bat" | "night"
         | "caffeine" | "walls" | "wallhaven" | "fan" | "privacy_mic" | "privacy_screen"
-        | "privacy_cam" | "cast" => 4,
+        | "privacy_cam" | "cast" | "calc" => 4,
         "vol" | "media" => 5,
         "clock" | "notif" | "settings" | "power" | "jobs" => 6,
         _ => 7,
@@ -761,6 +761,7 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("caffeine", "кофеин"),
     ("walls", "обои"),
     ("wallhaven", "Wallhaven"),
+    ("calc", "калькулятор"),
     ("privacy_mic", "микрофон занят"),
     ("privacy_screen", "показ экрана"),
     ("privacy_cam", "камера занята"),

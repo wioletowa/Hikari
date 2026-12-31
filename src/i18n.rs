@@ -657,6 +657,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("нет сети", "offline"),
     ("не подключено", "not connected"),
     ("кабель", "ethernet"),
+    ("мобильная сеть", "mobile network"),
+    ("в центре", "center"),
     ("мост", "bridge"),
     ("все подключения", "all connections"),
     ("нужен пароль", "password required"),

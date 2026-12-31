@@ -590,9 +590,16 @@ impl App {
             }
             Act::NotifMuteApp(key) if button == LMB => self.notif_toggle_history_only(&key),
             Act::NotifClear => self.notif_clear(),
+            Act::NotifFly(id) if button == LMB => self.note_fly(id, 1.0),
+            Act::CalcKey(k) => self.calc_key(k),
+            Act::CalcHist(i) => self.calc_hist(i),
+            Act::CalcCaret(n) => self.calc_caret(n),
+            Act::CalcClear => self.calc_clear(),
+            Act::CalcPast => self.calc_past(),
             Act::NotifDismissStack(key) if button == LMB => self.notif_dismiss_stack(&key),
             Act::NotifDel(id) => {
-                self.st.notifs.remove(id, kind == Some(SKind::Popup));
+                // на экране блокировки показана история: оттуда и убираем
+                self.st.notifs.remove(id, kind == Some(SKind::Popup) || self.st.locked);
                 crate::dbus::notif_closed(id, 2);
                 self.sync_notifs();
             }
@@ -654,6 +661,9 @@ impl App {
         if let Act::WDrag(_) | Act::WMenu(_) = a {
             return;
         }
+        if matches!(a, Act::CalcList | Act::CalcHist(_)) {
+            return self.calc_scroll(up);
+        }
         // поверх панели управления открыто окошко Bluetooth: колесо листает его список
         if self.st.popup_is("control") && crate::btsheet::is_open(&self.st) {
             self.bt_sheet_scroll(up);
@@ -675,7 +685,7 @@ impl App {
             return self.bt_sheet_scroll(up);
         }
         if crate::notelist::open(&self.st)
-            && matches!(a, Act::NotifList | Act::NotifClick(_) | Act::NotifStackOpen(_) | Act::NotifAct(..))
+            && matches!(a, Act::NotifList | Act::NotifClick(_) | Act::NotifStackOpen(_) | Act::NotifFly(_) | Act::NotifAct(..))
         {
             self.note_scroll(up);
             return;

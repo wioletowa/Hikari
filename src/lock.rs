@@ -300,7 +300,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let k = scale(h);
     let wall = crate::wall::image_on(st, out);
     let tm = crate::clock::local_now();
-    let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
+    let time = hikari_px::time::digits(&tm);
     let day = date(&tm);
     let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
     // пока надписи проступают, в готовом фоне их нет
@@ -564,8 +564,15 @@ fn notes(ui: &mut Ui, st: &State, r: R) {
             x += 36;
         }
         let app = if n.app.is_empty() { crate::i18n::tr("система") } else { &n.app };
-        ui.cv.text_in(ui.f, px(15), R::new(x, row.y, row.right() - x - 74, ROW), app, white(0.96));
-        ui.cv.text_right(ui.f, px(13), R::new(row.x, row.y, row.w - 14, ROW), &n.time, white(0.62));
+        let del = R::new(row.right() - 38, row.cy() - 14, 28, 28);
+        ui.cv.text_in(ui.f, px(15), R::new(x, row.y, del.x - x - 56, ROW), app, white(0.96));
+        ui.cv.text_right(ui.f, px(13), R::new(row.x, row.y, del.x - 6 - row.x, ROW), &n.time, white(0.62));
+        let hov = ui.hover(del);
+        if hov {
+            blob(ui, del, 14, white(0.16));
+        }
+        icon_mid(ui, del, "close", 18, white(if hov { 0.95 } else { 0.7 }));
+        ui.zone(del, Act::NotifDel(n.id), Cur::Pointer);
         y += ROW + 8;
         left -= 1;
     }
@@ -1088,7 +1095,7 @@ mod tests {
             let (x, y) = (lit.iter().map(|p| p.0), lit.iter().map(|p| p.1));
             (x.clone().min(), x.max(), y.clone().min(), y.max())
         };
-        let time = format!("{}:{:02}", hikari_px::time::hour(&tm), tm.min);
+        let time = hikari_px::time::digits(&tm);
         let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time));
         let b = shot(&mut |ui| crate::widget_clock_serif::draw(ui, r, &tm, true, white(1.0)));
         assert_eq!(a, b);

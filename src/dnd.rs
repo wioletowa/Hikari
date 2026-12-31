@@ -51,6 +51,10 @@ pub struct Dnd {
     folder_offer: Option<DragOffer>,
     /// файл держат над полкой или баром
     shelf_offer: Option<DragOffer>,
+    /// файл над баром или углом рядом с ним: дойдёт до угла экрана — полка раскроется
+    edge: Option<WlSurface>,
+    /// и уже дошёл
+    in_corner: bool,
     /// тянут из полки: примут — уберём оттуда
     from_shelf: Option<PathBuf>,
     /// где взялись за лист полки: от его середины
@@ -588,6 +592,13 @@ impl DataDeviceHandler for App {
             }
             return;
         }
+        let host = |x: &crate::app::Surf| matches!(x.kind, SKind::Bar | SKind::ShelfEdge) && x.layer.wl_surface() == s;
+        if self.st.set.shelf && wanted.is_some() && self.dnd.from_shelf.is_none() && self.surfs.values().any(host) {
+            offer.accept_mime_type(offer.serial, None);
+            self.dnd.in_corner = self.shelf_edge_drag(s, x, y);
+            self.dnd.edge = Some(s.clone());
+            return;
+        }
         if !self.dnd_over_desk(s) || self.st.editing || !files {
             offer.accept_mime_type(offer.serial, None);
             return;
@@ -607,6 +618,10 @@ impl DataDeviceHandler for App {
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
         if std::mem::take(&mut self.dnd.over_fan) {
             self.shelf_carry(None, None);
+        }
+        self.dnd.edge = None;
+        if std::mem::take(&mut self.dnd.in_corner) {
+            self.shelf_drag_over(None);
         }
         self.dnd.photo_offer=None;
         if self.dnd.folder_offer.as_ref().is_some_and(|o| !o.dropped) {
@@ -635,6 +650,10 @@ impl DataDeviceHandler for App {
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
         if self.dnd.over_fan {
             self.shelf_carry(self.dnd.shelf_grip, Some((x, y)));
+            return;
+        }
+        if let Some(s) = self.dnd.edge.clone().filter(|_| !self.dnd.in_corner) {
+            self.dnd.in_corner = self.shelf_edge_drag(&s, x, y);
             return;
         }
         if self.dnd.offer.as_ref().is_some_and(|o| self.dnd_over_desk(&o.surface)) {

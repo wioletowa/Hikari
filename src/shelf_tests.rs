@@ -497,3 +497,13 @@ fn fan_frame_cost() {
         println!("{name}: {:.2} мс на кадр", at.elapsed().as_secs_f32() * 10.0);
     }
 }
+
+/// угол экрана за баром: считается от самого края, а не от бара
+#[test]
+fn the_real_corner_calls_even_behind_the_bar() {
+    let at = |id: &str, x: f64, y: f64| crate::cardfan::Corner::of(id).calls((1920, 1080), x, y);
+    assert!(at("tl", 0.0, 0.0) && at("tl", 13.0, 13.0));
+    assert!(!at("tl", 2.0, 40.0) && !at("tl", 40.0, 2.0), "под баром и посреди бара не зовёт");
+    assert!(at("br", 1919.0, 1079.0) && !at("br", 0.0, 1079.0) && !at("br", 1919.0, 1000.0));
+    assert!(at("tr", 1919.0, 0.0) && at("bl", 0.0, 1079.0));
+}

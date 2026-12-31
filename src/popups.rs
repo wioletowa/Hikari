@@ -21,6 +21,7 @@ pub const KINDS: &[&str] = &[
     "wallhaven",
     "fan",
     "jobs",
+    "calc",
 ];
 
 impl State {
@@ -169,7 +170,7 @@ impl App {
             self.dirty(&SKind::Popup);
             return;
         }
-        if self.plug_ui_key(e) {
+        if self.plug_ui_key(e) || self.calc_key_event(e) {
             return;
         }
         if e.keysym == Keysym::Escape {
