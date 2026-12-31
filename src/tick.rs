@@ -132,6 +132,21 @@ impl App {
         }
     }
 
+    /// Программу поставили или убрали при работающем шелле — перечитать список: без этого её окно
+    /// в доке и баре остаётся без имени и значка. Ждёт секунду тишины: установка пишет файлы пачкой.
+    fn apps_refresh(&mut self) {
+        let now = crate::icons::apps_stamp();
+        let quiet = now == self.apps_seen;
+        self.apps_seen = now;
+        if !quiet || self.apps_seen == self.apps_read {
+            return;
+        }
+        self.apps_read = self.apps_seen.clone();
+        self.st.apps = crate::icons::load_apps();
+        self.res.icons.forget_missing();
+        self.dirty_all();
+    }
+
     pub(crate) fn tick(&mut self) {
         self.config_tick();
         // часы и графики в редакторе идут
@@ -369,6 +384,7 @@ impl App {
                 }
             }
             self.check_settings_file();
+            self.apps_refresh();
             self.templates_tick();
             // ночной свет упал сам — значок в баре гаснет
             let n = self.st.night.running();
