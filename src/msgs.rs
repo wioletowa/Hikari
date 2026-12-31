@@ -317,6 +317,7 @@ impl App {
             Msg::CutDl(g, r) => self.cut_dl(g, r),
             Msg::Weather(w) => self.weather_got(w),
             Msg::LaunchWake => self.launcher_woke(),
+            Msg::AppImage(m) => self.appimage_made(m),
             Msg::TextCopied(action, ok) => self.text_copied(action, ok),
             Msg::Plug(id, gen, line) => self.plug_msg(id, gen, line),
             Msg::PlugImg(path, img) => self.plug_img(path, img),

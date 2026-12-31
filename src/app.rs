@@ -301,6 +301,8 @@ pub enum Msg {
     Weather(crate::weather::Weather),
     /// провайдер лаунчера получил данные из сети (курсы, перевод): спросить заново
     LaunchWake,
+    /// ярлык для закреплённого AppImage готов или не вышел
+    AppImage(crate::appimage::Made),
     TextCopied(crate::launcher::CopyDone, bool),
     /// строка от плагина: папка, поколение процесса, строка (None — вышел)
     Plug(String, u64, Option<String>),
@@ -834,6 +836,8 @@ pub struct App {
     pub(crate) save_failed: Option<Instant>,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
     pub(crate) last_sample: Instant,
+    /// процессы, для которых ярлык AppImage уже пробовали сделать
+    pub(crate) appimage_tried: std::collections::HashSet<u32>,
     /// папки с .desktop, по которым прочитан st.apps, и как они выглядели секунду назад
     pub(crate) apps_read: Vec<Option<std::time::SystemTime>>,
     pub(crate) apps_seen: Vec<Option<std::time::SystemTime>>,
@@ -1332,6 +1336,7 @@ pub fn run() {
             .and_then(|m| m.modified())
             .ok(),
         last_sample: Instant::now(),
+        appimage_tried: Default::default(),
         apps_seen: crate::icons::apps_stamp(),
         apps_read: crate::icons::apps_stamp(),
         desk_drawn_at: None,

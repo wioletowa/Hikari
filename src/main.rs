@@ -9,6 +9,7 @@ pub use hikari_px::{font, gfx, icons, theme};
 
 mod about;
 mod app;
+mod appimage;
 mod appthemes;
 mod air;
 mod atmo;

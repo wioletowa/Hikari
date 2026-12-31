@@ -389,6 +389,7 @@ impl App {
             }
             self.check_settings_file();
             self.apps_refresh();
+            self.appimage_renew();
             self.templates_tick();
             // ночной свет упал сам — значок в баре гаснет
             let n = self.st.night.running();

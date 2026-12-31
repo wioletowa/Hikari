@@ -764,17 +764,12 @@ fn on_path(bin: &str) -> bool {
 
 /// первое слово Exec без кавычек; `env VAR=x prog` — сама prog
 fn exec_program(exec: &str) -> Option<String> {
-    let mut words = exec.split_whitespace().map(|w| w.trim_matches('"'));
+    let mut words = exec_words(exec).into_iter();
     let mut first = words.next()?;
     if first == "env" || first.ends_with("/env") {
         first = words.find(|w| !w.contains('=') && !w.starts_with('-'))?;
     }
-    if exec.trim_start().starts_with('"') {
-        // путь в кавычках может содержать пробелы
-        let rest = exec.trim_start().strip_prefix('"')?;
-        return rest.split('"').next().map(str::to_string);
-    }
-    Some(first.to_string())
+    Some(first.replace("%%", "%"))
 }
 
 /// TryExec по спецификации; иначе — есть ли программа из Exec.
@@ -1099,6 +1094,10 @@ mod runnable_tests {
         assert_eq!(
             exec_program("\"/opt/My App/run\" %f").as_deref(),
             Some("/opt/My App/run")
+        );
+        assert_eq!(
+            exec_program("env A=b \"/opt/My App/100%%\" %u").as_deref(),
+            Some("/opt/My App/100%")
         );
         assert_eq!(exec_program("").as_deref(), None);
     }
