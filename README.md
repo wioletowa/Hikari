@@ -108,9 +108,22 @@ inputs.hikari.url = "github:wioletowa/Hikari";
 programs.hikari = {
   enable = true;
   # под sway, Hyprland, umbriel, labwc: hikari.packages.${system}.hikari-sway и т. д.
-  # settings кладутся, только пока файла настроек нет
-  settings.lang = "en";
+
+  # задано здесь — главнее окна настроек; остальное меняется в нём как обычно
+  settings = {
+    lang = "ru";
+    barPos = "bottom";
+    barRight = [ "tray" "net" "vol" "bat" "calc" "shade" ];
+    glass = 0.6;
+  };
+
+  # кладётся один раз, пока файла настроек нет
+  initialSettings.light = true;
 };
 ```
+
+Ключи — как в `~/.config/hikari/settings.json`, все с типами и значениями по умолчанию: `nix/options.json`.
+Удобно настроить шелл мышью и перенести: `hikari config list` помечает изменённое звёздочкой.
+Всё из `settings` видно всем в `/nix/store`: ключ Wallhaven туда не пиши.
 
 MIT, шрифты — OFL, цифры Geometric Digits — Public Domain (`fonts/`).

@@ -38,6 +38,8 @@ mod blur;
 mod bundle;
 mod caffeine;
 mod calc;
+#[cfg(test)]
+mod nix_options;
 mod camera;
 mod cli;
 mod click;

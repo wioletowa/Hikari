@@ -46,10 +46,54 @@ pub fn read_object(
 }
 
 pub fn current_object() -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
-    match read_object(&settings_path()) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-        result => result,
+    let mut map = match read_object(&settings_path()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        result => result?,
+    };
+    overlay(&mut map, declared());
+    Ok(map)
+}
+
+/// Настройки, объявленные снаружи (модули nix): общие для системы, затем свои — они главнее. Файл
+/// лежит рядом с папкой шелла, а не в ней: восстановление копии заменяет папку целиком
+fn declared_paths() -> [PathBuf; 2] {
+    [PathBuf::from("/etc/xdg/hikari-declared.json"), config_dir().join("hikari-declared.json")]
+}
+
+/// объявленное: всегда главнее settings.json. Битый файл не мешает шеллу запуститься
+fn declared() -> serde_json::Map<String, serde_json::Value> {
+    let mut all = serde_json::Map::new();
+    for path in declared_paths() {
+        match read_object(&path) {
+            Ok(map) => overlay(&mut all, map),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => hikari_px::logln!("hikari: {}: {e}", path.display()),
+        }
     }
+    all
+}
+
+/// top поверх base: вложенные наборы сливаются по ключам, списки и значения заменяются целиком
+fn overlay(base: &mut serde_json::Map<String, serde_json::Value>, top: serde_json::Map<String, serde_json::Value>) {
+    use serde_json::Value;
+    for (k, v) in top {
+        match (base.get_mut(&k), v) {
+            (Some(Value::Object(old)), Value::Object(new)) => overlay(old, new),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}
+
+/// Сменилось ли объявленное: у файлов в /nix/store время всегда одно, поэтому смотрим, куда ведёт
+/// ссылка
+pub(crate) fn declared_stamp() -> [Option<(PathBuf, std::time::SystemTime)>; 2] {
+    declared_paths().map(|p| {
+        let real = p.canonicalize().ok()?;
+        let at = real.metadata().ok()?.modified().ok()?;
+        Some((real, at))
+    })
 }
 
 pub fn settings_path() -> PathBuf {
@@ -1122,6 +1166,22 @@ impl Settings {
         Ok(Self::from_disk(map))
     }
 
+    /// Вернуть объявленным настройкам их значения; None — ни одна не тронута
+    pub(crate) fn with_declared(&self) -> Option<Self> {
+        self.with_overlay(declared())
+    }
+
+    fn with_overlay(&self, top: serde_json::Map<String, serde_json::Value>) -> Option<Self> {
+        if top.is_empty() {
+            return None;
+        }
+        let serde_json::Value::Object(mut map) = serde_json::to_value(self).ok()? else { return None };
+        overlay(&mut map, top);
+        let s = Self::from_disk(map);
+        // сравниваем то, что ляжет в файл: 0.35 из nix и 0.35 шелла — разные f64, а настройка одна
+        (s.to_json() != self.to_json()).then_some(s)
+    }
+
     pub fn from_disk(map: serde_json::Map<String, serde_json::Value>) -> Self {
         let s = Self::parse_disk(map);
         hikari_px::time::set_12h(s.clock_12h);
@@ -1737,6 +1797,22 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::Settings;
+
+    /// объявленное снаружи главнее файла, а соседние ключи целы
+    #[test]
+    fn declared_settings_win_and_leave_the_rest() {
+        let map = |s: &str| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).unwrap();
+        let mut file = map(r#"{"glass":0.9,"lang":"ru","wallOutputs":{"DP-1":"/a","DP-2":"/b"},"barLeft":["clock","net"]}"#);
+        super::overlay(&mut file, map(r#"{"glass":0.35,"wallOutputs":{"DP-1":"/c"},"barLeft":["bat"]}"#));
+        assert_eq!(serde_json::Value::Object(file.clone()),
+            serde_json::json!({"glass":0.35,"lang":"ru","wallOutputs":{"DP-1":"/c","DP-2":"/b"},"barLeft":["bat"]}));
+        let s = Settings::parse_disk(file);
+        // то же значение уже стоит: чинить нечего, хоть f32 и записан длиннее
+        assert!(s.with_overlay(map(r#"{"glass":0.35}"#)).is_none());
+        assert!(s.with_overlay(Default::default()).is_none());
+        let fixed = s.with_overlay(map(r#"{"glass":0.6}"#)).unwrap();
+        assert_eq!((fixed.glass, fixed.lang.as_str(), fixed.bar_left.clone()), (0.6, "ru", vec!["bat".to_string()]));
+    }
 
     #[test]
     fn legacy_phone_module_no_longer_occupies_any_bar_or_island_slot() {

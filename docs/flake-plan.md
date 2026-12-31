@@ -5,8 +5,9 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
 ## Состояние
 
-Код написан, nix-часть **ни разу не собиралась**: nix на машине разработки не было. `flake.lock` нет.
-Проверки есть только для пакета и модуля NixOS.
+`flake.lock` создан, все пять пакетов, `devShell` и модули NixOS, Home Manager и hjem вычисляются
+(nix 2.34, 31.12.2026). Сам пакет в nix **ещё ни разу не собирался**, проверка в виртуальной машине не
+запускалась.
 
 ## Файлы
 
@@ -15,6 +16,7 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 | `flake.nix`, `flake.lock` | `packages`, `overlays.default`, `nixosModules`, `homeModules`, `hjemModules`, `devShells`, `checks` |
 | `nix/package.nix` | сборка |
 | `nix/nixos.nix`, `nix/home.nix`, `nix/hjem.nix` | модули |
+| `nix/common.nix`, `nix/options.json` | общие опции и список настроек; список пишет тест `src/nix_options.rs` |
 
 Системы: `x86_64-linux`, `aarch64-linux`.
 
@@ -48,7 +50,7 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
 ## 3. Модули
 
-Общие опции `programs.hikari`: `enable`, `package`, `settings` (attrset в `settings.json`).
+Общие опции `programs.hikari`: `enable`, `package`, `settings` (объявленное), `initialSettings` (начальное).
 
 - **NixOS**: пакет в `systemPackages`.
   По умолчанию сервисы, от которых зависят виджеты (`upower`, `power-profiles-daemon`, bluetooth,
@@ -62,10 +64,10 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 Шелл сам пишет этот файл из окна настроек. Запись идёт через временный файл и переименование, так
 что симлинк из store будет заменён обычным файлом, а следующая активация на нём споткнётся.
 
-Предложение: `settings` кладётся **только если файла ещё нет**. Дальше хозяин файла — шелл.
-
-Решить: нужен ли вариант «настройки всегда из nix» (тогда изменения из окна теряются при каждой
-пересборке).
+Поэтому объявленное лежит отдельно, в `hikari-declared.json` (`/etc/xdg` у NixOS, `~/.config` у Home
+Manager и hjem; своё главнее общего), и шелл накладывает его поверх `settings.json` при каждом чтении
+(`config::current_object`). Менять его в окне настроек нельзя, значение сразу возвращается.
+`initialSettings` копируется в `settings.json`, только пока того нет.
 
 ### Блокировка
 

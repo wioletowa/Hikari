@@ -183,6 +183,12 @@ impl App {
             merged
         } else {
             let merged = merge_settings(&self.set_saved, &self.st.set, file)?;
+            // объявленное в nix здесь не меняется: значение возвращается сразу, а не после перезапуска
+            let fixed = merged.with_declared();
+            if fixed.is_some() {
+                self.toast_note("задано в nix", "меняется в конфиге системы, а не здесь");
+            }
+            let merged = fixed.unwrap_or(merged);
             config::write_atomic(&path, &merged.to_json())?;
             merged
         };
@@ -297,9 +303,11 @@ impl App {
             .metadata()
             .and_then(|m| m.modified())
             .ok();
-        if m != self.set_mtime {
+        let declared = config::declared_stamp();
+        if m != self.set_mtime || declared != self.set_declared {
             let Ok(s) = Settings::read() else { return };
             self.set_mtime = m;
+            self.set_declared = declared;
             if s != self.st.set {
                 self.set_saved = s.clone();
                 self.st.set = s;

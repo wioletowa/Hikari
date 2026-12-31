@@ -14,6 +14,9 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
-    systemd.user.tmpfiles.rules = lib.mkIf (cfg.settings != { }) [ (common.seed cfg.settings) ];
+    environment.etc."xdg/hikari-declared.json" = lib.mkIf (common.hasDeclared cfg.settings) {
+      source = common.declaredFile cfg.settings;
+    };
+    systemd.user.tmpfiles.rules = lib.mkIf (cfg.initialSettings != { }) [ (common.seed cfg.initialSettings) ];
   };
 }

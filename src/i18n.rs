@@ -659,6 +659,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("кабель", "ethernet"),
     ("мобильная сеть", "mobile network"),
     ("в центре", "center"),
+    ("задано в nix", "set by nix"),
+    ("меняется в конфиге системы, а не здесь", "change it in the system configuration, not here"),
     ("мост", "bridge"),
     ("все подключения", "all connections"),
     ("нужен пароль", "password required"),

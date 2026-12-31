@@ -60,6 +60,7 @@
             programs.hikari = {
               enable = true;
               settings.lang = "en";
+              initialSettings.glass = 0.5;
             };
             users.users.alice = {
               isNormalUser = true;
@@ -69,7 +70,8 @@
           testScript = ''
             machine.wait_for_unit("multi-user.target")
             machine.succeed("hikari version")
-            machine.wait_until_succeeds("grep -q en /home/alice/.config/hikari/settings.json")
+            machine.wait_until_succeeds("grep -q glass /home/alice/.config/hikari/settings.json")
+            machine.succeed("su - alice -c 'hikari config get lang' | grep -q en")
           '';
         };
       });

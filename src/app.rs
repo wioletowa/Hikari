@@ -841,6 +841,8 @@ pub struct App {
     pub(crate) set_saved: Settings,
     pub(crate) save_failed: Option<Instant>,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
+    /// объявленные настройки (модули nix), какими их прочитали
+    pub(crate) set_declared: [Option<(std::path::PathBuf, std::time::SystemTime)>; 2],
     pub(crate) last_sample: Instant,
     /// процессы, для которых ярлык AppImage уже пробовали сделать
     pub(crate) appimage_tried: std::collections::HashSet<u32>,
@@ -1340,6 +1342,7 @@ pub fn run() {
         config_resume_revision: None,
         set_saved,
         save_failed: None,
+        set_declared: config::declared_stamp(),
         set_mtime: std::fs::metadata(config::settings_path())
             .and_then(|m| m.modified())
             .ok(),
