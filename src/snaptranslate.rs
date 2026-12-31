@@ -85,6 +85,8 @@ pub struct Panel {
     epoch: u64,
     limited: bool,
     answers: Vec<Option<String>>,
+    /// пришло, но ещё ждёт кусков выше; None — кусок не перевёлся, ждать его не нужно
+    held: std::collections::BTreeMap<usize, Option<String>>,
     missing: usize,
     translated: String,
     show_original: bool,
@@ -214,6 +216,21 @@ impl Panel {
         let text = self.full_text();
         (!text.is_empty()).then(|| text.to_owned())
     }
+    /// ответы приходят вразнобой, а открываются по порядку чтения: сверху вниз, без дыр.
+    /// all — ждать больше нечего, открыть всё
+    fn release(&mut self, all: bool) {
+        for (i, slot) in self.answers.iter_mut().enumerate() {
+            if slot.is_some() {
+                continue;
+            }
+            match self.held.get_mut(&i) {
+                Some(text) => *slot = text.take(),
+                None if all => {}
+                None => break,
+            }
+        }
+        self.collect_ready();
+    }
     fn collect_ready(&mut self) {
         self.missing = self.answers.iter().filter(|v| v.is_none()).count();
         self.translated.clear();
@@ -259,11 +276,13 @@ impl Panel {
             v.invalidate();
         }
         self.answers.clear();
+        self.held.clear();
         self.missing = 0;
         self.copied = None;
         self.line = 0;
     }
     fn begin(&mut self, keep: bool) -> Arc<AtomicBool> {
+        self.held.clear();
         if keep {
             self.cancel();
             self.copied = None;
@@ -319,7 +338,8 @@ pub struct Update {
 }
 enum Message {
     Read(Vec<String>, Vec<Preview>, Source, bool),
-    Part(usize, String, &'static Lang),
+    /// кусок переведён; None — не вышло
+    Part(usize, Option<String>, &'static Lang),
     Finished(Option<String>, bool),
     Error(String),
 }
@@ -333,7 +353,7 @@ fn translate_sections(
     to: Option<&'static Lang>,
     active: impl Fn() -> bool + Sync,
     already: &[bool],
-    part: impl Fn(usize, &str, &'static Lang) + Sync,
+    part: impl Fn(usize, Option<&str>, &'static Lang) + Sync,
 ) -> Option<Answers> {
     let deadline = Instant::now()
         + NETWORK_BUDGET
@@ -382,7 +402,7 @@ fn translate_sections(
             Ok((answer, dst)) if answer.text.len() <= MAX_RESULT_BYTES => {
                 source = answer.source.filter(valid_source);
                 if active() {
-                    part(probe, &answer.text, dst);
+                    part(probe, Some(&answer.text), dst);
                 }
                 answers[probe] = Some(answer.text);
                 dst
@@ -405,13 +425,14 @@ fn translate_sections(
                         if known == Some(i) || already.get(i) == Some(&true) {
                             continue;
                         }
-                        if let Ok((answer, _)) =
-                            service.selection(text, from, Some(target), &active, deadline)
-                        {
-                            if answer.text.len() <= MAX_RESULT_BYTES && active() {
-                                part(i, &answer.text, target);
-                                out.push((i, answer));
-                            }
+                        let reply = service
+                            .selection(text, from, Some(target), &active, deadline)
+                            .ok()
+                            .map(|r| r.0)
+                            .filter(|a| a.text.len() <= MAX_RESULT_BYTES);
+                        if active() {
+                            part(i, reply.as_ref().map(|a| a.text.as_str()), target);
+                            out.extend(reply.map(|a| (i, a)));
                         }
                     }
                     out
@@ -622,7 +643,7 @@ impl App {
                 active,
                 &already,
                 |i, text, dst| {
-                    send(Message::Part(i, text.to_owned(), dst));
+                    send(Message::Part(i, text.map(str::to_owned), dst));
                 },
             );
             match done {
@@ -650,6 +671,7 @@ impl App {
                 p.source = source;
                 p.invalidate_text();
                 p.answers = vec![None; t.len()];
+                p.held.clear();
                 p.show_original = t.is_empty();
                 p.original = t;
                 p.limited = limited;
@@ -657,16 +679,17 @@ impl App {
                 p.phase = Phase::Sending;
             }
             Message::Part(i, text, dst) => {
-                if let Some(slot) = p.answers.get_mut(i) {
-                    if slot.is_none() {
-                        *slot = Some(text);
+                if p.answers.get(i).is_some_and(Option::is_none) {
+                    if text.is_some() {
                         p.used = Some(dst);
-                        p.epoch = p.epoch.wrapping_add(1);
-                        p.collect_ready();
                     }
+                    p.held.insert(i, text);
+                    p.epoch = p.epoch.wrapping_add(1);
+                    p.release(false);
                 }
             }
             Message::Finished(src, new) => {
+                p.release(true);
                 if new || !p.translated.is_empty() {
                     // При повторе сервис видит только пропуски, а не весь документ.
                     p.detected = p.detected.take().or(src);
@@ -685,6 +708,7 @@ impl App {
                 p.cancel();
             }
             Message::Error(e) => {
+                p.release(true);
                 p.phase = Phase::Failed(e);
                 p.cancel();
             }
@@ -1232,6 +1256,29 @@ pub fn draw(ui: &mut Ui, p: &Panel, sel: R, w: i32, h: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn answers_open_from_top_to_bottom() {
+        let mut p = Panel::default();
+        p.original = vec!["x".into(); 4];
+        p.answers = vec![None; 4];
+        let mut got = |i: usize, t: Option<&str>| {
+            p.held.insert(i, t.map(str::to_owned));
+            p.release(false);
+            p.answers.iter().map(|a| a.as_deref().unwrap_or("-")).collect::<String>()
+        };
+        // середина пришла первой — ждёт верха
+        assert_eq!(got(2, Some("c")), "----");
+        assert_eq!(got(0, Some("a")), "a---");
+        // второй кусок не перевёлся: остальных он не держит
+        assert_eq!(got(1, None), "a-c-");
+        assert_eq!(got(3, Some("d")), "a-cd");
+        let mut p = Panel::default();
+        p.original = vec!["x".into(); 2];
+        p.answers = vec![None; 2];
+        p.held.insert(1, Some("b".into()));
+        p.release(true);
+        assert_eq!(p.answers, [None, Some("b".to_owned())]);
+    }
     #[test]
     fn replies_keep_section_indices_and_the_same_target_even_out_of_order() {
         use std::{
