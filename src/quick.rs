@@ -522,7 +522,7 @@ pub(crate) fn big_time(ui: &mut Ui, r: R, mins: u64) {
 /// громкость крупным ползунком; значок глушит
 pub(crate) fn volume(ui: &mut Ui, st: &State, b: R) {
     let a = &st.audio;
-    bar(ui, st, b, Slide::Out, if a.muted { "mute" } else { "speaker" }, if a.muted { 0.0 } else { a.volume as f32 }, 0);
+    bar(ui, st, b, Slide::Out, crate::status::sound_icon(a.volume, a.muted), if a.muted { 0.0 } else { a.volume as f32 }, 0);
     ui.zone(R::new(b.x, b.y, b.h, b.h), Act::VolMute, Cur::Pointer);
 }
 

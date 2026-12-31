@@ -155,9 +155,24 @@ pub(crate) struct Mask {
 /// зеркальные пары: своего глифа в шрифте у них нет
 const MIRROR: [(&str, &str); 1] = [("back", "redo")];
 
+/// Неполный уровень громкости и сигнала: (имя, полный значок, центр дуг в долях квадрата, радиус,
+/// дальше которого дуги бледные). Полный уровень — сам значок.
+const PARTS: [(&str, &str, (f32, f32), f32); 4] = [
+    ("speaker0", "speaker", (0.52, 0.5), 0.0),
+    ("speaker1", "speaker", (0.52, 0.5), 0.28),
+    ("wifi0", "wifi", (0.5, 0.875), 0.27),
+    ("wifi1", "wifi", (0.5, 0.875), 0.52),
+];
+/// правее этого места у динамика волны, левее — он сам
+const SPEAKER_BODY: f32 = 0.56;
+/// насколько видна дуга, до которой уровень не дошёл
+const PALE: f32 = 0.3;
+
 fn index(name: &str) -> Option<usize> {
     let own = |name: &str| NAMES.iter().position(|n| *n == name);
-    own(name).or_else(|| MIRROR.iter().position(|m| m.0 == name).map(|i| NAMES.len() + i))
+    own(name)
+        .or_else(|| MIRROR.iter().position(|m| m.0 == name).map(|i| NAMES.len() + i))
+        .or_else(|| PARTS.iter().position(|p| p.0 == name).map(|i| NAMES.len() + MIRROR.len() + i))
 }
 
 /// есть ли такой значок (меню, плагины проверяют чужие имена)
@@ -195,6 +210,19 @@ fn raster(i: usize, size: i32) -> Option<Mask> {
         let mut m = raster(index(of)?, size)?;
         m.cov.chunks_exact_mut(m.w as usize).for_each(|row| row.reverse());
         m.left = size - m.left - m.w;
+        return Some(m);
+    }
+    if let Some((_, of, (cx, cy), lit)) = i.checked_sub(NAMES.len() + MIRROR.len()).and_then(|i| PARTS.get(i)) {
+        let mut m = raster(index(of)?, size)?;
+        let s = size as f32;
+        for (k, cov) in m.cov.iter_mut().enumerate() {
+            let (x, y) = (k as i32 % m.w + m.left, k as i32 / m.w + m.top);
+            let (x, y) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+            let body = *of == "speaker" && x < SPEAKER_BODY;
+            if !body && (x - cx).hypot(y - cy) > *lit {
+                *cov = (f32::from(*cov) * PALE) as u8;
+            }
+        }
         return Some(m);
     }
     let font = FontRef::try_from_slice(DATA).ok()?;
@@ -237,5 +265,21 @@ mod tests {
             }
         }
         assert!(!has_icon("no-such-icon"));
+    }
+
+    /// Чем выше уровень, тем больше ярких дуг; форма и место значка не меняются.
+    #[test]
+    fn a_higher_level_lights_more_of_the_icon() {
+        for name in ["speaker", "wifi"] {
+            for size in [14, 16, 24, 48] {
+                let ink = |n: &str| {
+                    let m = mask(n, size).unwrap();
+                    ((m.w, m.h, m.left, m.top), m.cov.iter().map(|&c| u32::from(c)).sum::<u32>())
+                };
+                let [a, b, c] = [ink(&format!("{name}0")), ink(&format!("{name}1")), ink(name)];
+                assert!(a.0 == b.0 && b.0 == c.0, "{name} {size}");
+                assert!(a.1 * 108 < b.1 * 100 && b.1 * 108 < c.1 * 100, "{name} {size}: {} {} {}", a.1, b.1, c.1);
+            }
+        }
     }
 }

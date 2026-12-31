@@ -1204,7 +1204,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
                     t.text
                 };
                 ui.cv
-                    .icon_px(if wifi { "wifi" } else { "lan" }, x - 1, cy - 8, 16, c);
+                    .icon_px(if wifi { crate::status::wifi_icon(st) } else { "lan" }, x - 1, cy - 8, 16, c);
                 if off {
                     ui.text_in(PX, R::new(x + 20, 0, w, H - 1), "нет сети", t.alert);
                 }
@@ -1433,7 +1433,7 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             if !measure {
                 let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r);
-                ui.cv.icon_px(if a.muted { "mute" } else { "speaker" }, x - 1, cy - 8, 16,
+                ui.cv.icon_px(crate::status::sound_icon(a.volume, a.muted), x - 1, cy - 8, 16,
                     if a.muted {
                         t.text_faint
                     } else if hov {
@@ -2185,7 +2185,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             } else {
                 t.text
             };
-            let icon = if st.sys.wifi { "wifi" } else { "lan" };
+            let icon = if st.sys.wifi { crate::status::wifi_icon(st) } else { "lan" };
             vstack(ui, st, y, icon, c, "", c, Act::Popup("net"), measure)
         }
         // принято и отдано — двумя строками, по три знака
@@ -2357,7 +2357,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 t.text
             };
             let lc = if a.muted { t.text_faint } else { t.text };
-            let icon = if a.muted { "mute" } else { "speaker" };
+            let icon = crate::status::sound_icon(a.volume, a.muted);
             vstack(ui, st, y, icon, ic, &s, lc, Act::Popup("sound"), measure)
         }
         // музыка: только эквалайзер (или нота) — название в столбец не влезает, оно во всплывашке
