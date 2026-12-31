@@ -122,8 +122,7 @@ programs.hikari = {
 };
 ```
 
-Ключи — как в `~/.config/hikari/settings.json`, все с типами и значениями по умолчанию: `nix/options.json`.
-Удобно настроить шелл мышью и перенести: `hikari config list` помечает изменённое звёздочкой.
+Все настройки и как найти нужную: [`docs/nix-settings.md`](docs/nix-settings.md).
 Всё из `settings` видно всем в `/nix/store`: ключ Wallhaven туда не пиши.
 
 MIT, шрифты — OFL, цифры Geometric Digits — Public Domain (`fonts/`).

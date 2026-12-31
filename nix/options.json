@@ -1,12 +1,12 @@
 {
   "accent": {
     "default": "",
-    "description": "",
+    "description": "свой цвет #rrggbb; пусто — из palette",
     "type": "str"
   },
   "accent2": {
     "default": "",
-    "description": "второй акцент из обоев (#rrggbb); пусто — напротив основного",
+    "description": "второй цвет #rrggbb; пусто — напротив основного",
     "type": "str"
   },
   "agentNotif": {
@@ -31,42 +31,42 @@
   },
   "animations": {
     "default": true,
-    "description": "",
+    "description": "анимации",
     "type": "bool"
   },
   "audioEq": {
     "default": {},
-    "description": "эквалайзеры устройств (ключ — soundfx::eq_key) и свои пресеты: полосы от 32 Гц до 16 кГц, дБ",
+    "description": "эквалайзеры устройств",
     "type": "attrs"
   },
   "audioEqPresets": {
     "default": {},
-    "description": "",
+    "description": "свои пресеты эквалайзера: полосы от 32 Гц до 16 кГц, дБ",
     "type": "attrs"
   },
   "audioMics": {
     "default": {},
-    "description": "",
+    "description": "программа → микрофон (имена PipeWire)",
     "type": "stringMap"
   },
   "audioNames": {
     "default": {},
-    "description": "свои имена звуковых устройств: имя PipeWire (`pactl list sinks`) → как показывать",
+    "description": "свои имена звуковых устройств: имя PipeWire → подпись",
     "type": "stringMap"
   },
   "audioRoutes": {
     "default": {},
-    "description": "вкладка «звук» (soundtab.rs): программа → её выход и её микрофон (имена PipeWire)",
+    "description": "программа → устройство вывода (имена PipeWire)",
     "type": "stringMap"
   },
   "backupDaily": {
     "default": true,
-    "description": "копия настроек раз в сутки (backups.rs) и сколько хранить суточных",
+    "description": "копия настроек раз в сутки",
     "type": "bool"
   },
   "backupKeep": {
     "default": 7,
-    "description": "",
+    "description": "сколько суточных копий хранить",
     "type": "unsigned"
   },
   "barCenter": {
@@ -76,13 +76,17 @@
       "privacy_mic",
       "privacy_screen"
     ],
-    "description": "",
+    "description": "модули бара в середине, по порядку",
     "type": "strings"
   },
   "barCenterAlign": {
     "default": "clock",
     "description": "модули середины: \"center\" — по центру бара, \"clock\" — часы ровно по центру экрана, а остальные модули середины — по бокам от них",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "center",
+      "clock"
+    ]
   },
   "barFloat": {
     "default": false,
@@ -101,17 +105,22 @@
   },
   "barHidden": {
     "default": [],
-    "description": "модули, что стоят в бар-листах, но скрыты (глаз во вкладке «бар»)",
+    "description": "модули, которые стоят в списках бара, но скрыты",
     "type": "strings"
   },
   "barHide": {
     "default": "never",
-    "description": "автоскрытие бара (peek.rs): never — всегда виден и занимает место; smart — виден на пустом столе; always — спрятан, выезжает у верхнего края. Спрятанный места у окон не занимает",
-    "type": "str"
+    "description": "прятать бар: никогда; виден на пустом столе; всегда спрятан и выезжает у края",
+    "type": "str",
+    "values": [
+      "never",
+      "smart",
+      "always"
+    ]
   },
   "barIsland": {
     "default": false,
-    "description": "бар островком посередине верхнего края (island.rs): узкий, раздвигается на события, по щелчку раскрывается вниз плитками",
+    "description": "бар островком посередине верхнего края: узкий, раздвигается на события, по щелчку раскрывается вниз плитками",
     "type": "bool"
   },
   "barLeft": {
@@ -120,7 +129,7 @@
       "sep",
       "workspaces"
     ],
-    "description": "",
+    "description": "модули бара слева (сверху у бокового), по порядку; имена — ниже",
     "type": "strings"
   },
   "barMargin": {
@@ -135,32 +144,38 @@
   },
   "barOutputs": {
     "default": [],
-    "description": "экраны с баром (имена niri: DP-2, eDP-1); пусто — все. Нет ни одного из них — тоже все (#8)",
+    "description": "экраны с баром (DP-2, eDP-1); пусто — все",
     "type": "strings"
   },
   "barPadL": {
     "default": 6,
-    "description": "от левого и правого края бара до крайних модулей, px",
+    "description": "от края бара до первого модуля, px",
     "type": "int"
   },
   "barPadR": {
     "default": 6,
-    "description": "",
+    "description": "от последнего модуля до края бара, px",
     "type": "int"
   },
   "barPeek": {
     "default": false,
-    "description": "бар поверх полноэкранного: подержать курсор 2 с у верхнего края (peek.rs)",
+    "description": "бар поверх полноэкранного: подержать курсор 2 с у верхнего края",
     "type": "bool"
   },
   "barPos": {
     "default": "top",
-    "description": "край экрана с баром: \"top\" или \"bottom\"",
-    "type": "str"
+    "description": "край экрана с баром",
+    "type": "str",
+    "values": [
+      "top",
+      "bottom",
+      "left",
+      "right"
+    ]
   },
   "barRadius": {
     "default": 0,
-    "description": "скругление углов плашки ступеньками по 2 px, в ступеньках; 0 — фаска как у панелей",
+    "description": "скругление углов плашки, ступеньками по 2 px",
     "type": "int"
   },
   "barRight": {
@@ -170,18 +185,29 @@
       "shade",
       "settings"
     ],
-    "description": "",
+    "description": "модули бара справа (снизу у бокового), по порядку",
     "type": "strings"
   },
   "barSep": {
     "default": "dots",
-    "description": "разделитель-модуль \"sep\": dots | line | blocks | gap",
-    "type": "str"
+    "description": "вид разделителя sep",
+    "type": "str",
+    "values": [
+      "dots",
+      "line",
+      "blocks",
+      "gap"
+    ]
   },
   "barSepColor": {
     "default": "border",
-    "description": "border | accent | dim",
-    "type": "str"
+    "description": "цвет разделителя",
+    "type": "str",
+    "values": [
+      "border",
+      "accent",
+      "dim"
+    ]
   },
   "barSepW": {
     "default": 10,
@@ -198,19 +224,14 @@
     "description": "между кнопками окон, px",
     "type": "int"
   },
-  "barV": {
-    "default": 1,
-    "description": "версия раскладки бара: 0 — разделители ещё ставились сами по группам (переносим)",
-    "type": "unsigned"
-  },
   "barWidthPc": {
     "default": 100,
-    "description": "ширина бара в процентах ширины монитора (100 — во всю ширину; меньше — по центру)",
+    "description": "длина бара в процентах стороны экрана",
     "type": "int"
   },
   "batHideFull": {
     "default": false,
-    "description": "модуль bat прячется от сети без зарядки: полная или держит порог заряда (#21)",
+    "description": "модуль bat прячется от сети без зарядки: полная или держит порог заряда",
     "type": "bool"
   },
   "batTime": {
@@ -220,12 +241,12 @@
   },
   "blurShell": {
     "default": true,
-    "description": "",
+    "description": "размытие под панелями",
     "type": "bool"
   },
   "btConnectOn": {
     "default": true,
-    "description": "bluetooth: при включении адаптера (и запуске шелла) подключить доверенные устройства — один проход, по одному, как у Noctalia",
+    "description": "подключать доверенные Bluetooth-устройства при включении адаптера",
     "type": "bool"
   },
   "caffeineMins": {
@@ -240,28 +261,35 @@
   },
   "clipBlur": {
     "default": true,
-    "description": "",
+    "description": "размытие под буфером",
     "type": "bool"
   },
   "clipBlurPrivate": {
     "default": true,
-    "description": "",
+    "description": "звёздочки вместо текста в приватном режиме",
     "type": "bool"
   },
   "clipLimit": {
     "default": 100,
-    "description": "",
+    "description": "сколько незакреплённых записей хранить",
     "type": "unsigned"
   },
   "clipOpacity": {
     "default": 0.94,
-    "description": "",
+    "description": "непрозрачность фона буфера, 0–1",
     "type": "number"
   },
   "clipPos": {
     "default": "center",
-    "description": "буфер обмена (clipboard.rs): где панель (center top bottom left right), сколько хранить незакреплённых, непрозрачность фона, размытие под панелью, мозаика превью в приват режиме",
-    "type": "str"
+    "description": "где открывается буфер обмена",
+    "type": "str",
+    "values": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right"
+    ]
   },
   "clock12h": {
     "default": false,
@@ -270,18 +298,23 @@
   },
   "clockDate": {
     "default": true,
-    "description": "",
+    "description": "дата у часов бара",
     "type": "bool"
   },
   "clockSeconds": {
     "default": false,
-    "description": "",
+    "description": "секунды у часов бара",
     "type": "bool"
   },
   "cpuStyle": {
     "default": "gauge",
-    "description": "gauge | graph | number",
-    "type": "str"
+    "description": "вид модулей cpu, ram, temp",
+    "type": "str",
+    "values": [
+      "gauge",
+      "graph",
+      "number"
+    ]
   },
   "ctlTiles": {
     "default": [
@@ -299,72 +332,85 @@
       "wifi:2x1",
       "wall:1x1@2,4"
     ],
-    "description": "плитки новой панели управления по порядку, «ключ:ШxВ» (ctlpanel::KINDS)",
+    "description": "плитки шторки: «ключ:ШxВ» или «ключ:ШxВ@столбец,ряд», например wifi:2x1@0,0",
     "type": "strings"
   },
   "ctlViz": {
     "default": "bars",
-    "description": "стиль большого эквалайзера во вкладке музыки панели (ЛКМ по нему — следующий; off — выключен)",
-    "type": "str"
+    "description": "эквалайзер в окошке музыки",
+    "type": "str",
+    "values": [
+      "bars",
+      "line",
+      "blocks",
+      "wave",
+      "dots",
+      "off"
+    ]
   },
   "cursorSize": {
     "default": 24,
-    "description": "",
+    "description": "размер курсора, px",
     "type": "int"
   },
   "cursorTheme": {
     "default": "",
-    "description": "тема курсора на всю систему (cursor.rs): \"\" — не трогать, какая стоит",
+    "description": "тема курсора на всю систему: \"\" — не трогать, какая стоит",
     "type": "str"
   },
   "cutAuto": {
     "default": true,
-    "description": "сам отключать неудачную вырезку (cutout::quality): узор, пусто, нейросеть не уверена",
+    "description": "сам отключать неудачную вырезку: узор, пусто, нейросеть не уверена",
     "type": "bool"
   },
   "cutEdge": {
     "default": 0.0,
-    "description": "край маски объекта: + шире, − уже (px маски 1024); мягкость — размытие края, px",
+    "description": "край объекта: больше нуля — шире, меньше — уже",
     "type": "number"
   },
   "cutOn": {
     "default": false,
-    "description": "вырезка объектов на обоях (cutout.rs): искать ли и каким уровнем моделей (potato | normal | quality)",
+    "description": "искать объекты на обоях: часы и погода встают за ними",
     "type": "bool"
   },
   "cutSoft": {
     "default": 0.0,
-    "description": "",
+    "description": "мягкость края объекта, px",
     "type": "number"
   },
   "cutTier": {
     "default": "normal",
-    "description": "",
-    "type": "str"
+    "description": "модель поиска объектов: быстрее или точнее",
+    "type": "str",
+    "values": [
+      "potato",
+      "normal",
+      "quality"
+    ]
   },
   "desk": {
     "default": true,
-    "description": "рабочий стол (desk.rs): значки файлов из папки стола, их размер, скрытые файлы",
+    "description": "значки файлов на рабочем столе",
     "type": "bool"
   },
   "deskHidden": {
     "default": false,
-    "description": "",
+    "description": "показывать скрытые файлы на столе",
     "type": "bool"
   },
   "deskLines": {
     "default": 2,
-    "description": "строк в подписи, миниатюры картинок и видео",
+    "description": "строк в подписи значка, 1–3",
     "type": "int"
   },
   "deskSize": {
     "default": 56,
-    "description": "",
+    "description": "размер значков стола: 48, 56, 64 или 96",
     "type": "int"
   },
   "deskThumbs": {
     "default": true,
-    "description": "",
+    "description": "миниатюры картинок и видео на столе",
     "type": "bool"
   },
   "dim": {
@@ -374,28 +420,37 @@
   },
   "dnd": {
     "default": false,
-    "description": "",
+    "description": "не беспокоить",
     "type": "bool"
   },
   "dndMins": {
     "default": 0,
-    "description": "то же для «не беспокоить» и когда оно выключится само (секунды с 1970; 0 — никогда)",
+    "description": "на сколько минут включается «не беспокоить»; 0 — пока не выключат",
     "type": "unsigned"
   },
   "dock": {
     "default": true,
-    "description": "",
+    "description": "док",
     "type": "bool"
   },
   "dockAnim": {
     "default": "magnify",
-    "description": "анимация значков при наведении: grow | wave | lift | none",
-    "type": "str"
+    "description": "увеличение значков под курсором",
+    "type": "str",
+    "values": [
+      "magnify",
+      "none"
+    ]
   },
   "dockBg": {
     "default": "glass",
     "description": "фон панели: glass — стекло темы, solid — сплошной, none — без фона",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "glass",
+      "solid",
+      "none"
+    ]
   },
   "dockBlur": {
     "default": true,
@@ -404,7 +459,7 @@
   },
   "dockBorder": {
     "default": true,
-    "description": "",
+    "description": "рамка дока",
     "type": "bool"
   },
   "dockBounce": {
@@ -429,22 +484,32 @@
   },
   "dockHide": {
     "default": "never",
-    "description": "never | smart | always",
-    "type": "str"
+    "description": "прятать док",
+    "type": "str",
+    "values": [
+      "smart",
+      "always",
+      "never"
+    ]
   },
   "dockLabelStyle": {
     "default": "round",
     "description": "подпись над значком: box — плашка с рамкой, round — скруглённая, plain — текст с тенью",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "box",
+      "round",
+      "plain"
+    ]
   },
   "dockLabels": {
     "default": true,
-    "description": "",
+    "description": "названия над значками дока",
     "type": "bool"
   },
   "dockLauncher": {
     "default": true,
-    "description": "",
+    "description": "кнопка лаунчера в доке",
     "type": "bool"
   },
   "dockLocked": {
@@ -454,7 +519,7 @@
   },
   "dockMagnifySize": {
     "default": 96,
-    "description": "до скольких px растёт значок под курсором (как dockMagnifySize в orchard): при любом размере дока увеличенный значок одного размера; не больше размера дока — без увеличения",
+    "description": "до скольких px растёт значок под курсором; не больше dockSize — без увеличения",
     "type": "int"
   },
   "dockMargin": {
@@ -481,17 +546,17 @@
       "org.telegram.desktop",
       "steam"
     ],
-    "description": "",
+    "description": "закреплённые в доке программы: имена .desktop без расширения",
     "type": "strings"
   },
   "dockRadius": {
     "default": 24,
-    "description": "радиус углов, px (steps и round)",
+    "description": "скругление дока, px, 0–32",
     "type": "int"
   },
   "dockRunning": {
     "default": true,
-    "description": "",
+    "description": "показывать в доке открытые программы",
     "type": "bool"
   },
   "dockSep": {
@@ -501,22 +566,28 @@
   },
   "dockShadow": {
     "default": true,
-    "description": "",
+    "description": "тень дока",
     "type": "bool"
   },
   "dockSide": {
     "default": "bottom",
-    "description": "bottom | top | left | right",
-    "type": "str"
+    "description": "край экрана с доком",
+    "type": "str",
+    "values": [
+      "bottom",
+      "left",
+      "right",
+      "top"
+    ]
   },
   "dockSize": {
     "default": 36,
-    "description": "",
+    "description": "размер значков дока, px",
     "type": "int"
   },
   "dockTrash": {
     "default": true,
-    "description": "",
+    "description": "корзина в доке",
     "type": "bool"
   },
   "dockUrgentBounce": {
@@ -526,22 +597,28 @@
   },
   "fanStyle": {
     "default": "gauge",
-    "description": "модуль fan: gauge | graph | number — как цп и память (процент работы), rpm — значок и обороты",
-    "type": "str"
+    "description": "вид модуля fan; rpm — значок и обороты",
+    "type": "str",
+    "values": [
+      "gauge",
+      "graph",
+      "number",
+      "rpm"
+    ]
   },
   "fontShell": {
     "default": "",
-    "description": "шелл: \"\" — Geist",
+    "description": "шрифт шелла; пусто — Geist",
     "type": "str"
   },
   "fontSize": {
     "default": 16,
-    "description": "Базовый кегль интерфейса в логических пикселях.",
+    "description": "размер текста, 12–20",
     "type": "unsigned"
   },
   "fontWidgets": {
     "default": "",
-    "description": "виджеты рабочего стола: \"\" — как у шелла, иначе семейство",
+    "description": "шрифт виджетов; пусто — как у шелла",
     "type": "str"
   },
   "fxFog": {
@@ -554,7 +631,7 @@
       "wispH": 0.3,
       "wisps": true
     },
-    "description": "",
+    "description": "настройки тумана",
     "type": "attrs"
   },
   "fxLeaves": {
@@ -575,7 +652,7 @@
       "splash": true,
       "wind": 1.0
     },
-    "description": "",
+    "description": "настройки листопада",
     "type": "attrs"
   },
   "fxLight": {
@@ -591,12 +668,12 @@
       "objWarm": 0.15,
       "strength": 0.7
     },
-    "description": "",
+    "description": "настройки света",
     "type": "attrs"
   },
   "fxOutputs": {
     "default": {},
-    "description": "Отдельные настройки эффектов по имени выхода Wayland.",
+    "description": "свои погода и эффекты по экранам: DP-1 → набор",
     "type": "attrs"
   },
   "fxRain": {
@@ -617,7 +694,7 @@
       "splash": true,
       "wind": 1.0
     },
-    "description": "",
+    "description": "настройки дождя",
     "type": "attrs"
   },
   "fxSakura": {
@@ -638,7 +715,7 @@
       "splash": true,
       "wind": 1.0
     },
-    "description": "",
+    "description": "настройки сакуры",
     "type": "attrs"
   },
   "fxSnow": {
@@ -659,7 +736,7 @@
       "splash": true,
       "wind": 1.0
     },
-    "description": "",
+    "description": "настройки снега",
     "type": "attrs"
   },
   "fxStorm": {
@@ -680,27 +757,27 @@
       "splash": true,
       "wind": 1.4
     },
-    "description": "",
+    "description": "настройки грозы",
     "type": "attrs"
   },
   "gameApps": {
     "default": "",
-    "description": "свои app-id игр: через запятую, `name*` — по началу",
+    "description": "свои игры: app-id через запятую, name* — по началу",
     "type": "str"
   },
   "gameDesktops": {
     "default": [],
-    "description": "Выбранные .desktop без расширения, отдельно от ручных шаблонов.",
+    "description": "игры, выбранные из списка программ: имена .desktop без расширения",
     "type": "strings"
   },
   "gameDnd": {
     "default": true,
-    "description": "",
+    "description": "не беспокоить во время игры",
     "type": "bool"
   },
   "glass": {
     "default": 1.0,
-    "description": "",
+    "description": "непрозрачность панелей: 0.15–1, меньше — прозрачнее",
     "type": "number"
   },
   "gpuIcon": {
@@ -710,28 +787,49 @@
   },
   "gpuShowLoad": {
     "default": true,
-    "description": "",
+    "description": "загрузка у модуля gpu",
     "type": "bool"
   },
   "gpuShowTemp": {
     "default": false,
-    "description": "",
+    "description": "температура у модуля gpu",
     "type": "bool"
   },
   "gpuStyle": {
     "default": "inherit",
-    "description": "inherit | gauge | graph | number — независимое оформление модуля GPU",
-    "type": "str"
+    "description": "вид модуля gpu; inherit — как cpuStyle",
+    "type": "str",
+    "values": [
+      "inherit",
+      "gauge",
+      "graph",
+      "number"
+    ]
   },
   "gpuVram": {
     "default": "off",
-    "description": "off | used | total | percent — отображение видеопамяти",
-    "type": "str"
+    "description": "видеопамять у модуля gpu",
+    "type": "str",
+    "values": [
+      "off",
+      "used",
+      "total",
+      "percent"
+    ]
   },
   "iconStyle": {
     "default": "mono",
-    "description": "стиль значков программ на плитке (hikari-px istyle): orig | color | tinted | themed | mono | glass | ring",
-    "type": "str"
+    "description": "вид значков программ; orig — как в теме значков",
+    "type": "str",
+    "values": [
+      "orig",
+      "color",
+      "tinted",
+      "themed",
+      "mono",
+      "glass",
+      "ring"
+    ]
   },
   "inner": {
     "default": 1.0,
@@ -740,8 +838,12 @@
   },
   "islandEdge": {
     "default": "top",
-    "description": "у какого края островок: top, bottom, left, right",
-    "type": "str"
+    "description": "у какого края островок",
+    "type": "str",
+    "values": [
+      "top",
+      "bottom"
+    ]
   },
   "islandEvents": {
     "default": [
@@ -758,7 +860,7 @@
       "power",
       "bt"
     ],
-    "description": "на что островок раздвигается (island::EVENTS)",
+    "description": "на что раздвигается островок: ws, volume, bright, kbd, mic, track, layout, caps, num, touchpad, power, bt",
     "type": "strings"
   },
   "islandHang": {
@@ -768,7 +870,7 @@
   },
   "islandLeft": {
     "default": [],
-    "description": "значки в полосе раскрытого слева и справа от часов (island::SLOTS, до island::SLOT_MAX; трей занимает всю сторону)",
+    "description": "значки слева от часов в раскрытом островке",
     "type": "strings"
   },
   "islandMods": {
@@ -785,7 +887,7 @@
   },
   "islandRight": {
     "default": [],
-    "description": "",
+    "description": "значки справа от часов в раскрытом островке",
     "type": "strings"
   },
   "islandTiles": {
@@ -835,72 +937,100 @@
         "y": 2
       }
     ],
-    "description": "плитки раскрытого островка: сетка в island::COLS клеток шириной",
+    "description": "плитки раскрытого островка; проще собрать мышью и перенести",
     "type": "list"
   },
   "jobsBuild": {
     "default": true,
-    "description": "",
+    "description": "считать задачами сборки (cargo, make, npm)",
     "type": "bool"
   },
   "jobsColor": {
     "default": "accent",
-    "description": "",
-    "type": "str"
+    "description": "цвет модуля задач",
+    "type": "str",
+    "values": [
+      "accent",
+      "accent2",
+      "text"
+    ]
   },
   "jobsDl": {
     "default": true,
-    "description": "",
+    "description": "считать задачами загрузки браузера",
     "type": "bool"
   },
   "jobsFetch": {
     "default": true,
-    "description": "",
+    "description": "считать задачами curl, wget, git",
     "type": "bool"
   },
   "jobsIdle": {
     "default": "hide",
-    "description": "",
-    "type": "str"
+    "description": "модуль без задач: спрятан или бледный",
+    "type": "str",
+    "values": [
+      "hide",
+      "dim"
+    ]
   },
   "jobsLabel": {
     "default": "pct",
-    "description": "",
-    "type": "str"
+    "description": "подпись модуля задач: проценты, число задач или ничего",
+    "type": "str",
+    "values": [
+      "pct",
+      "count",
+      "off"
+    ]
   },
   "jobsNotify": {
     "default": true,
-    "description": "уведомление, когда задача закончилась",
+    "description": "уведомлять, когда задача закончилась",
     "type": "bool"
   },
   "jobsPct": {
     "default": "sector",
-    "description": "задачи (модуль `jobs`, jobs.rs): процент — сектором или точками (sector | dots); подпись справа — процент / время таймера, только число задач или ничего (pct | count | off); без задач — модуля нет или тусклое колесо (hide | dim); скорость хвоста (slow | normal | fast); цвет (accent | accent2 | text)",
-    "type": "str"
+    "description": "вид процента у задач",
+    "type": "str",
+    "values": [
+      "sector",
+      "dots"
+    ]
   },
   "jobsPkg": {
     "default": true,
-    "description": "что считать задачей: пакетники, сборки, загрузки браузера, curl / wget / git, таймеры",
+    "description": "считать задачами пакетники (pacman, paru, flatpak)",
     "type": "bool"
   },
   "jobsSpeed": {
     "default": "normal",
-    "description": "",
-    "type": "str"
+    "description": "скорость вращения значка задач",
+    "type": "str",
+    "values": [
+      "normal",
+      "slow",
+      "fast"
+    ]
   },
   "jobsTimers": {
     "default": true,
-    "description": "",
+    "description": "считать задачами таймеры",
     "type": "bool"
   },
   "lang": {
     "default": "",
-    "description": "язык интерфейса: \"\" — по языку системы, \"ru\", \"en\"",
-    "type": "str"
+    "description": "язык; пусто — как в системе",
+    "type": "str",
+    "values": [
+      "",
+      "ru",
+      "en"
+    ]
   },
   "launcher": {
     "default": {},
-    "description": "встроенный лаунчер (launcher.rs, крейт launch/): секции провайдеров как в config.toml dart — apps, shell, power, calc, convert, translate, launch — только в JSON",
+    "description": "встроенный лаунчер: наборы настроек по источникам (apps, calc, convert…)",
     "type": "any"
   },
   "launcherCmd": {
@@ -915,7 +1045,7 @@
   },
   "light": {
     "default": false,
-    "description": "светлая тема (бумага вместо графита) для шелла и всего, что красит theme.py",
+    "description": "светлая тема",
     "type": "bool"
   },
   "loadShow": {
@@ -923,17 +1053,22 @@
       "cpu",
       "ram"
     ],
-    "description": "модуль «система» в баре (loadmod.rs): что показывает и как — number, gauge, graph",
+    "description": "что показывает модуль load: cpu, ram, temp, gpu, disk, fan…",
     "type": "strings"
   },
   "loadStyle": {
     "default": "gauge",
-    "description": "",
-    "type": "str"
+    "description": "вид модуля load",
+    "type": "str",
+    "values": [
+      "number",
+      "gauge",
+      "graph"
+    ]
   },
   "lockAfter": {
     "default": 10,
-    "description": "",
+    "description": "заблокировать через столько минут; 0 — никогда",
     "type": "unsigned"
   },
   "mediaArtNet": {
@@ -943,57 +1078,65 @@
   },
   "mediaViz": {
     "default": "bars",
-    "description": "эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или \"off\" (#13)",
-    "type": "str"
+    "description": "эквалайзер у музыки в баре",
+    "type": "str",
+    "values": [
+      "bars",
+      "line",
+      "blocks",
+      "wave",
+      "dots",
+      "off"
+    ]
   },
   "night": {
     "default": false,
-    "description": "ночной свет (wlsunset): температура, координаты «lat, lon» или часы вкл/выкл",
+    "description": "ночной свет",
     "type": "bool"
   },
   "nightGeo": {
     "default": "",
-    "description": "",
+    "description": "место для заката и рассвета: «широта, долгота»; пусто — по часам",
     "type": "str"
   },
   "nightOffH": {
     "default": 7,
-    "description": "",
+    "description": "час выключения ночного света, 0–23",
     "type": "int"
   },
   "nightOnH": {
     "default": 20,
-    "description": "",
+    "description": "час включения ночного света, 0–23",
     "type": "int"
   },
   "nightTemp": {
     "default": 4000,
-    "description": "",
+    "description": "теплота ночного света, K",
     "type": "int"
   },
   "notifAppTimeout": {
     "default": false,
-    "description": "Старый выбор времени приложения сохраняем для уже существующих настроек. В интерфейсе теперь только время шелла, по умолчанию оно и используется.",
+    "description": "уважать время показа, которое просит программа",
     "type": "bool"
   },
   "notifCriticalStay": {
     "default": true,
-    "description": "",
+    "description": "срочные висят, пока не закроют",
     "type": "bool"
   },
   "notifHistory": {
     "default": 50,
-    "description": "",
+    "description": "сколько уведомлений хранить",
     "type": "unsigned"
   },
   "notifHistoryOnly": {
     "default": {},
-    "description": "Ключ приложения → последнее отображаемое имя; уведомления остаются только в истории.",
+    "description": "программы без карточек, только в истории: ключ → имя",
     "type": "stringMap"
   },
   "notifHoverPause": {
     "default": true,
-    "description": "",
+    "description": "под курсором карточка не исчезает",
     "type": "bool"
   },
   "notifImages": {
@@ -1003,32 +1146,44 @@
   },
   "notifMax": {
     "default": 4,
-    "description": "карточек на экране сразу и сколько хранит история",
+    "description": "сколько карточек на экране сразу",
     "type": "unsigned"
   },
   "notifMode": {
     "default": "normal",
-    "description": "",
-    "type": "str"
+    "description": "вид карточек уведомлений",
+    "type": "str",
+    "values": [
+      "sender",
+      "normal"
+    ]
   },
   "notifOffset": {
     "default": 10,
-    "description": "отступ карточек уведомлений от края экрана (от бара, если он у того края), px (#8)",
+    "description": "отступ карточек уведомлений от края экрана (от бара, если он у того края), px",
     "type": "int"
   },
   "notifOffsetX": {
     "default": 6,
-    "description": "карточки: от боковой кромки экрана (в углах)",
+    "description": "отступ карточек от боковой кромки экрана, px",
     "type": "int"
   },
   "notifPos": {
     "default": "top-right",
-    "description": "где карточки уведомлений: top-right | top-left | top | bottom-right | bottom-left | bottom",
-    "type": "str"
+    "description": "где карточки уведомлений",
+    "type": "str",
+    "values": [
+      "top-left",
+      "top",
+      "top-right",
+      "bottom-left",
+      "bottom",
+      "bottom-right"
+    ]
   },
   "notifTimeout": {
     "default": 7,
-    "description": "",
+    "description": "сколько секунд висит карточка",
     "type": "unsigned"
   },
   "opaque": {
@@ -1047,18 +1202,26 @@
       "num",
       "touchpad"
     ],
-    "description": "на что OSD отвечает (OSD_KINDS)",
+    "description": "на что показывать OSD: volume, mic, bright, kbd, layout, caps, num, touchpad",
     "type": "strings"
   },
   "osdOffset": {
     "default": 64,
-    "description": "отступ OSD от края экрана (сверху — от низа бара), px; по центру не нужен (#8)",
+    "description": "отступ OSD от края экрана (сверху — от низа бара), px; по центру не нужен",
     "type": "int"
   },
   "osdPos": {
     "default": "right",
-    "description": "где OSD громкости и яркости: bottom | top | center",
-    "type": "str"
+    "description": "где OSD",
+    "type": "str",
+    "values": [
+      "right",
+      "left",
+      "bottom-left",
+      "bottom-right",
+      "top-left",
+      "top-right"
+    ]
   },
   "osdTime": {
     "default": 1.5,
@@ -1067,17 +1230,26 @@
   },
   "palette": {
     "default": "mono",
-    "description": "",
-    "type": "str"
+    "description": "готовый тон оформления",
+    "type": "str",
+    "values": [
+      "mono",
+      "rose",
+      "peach",
+      "sand",
+      "sage",
+      "sky",
+      "lilac"
+    ]
   },
   "pipFollow": {
     "default": false,
-    "description": "PiP на всех столах (pip.rs): окно «картинка в картинке» переезжает на стол в фокусе",
+    "description": "PiP на всех столах: окно «картинка в картинке» переезжает на стол в фокусе",
     "type": "bool"
   },
   "pluginGrants": {
     "default": {},
-    "description": "что плагину разрешено: папка плагина → ключи plugbox::PERMS",
+    "description": "разрешения плагинов: папка → список",
     "type": "attrs"
   },
   "pluginParams": {
@@ -1087,7 +1259,7 @@
   },
   "pluginsOff": {
     "default": [],
-    "description": "плагины (plugins.rs), что лежат в папке, но выключены: имена их папок",
+    "description": "плагины, что лежат в папке, но выключены: имена их папок",
     "type": "strings"
   },
   "recordSettings": {
@@ -1100,22 +1272,22 @@
       "showCursor": true,
       "size": "original"
     },
-    "description": "",
+    "description": "запись экрана: формат, качество, кадры, звук, папка",
     "type": "any"
   },
   "screenOffAfter": {
     "default": 15,
-    "description": "",
+    "description": "погасить экран через столько минут; 0 — никогда",
     "type": "unsigned"
   },
   "shadeActive": {
     "default": true,
-    "description": "",
+    "description": "на кнопке панели показывать режимы, только пока они включены",
     "type": "bool"
   },
   "shadeBatPct": {
     "default": true,
-    "description": "",
+    "description": "проценты батареи на кнопке панели",
     "type": "bool"
   },
   "shadeShow": {
@@ -1124,32 +1296,32 @@
       "vol",
       "bat"
     ],
-    "description": "кнопка панели в баре (status.rs): что показывает, проценты, режимы только включённые",
+    "description": "что показывает кнопка панели shade: net, vol, bat, bt…",
     "type": "strings"
   },
   "shadeVolPct": {
     "default": false,
-    "description": "",
+    "description": "проценты громкости на кнопке панели",
     "type": "bool"
   },
   "shelf": {
     "default": true,
-    "description": "полка — веер из угла экрана (shelf.rs): включена, закрывается сама, когда курсор ушёл, открывается после записи видео, качество конвертации (low|mid|high)",
+    "description": "карман: веер файлов из угла экрана",
     "type": "bool"
   },
   "shelfAutoclose": {
     "default": true,
-    "description": "",
+    "description": "карман закрывается сам, когда курсор ушёл",
     "type": "bool"
   },
   "shelfClipOpen": {
     "default": false,
-    "description": "",
+    "description": "открывать карман после записи видео",
     "type": "bool"
   },
   "shelfCorner": {
     "default": "br",
-    "description": "угол веера: br | bl | tr | tl",
+    "description": "угол кармана: br, bl, tr, tl",
     "type": "str"
   },
   "shelfDir": {
@@ -1159,7 +1331,7 @@
   },
   "shelfFit": {
     "default": 20,
-    "description": "до скольких мегабайт сжимать ролики",
+    "description": "до скольких мегабайт сжимать ролики: 10, 20, 50 или 100",
     "type": "int"
   },
   "shelfFormats": {
@@ -1176,12 +1348,12 @@
       "audio.wav",
       "audio.flac"
     ],
-    "description": "форматы конвертации, что предлагать: «video.mp4» (shelf::FORMATS)",
+    "description": "форматы конвертации, что предлагать: «video.mp4»",
     "type": "strings"
   },
   "shelfQuality": {
     "default": "mid",
-    "description": "",
+    "description": "качество сжатия видео: low, mid, high",
     "type": "str"
   },
   "shotActs": {
@@ -1195,63 +1367,47 @@
       "close",
       "record"
     ],
-    "description": "",
+    "description": "кнопки на панели скриншота, по порядку",
     "type": "strings"
-  },
-  "shotBlur": {
-    "default": 4,
-    "description": "",
-    "type": "int"
-  },
-  "shotColor": {
-    "default": "c:0",
-    "description": "что было выбрано в прошлый раз: цвет («c:0» — кнопка панели или «#rrggbb» из меню), толщина и вид размытия (2, 4, 8), кратность лупы (2, 3, 4)",
-    "type": "str"
   },
   "shotConfirm": {
     "default": "enter",
-    "description": "",
-    "type": "str"
-  },
-  "shotImported": {
-    "default": false,
-    "description": "",
-    "type": "bool"
+    "description": "когда снимок готов",
+    "type": "str",
+    "values": [
+      "enter",
+      "instant"
+    ]
   },
   "shotLoupe": {
     "default": true,
-    "description": "",
+    "description": "лупа у курсора",
     "type": "bool"
   },
   "shotNotify": {
     "default": true,
-    "description": "",
+    "description": "уведомление о снимке",
     "type": "bool"
   },
   "shotPath": {
     "default": "~/Pictures/Screenshots/%d-%m-%y %H-%M-%S.png",
-    "description": "",
+    "description": "путь и имя снимка, шаблон strftime",
     "type": "str"
   },
   "shotPointer": {
     "default": true,
-    "description": "",
+    "description": "курсор на снимке",
     "type": "bool"
-  },
-  "shotRecent": {
-    "default": [],
-    "description": "",
-    "type": "strings"
   },
   "shotSave": {
     "default": "both",
-    "description": "скриншоты (snap.rs): куда снимок (both — папка и буфер, folder, clipboard), шаблон пути strftime (как screenshot-path у niri), enter — выделил и Enter / instant — отпустил мышь, лупа у курсора (пробел), уведомление, курсор на снимке, недавние цвета меню; ysnap.json уже перенесён",
-    "type": "str"
-  },
-  "shotSize": {
-    "default": 4,
-    "description": "",
-    "type": "int"
+    "description": "куда идёт снимок",
+    "type": "str",
+    "values": [
+      "both",
+      "folder",
+      "clipboard"
+    ]
   },
   "shotTools": {
     "default": [
@@ -1264,17 +1420,12 @@
       "t:pick",
       "t:zoom"
     ],
-    "description": "тулбар скриншотилки: инструменты и кнопки по порядку (snapbar.rs)",
+    "description": "инструменты на панели скриншота, по порядку",
     "type": "strings"
-  },
-  "shotZoom": {
-    "default": 2,
-    "description": "",
-    "type": "int"
   },
   "smartPause": {
     "default": false,
-    "description": "умная пауза (smartpause.rs): играет один плеер, замолк — продолжает поставленный на паузу",
+    "description": "умная пауза: играет один плеер, замолк — продолжает поставленный на паузу",
     "type": "bool"
   },
   "smartPauseDelay": {
@@ -1284,38 +1435,57 @@
   },
   "snowFps": {
     "default": 30,
-    "description": "",
+    "description": "кадров в секунду у погоды",
     "type": "number"
   },
   "snowMode": {
     "default": "off",
-    "description": "",
-    "type": "str"
+    "description": "что идёт на столе",
+    "type": "str",
+    "values": [
+      "off",
+      "snow",
+      "rain",
+      "storm",
+      "leaves",
+      "sakura",
+      "season",
+      "weather"
+    ]
   },
   "taskWidth": {
     "default": 190,
-    "description": "",
+    "description": "ширина кнопки окна в баре, px",
     "type": "int"
   },
   "tempStyle": {
     "default": "full",
     "description": "модуль temp: \"full\" — как цп и память (подпись, шкала или график), \"compact\" — столбик и число",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "full",
+      "compact"
+    ]
   },
   "themeApps": {
     "default": [],
-    "description": "чужие программы в цветах палитры (recolor::APPS; настройки → цвет → программы); по умолчанию ни одной: выключенную шелл не трогает",
+    "description": "какие программы красить в цвета шелла: qt, kitty, ghostty, foot, alacritty, fuzzel, hyprland, niri",
     "type": "strings"
   },
   "tint": {
     "default": 1.0,
-    "description": "",
+    "description": "насколько тон окрашивает фон и плитки: 0 — чисто серые, 1 — полностью",
     "type": "number"
   },
   "trayMode": {
     "default": "icons",
-    "description": "трей: \"icons\" — значки в баре, \"arrow\" — одна стрелка, значки во всплывашке",
-    "type": "str"
+    "description": "трей: значками, под стрелкой или закреплённые отдельно",
+    "type": "str",
+    "values": [
+      "icons",
+      "hybrid",
+      "arrow"
+    ]
   },
   "trayPinned": {
     "default": [],
@@ -1324,32 +1494,32 @@
   },
   "updChannel": {
     "default": "release",
-    "description": "«обновление» (update.rs): канал release — теги vX.Y.Z, main — каждый коммит; проверка сама раз в день (day) или только по кнопке (off); перезапуск после установки; когда проверяли",
+    "description": "канал обновлений: release, main или local; в сборке из nix не работает",
     "type": "str"
   },
   "updCheck": {
     "default": "day",
-    "description": "",
+    "description": "проверять обновления: day или off; в сборке из nix не работает",
     "type": "str"
   },
   "updDir": {
     "default": "",
-    "description": "канал local: папка с исходниками (\"\" — та, из которой собран шелл) и быстрая ли сборка (отладочный профиль: секунды вместо минут)",
+    "description": "папка исходников для канала local; в сборке из nix не работает",
     "type": "str"
   },
   "updFast": {
     "default": true,
-    "description": "",
+    "description": "быстрая сборка для канала local; в сборке из nix не работает",
     "type": "bool"
   },
   "updRestart": {
     "default": true,
-    "description": "",
+    "description": "перезапуск после обновления; в сборке из nix не работает",
     "type": "bool"
   },
   "updThreads": {
     "default": 2,
-    "description": "потоки сборки при обновлении: 1 — fat LTO как в Cargo.toml (дольше, код быстрее всего), 2 — thin LTO на половине ядер, 3 — thin LTO на всех",
+    "description": "потоки сборки при обновлении; в сборке из nix не работает",
     "type": "unsigned"
   },
   "wallAccent": {
@@ -1359,7 +1529,7 @@
   },
   "wallAir": {
     "default": false,
-    "description": "на столе вместо картинки — её цвета мягкими пятнами (air.rs)",
+    "description": "на столе вместо картинки — её цвета мягкими пятнами",
     "type": "bool"
   },
   "wallDim": {
@@ -1369,27 +1539,36 @@
   },
   "wallDir": {
     "default": "",
-    "description": "папка выбора обоев (walls.rs); пусто — ~/Pictures/Wallpapers, папка текущих обоев или ~/Pictures",
+    "description": "папка выбора обоев; пусто — ~/Pictures/Wallpapers, папка текущих обоев или ~/Pictures",
     "type": "str"
   },
   "wallFade": {
     "default": "fade",
-    "description": "смена обоев: узор (wall::FADES; none — сразу), сколько идёт, крупность клеток (точек экрана)",
-    "type": "str"
+    "description": "как сменяются обои",
+    "type": "str",
+    "values": [
+      "fade",
+      "wipe",
+      "none"
+    ]
   },
   "wallFadeTime": {
     "default": 1.2,
-    "description": "",
+    "description": "сколько секунд сменяются обои, 0.3–4",
     "type": "number"
   },
   "wallFit": {
     "default": "fill",
     "description": "\"fill\" — заполнить экран (лишнее обрезать), \"fit\" — вписать целиком, поля цвета фона",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "fill",
+      "fit"
+    ]
   },
   "wallOutputs": {
     "default": {},
-    "description": "Свои обои по имени выхода Wayland: нет ключа — общие, пустой путь — из палитры.",
+    "description": "свои обои по экранам: DP-1 → путь",
     "type": "stringMap"
   },
   "wallPick": {
@@ -1399,27 +1578,32 @@
   },
   "wallPrimary": {
     "default": "",
-    "description": "Монитор для палитры из обоев, часов и маски; пусто — автоматически.",
+    "description": "с какого экрана брать палитру и вырезку; пусто — сам",
     "type": "str"
   },
   "wallTone": {
     "default": "",
     "description": "окраска своих обоев: \"\" — как есть, \"tint\" — оттенок акцента, \"palette\" — тона палитры с дизерингом",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "",
+      "tint",
+      "palette"
+    ]
   },
   "wallhavenDir": {
     "default": "",
-    "description": "",
+    "description": "куда качать обои с Wallhaven; пусто — папка обоев",
     "type": "str"
   },
   "wallhavenKey": {
     "default": "",
-    "description": "Wallhaven: ключ API (NSFW и больше запросов) и куда качать (\"\" — папка обоев)",
+    "description": "ключ API Wallhaven; в nix не пиши: /nix/store читают все",
     "type": "str"
   },
   "wallpaper": {
     "default": "",
-    "description": "свои обои (путь); пусто — обои из палитры",
+    "description": "путь к обоям; пусто — обои из палитры",
     "type": "str"
   },
   "wallsSort": {
@@ -1429,22 +1613,22 @@
   },
   "weatherCity": {
     "default": "",
-    "description": "погода во вкладке панели: город или «широта, долгота»; единицы c или f",
+    "description": "город для погоды или «широта, долгота»",
     "type": "str"
   },
   "weatherUnits": {
     "default": "c",
-    "description": "",
+    "description": "градусы: c или f",
     "type": "str"
   },
   "widgetContrast": {
     "default": true,
-    "description": "виджеты без подложки — в тон обоям под ними: на светлом месте тёмный текст, на тёмном светлый, и жёсткая тень у букв (widgets.rs)",
+    "description": "виджеты без подложки подбирают цвет под обои",
     "type": "bool"
   },
   "widgetGrid": {
     "default": null,
-    "description": "None до появления выхода с действительной геометрией.",
+    "description": "сетка виджетов; проще собрать мышью и перенести",
     "type": "any"
   },
   "widgets": {
@@ -1477,17 +1661,21 @@
         "y": -1
       }
     ],
-    "description": "",
+    "description": "виджеты рабочего стола; проще собрать мышью и перенести",
     "type": "list"
   },
   "widgetsShown": {
     "default": true,
-    "description": "все виджеты стола разом (настройки → рабочий стол); выключено — ни один не рисуется",
+    "description": "показывать виджеты на столе",
     "type": "bool"
   },
   "wsStyle": {
     "default": "boxes",
     "description": "столы в баре: boxes — квадраты с номером, dots — точки, активный — квадрат",
-    "type": "str"
+    "type": "str",
+    "values": [
+      "boxes",
+      "dots"
+    ]
   }
 }

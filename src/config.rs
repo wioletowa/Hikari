@@ -50,8 +50,28 @@ pub fn current_object() -> std::io::Result<serde_json::Map<String, serde_json::V
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         result => result?,
     };
-    overlay(&mut map, declared());
+    lay_declared(&mut map, declared());
     Ok(map)
+}
+
+/// Объявленное пишут под нынешний вид настроек. Файла ещё нет — без этих отметок переходы со старых
+/// версий приняли бы его за древний: добавили бы в бар разделители и панель, сдвинули виджеты
+fn lay_declared(map: &mut serde_json::Map<String, serde_json::Value>, top: serde_json::Map<String, serde_json::Value>) {
+    let has = |keys: &[&str]| keys.iter().any(|k| top.contains_key(*k));
+    let mut marks = vec![];
+    if has(&["barLeft", "barCenter", "barRight"]) {
+        marks.extend(["barV", "shadeShow", "loadShow"]);
+    }
+    if has(&["widgets"]) {
+        marks.extend(["widgetsV", "fxV"]);
+    }
+    overlay(map, top);
+    if !marks.is_empty() {
+        let now = serde_json::to_value(Settings::default()).unwrap_or_default();
+        for k in marks {
+            map.entry(k).or_insert_with(|| now[k].clone());
+        }
+    }
 }
 
 /// Настройки, объявленные снаружи (модули nix): общие для системы, затем свои — они главнее. Файл
@@ -1797,6 +1817,17 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::Settings;
+
+    /// бар, объявленный на чистой системе, остаётся как объявлен
+    #[test]
+    fn declared_bar_is_not_taken_for_an_old_one() {
+        let mut file = serde_json::Map::new();
+        let top = serde_json::json!({"barLeft":["launcher"],"barCenter":[],"barRight":["tray","cpu","ram","net"],"widgets":[{"id":1,"kind":"clock","y":40}]});
+        super::lay_declared(&mut file, top.as_object().unwrap().clone());
+        let s = Settings::parse_disk(file);
+        assert_eq!((s.bar_left.join(" "), s.bar_center.len(), s.bar_right.join(" ")), ("launcher".into(), 0, "tray cpu ram net".into()));
+        assert_eq!((s.widgets.len(), s.widgets[0].y, s.widgets_v), (1, 40, Settings::default().widgets_v));
+    }
 
     /// объявленное снаружи главнее файла, а соседние ключи целы
     #[test]
