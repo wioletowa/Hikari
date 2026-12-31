@@ -282,7 +282,11 @@ impl App {
                     .all(|n| *n == fo || !self.bar_on(n));
             self.st.sys.want_gpu = self.st.sys.has_gpu && self.uses("gpu") && !hidden;
             let had_battery = self.st.sys.bat.is_some();
+            let bars = self.st.sys.wifi_bars;
             self.st.sys.sample();
+            if bars != self.st.sys.wifi_bars {
+                self.dirty(&SKind::Bar);
+            }
             self.flow_refresh();
             if self.st.popup_is("bat") && had_battery != self.st.sys.bat.is_some() {
                 if self.st.sys.bat.is_some() {
