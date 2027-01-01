@@ -33,7 +33,8 @@ pub(crate) fn draw(ui: &mut Ui, r: R, tm: &crate::clock::Tm, with_date: bool, c:
         let (face, y) = crate::lock::day_at(at);
         crate::lock::middle(ui, face, at.cx, y, &crate::lock::date(tm), c);
     }
-    let time = format!("{}:{:02}", hikari_px::time::hour(tm), tm.min);
+    // как на замке, с нулём впереди: иначе при входе цифры прыгали бы
+    let time = hikari_px::time::digits(tm);
     crate::lock::clock(ui, at.cx, at.cy, at.size, &time, c);
 }
 

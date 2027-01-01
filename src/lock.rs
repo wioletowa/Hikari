@@ -1082,7 +1082,6 @@ mod tests {
         let r = R::new(560, 80, 800, 260);
         let spot = crate::widget_clock_serif::place(&mut f, r, true);
         assert_eq!(spot.after(w, h), spot);
-        let tm = crate::clock::local_now();
         let mut shot = |body: &mut dyn FnMut(&mut Ui)| {
             let mut buf = vec![0xff101010u32; (w * h) as usize];
             let mut ui = Ui {
@@ -1095,10 +1094,16 @@ mod tests {
             let (x, y) = (lit.iter().map(|p| p.0), lit.iter().map(|p| p.1));
             (x.clone().min(), x.max(), y.clone().min(), y.max())
         };
-        let time = hikari_px::time::digits(&tm);
-        let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time));
-        let b = shot(&mut |ui| crate::widget_clock_serif::draw(ui, r, &tm, true, white(1.0)));
-        assert_eq!(a, b);
+        // ночь с нулём впереди, день, вечер; однозначное и двузначное число
+        for (day, hour, min) in [(1, 3, 13), (1, 13, 5), (31, 19, 13), (8, 0, 0)] {
+            let tm = crate::clock::Tm { day, hour, min, ..crate::clock::local_now() };
+            let time = hikari_px::time::digits(&tm);
+            let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time));
+            let b = shot(&mut |ui| crate::widget_clock_serif::draw(ui, r, &tm, true, white(1.0)));
+            let ends = |e: (Option<i32>, Option<i32>, Option<i32>, Option<i32>)| [e.0, e.1, e.2, e.3].map(Option::unwrap);
+            // замок подсвечивает буквы фоном: бледная кромка даты может не дотянуть до порога
+            assert!(ends(a).iter().zip(ends(b)).all(|(a, b)| (a - b).abs() <= 1), "{hour}:{min} {a:?} {b:?}");
+        }
     }
 
     #[test]
