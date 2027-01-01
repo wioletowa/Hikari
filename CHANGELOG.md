@@ -12,6 +12,30 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 1.0.1 — 2027-01-01
+
+### Бар и панели · Bar and panels
+- ru: Калькулятор вернулся: модуль бара и плитка панели управления, с вводом с клавиатуры и историей | en: The calculator is back: a bar module and a control panel tile, with keyboard input and history
+- ru: Сеть: плитка и бар показывают LTE, 5G и кабель, а не только Wi-Fi; внутри — список подключений | en: Network: the tile and the bar show LTE, 5G and ethernet, not only Wi-Fi; inside is the list of connections
+- ~ ru: Панель управления: сжимается на пустые ряды и столбцы и плавно расширяется под окошко | en: Control panel: shrinks over empty rows and columns and widens smoothly for a sheet
+- ! ru: [Карман](bar.shelf): открывается из самого угла экрана, даже если там стоит бар | en: [Pocket](bar.shelf): opens from the very corner of the screen, even when the bar is there
+
+### Уведомления и блокировка · Notifications and lock screen
+- ru: [Уведомления](tab.notif): крестик у каждого чата в списке и на экране блокировки | en: [Notifications](tab.notif): a close button on every chat in the list and on the lock screen
+- ! ru: Часы на экране блокировки и часы с засечками на столе: ночью 03:02, а не 3:02 | en: The lock screen clock and the serif desktop clock: 03:02 at night, not 3:02
+
+### Остальное · Everything else
+- ru: AppImage: закрепи запущенную программу в доке, и шелл сам сделает ей ярлык с именем и значком | en: AppImage: pin a running app to the dock and the shell makes a shortcut with its name and icon
+- ru: Значки громкости и Wi-Fi: в баре показывают уровень — чем громче или сильнее сигнал, тем больше ярких дуг | en: Volume and Wi-Fi icons: show the level in the bar — the louder or stronger the signal, the more arcs light up
+- ru: Шаблоны matugen: можно включить свой конфиг matugen, и он получит цвета шелла | en: matugen templates: turn on your own matugen config and it gets the shell's colours
+- ~ ru: Память: в покое шелл возвращает её системе, а под полноэкранным окном не держит большую картинку обоев | en: Memory: when idle the shell gives it back to the system and keeps no large wallpaper picture under a fullscreen window
+- ~ ru: Место на диске: если `/home` на отдельном разделе, считается он, а не корень | en: Disk space: if `/home` is a separate partition, it is measured instead of the root
+- ~ ru: Панель управления: замок и шестерёнка в шапке поменялись местами | en: Control panel: the lock and the gear in the header have swapped places
+- ! ru: Док: больше не принимает одну программу за другую из-за похожего имени окна | en: Dock: no longer mistakes one app for another because of a similar window name
+- ! ru: Новые программы: появляются в доке со своим значком сразу, без перезапуска шелла | en: New apps: show up in the dock with their icon right away, without restarting the shell
+- ! ru: Обновление из своей папки: больше не собирает вместо неё старую копию | en: Updating from your own folder: no longer builds an old copy instead of it
+- ! ru: [Буфер обмена](tab.clipboard): положение «в центре» переведено на английский | en: [Clipboard](tab.clipboard): the "center" position is now translated
+
 ## 1.0.0 — 2026-12-30
 
 ### Главное · Highlights
@@ -37,16 +61,6 @@
 - ru: [Автоматизация](tab.flow): читается как фраза: когда, если, сделать | en: [Automation](tab.flow): reads like a sentence: when, if, do
 - ru: [Плагины](tab.plugins): работают в песочнице, и каждому доступно только то, что ты разрешил | en: [Plugins](tab.plugins): run in a sandbox, and each one gets only what you allow
 - ru: umbriel: работают запись экрана, экранное время и снимок окна целиком | en: umbriel: screen recording, screen time and whole-window screenshots now work
-
-### Правки после выпуска · Fixes after the release
-- ru: AppImage: закрепи запущенную программу в доке, и шелл сам сделает ей ярлык с именем и значком | en: AppImage: pin a running app to the dock and the shell makes a shortcut with its name and icon
-- ru: Значки громкости и Wi-Fi: в баре показывают уровень — чем громче или сильнее сигнал, тем больше ярких дуг | en: Volume and Wi-Fi icons: show the level in the bar — the louder or stronger the signal, the more arcs light up
-- ru: Шаблоны matugen: можно включить свой конфиг matugen, и он получит цвета шелла | en: matugen templates: turn on your own matugen config and it gets the shell's colours
-- ~ ru: Память: в покое шелл возвращает её системе, а под полноэкранным окном не держит большую картинку обоев | en: Memory: when idle the shell gives it back to the system and keeps no large wallpaper picture under a fullscreen window
-- ~ ru: Место на диске: если `/home` на отдельном разделе, считается он, а не корень | en: Disk space: if `/home` is a separate partition, it is measured instead of the root
-- ~ ru: Панель управления: замок и шестерёнка в шапке поменялись местами | en: Control panel: the lock and the gear in the header have swapped places
-- ! ru: Док: больше не принимает одну программу за другую из-за похожего имени окна | en: Dock: no longer mistakes one app for another because of a similar window name
-- ! ru: Новые программы: появляются в доке со своим значком сразу, без перезапуска шелла | en: New apps: show up in the dock with their icon right away, without restarting the shell
 
 ## 2.2.0 — 2026-12-26
 
