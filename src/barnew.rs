@@ -25,11 +25,16 @@ pub(crate) fn shape(s: &crate::config::Settings) -> &'static str {
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
-    let mut b = top_tabs(ui, st, "bar-page", b, &[
-        ("бар", st.bar_page == 0, Act::SCycle("bar_page_bar")),
-        ("панель", st.bar_page == 1, Act::SCycle("bar_page_task")),
-    ]);
-    if st.bar_page == 1 {
+    // панель задач ещё проверяется: её вкладка — в режиме отладки и у тех, кто её уже включил
+    let task = st.about.debug || crate::taskbar::on(s);
+    let mut b = b;
+    if task {
+        b = top_tabs(ui, st, "bar-page", b, &[
+            ("бар", st.bar_page == 0, Act::SCycle("bar_page_bar")),
+            ("панель", st.bar_page == 1, Act::SCycle("bar_page_task")),
+        ]);
+    }
+    if task && st.bar_page == 1 {
         return taskbar(ui, st, b);
     }
     if crate::taskbar::on(s) {

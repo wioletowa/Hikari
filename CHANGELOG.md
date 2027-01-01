@@ -12,6 +12,28 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 1.0.3 — 2027-01-01
+
+### Рабочий стол и бар · Desktop and bar
+- ru: [Погода](bar.weather): виджет на стол, модуль бара с прогнозом, плитка панели управления и строка на экране блокировки — укажи свой город | en: [Weather](bar.weather): a desktop widget, a bar module with a forecast, a control panel tile and a line on the lock screen — just set your city
+- ru: Док: карточки открытых окон над значком под курсором | en: Dock: cards of open windows above the icon under the cursor
+- ~ ru: [Карман](bar.shelf): открывается и из середины левого или правого края, там карты лежат компактной стопкой, а место выбирают на мини-экране | en: [Pocket](bar.shelf): also opens from the middle of the left or right edge, where cards sit in a compact stack; pick the place on a mini screen
+- ~ ru: Редактор виджетов: бар и док уезжают за край и выезжают обратно, а окна плавно растворяются | en: Widget editor: the bar and dock slide off the edge and back, and windows fade smoothly
+- ~ ru: Раскладка в баре: одна ширина для всех языков, соседние модули не сдвигаются | en: Keyboard layout in the bar: one width for every language, so the modules next to it stay put
+
+### Запись и скриншоты · Recording and screenshots
+- ru: Запись экрана: пишет звук системы и микрофон, каждый можно отключить прямо во время записи | en: Screen recording: captures system sound and the microphone, and you can mute either while recording
+- ru: Точка записи: маленькая, поверх экрана вместо таблетки в баре; наведи — раскроются время, звук и остановка. При записи всего экрана видна и на видео | en: Recording dot: a small one over the screen instead of the pill in the bar; hover it for the time, sound and stop. When recording the whole screen it shows in the video too
+- ru: [Текст со снимка](tab.snap): читает PaddleOCR, модели качаются кнопкой в настройках; tesseract остался запасным | en: [Text from a screenshot](tab.snap): read by PaddleOCR, with models downloaded by a button in settings; tesseract stays as a fallback
+- ~ ru: Окошко записи: выбор формата, звук системы, микрофон и кнопка «начать запись» | en: Recording popup: a choice of format, system sound, microphone and a "start recording" button
+- ~ ru: Перевод на снимке: открывается сверху вниз, а не вразнобой | en: Translation on a screenshot: appears from top to bottom, not in random order
+
+### Остальное · Everything else
+- ~ ru: Настройки: окно помнит размер, который ты ему дал | en: Settings: the window remembers the size you gave it
+- ! ru: Редактор виджетов: рамка стола не рябит, а выход больше не обрывается на полпути | en: Widget editor: the desktop frame no longer shimmers, and closing no longer cuts off halfway
+- ! ru: Открытые настройки: после редактора виджетов остаются на своём столе и не забирают фокус | en: Open settings: stay on their own workspace after the widget editor and do not take focus
+- ! ru: Карман: вторая копия карты не зависает при перетаскивании | en: Pocket: a second copy of the card no longer hangs while you drag it
+
 ## 1.0.2 — 2027-01-01
 
 ### Исправлено · Fixes
