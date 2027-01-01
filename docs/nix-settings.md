@@ -60,6 +60,17 @@ hikari config get barRight          # одно значение
 widgets = builtins.fromJSON ''[{"id":1,"kind":"clock","x":40,"y":40}]'';
 ```
 
+## Автозапуск
+
+Шелл может запускаться службой вместе с графической сессией. Одинаково в NixOS, Home Manager и hjem:
+
+```nix
+programs.hikari.systemd.enable = true;
+```
+
+Запуск hikari из конфига компоновщика тогда убери: второй шелл не запустится, и служба будет падать. Служба держится за
+`graphical-session.target`: её поднимает, например, `niri-session`. Журнал — `journalctl --user -u hikari`.
+
 ## Цвета от Matugen
 
 Шелл может брать всю палитру у Matugen (или у своей замены ему) вместо собственных тонов. Включается

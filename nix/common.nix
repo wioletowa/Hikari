@@ -42,9 +42,11 @@ let
 
   declared = lib.filterAttrs (_: v: v != null);
 in
-{
+rec {
   options = {
     enable = lib.mkEnableOption "hikari, a Wayland shell";
+
+    systemd.enable = lib.mkEnableOption "a user service starting hikari with graphical-session.target";
 
     package = mkOption {
       type = types.package;
@@ -81,6 +83,24 @@ in
         after that it belongs to the shell and its settings window.
       '';
     };
+  };
+
+  # служба для NixOS и hjem: формат systemd.services у них общий, у Home Manager свой (home.nix)
+  service = package: {
+    description = "hikari shell";
+    partOf = [ "graphical-session.target" ];
+    after = [ "graphical-session.target" ];
+    wantedBy = [ "graphical-session.target" ];
+    # иначе PATH службы — только coreutils, и шелл не найдёт программы пользователя
+    enableDefaultPath = false;
+    serviceConfig = serviceConfig package;
+  };
+
+  serviceConfig = package: {
+    ExecStart = lib.getExe package;
+    Restart = "on-failure";
+    # программы, открытые из шелла, живут в его же группе: перезапуск шелла их не закрывает
+    KillMode = "process";
   };
 
   # файл объявленных настроек; шелл накладывает его поверх settings.json (src/config.rs)

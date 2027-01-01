@@ -59,6 +59,7 @@
             imports = [ self.nixosModules.default ];
             programs.hikari = {
               enable = true;
+              systemd.enable = true;
               settings.lang = "en";
               initialSettings.glass = 0.5;
             };
@@ -72,6 +73,9 @@
             machine.succeed("hikari version")
             machine.wait_until_succeeds("grep -q glass /home/alice/.config/hikari/settings.json")
             machine.succeed("su - alice -c 'hikari config get lang' | grep -q en")
+            unit = machine.succeed("cat /etc/systemd/user/hikari.service")
+            assert "ExecStart=" in unit and "PATH=" not in unit, unit
+            machine.succeed("test -e /etc/systemd/user/graphical-session.target.wants/hikari.service")
           '';
         };
       });

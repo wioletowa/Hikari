@@ -52,11 +52,12 @@ Home Manager. Делаем оба и hjem. Всё в ветке `flake-test`.
 
 Общие опции `programs.hikari`: `enable`, `package`, `settings` (объявленное), `initialSettings` (начальное).
 
+`systemd.enable` — пользовательская служба от `graphical-session.target`, есть во всех трёх модулях.
+
 - **NixOS**: пакет в `systemPackages`.
   По умолчанию сервисы, от которых зависят виджеты (`upower`, `power-profiles-daemon`, bluetooth,
   NetworkManager), не включать.
-- **Home Manager** (`homeModules.default`): `home.packages`, `settings`, по желанию
-  `systemd.enable` — пользовательский сервис от `graphical-session.target`.
+- **Home Manager** (`homeModules.default`): `home.packages`, `settings`.
 - **hjem** (`hjemModules.default`): `packages` и файл настроек через `xdg.config.files`.
 
 ### `settings.json`

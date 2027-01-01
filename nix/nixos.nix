@@ -18,5 +18,6 @@ in
       source = common.declaredFile cfg.settings;
     };
     systemd.user.tmpfiles.rules = lib.mkIf (cfg.initialSettings != { }) [ (common.seed cfg.initialSettings) ];
+    systemd.user.services.hikari = lib.mkIf cfg.systemd.enable (common.service cfg.package);
   };
 }

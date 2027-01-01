@@ -10,9 +10,7 @@ let
   cfg = config.programs.hikari;
 in
 {
-  options.programs.hikari = common.options // {
-    systemd.enable = lib.mkEnableOption "a user service starting hikari with graphical-session.target";
-  };
+  options.programs.hikari = common.options;
 
   config = lib.mkIf cfg.enable {
     home.packages = [ cfg.package ];
@@ -27,10 +25,7 @@ in
         PartOf = [ "graphical-session.target" ];
         After = [ "graphical-session.target" ];
       };
-      Service = {
-        ExecStart = lib.getExe cfg.package;
-        Restart = "on-failure";
-      };
+      Service = common.serviceConfig cfg.package;
       Install.WantedBy = [ "graphical-session.target" ];
     };
   };

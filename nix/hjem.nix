@@ -20,5 +20,6 @@ in
     xdg.config.files."user-tmpfiles.d/hikari.conf" = lib.mkIf (cfg.initialSettings != { }) {
       text = common.seed cfg.initialSettings + "\n";
     };
+    systemd.services.hikari = lib.mkIf cfg.systemd.enable (common.service cfg.package);
   };
 }
