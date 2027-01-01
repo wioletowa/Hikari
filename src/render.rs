@@ -217,6 +217,15 @@ impl App {
             s.fresh = false;
             s.born = Instant::now();
         }
+        if s.kind == SKind::EditStage {
+            // бар и док уезжают вместе со входом, а выезжают, когда стол уже встал на место
+            use crate::widget_editor::scene;
+            if !s.closing && self.st.scene.under_way() {
+                self.edges_go(&s.output, true);
+            } else if s.closing && scene::clock(&self.st, s.born, true).0 <= scene::FADE {
+                self.edges_go(&s.output, false);
+            }
+        }
         if s.kind == SKind::EditStage && self.scene_glide(&mut s) {
             self.surfs.insert(id, s);
             return;
@@ -324,6 +333,7 @@ impl App {
             _ => 0,
         };
         let (w, h) = (s.w, s.h - rise);
+        let (off, off_done) = if matches!(s.kind, SKind::Bar | SKind::Dock) { self.st.edges_off(&s.output) } else { (0.0, true) };
         let (widget, default_shell) = match s.kind {
             SKind::Widget(id) => {
                 let widget = self.st.set.widgets.iter().find(|widget| widget.id == id);
@@ -429,6 +439,7 @@ impl App {
             ui.cv.text_layer.enabled = up
                 && pw > bw
                 && finished
+                && off == 0.0
                 && !s.closing
                 && !(s.kind == SKind::Modal && st.modal == Some(Modal::Clipboard));
             // закрывается: последний кадр (снят со всплытием rise) — с тем же погружением
@@ -639,6 +650,26 @@ impl App {
                     ui.cv.appear(k, 0.5, if low { 1.0 } else { 0.0 });
                 }
             }
+            // на время редактора бар и док уезжают за свой край
+            if off > 0.0 {
+                let dock = s.kind == SKind::Dock;
+                let side = if dock { st.set.dock_side.as_str() } else { crate::bar::edge(&st.set) };
+                // у дока над панелью запас под рост значков: его не отъезжаем
+                let p = if dock { crate::dock::panel(st, w, h) } else { R::new(0, 0, bw, bh) };
+                let full = match side {
+                    "left" => p.right(),
+                    "right" => bw - p.x,
+                    "top" => p.bottom() + rise,
+                    _ => bh - p.y,
+                };
+                let d = (full as f32 * off).round() as i32;
+                crate::widget_editor::edges::shift(ui.cv.buf, (bw, bh), side, d, (1.0 - off) * 4.0);
+                for r in &mut ui.cv.blur {
+                    *r = crate::widget_editor::edges::moved(*r, side, d).inter(&R::new(0, 0, bw, bh));
+                }
+                ui.cv.blur.retain(|r| !r.empty());
+            }
+            ui.anim |= !off_done;
             // размытие — с первой трети проявления (#18: раньше ждало конца анимации и появлялось
             // рывком): под почти пустыми клетками ещё не нужно, дальше идёт вместе с панелью
             // (прямоугольники размытия сдвигаются с её всплытием); при закрытии гаснет так же

@@ -37,6 +37,8 @@ pub struct Scene {
     raws: HashMap<u32, Rc<Img>>,
     pics_at: Option<Instant>,
     pub stale: bool,
+    /// на столе есть окна: они растворяются и проступают медленнее, чем пустой стол
+    pub windows: bool,
     thumbs: Vec<Option<Img>>,
     /// открытый вид; None — список видов. page — какой вид на второй странице, пока она уезжает
     group: Option<usize>,
@@ -83,6 +85,7 @@ const TURN: u64 = key(8, 0);
 const BIN: u64 = key(9, 0);
 const OVER: u64 = key(10, 0);
 const NOTICE: u64 = key(11, 0);
+const RIM: u64 = key(12, 0);
 const SCROLL: u32 = 13;
 
 fn blank(st: &State, w: i32, h: i32, f: &mut crate::font::Fonts, ic: &mut crate::icons::Icons, body: impl FnOnce(&mut Ui)) -> Img {
@@ -212,6 +215,11 @@ impl Scene {
     pub(crate) fn heavy(&self) -> bool {
         self.base.is_some() || self.flat.borrow().is_some()
     }
+
+    /// картинки готовы, вход тронулся
+    pub(crate) fn under_way(&self) -> bool {
+        self.flat.borrow().is_some() || self.went.get() >= 1.0
+    }
 }
 
 impl App {
@@ -225,8 +233,14 @@ impl App {
         got
     }
 
+    /// есть ли окна на столе, который накрывает редактор
+    pub(crate) fn scene_windows(&self) -> bool {
+        let wm = &self.st.wm;
+        wm.active_ws(&self.st.widget_edit_out).is_some_and(|w| wm.has_windows(w.id))
+    }
+
     pub(crate) fn scene_open(&mut self) {
-        self.st.scene = Scene { stale: true, ..Default::default() };
+        self.st.scene = Scene { stale: true, windows: self.scene_windows(), ..Default::default() };
         self.wall_need();
         let out = self.st.widget_edit_out.clone();
         self.wall_extra_need(&out);
@@ -504,9 +518,24 @@ pub fn clock(st: &State, born: Instant, closing: bool) -> (f32, bool) {
     if !st.animations() {
         return (if closing { 0.0 } else { 1.0 }, true);
     }
-    let dur = if closing { 0.48 } else { 0.62 } * st.set.anim_speed.max(0.1) * crate::debug::slow();
-    let t = (born.elapsed().as_secs_f32() / dur).min(1.0);
-    (if closing { 1.0 - t } else { t }, t >= 1.0)
+    let t = born.elapsed().as_secs_f32() / st.set.anim_speed.max(0.1) / crate::debug::slow();
+    course(t, closing, st.scene.windows)
+}
+
+/// То же по секундам: экран проступает за своё время, остальное — путь стола
+fn course(t: f32, closing: bool, windows: bool) -> (f32, bool) {
+    let fade = if windows { 0.24 } else { 0.12 };
+    let way = if closing { 0.43 } else { 0.56 };
+    if t >= fade + way {
+        return (if closing { 0.0 } else { 1.0 }, true);
+    }
+    let k = match closing {
+        false if t < fade => FADE * t / fade,
+        false => FADE + (1.0 - FADE) * (t - fade) / way,
+        true if t < way => 1.0 - (1.0 - FADE) * t / way,
+        true => FADE * (1.0 - (t - way) / fade),
+    };
+    (k, false)
 }
 
 /// Где на пути стол и насколько выехал список
@@ -546,7 +575,7 @@ fn way(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), closin
                 Some(img) => cv.image_cover(img, 0.0, 0.0, w as f32, h as f32),
                 None => cv.fill(all, flat),
             });
-            own.cv.smooth_rect(all, rad.round(), crate::theme::CLEAR, crate::gfx::C(0xffffffff).alpha(0.28), 1.0);
+            stage::soft_rim(own, all, rad.round(), s.k);
             for (id, r, on) in stack(st, out) {
                 let Some(img) = sc.raws.get(&id) else { continue };
                 // спрятанного на обычном столе нет: он проступает вместе с редактором
@@ -574,6 +603,7 @@ fn way(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32), closin
     // шестерёнки проступают, когда стол уже встал
     if !closing {
         sc.motion.put(CHROME, [0.0; 4]);
+        sc.motion.put(RIM, [0.0; 4]);
     }
     Some(Way { back, desk, side })
 }
@@ -601,6 +631,8 @@ fn rest(ui: &mut Ui, st: &State, out: &str, s: &Stage, (w, h): (i32, i32)) {
     if let Some(b) = &sc.base {
         ui.cv.blit(b, 0, 0);
     }
+    let sharp = m.one(ui, st, RIM, 1.0, 1.0, QUICK);
+    stage::rim(ui, s.desk, sharp);
     ui.zone(R::new(0, 0, w, h), Act::EditDone, Cur::Default);
     ui.zone(s.desk, Act::EditDesk, Cur::Default);
     let edge = 4.0 * s.k;
@@ -1028,6 +1060,40 @@ mod tests {
             // на входе шестерёнок ещё нет: их девять
             assert!(n < 12000, "{name}: {n} точек");
         }
+    }
+
+    #[test]
+    fn the_course_runs_evenly_to_the_end() {
+        for (closing, windows) in [(false, false), (false, true), (true, false), (true, true)] {
+            let all: Vec<f32> = (0..=100).map(|i| course(i as f32 / 100.0, closing, windows).0).collect();
+            let (from, to) = if closing { (1.0, 0.0) } else { (0.0, 1.0) };
+            assert_eq!((all[0], all[100]), (from, to));
+            assert!(all.windows(2).all(|p| if closing { p[1] <= p[0] } else { p[1] >= p[0] }));
+            assert!(all.windows(2).all(|p| (p[1] - p[0]).abs() < 0.03));
+        }
+    }
+
+    /// край стола на ходу: яркость линии почти не зависит от того, на какую долю пикселя он встал
+    #[test]
+    fn the_moving_rim_does_not_shimmer() {
+        let k = 0.75;
+        let n = 64;
+        let mut px = vec![0u32; n * n];
+        let mut f = crate::font::Fonts::new();
+        let mut icons = crate::icons::Icons::new("Adwaita");
+        let (st, _) = state(false, (1920, 1080));
+        let img = blank(&st, 60, 60, &mut f, &mut icons, |ui| stage::soft_rim(ui, R::new(0, 0, 60, 60), 8.0, k));
+        // строка через середину с прозрачным полем, как в layers.rs
+        (0..60).for_each(|x| px[x + 2] = img.px[30 * 60 + x] >> 24);
+        let at = |x: f32| {
+            let (i, t) = (x.floor().max(0.0) as usize, x - x.floor());
+            px[i] as f32 * (1.0 - t) + px[i + 1] as f32 * t
+        };
+        // вся линия на экране: сумма проб через 1/k пикселя картинки
+        let sums: Vec<f32> = (0..16).map(|p| (0..8).map(|i| at((i as f32 + p as f32 / 16.0) / k)).sum()).collect();
+        let (lo, hi) = sums.iter().fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(hi / lo < 1.3, "{sums:?}");
+        assert!((60.0..85.0).contains(&((lo + hi) / 2.0)), "яркость как у линии в покое: {sums:?}");
     }
 
     fn save(buf: &[u32], (w, h): (i32, i32), name: &str) {

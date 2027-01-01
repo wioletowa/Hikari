@@ -480,7 +480,8 @@ pub struct State {
     /// выбранный в календаре день (days_from_civil); None — не выбран
     pub cal_pick: Option<i64>,
     /// расстановка закрыла окно настроек: вернуть его, когда закончат
-    pub edit_reopen: bool,
+    /// бар и док уехали на время редактора
+    pub edges: Option<crate::widget_editor::edges::Edges>,
     /// окно настроек открыто (бар подсвечивает шестерёнку)
     pub settings_shown: bool,
     /// выбор обоев открыт из модуля бара: под баром у курсора, без затемнения (закрывается ловцом)
@@ -1011,7 +1012,7 @@ impl State {
             launch_ghost: false,
             desk_hold: None,
             cal_pick: None,
-            edit_reopen: false,
+            edges: None,
             settings_shown: false,
             walls_anchored: false,
             notifs: notif::Notifs::default(),

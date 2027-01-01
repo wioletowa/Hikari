@@ -151,9 +151,10 @@ impl App {
     /// Шелл спокоен (окон его нет): вернуть системе то, что накопилось за работу, — картинки
     /// закрытого редактора, свободную кучу и отображённый код
     fn rest_tick(&mut self, now: Instant) {
+        self.edges_back();
         if !self.st.editing
             && self.st.scene.heavy()
-            && self.find(&SKind::EditStage).is_empty()
+            && !self.stage_up()
         {
             self.st.scene = Default::default();
             hikari_px::trim_heap();

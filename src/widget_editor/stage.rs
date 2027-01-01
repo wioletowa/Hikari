@@ -265,7 +265,7 @@ pub fn back(ui: &mut Ui, blurred: &Img, w: i32, h: i32) {
     ui.cv.fill(R::new(0, 0, w, h), veil);
 }
 
-/// уменьшенный стол без виджетов: тень, обои, край
+/// уменьшенный стол без виджетов: тень и обои; край — rim
 pub fn board(ui: &mut Ui, s: &Stage, wall: Option<&Img>) {
     let t = ui.t;
     let d = s.desk;
@@ -278,7 +278,24 @@ pub fn board(ui: &mut Ui, s: &Stage, wall: Option<&Img>) {
         Some(img) => ui.cv.image_smooth(img, d, 1.0),
         None => ui.cv.fill(d, t.bg.alpha(1.0)),
     });
-    ui.cv.smooth_rect(d, 32.0, CLEAR, C(0xffffffff).alpha(0.28), 1.0);
+}
+
+/// Край стола в покое: sharp — 0 мягкий, как на ходу, 1 — чёткая линия в пиксель
+pub fn rim(ui: &mut Ui, d: R, sharp: f32) {
+    for (i, (soft, crisp)) in [(0.12, 0.28), (0.12, 0.0), (0.04, 0.0)].into_iter().enumerate() {
+        let a = soft + (crisp - soft) * sharp;
+        if a > 0.004 {
+            ui.cv.smooth_rect(d.inset(i as i32), 32.0 - i as f32, CLEAR, C(0xffffffff).alpha(a), 1.0);
+        }
+    }
+}
+
+/// Край стола для пути. Линию в пиксель композитор при сжатии то ловит, то теряет, и она рябит:
+/// здесь та же яркость разложена на три пикселя и на любом дробном месте почти одинакова
+pub fn soft_rim(ui: &mut Ui, r: R, rad: f32, k: f32) {
+    for (i, part) in [0.27, 0.46, 0.27].into_iter().enumerate() {
+        ui.cv.smooth_rect(r.inset(i as i32), rad - i as f32, CLEAR, C(0xffffffff).alpha(0.28 / k * part), 1.0);
+    }
 }
 
 /// ручки по серединам сторон: зона и капсула

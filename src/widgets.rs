@@ -1887,7 +1887,6 @@ impl App {
 
     pub fn sync_widgets(&mut self) {
         if self.st.editing && (self.st.locked || self.output_obj(&self.st.widget_edit_out).is_none()) {
-            if self.st.locked { self.st.edit_reopen = false; }
             self.set_editing(false);
             return;
         }
@@ -1995,10 +1994,11 @@ impl App {
         }
         self.st.editing = on;
         if on {
-            // окно настроек уходит на время расстановки и вернётся на той же вкладке
+            // окно настроек остаётся, где стояло: экран редактора его накрывает. Закрыть и открыть
+            // заново нельзя — оно встало бы на другой стол и забрало фокус
             if self.st.settings_shown {
-                self.st.edit_reopen = true;
-                self.close_settings();
+                self.st.field_focus = None;
+                self.drop_close();
             }
             let out = self.st.widget_edit_out.clone();
             self.folder_close();
@@ -2021,11 +2021,10 @@ impl App {
             if matches!(self.st.field_focus, Some("edit_search")) {
                 self.st.field_focus = None;
             }
+            self.st.scene.windows = self.scene_windows();
             self.close_kind(&SKind::EditStage);
             self.st.widget_edit_out.clear();
-            if was && std::mem::take(&mut self.st.edit_reopen) {
-                self.open_settings();
-            }
+            self.edges_back();
         }
         self.sync_widgets();
         if self.st.editing && !self.st.widget_frames.get(&self.st.sel_widget)
