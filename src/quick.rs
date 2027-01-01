@@ -113,7 +113,7 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     // настолько, насколько панель открылась
     let (gw, gh) = st.ctl_anim.goal.get();
     // закрытое гаснет там, где стояло, хоть панель уже едет к своей высоте
-    let gh = if f.open { gh } else { gh.max(f.height + 2 * OUT).min(st.ctl_anim.tall.get().max(gh)) };
+    let gh = if f.open { gh } else { gh.max(f.height + 2 * OUT).min(crate::ctlpanel::size(st).1) };
     let h = f.height.min(gh - 2 * OUT);
     let y = (gh - h) / 2 + ((1.0 - k) * 9.0).round() as i32;
     let r = R::new(OUT, y, gw - 2 * OUT, h);
@@ -144,9 +144,6 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
     }
     ui.cv.pop_clip();
     ui.cv.pop_clip();
-    for z in &mut ui.zones[from..] {
-        z.r = z.r.inter(&seen);
-    }
     if let Some(s) = under {
         ui.cv.unsnap(&s, k);
     }
@@ -160,8 +157,8 @@ pub fn frame(ui: &mut Ui, st: &State, panel: R, f: Frame, body: impl FnOnce(&mut
 pub fn rolled(ui: &mut Ui, st: &State, roll: &Roll, area: R, full: i32, late: f32, body: impl FnOnce(&mut Ui, R)) {
     let max = (full - area.h).max(0);
     roll.max.set(max);
+    // уехавшее за край не нажимается: зоны режет сам холст
     ui.cv.push_clip(area);
-    let own = ui.zones.len();
     let to = roll.to.min(max) as f32;
     let at = match roll.seen.get().filter(|_| st.animations()) {
         Some((v, at)) => follow(v, to, at, 0.07),
@@ -175,10 +172,6 @@ pub fn rolled(ui: &mut Ui, st: &State, roll: &Roll, area: R, full: i32, late: f3
         ui.cv.unsnap(&s, late);
     }
     ui.cv.pop_clip();
-    // уехавшее за край не нажимается
-    for z in &mut ui.zones[own..] {
-        z.r = z.r.inter(&area);
-    }
 }
 
 pub fn is_open(st: &State) -> bool {

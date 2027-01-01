@@ -349,6 +349,11 @@ fn own_w(l: &Layout) -> i32 {
     w(l.cell).max(w(64)).max(4 * SLIM) + 2 * PAD
 }
 
+/// высота панели без открытого окошка и правки
+fn own_h(st: &State, l: &Layout) -> i32 {
+    2 * PAD + head_h(st, l.cols) + GAP + music_h(st) + grid_h(l.cell, l.rows)
+}
+
 /// сторона кнопки шапки на узкой панели
 const SLIM: i32 = 43;
 
@@ -391,15 +396,12 @@ fn most_rows(st: &State) -> i32 {
     ((room - 2 * (PAD + GAP) - HEAD - MUSIC + GAP) / (CELL + GAP)).clamp(1, MOST)
 }
 
-/// Размер поверхности: сразу с запасом, панель растёт и сжимается внутри неё. Композитор меняет размер
-/// рывком: пока не нарисован новый кадр, на новом месте стоит старый
+/// Размер поверхности: сразу на всю свободную высоту и полную ширину, панель растёт и сжимается внутри
+/// неё. Композитор меняет размер рывком: пока не нарисован новый кадр, на новом месте стоит старый —
+/// у нижнего бара панель подпрыгивала к середине экрана
 pub fn size(st: &State) -> (i32, i32) {
     let (w, h) = goal(st);
-    let tall = h.max(st.ctl_anim.tall.get());
-    if st.ctl_anim.opened.is_some() {
-        st.ctl_anim.tall.set(tall);
-    }
-    (w.max(FULL), tall)
+    (w.max(FULL), if st.ctl_anim.opened.is_some() { h.max(st.ctl_room) } else { h })
 }
 
 /// размер самой панели, к которому она едет
@@ -505,7 +507,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     if ph < h || pw < w {
         ui.zone(R::new(0, 0, w, h), Act::Ctl(CtlAct::Close), Cur::Default);
     }
-    let top = if crate::bar::low(&st.set) { h - ph } else { 0 };
+    let top = match st.ctl_anim.mid_y {
+        // у бокового бара — напротив своей кнопки
+        Some(y) => (y - ph / 2).clamp(0, h - ph),
+        None if crate::bar::low(&st.set) => h - ph,
+        None => 0,
+    };
     let fr = R::new(aside(st, w, pw), 0, pw, ph);
     st.ctl_shade.set(R::new(fr.x, top, pw, ph));
     ui.cv.oy += top;
@@ -583,9 +590,12 @@ fn content(ui: &mut Ui, st: &State, all: i32, fr: R) {
     // панель шире и уже, а плитки стоят на месте: их открывает и закрывает её край
     let w = own_w(&l).min(all);
     let x = aside(st, all, w);
+    // нажатия за её краем холст отбрасывает сам
     ui.cv.push_clip(fr);
-    let own = ui.zones.len();
-    let b = R::new(x + PAD, PAD, w - 2 * PAD, fr.h - 2 * PAD);
+    // у нижнего бара панель растёт вверх: её содержимое под окошком остаётся внизу
+    let up = st.ctl_anim.mid_y.is_none() && crate::bar::low(&st.set) && st.ctl_edit.is_none();
+    let y = if up { (fr.h - own_h(st, &l)).max(0) } else { 0 };
+    let b = R::new(x + PAD, y + PAD, w - 2 * PAD, fr.h - y - 2 * PAD);
     let gx = b.x + (b.w - (l.cols * (l.cell + GAP) - GAP)) / 2;
     let hh = head_h(st, l.cols);
     let mut y = b.y + hh + GAP;
@@ -605,9 +615,6 @@ fn content(ui: &mut Ui, st: &State, all: i32, fr: R) {
         y += music_h(st);
     }
     grid(ui, st, gx, y, &l);
-    for z in &mut ui.zones[own..] {
-        z.r = z.r.inter(&fr);
-    }
     ui.cv.pop_clip();
     crate::btsheet::draw(ui, st, fr);
     crate::quick::draw(ui, st, fr);
@@ -725,8 +732,8 @@ pub struct Anim {
     pub opened: Option<Instant>,
     /// точка поверхности, у которой стоит середина узкой панели; за краем — панель у края
     pub mid: i32,
-    /// самая высокая, какой панель была с открытия: поверхность обратно не сжимается
-    pub tall: Cell<i32>,
+    /// у бокового бара — высота на поверхности, напротив которой стоит середина панели
+    pub mid_y: Option<i32>,
     /// ширина поверхности и высота, к которой панель едет: по ним стоит окошко поверх неё
     pub goal: Cell<(i32, i32)>,
     /// когда вошли в правку, вышли или открыли список плиток
@@ -1986,11 +1993,56 @@ pub(crate) mod tests {
         }
     }
 
+    /// У нижнего бара: поверхность прежняя, низ панели и плитки стоят, верх плавно едет к окошку
+    #[test]
+    fn low_panel_grows_up_and_its_tiles_stand_still() {
+        let mut st = state();
+        st.media.title.clear();
+        st.set.bar_pos = "bottom".into();
+        st.ctl_room = 900;
+        st.set.ctl_tiles = ["mic:1x1@0,0", "calc:1x1@1,0", "dnd:1x1@2,0"].map(String::from).to_vec();
+        st.ctl_anim.opened = Some(Instant::now() - std::time::Duration::from_secs(5));
+        st.ctl_anim.mid = 9999;
+        let before = size(&st);
+        let tile = |z: &[(Act, R)]| z.iter().find(|x| x.0 == Act::CtlTile("mic".into())).map(|x| x.1);
+        let stood = tile(&paint(&st, "low-0"));
+        let mut last = st.ctl_shade.get();
+        // нажимается там, где нарисована: внизу поверхности, внутри панели
+        assert!(stood.is_some_and(|r| r.h == CELL && r.y > last.y && r.bottom() < 900) && before.1 == 900, "{stood:?}");
+        assert_eq!(last.bottom(), 900);
+        crate::quick::tests::opened(&mut st, crate::quick::What::Calc);
+        assert_eq!(size(&st), before);
+        for i in 0..120 {
+            let (z, moving) = paint_moving(&st, &format!("low-{}", if i == 8 { 1 } else { 2 }));
+            let r = st.ctl_shade.get();
+            assert!(r.h >= last.h && r.h - last.h < 120 && r.bottom() == 900, "{last:?} {r:?}");
+            assert_eq!(tile(&z), stood);
+            last = r;
+            if !moving {
+                assert!(z.iter().any(|x| x.0 == Act::CalcKey("=") && x.1.h > 40), "кнопки окошка");
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert_eq!(last.h, goal(&st).1);
+        // закрыли — плитки снова под рукой
+        crate::quick::tests::closed(&mut st, crate::quick::What::Calc);
+        for _ in 0..120 {
+            let (z, moving) = paint_moving(&st, "low-back");
+            if !moving {
+                assert_eq!(tile(&z), stood);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+
     /// Окошко открылось: поверхность не меняется, панель растёт в ней влево, правый край стоит
     #[test]
     fn narrow_panel_grows_smoothly_under_a_sheet() {
         let mut st = state();
         st.media.title.clear();
+        st.ctl_room = 900;
         st.set.ctl_tiles = ["wifi:2x1@0,0", "mic:1x1@0,1", "calc:1x1@1,1"].map(String::from).to_vec();
         st.ctl_anim.opened = Some(Instant::now() - std::time::Duration::from_secs(5));
         st.ctl_anim.mid = 9999;
