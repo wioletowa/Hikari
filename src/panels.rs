@@ -276,6 +276,7 @@ impl App {
             // своей кнопкой
             let (_, right, _, left) = self.bar_reserve(out);
             self.st.ctl_anim.mid = if left > 0 { 0 } else if right > 0 { w } else { at.0 - x };
+            self.st.ctl_anim.mid_y = (left > 0 || right > 0).then_some(at.1 - y);
         }
         let (anchor, margin) = if low > 0 {
             (Anchor::BOTTOM | Anchor::LEFT, (0, 0, low + 6, x))
