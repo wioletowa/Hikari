@@ -12,6 +12,14 @@
 ведёт». Адреса — таблица TARGETS в src/news.rs.
 -->
 
+## 1.0.2 — 2027-01-01
+
+### Исправлено · Fixes
+- ! ru: Калькулятор: процент после плюса и минуса берётся от числа слева — `129−5%` теперь 122.55 | en: Calculator: a percent after plus or minus is taken from the number on the left — `129−5%` is now 122.55
+- ! ru: Режим питания: переключается из панели управления, а не только из окошка батареи | en: Power mode: switches from the control panel, not only from the battery popup
+- ! ru: Панель управления: у нижнего бара плитки снова нажимаются после того, как открыл и закрыл окошко | en: Control panel: with a bottom bar the tiles respond again after you open and close a sheet
+- ~ ru: Панель управления: плавно растёт и по высоте, если окошко выше неё, а у нижнего бара не подпрыгивает | en: Control panel: grows smoothly in height too when a sheet is taller, and no longer jumps with a bottom bar
+
 ## 1.0.1 — 2027-01-01
 
 ### Бар и панели · Bar and panels
