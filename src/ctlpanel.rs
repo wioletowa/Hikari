@@ -2409,7 +2409,7 @@ pub(crate) mod tests {
                     What::Rec => {
                         assert!(has(Act::Ctl(CtlAct::RecFps(30))) && has(Act::Ctl(CtlAct::RecFps(60))));
                         assert!([Format::Webm, Format::Mp4, Format::Mkv].into_iter().all(|f| has(Act::Ctl(CtlAct::RecFormat(f)))));
-                        assert!(has(Act::RecordSound(true)) && has(Act::Ctl(CtlAct::RecStart)));
+                        assert!(has(Act::RecordSound(true)) && has(Act::RecordSound(false)) && has(Act::Ctl(CtlAct::RecStart)));
                     }
                     // к подключённой второй раз не подключаются
                     _ => assert!(has(Act::WifiNet("Соседи".into())) && !has(Act::WifiNet("Дом 5G".into())) && has(Act::NetEditor)),

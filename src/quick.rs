@@ -293,7 +293,7 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         What::Coffee | What::Dnd | What::Night => SWITCH + GAP + HEAD + TIME,
         What::Theme => TIME + GAP + HEAD + TIME,
         What::Battery => battery_h(st),
-        What::Rec => 2 * (TIME + GAP) + SWITCH,
+        What::Rec => 2 * (TIME + GAP) + 2 * SWITCH + GAP,
         What::Calc => crate::calc::TALL,
         What::Weather => crate::weather_ui::body_h(st),
         What::Wifi => {
@@ -388,7 +388,10 @@ pub(crate) fn body(ui: &mut Ui, st: &State, what: What, r: R) {
                 let all = [(Webm, "WebM"), (Mp4, "MP4"), (Mkv, "MKV")];
                 let list = all.map(|(f, name)| (name.to_string(), Act::Ctl(CtlAct::RecFormat(f))));
                 choice(ui, st, r, r.y + TIME + GAP, "format", &list, all.iter().position(|x| x.0 == p.format));
-                switch_row(ui, R::new(r.x, r.y + 2 * (TIME + GAP), r.w, SWITCH), "микрофон", p.sound_mic, Act::RecordSound(true));
+                for (i, (name, on, mic)) in [("звук системы", p.sound_system, false), ("микрофон", p.sound_mic, true)].into_iter().enumerate() {
+                    let y = r.y + 2 * (TIME + GAP) + i as i32 * (SWITCH + GAP);
+                    switch_row(ui, R::new(r.x, y, r.w, SWITCH), name, on, Act::RecordSound(mic));
+                }
             }
             What::Wifi => wifi_body(ui, st, r),
             What::Calc => crate::calc::draw(ui, st, r),

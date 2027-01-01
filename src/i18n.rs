@@ -190,6 +190,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("Видео/Hikari (XDG)", "Videos/Hikari (XDG)"),
     ("Применяется со следующей записи", "Applies to the next recording"),
     ("начать запись", "start recording"),
+    ("звук системы", "system sound"),
     ("запись без звука", "recording without sound"),
     ("нужны PipeWire и плагины GStreamer", "PipeWire and GStreamer plugins are required"),
     ("папку не выбрали", "Folder was not selected"),
