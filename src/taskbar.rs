@@ -489,6 +489,10 @@ impl App {
         };
         match (button, it.wins.as_slice()) {
             (crate::click::RMB, _) => {}
+            (_, []) if button != crate::click::MMB => {
+                self.task_view_mute(id);
+                return self.dock_open(&it);
+            }
             (crate::click::MMB, _) | (_, []) => {
                 self.task_view_mute(id);
                 return self.dock_launch(&it);

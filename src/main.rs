@@ -108,6 +108,7 @@ mod msgs;
 mod news;
 mod update;
 mod net;
+mod reopen;
 mod record;
 mod record_dot;
 mod record_draft;

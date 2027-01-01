@@ -714,6 +714,24 @@ pub struct App {
     pub mime: Vec<String>,
     /// в Exec есть %f/%F/%u/%U — принимает файлы
     pub takes_files: bool,
+    /// держит много окон: повторный запуск — новое окно, а не прежнее
+    pub many: bool,
+}
+
+/// Терминал, файловый менеджер или программа с действием «новое окно» (браузеры, редакторы)
+fn many_windows(m: &HashMap<String, String>) -> bool {
+    let get = |k: &str| m.get(k).map(String::as_str).unwrap_or_default();
+    if get("SingleMainWindow") == "true" {
+        return false;
+    }
+    let new = |a: &str| {
+        let a = a.to_lowercase();
+        a.contains("new") && a.contains("window")
+    };
+    get("Terminal") == "true"
+        || get("Exec").contains("--new-window")
+        || get("Categories").split(';').any(|c| matches!(c, "TerminalEmulator" | "FileManager"))
+        || get("Actions").split(';').any(new)
 }
 
 fn app_dirs() -> Vec<PathBuf> {
@@ -843,6 +861,7 @@ pub fn load_apps() -> Vec<App> {
                 icon: m.get("Icon").cloned().unwrap_or_default(),
                 exec: m.get("Exec").cloned().unwrap_or_default(),
                 terminal: yes("Terminal"),
+                many: many_windows(m),
                 wm_class: m.get("StartupWMClass").cloned().unwrap_or_default(),
                 mime: m
                     .get("MimeType")
@@ -1100,6 +1119,17 @@ mod runnable_tests {
             Some("/opt/My App/100%")
         );
         assert_eq!(exec_program("").as_deref(), None);
+    }
+
+    #[test]
+    fn programs_with_many_windows_are_told_by_their_shortcut() {
+        let many = |text: &str| many_windows(&parse_ini(&format!("[Desktop Entry]\n{text}"))[0].1);
+        assert!(many("Exec=kitty\nCategories=System;TerminalEmulator;"));
+        assert!(many("Exec=firefox %u\nActions=new-window;new-private-window;"));
+        assert!(many("Exec=nautilus --new-window %U"));
+        assert!(!many("Exec=spotify --uri=%u\nCategories=Audio;Music;"));
+        assert!(!many("Exec=Telegram -- %U\nActions=quit;\nSingleMainWindow=true"));
+        assert!(!many("Exec=x\nActions=new-window;\nSingleMainWindow=true"));
     }
 
     #[test]

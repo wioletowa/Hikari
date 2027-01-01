@@ -1598,15 +1598,28 @@ impl App {
         }
     }
 
-    pub(crate) fn dock_launch(&mut self, it: &Item) {
-        if it.exec.is_empty() {
-            return;
-        }
+    /// команда запуска программы из дока
+    fn dock_argv(it: &Item) -> Vec<String> {
         let mut argv = icons::exec_argv(&it.exec);
         if it.terminal {
             argv.insert(0, "kitty".into());
         }
-        App::spawn(&argv);
+        argv
+    }
+
+    /// Щелчок по значку без окон: программа может быть свёрнута в трей или открыта на другом столе
+    pub(crate) fn dock_open(&mut self, it: &Item) {
+        let argv = Self::dock_argv(it);
+        if !self.reopen(&it.id, move || App::spawn(&argv)) {
+            self.dock_launch(it);
+        }
+    }
+
+    pub(crate) fn dock_launch(&mut self, it: &Item) {
+        if it.exec.is_empty() {
+            return;
+        }
+        App::spawn(&Self::dock_argv(it));
         self.st.dock_bounce.retain(|b| b.0 != it.id);
         if self.st.set.dock_bounce && self.st.animations() {
             self.st
@@ -1633,7 +1646,7 @@ impl App {
             0x111 => self.dock_menu(&it, sid, zone),
             _ => {
                 if it.wins.is_empty() {
-                    self.dock_launch(&it);
+                    self.dock_open(&it);
                     return;
                 }
                 let mut ws = it.wins.clone();

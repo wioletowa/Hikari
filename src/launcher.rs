@@ -1511,7 +1511,14 @@ impl App {
             Action::Spawn(s) => {
                 let mut s = s.clone();
                 s.terminal |= in_terminal;
-                if exec::spawn(&s, &l.terminal).is_err() {
+                let term = l.terminal.clone();
+                // уже работает — показать её, а не вторую копию
+                let app = id.strip_prefix("app:").filter(|_| !in_terminal).map(|a| a.trim_end_matches(".desktop"));
+                let shown = app.is_some_and(|a| {
+                    let (s, term) = (s.clone(), term.clone());
+                    self.reopen(a, move || { let _ = exec::spawn(&s, &term); })
+                });
+                if !shown && exec::spawn(&s, &term).is_err() {
                     return;
                 }
             }
@@ -1531,7 +1538,7 @@ impl App {
             }
             Action::None => return,
         }
-        if let Some(e) = l.engine.as_mut() { e.record(&id); }
+        if let Some(e) = self.st.launch.engine.as_mut() { e.record(&id); }
         self.launcher_leave(0);
     }
 

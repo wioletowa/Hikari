@@ -328,6 +328,7 @@ pub fn notif_action(id: u32, key: &str) {
 }
 
 // ── трей ────────────────────────────────────────────────────────────────────
+#[derive(Default)]
 pub struct TrayItem {
     pub service: String,
     pub bus: String,
@@ -757,6 +758,17 @@ pub fn tray_call(bus: &str, path: &str, method: &'static str, x: i32, y: i32) {
                 "Scroll" => p.call_method("Scroll", &(x, "vertical")),
                 m => p.call_method(m, &(x, y)),
             };
+        }
+    });
+}
+
+/// открыть программу её значком; значок этого не умеет (Steam) или пропал — run
+pub fn tray_open(bus: String, path: String, run: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let opened = CONN.get().and_then(|c| Proxy::new(c, bus, path, "org.kde.StatusNotifierItem").ok())
+            .is_some_and(|p| p.call_method("Activate", &(0i32, 0i32)).is_ok());
+        if !opened {
+            run();
         }
     });
 }
