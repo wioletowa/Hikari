@@ -739,6 +739,11 @@ fn focused_ws() -> Option<(u32, String)> {
     shared(|s| s.ws.values().find(|w| w.3).map(|w| (w.0, w.1.clone())))
 }
 
+/// строковый id окна у umbriel
+pub fn raw_id(id: u64) -> Option<String> {
+    shared(|s| s.wins.get(&id).map(|w| w.0.clone()))
+}
+
 /// окно для снимка: строковый id и что о нём нужно знать
 pub fn shot_target(id: Option<u64>) -> Option<(String, crate::winshot::Win)> {
     let all = query("windows")?;

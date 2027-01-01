@@ -317,6 +317,7 @@ impl App {
             Msg::CutDl(g, r) => self.cut_dl(g, r),
             Msg::OcrDl(g, r) => self.ocr_dl(g, r),
             Msg::Weather(w) => self.weather_got(w),
+            Msg::TaskShot(s) => self.task_view_shot(s),
             Msg::LaunchWake => self.launcher_woke(),
             Msg::AppImage(m) => self.appimage_made(m),
             Msg::TextCopied(action, ok) => self.text_copied(action, ok),

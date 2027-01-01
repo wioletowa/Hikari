@@ -95,6 +95,8 @@ pub enum SKind {
     Folder,
     /// подсказка у индикатора приватности (privacy.rs)
     Tip,
+    /// карточки окон над панелью задач (taskview.rs)
+    TaskView,
     /// рабочий стол: значки файлов на слое обоев (desk.rs)
     Desk,
     /// окно «свойства» файла со стола (xdg-shell, как настройки)
@@ -222,6 +224,9 @@ pub struct LockSurf {
 }
 
 pub enum Msg {
+    /// снимок окна для карточки над панелью задач; None — все сняты
+    #[cfg_attr(not(feature = "umbriel"), allow(dead_code))]
+    TaskShot(Option<(u64, crate::gfx::Img)>),
     ConfigPicked {
         save: bool,
         path: Result<Option<std::path::PathBuf>, String>,
@@ -535,6 +540,7 @@ pub struct State {
     pub shot_path_field: Field,
     /// подсказка индикатора приватности: что и над какой зоной
     pub tip: Option<(&'static str, R)>,
+    pub task_view: crate::taskview::View,
     pub audio: audio::AudioState,
     /// показанный плеер (media_pick_sync), все живые и выбранный в шапке всплывашки (#24)
     pub media: media::MediaState,
@@ -1039,6 +1045,7 @@ impl State {
             shelf_dir_field: Field::default(),
             shot_path_field: Field::default(),
             tip: None,
+            task_view: Default::default(),
             audio: audio::AudioState::default(),
             media: media::MediaState::default(),
             photo: Default::default(),

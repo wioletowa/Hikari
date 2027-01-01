@@ -99,7 +99,7 @@ impl App {
                 }
             }
             SKind::PeekEdge => self.peek_edge(false),
-            SKind::Bar | SKind::Popup | SKind::Menu => self.peek_bar(false),
+            SKind::Bar | SKind::Popup | SKind::Menu | SKind::TaskView => self.peek_bar(false),
             _ => {}
         }
     }
@@ -154,7 +154,7 @@ impl App {
                 }
                 match self.surf_kind(sid) {
                     Some(SKind::PeekEdge) => self.peek_edge(true),
-                    Some(SKind::Bar | SKind::Popup | SKind::Menu) => self.peek_bar(true),
+                    Some(SKind::Bar | SKind::Popup | SKind::Menu | SKind::TaskView) => self.peek_bar(true),
                     // бар и док у одного нижнего края: ловец дока лежит поверх полосы бара и
                     // поднимает оба; док под курсором держит поднятый бар
                     Some(SKind::DockEdge) if self.peek_shares_dock() => self.peek_edge(true),
@@ -170,6 +170,10 @@ impl App {
                 }
                 self.cursor_now = None;
                 self.emoji_pointer(sid, x, y);
+                // влетел прямо на программу панели задач и замер: движения уже не будет
+                if self.zone_at(sid, x, y).is_some_and(|z| matches!(z.act, Act::TaskApp(_))) {
+                    self.task_view_watch();
+                }
                 let c = self
                     .zone_at(sid, x, y)
                     .map(|z| z.cur)
@@ -838,6 +842,7 @@ impl App {
     pub(crate) fn on_hover(&mut self, a: &Act) {
         match a {
             Act::PowerDo(i) => self.st.power_cur = *i,
+            Act::TaskApp(_) => self.task_view_watch(),
             Act::LaunchRow(id) => { if let Some(i) = self.st.launch.rows.iter().position(|r| r.item.id == *id) { self.launcher_hover(i); } }
             Act::EmojiCell(i) => self.emoji_hover(*i),
             Act::EmojiRecent(k) => self.emoji_recent_hover(*k),

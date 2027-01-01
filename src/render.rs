@@ -377,6 +377,7 @@ impl App {
                 SKind::Modal
                 | SKind::Popup
                 | SKind::Menu
+                | SKind::TaskView
                 | SKind::Dim
                 | SKind::Catcher
                 | SKind::Osd
@@ -387,7 +388,7 @@ impl App {
                         SKind::Bar => 200.0,
                         SKind::Dock => 200.0,
                         SKind::Widget(_) => 320.0,
-                        SKind::Menu => 140.0,
+                        SKind::Menu | SKind::TaskView => 140.0,
                         SKind::Popup | SKind::Osd => 190.0,
                         _ => 230.0,
                     };
@@ -502,6 +503,7 @@ impl App {
                 },
                 SKind::Settings => crate::setnew::draw(&mut ui, st, w, h),
                 SKind::ConfigTest => crate::config_ui::overlay(&mut ui, st, w, h),
+                SKind::TaskView => crate::taskview::draw(&mut ui, st, w, h),
                 SKind::Tip => crate::privacy::draw_tip(&mut ui, st, w, h),
                 SKind::Desk => crate::desk::draw(&mut ui, st, w, h),
                 SKind::Info => crate::desk::draw_info(&mut ui, st, w, h),
@@ -581,6 +583,7 @@ impl App {
                     SKind::Modal
                         | SKind::Popup
                         | SKind::Menu
+                        | SKind::TaskView
                         | SKind::Osd
                         | SKind::Widget(_)
                         | SKind::Dock

@@ -107,6 +107,7 @@ impl App {
                     | Act::Ws(_)
                     | Act::Task(_)
                     | Act::TaskApp(_)
+                    | Act::TaskWin(_)
                     | Act::DockItem(_)
                     | Act::Popup("sys" | "sound" | "net" | "bt" | "media" | "cal")
                     | Act::CalMonth(_)
@@ -313,6 +314,8 @@ impl App {
             Act::BatLimit(v) => self.bat_limit_set(v),
             Act::TaskStart => self.launcher_start(&out),
             Act::TaskApp(id) => self.taskbar_click(&id, button, &out, ax),
+            Act::TaskWin(id) => self.task_win_click(id, button, &out, self.at_mid(sid, zone)),
+            Act::TaskWinClose(id) => self.st.wm.close_window(id),
             Act::Task(id) => match button {
                 RMB => {
                     let (x, y) = self.bar_menu_at(&out, (ax - 20, ay + 2), self.at_mid(sid, zone));

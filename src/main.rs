@@ -173,6 +173,7 @@ mod sysnew;
 mod timenew;
 mod sys;
 mod taskbar;
+mod taskview;
 mod tick;
 mod tmpltab;
 mod timer;

@@ -3,7 +3,7 @@
 // управления и часы в две строки. Программы — как в доке: закреплённые, за ними открытые, окна одной
 // программы под одной кнопкой. Полоска снизу — программа открыта, второй кусочек рядом другого
 // цвета — окон несколько. Щелчок: нет окон — запустить, одно — показать или свернуть, несколько —
-// список; ПКМ — меню, СКМ — новое окно. Пока она включена, дока нет.
+// карточки окон (taskview.rs; они же всплывают под курсором); ПКМ — меню, СКМ — новое окно. Пока она включена, дока нет.
 
 use crate::app::{App, State, BAR_H, Modal};
 use crate::config::Settings;
@@ -149,7 +149,7 @@ fn apps(ui: &mut Ui, st: &State, out: &str, area: R) {
         if r.right() > area.right() {
             break;
         }
-        let (focus, hot) = (it.focused(), ui.hover(r));
+        let (focus, hot) = (it.focused(), ui.hover(r) || st.task_view.on(out, &it.id));
         let urgent = !focus && it.wins.iter().any(|w| w.urgent);
         if focus || hot {
             ui.cv.fill(r, if focus { t.surface_hi.alpha(1.0) } else { t.surface.alpha(1.0) });
@@ -177,15 +177,20 @@ impl App {
         let Some(it) = items(&self.st, out).into_iter().find(|i| i.id == id) else {
             return;
         };
-        let rows = match (button, it.wins.as_slice()) {
-            (crate::click::RMB, _) => self.app_rows(&it),
-            (crate::click::MMB, _) | (_, []) => return self.dock_launch(&it),
-            (_, [w]) => {
-                let id = w.id;
-                return self.st.wm.toggle_minimize(id);
+        match (button, it.wins.as_slice()) {
+            (crate::click::RMB, _) => {}
+            (crate::click::MMB, _) | (_, []) => {
+                self.task_view_mute(id);
+                return self.dock_launch(&it);
             }
-            _ => self.win_rows(&it),
-        };
+            (_, [w]) => {
+                self.task_view_mute(id);
+                return self.st.wm.toggle_minimize(w.id);
+            }
+            _ => return self.task_view_show(out, id, ax),
+        }
+        self.task_view_close();
+        let rows = self.app_rows(&it);
         self.close_popup();
         let mut m = MenuState::new(out, 0, 0, &it.name, rows);
         let (mw, _) = crate::menu::size(&m, &mut self.res.fonts);
