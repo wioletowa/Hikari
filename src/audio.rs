@@ -164,7 +164,7 @@ pub fn apply_routes(set: &crate::config::Settings, old: &AudioState, new: &Audio
     }
 }
 
-fn pactl_json(args: &[&str]) -> Value {
+pub(crate) fn pactl_json(args: &[&str]) -> Value {
     // числа в JSON pactl пишет по локали (в ru_RU — «0,000000»): JSON ломается. Числа — по C,
     // названия устройств остаются на языке системы (LC_ALL перекрыл бы LC_NUMERIC — переносим в LANG)
     let mut c = Command::new("pactl");

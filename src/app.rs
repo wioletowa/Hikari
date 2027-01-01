@@ -121,6 +121,8 @@ pub enum SKind {
     Annotate,
     /// Одноцветные полосы строго снаружи записываемой области, без ввода.
     RecordFrame(crate::record_frame::Paint),
+    /// точка записи поверх экрана (record_dot.rs)
+    RecordDot,
 }
 
 pub struct Surf {

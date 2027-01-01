@@ -57,8 +57,11 @@ pub enum CtlAct {
     Warm(i32),
     Snap,
     Rec,
-    /// запись с такой частотой кадров
+    /// частота кадров и формат записи
     RecFps(u8),
+    RecFormat(crate::record_opts::Format),
+    /// выделить зону и писать
+    RecStart,
     NextProfile,
     Close,
 }
@@ -1691,8 +1694,12 @@ impl App {
             CtlAct::RecFps(fps) => {
                 self.st.set.record_settings.fps = fps;
                 self.settings_changed();
-                return self.record_pick();
             }
+            CtlAct::RecFormat(f) => {
+                self.st.set.record_settings.format = f;
+                self.settings_changed();
+            }
+            CtlAct::RecStart => return self.record_pick(),
             CtlAct::NextProfile => {
                 let next = self.st.profiles.as_ref().and_then(|p| {
                     let ids = p.ids();
@@ -2378,6 +2385,7 @@ pub(crate) mod tests {
             ssid: ssid.into(), active, known, secure, signal, ..Default::default()
         };
         st.net.nets = vec![net("Соседи", false, false, true, 81), net("Дом 5G", true, true, true, 74), net("Кафе", false, false, false, 40)];
+        use crate::record_opts::Format;
         for (what, name) in [(What::Dnd, "dnd"), (What::Night, "night"), (What::Theme, "theme"), (What::Rec, "rec"), (What::Wifi, "wifi")] {
             st.set.dnd_until = 0;
             q::opened(&mut st, what);
@@ -2394,7 +2402,11 @@ pub(crate) mod tests {
                     What::Dnd => assert!(has(Act::Ctl(CtlAct::DndFor(15))) && has(Act::Ctl(CtlAct::Tab("notif")))),
                     What::Night => assert!(has(Act::Ctl(CtlAct::Warm(3000))) && has(Act::CtlTile("night".into()))),
                     What::Theme => assert!(has(Act::SCycle("theme_light")) && has(Act::SPreset(2)) && has(Act::SWall("accent"))),
-                    What::Rec => assert!(has(Act::Ctl(CtlAct::RecFps(30))) && has(Act::Ctl(CtlAct::RecFps(60)))),
+                    What::Rec => {
+                        assert!(has(Act::Ctl(CtlAct::RecFps(30))) && has(Act::Ctl(CtlAct::RecFps(60))));
+                        assert!([Format::Webm, Format::Mp4, Format::Mkv].into_iter().all(|f| has(Act::Ctl(CtlAct::RecFormat(f)))));
+                        assert!(has(Act::RecordSound(true)) && has(Act::Ctl(CtlAct::RecStart)));
+                    }
                     // к подключённой второй раз не подключаются
                     _ => assert!(has(Act::WifiNet("Соседи".into())) && !has(Act::WifiNet("Дом 5G".into())) && has(Act::NetEditor)),
                 }

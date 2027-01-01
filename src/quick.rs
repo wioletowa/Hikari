@@ -292,7 +292,7 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         What::Coffee | What::Dnd | What::Night => SWITCH + GAP + HEAD + TIME,
         What::Theme => TIME + GAP + HEAD + TIME,
         What::Battery => battery_h(st),
-        What::Rec => TIME,
+        What::Rec => 2 * (TIME + GAP) + SWITCH,
         What::Calc => crate::calc::TALL,
         What::Wifi => {
             let pass = if st.wifi_target.is_empty() { 0 } else { PASS + GAP };
@@ -314,7 +314,8 @@ fn foot(w: What) -> Option<(&'static str, Act)> {
         What::Night => tab("время и место", "place"),
         What::Theme => tab("тема и цвет", "color"),
         What::Wifi => Some(("все подключения", Act::NetEditor)),
-        What::Light | What::Coffee | What::Battery | What::Rec | What::Calc => None,
+        What::Rec => Some(("начать запись", Act::Ctl(CtlAct::RecStart))),
+        What::Light | What::Coffee | What::Battery | What::Calc => None,
     }
 }
 
@@ -376,9 +377,14 @@ pub(crate) fn body(ui: &mut Ui, st: &State, what: What, r: R) {
             What::Theme => theme_body(ui, st, r),
             What::Battery => battery_body(ui, st, r),
             What::Rec => {
-                // выбор сразу ведёт к выделению зоны
+                let p = &st.set.record_settings;
                 let list = [30, 60].map(|n| (format!("{n} FPS"), Act::Ctl(CtlAct::RecFps(n))));
-                choice(ui, st, r, r.y, "fps", &list, Some(usize::from(st.set.record_settings.rate() == 60)));
+                choice(ui, st, r, r.y, "fps", &list, Some(usize::from(p.rate() == 60)));
+                use crate::record_opts::Format::{Mkv, Mp4, Webm};
+                let all = [(Webm, "WebM"), (Mp4, "MP4"), (Mkv, "MKV")];
+                let list = all.map(|(f, name)| (name.to_string(), Act::Ctl(CtlAct::RecFormat(f))));
+                choice(ui, st, r, r.y + TIME + GAP, "format", &list, all.iter().position(|x| x.0 == p.format));
+                switch_row(ui, R::new(r.x, r.y + 2 * (TIME + GAP), r.w, SWITCH), "микрофон", p.sound_mic, Act::RecordSound(true));
             }
             What::Wifi => wifi_body(ui, st, r),
             What::Calc => crate::calc::draw(ui, st, r),

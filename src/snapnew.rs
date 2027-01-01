@@ -227,5 +227,5 @@ fn record(ui: &mut Ui, st: &State, b: R) {
         rows.push(row("по умолчанию", press("record_dir_reset")));
     }
     let y = card(ui, st, b.x, y, b.w, rows);
-    note(ui, b, y, "Применяется со следующей записи · без звука");
+    note(ui, b, y, "Применяется со следующей записи");
 }

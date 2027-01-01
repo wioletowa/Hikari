@@ -129,6 +129,9 @@ impl App {
         {
             self.resize_popup();
         }
+        if self.st.record.is_some() || self.surfs.values().any(|s| s.kind == SKind::RecordDot) {
+            self.record_dot_sync();
+        }
         self.viz_due();
         self.expire_holds();
         let frame_waiting = self.record_frame_waiting();
@@ -581,6 +584,7 @@ impl App {
                 }
                 SKind::Snap => crate::snap::draw(&mut ui, st, &s.output, w, h),
                 SKind::RecordFrame(paint) => ui.cv.clear(paint.color(st)),
+                SKind::RecordDot => s.input = Some(crate::record_dot::draw(&mut ui, st, &s.anchor_side, w, h)),
             }
             // готовый кадр панели — для анимации закрытия (без проявления: оно наложится заново)
             let stable_record_bar = st.record.is_some() && s.kind == SKind::Bar;

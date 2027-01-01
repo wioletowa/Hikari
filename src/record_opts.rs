@@ -111,6 +111,9 @@ pub struct Prefs {
     pub directory: String,
     /// выбранная в последний раз частота кадров
     pub fps: u8,
+    /// что было включено в прошлой записи
+    pub sound_system: bool,
+    pub sound_mic: bool,
 }
 
 impl Default for Prefs {
@@ -123,6 +126,8 @@ impl Default for Prefs {
             size: Size::Original,
             directory: String::new(),
             fps: 30,
+            sound_system: true,
+            sound_mic: true,
         }
     }
 }

@@ -63,6 +63,13 @@ pub(super) fn check_tools(cap: &Capture) -> Result<(), Error> {
     available.then_some(()).ok_or(Error::Format(f))
 }
 
+/// есть чем писать звук
+pub(super) fn can_sound(cap: &Capture) -> bool {
+    plugins(crate::record_sound::PLUGINS)
+        && (cap.prefs.format != Format::Mp4 || plugins(&["matroskamux"]))
+        && crate::record_sound::server()
+}
+
 pub(super) struct Pipeline {
     gst: Child,
     ffmpeg: Option<Child>,
@@ -94,6 +101,7 @@ impl Pipeline {
         cap: &Capture,
         portal: &crate::record_portal::Portal,
         draft: &File,
+        sound: bool,
     ) -> io::Result<Self> {
         let source = portal.fd.as_raw_fd();
         let dest = draft.as_raw_fd();
@@ -107,6 +115,9 @@ impl Pipeline {
             .arg(format!("path={}", portal.node))
             .args([
                 "do-timestamp=true",
+                // часы — системные: у потока niri они стоят вместе с картинкой, и звук терялся.
+                // keepalive-time сюда нельзя: без часов niri запись не завершается
+                "provide-clock=false",
                 "!",
                 &format!("video/x-raw,width={w},height={h}"),
                 "!",
@@ -137,11 +148,15 @@ impl Pipeline {
                 &format!("video/x-raw,format=BGRx,width={fw},height={fh},pixel-aspect-ratio=1/1"),
             ]);
         }
+        // В MP4 со звуком кадры едут в FFmpeg через Matroska — с метками времени, общими со звуком.
+        // У YUY2 при чётной ширине строки без выравнивания, у I420 в Matroska оно осталось бы.
+        let mixed = sound && format == Format::Mp4;
+        let pixels = if mixed { "YUY2" } else { "I420" };
         gst.args([
             "!",
             "videoconvert",
             "!",
-            &format!("video/x-raw,format=I420,width={fw},height={fh},pixel-aspect-ratio=1/1"),
+            &format!("video/x-raw,format={pixels},width={fw},height={fh},pixel-aspect-ratio=1/1"),
             "!",
             "videorate",
             "skip-to-first=true",
@@ -155,8 +170,14 @@ impl Pipeline {
         if format == Format::Mp4 {
             // Y4M передаёт точную геометрию/FPS и упаковывает строки без выравнивания
             // GstVideoInfo; простой rawvideo неверен, например, на ширине 962.
-            gst.args(["y4menc", "!", "fdsink", "fd=1", "sync=false"])
-                .stdout(Stdio::piped());
+            if mixed {
+                gst.args(["queue", "max-size-buffers=8", "max-size-bytes=0", "max-size-time=0", "!"])
+                    .args(["matroskamux", "name=mux", "streamable=true", "!", "fdsink", "fd=1", "sync=false"])
+                    .args(crate::record_sound::branch("mux"));
+            } else {
+                gst.args(["y4menc", "!", "fdsink", "fd=1", "sync=false"]);
+            }
+            gst.stdout(Stdio::piped());
             inherited(&mut gst, [Some(source), None]);
             let mut pipeline = Self {
                 gst: gst.spawn()?,
@@ -175,12 +196,19 @@ impl Pipeline {
                     "-nostdin",
                     "-y",
                     "-f",
-                    "yuv4mpegpipe",
+                    if mixed { "matroska" } else { "yuv4mpegpipe" },
                     "-i",
                     "pipe:0",
                     "-map",
                     "0:v:0",
-                    "-an",
+                    "-map",
+                    "0:a?",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-r",
+                    &cap.fps.to_string(),
                     "-c:v",
                     "libx264",
                     "-threads",
@@ -236,22 +264,33 @@ impl Pipeline {
         .arg(format!("target-bitrate={bitrate}"))
         .args([
             "!",
+            "queue",
+            "!",
             if format == Format::Mkv {
                 "matroskamux"
             } else {
                 "webmmux"
             },
+            "name=mux",
             "!",
             "fdsink",
             &format!("fd={dest}"),
             "sync=false",
-        ])
-        .stdout(Stdio::null());
+        ]);
+        if sound {
+            gst.args(crate::record_sound::branch("mux"));
+        }
+        gst.stdout(Stdio::null());
         inherited(&mut gst, [Some(source), Some(dest)]);
         Ok(Self {
             gst: gst.spawn()?,
             ffmpeg: None,
         })
+    }
+
+    /// чьи потоки звука искать у сервера
+    pub fn pid(&self) -> u32 {
+        self.gst.id()
     }
 
     pub fn alive(&mut self) -> bool {
@@ -462,12 +501,21 @@ pub(super) fn valid_file(file: &File, spec: Spec, cancelled: &impl Fn() -> bool)
     let Ok(j) = serde_json::from_slice::<serde_json::Value>(&probe.stdout) else {
         return Ok(false);
     };
-    let Some(stream) = j["streams"]
-        .as_array()
-        .and_then(|items| if let [s] = &items[..] { Some(s) } else { None })
-    else {
+    // одна картинка и не больше одной дорожки звука
+    let Some((stream, sound)) = j["streams"].as_array().and_then(|items| {
+        let (video, rest): (Vec<_>, Vec<_>) = items.iter().partition(|s| s["codec_type"] == "video");
+        match (&video[..], &rest[..]) {
+            ([v], []) => Some((*v, None)),
+            ([v], [a]) => Some((*v, Some(*a))),
+            _ => None,
+        }
+    }) else {
         return Ok(false);
     };
+    let codec = if spec.format == Format::Mp4 { "aac" } else { "opus" };
+    if sound.is_some_and(|a| a["codec_type"] != "audio" || a["codec_name"] != codec) {
+        return Ok(false);
+    }
     let names = j["format"]["format_name"].as_str().unwrap_or_default();
     let expected = match spec.format {
         Format::Webm | Format::Mkv => ("vp8", "matroska"),
@@ -475,7 +523,6 @@ pub(super) fn valid_file(file: &File, spec: Spec, cancelled: &impl Fn() -> bool)
     };
     Ok(names.split(',').any(|n| n == expected.1)
         && stream["codec_name"] == expected.0
-        && stream["codec_type"] == "video"
         && stream["width"] == spec.width
         && stream["height"] == spec.height
         && stream["r_frame_rate"] == format!("{}/1", spec.fps)
@@ -508,10 +555,11 @@ pub(super) fn remux(
         &fd_path(src),
         "-map",
         "0:v:0",
-        "-an",
+        "-map",
+        "0:a?",
         "-sn",
         "-dn",
-        "-c:v",
+        "-c",
         "copy",
     ]);
     if fmt == Format::Mp4 {
@@ -546,7 +594,8 @@ pub(super) fn decodes(file: &File, cancelled: &impl Fn() -> bool) -> Result<(), 
         &fd_path(file),
         "-map",
         "0:v:0",
-        "-an",
+        "-map",
+        "0:a?",
         "-sn",
         "-dn",
         "-f",

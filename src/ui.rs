@@ -27,6 +27,8 @@ pub enum Act {
     SnapSlotPlace(&'static str),
     SnapSlotReset,
     RecordStop,
+    /// звук в идущей записи: true — микрофон, false — система
+    RecordSound(bool),
     // бар
     Launcher,
     /// всплывашка батареи: предел заряда, %

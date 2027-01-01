@@ -529,6 +529,7 @@ impl App {
             ),
             Act::WifiNet(ssid) => self.wifi_connect(&ssid),
             Act::RecordStop if button == LMB => self.record_stop(false),
+            Act::RecordSound(mic) if button == LMB => self.record_sound(mic),
             Act::WifiRescan => {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {

@@ -1,8 +1,9 @@
-// Запись области: niri или umbriel + ScreenCast portal → PipeWire → GStreamer, только видео.
+// Запись области: niri или umbriel + ScreenCast portal → PipeWire → GStreamer; звук — record_sound.rs.
 // Ни временный файл, ни уведомление не появляются до явного выбора и проверки монитора.
 use crate::app::{App, Msg, SKind, State};
 use crate::gfx::{R};
 use crate::record_opts::{Format, Frame, Prefs};
+use crate::record_sound::Sound;
 use crate::ui::{Act, Cur, Ui};
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -139,11 +140,43 @@ pub struct Session {
     cap: Capture,
     flag: Arc<AtomicU8>,
     phase: Phase,
+    pub(crate) sound: Arc<Sound>,
+    /// раскрытие точки поверх экрана
+    pub(crate) motion: crate::motion::Motion,
+    pub(crate) dot_open: std::cell::Cell<bool>,
+}
+
+impl Session {
+    fn new(cap: Capture, phase: Phase) -> Self {
+        let sound = Sound::new(cap.prefs.sound_system, cap.prefs.sound_mic);
+        Self { cap, flag: Arc::new(AtomicU8::new(0)), phase, sound, motion: Default::default(), dot_open: Default::default() }
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        matches!(self.phase, Phase::Running { .. })
+    }
+
+    /// монитор записи, его размер и записываемая зона
+    pub(crate) fn place(&self) -> (&str, (i32, i32), R) {
+        (&self.cap.output.name, self.cap.output.logical, self.cap.selection)
+    }
+
+    /// идущая запись для снимков
+    #[cfg(test)]
+    pub(crate) fn sample(seconds: u64) -> Self {
+        let cap = Capture::new(tests::output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
+        let s = Self::new(cap, Phase::Running { since: Instant::now(), seconds });
+        s.sound.devices("out", "mic");
+        s.sound.ready();
+        s
+    }
 }
 
 pub enum Update {
     Running(Instant),
     Remembered(String),
+    /// звука в этой записи не будет
+    Silent,
     Done(Result<PathBuf, Error>),
 }
 
@@ -360,11 +393,9 @@ impl App {
             sn.busy = true;
         }
         let (size, area) = (cap.output.logical, cap.selection);
-        self.st.record = Some(Session {
-            cap,
-            flag: Arc::new(AtomicU8::new(0)),
-            phase: Phase::Framing { since: Instant::now() },
-        });
+        let session = Session::new(cap, Phase::Framing { since: Instant::now() });
+        session.sound.devices(&self.st.audio.sink, &self.st.audio.source);
+        self.st.record = Some(session);
         self.flow_refresh();
         self.record_frame_open(&out, size, area);
     }
@@ -416,9 +447,12 @@ impl App {
         let cap = s.cap.clone();
         let flag = Arc::downgrade(&s.flag);
         let tx = self.tx.clone();
+        let sound = s.sound.clone();
         std::thread::spawn(move || {
             let stop = Stop(flag.clone());
-            let result = run(&cap, &stop, |token| {
+            let result = run(&cap, &stop, &sound, || {
+                let _ = tx.send(Msg::Record(flag.clone(), Update::Silent));
+            }, |token| {
                 let _ = tx.send(Msg::Record(flag.clone(), Update::Remembered(token)));
             }, || {
                 let _ = tx.send(Msg::Record(flag.clone(), Update::Running(Instant::now())));
@@ -473,12 +507,15 @@ impl App {
 
     fn dirty_record_controls(&mut self) {
         let island = self.st.popup_is("island");
-        self.dirty_where(|kind| *kind == SKind::Bar || (island && *kind == SKind::Popup));
+        self.dirty_where(|kind| matches!(kind, SKind::Bar | SKind::RecordDot) || (island && *kind == SKind::Popup));
     }
 
     pub fn record_tick(&mut self, now: Instant) {
         if self.st.record.as_mut().is_some_and(|s| s.phase.advance(now)) {
             self.dirty_record_controls();
+        }
+        if let Some(s) = &self.st.record {
+            s.sound.devices(&self.st.audio.sink, &self.st.audio.source);
         }
         self.record_sync();
     }
@@ -525,6 +562,10 @@ impl App {
                 s.phase = Phase::Running { since, seconds: since.elapsed().as_secs() };
             }
             Update::Running(_) => return,
+            Update::Silent => {
+                self.toast_note("запись без звука", "нужны PipeWire и плагины GStreamer");
+                return;
+            }
             Update::Done(r) => {
                 self.st.record = None;
                 self.record_frame_close();
@@ -598,20 +639,23 @@ pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
 }
 
 /// красный записи: один при любой палитре
-const RED: crate::gfx::C = crate::gfx::C(0xffe01d28);
+pub(crate) const RED: crate::gfx::C = crate::gfx::C(0xffe01d28);
 /// белый кружок в таблетке и поля
 const DOT: i32 = 12;
 const PAD: i32 = 9;
 
 pub fn bar_button_width(ui: &mut Ui, label: &str) -> i32 {
-    // цифры все по самой широкой: соседние модули не дрожат каждую секунду
+    PAD + DOT + 7 + time_width(ui, label) + PAD + 4
+}
+
+/// цифры все по самой широкой: соседи не дрожат каждую секунду
+pub(crate) fn time_width(ui: &mut Ui, label: &str) -> i32 {
     let wide = (0..10).map(|d| ui.w(crate::font::PX, &d.to_string())).max().unwrap_or(0);
-    let text: i32 = if label.starts_with(|c: char| c.is_ascii_digit()) {
+    if label.starts_with(|c: char| c.is_ascii_digit()) {
         label.chars().map(|c| if c.is_ascii_digit() { wide } else { ui.w(crate::font::PX, &c.to_string()) }).sum()
     } else {
         ui.w(crate::font::PX, label)
-    };
-    PAD + DOT + 7 + text + PAD + 4
+    }
 }
 
 /// таблетка записи: красная, в ней белый кружок и время; щелчок останавливает
@@ -663,6 +707,8 @@ fn video_dir(prefs: &Prefs) -> Result<PathBuf, Error> {
 fn run(
     cap: &Capture,
     stop: &Stop,
+    sound: &Arc<Sound>,
+    silent: impl FnOnce(),
     // Обновление токена сохраняется только в главном потоке, где читаются настройки.
     remember: impl FnOnce(String),
     active: impl FnOnce(),
@@ -671,6 +717,10 @@ fn run(
         return Err(Error::Cancelled);
     }
     crate::record_encode::check_tools(cap)?;
+    let loud = crate::record_encode::can_sound(cap);
+    if !loud && (sound.on(false) || sound.on(true)) {
+        silent();
+    }
     let dir = video_dir(&cap.prefs)?;
     let mut portal = futures_lite::future::block_on(crate::record_portal::Portal::open(cap, stop))?;
     if let Some(token) = portal.restore_token.take().filter(|_| !stop.requested()) {
@@ -692,13 +742,14 @@ fn run(
                 fps: cap.fps,
             },
         )?;
-        let mut child = match crate::record_encode::Pipeline::spawn(cap, &portal, &draft.file) {
+        let mut child = match crate::record_encode::Pipeline::spawn(cap, &portal, &draft.file, loud) {
             Ok(child) => child,
             Err(_) => {
                 draft.discard_empty();
                 return Err(Error::Encoder);
             }
         };
+        let _follow = loud.then(|| sound.follow(child.pid()));
         let result = (|| {
             let mut active = Some(active);
             let until = Instant::now() + Duration::from_secs(12);
@@ -744,7 +795,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn output() -> Output {
+    pub(super) fn output() -> Output {
         Output {
             name: "test".into(),
             description: ("test".into(), "screen".into()),
@@ -813,7 +864,7 @@ mod tests {
         const H: i32 = crate::app::BAR_H + crate::bar::SHADE;
         let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
         let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
-        st.record = Some(Session { cap, flag: Arc::new(AtomicU8::new(0)), phase: Phase::Starting });
+        st.record = Some(Session::new(cap, Phase::Starting));
         assert!(st.record_bar_has_stop());
         let mut fonts = crate::font::Fonts::new();
         let mut icons = crate::icons::Icons::new("");
@@ -909,7 +960,7 @@ mod tests {
             let (calm, none) = modules(&st);
             assert!(!calm.is_empty() && none.is_none());
             let phase = Phase::Running { since: Instant::now(), seconds: 65 };
-            st.record = Some(Session { cap: cap.clone(), flag: Arc::new(AtomicU8::new(0)), phase });
+            st.record = Some(Session::new(cap.clone(), phase));
             let (busy, stop) = modules(&st);
             assert_eq!(calm, busy, "{pos}: модули сдвинулись");
             let first = calm.iter().map(|z| z.0).min().unwrap();
