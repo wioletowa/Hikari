@@ -120,6 +120,54 @@ mod tests {
         }
     }
 
+    /// Раскладку переключили — соседи стоят, код по центру своего места: бар, островок, панель задач, кнопка панели
+    #[test]
+    fn layout_code_keeps_its_place_in_every_bar() {
+        use super::*;
+        use crate::{font::Fonts, gfx::Canvas, wm::Wm};
+        let (mut f, mut ic) = (Fonts::new(), crate::icons::Icons::new("hicolor"));
+        for kind in ["strip", "split", "side", "island", "taskbar"] {
+            for light in [false, true] {
+                let mut set = Settings::default();
+                (set.bar_split, set.bar_float) = (kind == "split", kind == "split");
+                (set.bar_island, set.bar_taskbar) = (kind == "island", kind == "taskbar");
+                if kind == "side" {
+                    set.bar_pos = "left".into();
+                }
+                set.shade_show = ["kb", "vol"].map(String::from).into();
+                set.bar_left = ["cpu", "kb", "ram"].map(String::from).into();
+                set.bar_right = ["ram", "kb", "shade", "cpu"].map(String::from).into();
+                set.island_mods = ["clock", "kb", "vol"].map(String::from).into();
+                let mut st = State::new(set, Wm::default());
+                st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
+                st.wm.kb_names = ["English (US)", "Russian", "Wolof", "Italian"].map(String::from).into();
+                let deep = if kind == "taskbar" { crate::app::BAR_H } else { geo(&st.set, 900).2 };
+                let (w, h) = if kind == "side" { (deep, 900) } else { (900, deep) };
+                let (mut sheet, mut first) = (vec![], None);
+                for idx in 0..st.wm.kb_names.len() {
+                    st.wm.kb_idx = idx;
+                    let mut buf = vec![st.t.bg.0; (w * h) as usize];
+                    let mut ui = Ui {
+                        cv: Canvas::new(&mut buf, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                        ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+                    };
+                    draw(&mut ui, &st, "t", w, h);
+                    let zones: Vec<(Act, R)> = ui.zones.iter().map(|z| (z.act.clone(), z.r)).collect();
+                    assert!(zones.iter().any(|z| z.0 == Act::Kb), "{kind}");
+                    assert_eq!(*first.get_or_insert_with(|| zones.clone()), zones, "{kind}: соседи сдвинулись");
+                    sheet.extend(buf);
+                }
+                if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                    let img = image::RgbImage::from_fn(w as u32, sheet.len() as u32 / w as u32, |x, y| {
+                        let p = sheet[(y * w as u32 + x) as usize];
+                        image::Rgb([(p >> 16) as u8, (p >> 8) as u8, p as u8])
+                    });
+                    img.save(format!("{dir}/kb-{kind}-{light}.png")).unwrap();
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_shape_keeps_its_modules_inside_at_any_height() {
         use super::*;
@@ -1109,6 +1157,12 @@ fn gpu_readout(cfg: &Settings, s: &crate::sys::Sys, mut width: impl FnMut(&str) 
     GpuReadout { cells, separator, width, asleep: s.gpu_sleep }
 }
 
+/// место под код раскладки: по самому широкому из всех, переключение соседей не двигает
+pub(crate) fn kb_width(ui: &mut Ui, st: &State, face: crate::font::Face, now: &str) -> i32 {
+    let wide = st.wm.kb_codes().map(|c| ui.f.width(face, &c)).max().unwrap_or(0);
+    wide.max(ui.f.width(face, now))
+}
+
 /// модуль бара: рисует (или только меряет) с левого края x, возвращает ширину
 pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) -> i32 {
     let t = ui.t;
@@ -1304,12 +1358,12 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             let s = st.wm.kb_short();
             let s = if s.is_empty() { "??".to_string() } else { s };
             // без рамки, как шестерёнка: рамка — только при наведении и свисает за буквы
-            let w = ui.w(PX, &s);
+            let w = kb_width(ui, st, PX, &s);
             if !measure {
                 let r = R::new(x - 6, 0, w + 12, H - 1);
                 let c = if ui.hover(r) { t.text_hi } else { t.text };
                 // код раскладки — как есть
-                ui.cv.text_in(ui.f, PX, R::new(x, 0, w + 2, H - 1), &s, c);
+                ui.cv.text_center(ui.f, PX, R::new(x, 0, w, H - 1), &s, c);
                 ui.zone(r, Act::Kb, Cur::Pointer);
             }
             w

@@ -743,7 +743,7 @@ fn live_w(ui: &mut Ui, st: &State, l: &Live) -> i32 {
                 .get(st.wm.kb_idx)
                 .cloned()
                 .unwrap_or_default();
-            ui.w(PX, &st.wm.kb_short()) + 12 + 10 + ui.w(PX, &name).min(260)
+            crate::bar::kb_width(ui, st, PX, &st.wm.kb_short()) + 12 + 10 + ui.w(PX, &name).min(260)
         }
         Live::Track(title, artist) => {
             16 + 10
@@ -829,7 +829,7 @@ fn live_draw(ui: &mut Ui, st: &State, l: &Live, r: R) {
                 return;
             }
             let short = st.wm.kb_short();
-            let bw = ui.w(PX, &short) + 12;
+            let bw = crate::bar::kb_width(ui, st, PX, &short) + 12;
             let b = R::new(x, cy - 10, bw, 20);
             blob(ui, b, 10, t.red);
             ui.text_center(PX, b, &short, t.on_accent);

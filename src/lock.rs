@@ -495,7 +495,7 @@ fn corner(ui: &mut Ui, st: &State, w: i32) {
     }
     if st.wm.kb_names.len() > 1 {
         let s = st.wm.kb_short();
-        let sw = ui.w(px(15), &s);
+        let sw = crate::bar::kb_width(ui, st, px(15), &s);
         let r = R::new(x - sw - 16, 13, sw + 16, 26);
         if ui.hover(r) {
             plate(ui, r, 8);

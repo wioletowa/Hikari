@@ -70,6 +70,8 @@ struct Bit {
     icon: &'static str,
     label: String,
     ink: C,
+    /// все подписи, что бывают на этом месте: оно держится по самой широкой
+    room: Vec<String>,
     /// батарея рисуется своим значком с уровнем
     fill: Option<crate::sys::Bat>,
 }
@@ -78,7 +80,7 @@ struct Bit {
 fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
     let s = &st.set;
     let idle = !s.shade_active;
-    let bit = |icon, label: String, on: bool| Bit { icon, label, ink: if on { t.text_hi } else { t.text_faint }, fill: None };
+    let bit = |icon, label: String, on: bool| Bit { icon, label, ink: if on { t.text_hi } else { t.text_faint }, room: vec![], fill: None };
     let one = |key: &str| -> Option<Bit> {
         Some(match key {
             "notif" => {
@@ -99,7 +101,7 @@ fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
                 if k.is_empty() {
                     return None;
                 }
-                bit("", k, true)
+                Bit { room: st.wm.kb_codes().collect(), ..bit("", k, true) }
             }
             // микрофон интересен заглушённым
             "mic" if st.audio.mic_muted || idle => {
@@ -130,6 +132,7 @@ fn bits(t: crate::theme::Theme, st: &State) -> Vec<Bit> {
                     icon: "",
                     label: if s.shade_bat_pct { format!("{}%", b.pct) } else { String::new() },
                     ink: if low { t.alert } else { t.text_hi },
+                    room: vec![],
                     fill: Some(b),
                 }
             }
@@ -152,7 +155,8 @@ fn width(ui: &mut Ui, b: &Bit) -> i32 {
         w += BAT + if w > 0 { 2 } else { 0 };
     }
     if !b.label.is_empty() {
-        w += ui.f.width(PX, &b.label).min(120) + if w > 0 { 5 } else { 0 };
+        let text = b.room.iter().chain([&b.label]).map(|s| ui.f.width(PX, s)).max().unwrap_or(0);
+        w += text.min(120) + if w > 0 { 5 } else { 0 };
     }
     w
 }
@@ -208,8 +212,12 @@ pub fn module(ui: &mut Ui, st: &State, x: i32, h: i32, measure: bool) -> i32 {
             ix += BAT + 5;
         }
         if !b.label.is_empty() {
-            ui.cv
-                .text_in(ui.f, PX, R::new(ix, r.y, x + w - ix + 2, r.h), &b.label, b.ink);
+            let at = R::new(ix, r.y, x + w - ix, r.h);
+            if b.room.is_empty() {
+                ui.cv.text_in(ui.f, PX, R::new(at.x, at.y, at.w + 2, at.h), &b.label, b.ink);
+            } else {
+                ui.cv.text_center(ui.f, PX, at, &b.label, b.ink);
+            }
         }
         x += w + GAP;
     }

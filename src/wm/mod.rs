@@ -312,11 +312,14 @@ impl Wm {
         })
     }
     pub fn kb_short(&self) -> String {
-        let n = self
-            .kb_names
-            .get(self.kb_idx)
-            .map(|s| s.to_lowercase())
-            .unwrap_or_default();
+        Self::kb_code(self.kb_names.get(self.kb_idx).map_or("", String::as_str))
+    }
+    /// коды всех раскладок: по самому широкому из них — место под код, чтобы соседи не сдвигались
+    pub fn kb_codes(&self) -> impl Iterator<Item = String> + '_ {
+        self.kb_names.iter().map(|n| Self::kb_code(n))
+    }
+    fn kb_code(name: &str) -> String {
+        let n = name.to_lowercase();
         if n.starts_with("rus") {
             "RU".into()
         } else if n.starts_with("eng") {
