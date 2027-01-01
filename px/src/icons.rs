@@ -51,6 +51,19 @@ pub fn icon_roots() -> Vec<PathBuf> {
     v
 }
 
+/// значки вне тем: pixmaps каждой папки данных (на NixOS /usr/share нет, программы кладут их в
+/// /run/current-system/sw/share/pixmaps) и обычная /usr/share/pixmaps
+fn pixmap_dirs(data: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![];
+    for d in data.into_iter().chain(["/usr/share".into()]) {
+        let p = d.join("pixmaps");
+        if !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    v
+}
+
 pub fn parse_ini(text: &str) -> Vec<(String, HashMap<String, String>)> {
     let mut out: Vec<(String, HashMap<String, String>)> = vec![];
     for line in text.lines() {
@@ -212,12 +225,12 @@ impl Icons {
                 queue.push("hicolor".into());
             }
         }
-        ic.dirs.push(ThemeDir {
-            path: "/usr/share/pixmaps".into(),
+        ic.dirs.extend(pixmap_dirs(crate::paths::data_dirs()).into_iter().map(|path| ThemeDir {
+            path,
             size: 48,
             scalable: false,
             theme: u16::MAX,
-        });
+        }));
         ic
     }
 
@@ -1035,6 +1048,26 @@ pub fn uri_path(u: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    /// NixOS: Helium лежит только в pixmaps системного профиля
+    #[test]
+    fn pixmaps_of_every_data_dir_are_searched() {
+        let d = tempfile::tempdir().unwrap();
+        let (user, sys) = (d.path().join("user"), d.path().join("sw/share"));
+        std::fs::create_dir_all(sys.join("pixmaps")).unwrap();
+        let png = sys.join("pixmaps/helium.png");
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([9, 9, 9, 255])).save(&png).unwrap();
+        let dirs = super::pixmap_dirs(vec![user, sys, "/usr/share".into()]);
+        assert_eq!(dirs.len(), 3);
+        assert_eq!(dirs[2], std::path::Path::new("/usr/share/pixmaps"));
+        let mut icons = super::Icons::new("hicolor");
+        icons.dirs = dirs
+            .into_iter()
+            .map(|path| super::ThemeDir { path, size: 48, scalable: false, theme: u16::MAX })
+            .collect();
+        assert_eq!(icons.find("helium", 48), Some(png));
+        assert!(icons.get("helium", 48).is_some());
+    }
+
     #[test]
     fn tray_file_replaces_previous_version() {
         let mut icons = super::Icons::new("hicolor");
