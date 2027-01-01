@@ -320,6 +320,15 @@ impl App {
         }
         self.dnd.paths = vec![p.clone()];
         (self.dnd.src, self.dnd.icon, self.dnd.from_shelf) = (Some(src), icon, Some(p));
+        // Курсор мог выйти за область веера раньше, чем началось перетаскивание: тогда ни enter, ни
+        // leave не придут, и лист, нарисованный полкой, остался бы висеть рядом с тем, что под курсором
+        let wait = calloop::timer::Timer::from_duration(std::time::Duration::from_millis(120));
+        let _ = self.handle.insert_source(wait, |_, _, app: &mut App| {
+            if !app.dnd.over_fan {
+                app.shelf_carry(None, None);
+            }
+            calloop::timer::TimeoutAction::Drop
+        });
         self.press = None;
     }
 

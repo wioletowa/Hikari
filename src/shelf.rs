@@ -142,6 +142,10 @@ pub struct Slide {
     pub from: f32,
     pub secs: f32,
     pub at: Instant,
+    /// откуда летит: середина листа там, где его отпустили; None — выезжает вдоль своей карты
+    pub start: Option<(f32, f32)>,
+    /// отпустили далеко от веера: лист по дороге проявляется
+    pub fade: bool,
 }
 
 /// лист, который тянут прямо сейчас
@@ -246,6 +250,8 @@ pub struct Shelf {
     /// где он над самим веером: точка захвата от середины листа и курсор. umbriel кладёт
     /// перетаскиваемое под верхние панели — поверх карт лист рисует сама полка
     pub(crate) carry: Option<((f32, f32), (f32, f32))>,
+    /// где лист видели над веером в последний раз (его середина) и когда
+    last: Option<((f32, f32), Instant)>,
     pub(crate) slide: Option<Slide>,
     /// недокрученное колесо (тачпад)
     wheel: f64,
@@ -1194,7 +1200,7 @@ impl App {
             s.settle();
         }
         // последний принесённый лист уезжает в свою карту
-        s.slide = new.map(|path| Slide { path, from: 1.5, secs: 0.42, at: Instant::now() });
+        s.slide = new.map(|path| Slide { path, from: 1.5, secs: 0.42, at: Instant::now(), start: None, fade: false });
         if !s.inside {
             self.shelf_leave(4000);
         }
@@ -1417,7 +1423,14 @@ impl App {
 
     /// свой же лист над веером: ведём его за курсором; None — ушёл
     pub(crate) fn shelf_carry(&mut self, grip: Option<(f32, f32)>, at: Option<(f64, f64)>) {
-        self.st.shelf.carry = grip.zip(at).map(|(g, (x, y))| (g, (x as f32, y as f32)));
+        let s = &mut self.st.shelf;
+        s.carry = grip.zip(at).map(|(g, (x, y))| (g, (x as f32, y as f32)));
+        match (s.carry, &mut s.last) {
+            (Some((g, p)), last) => *last = Some(((p.0 - g.0, p.1 - g.1), Instant::now())),
+            // ушёл с веера: место то же, а время — нынешнее
+            (None, Some(last)) => last.1 = Instant::now(),
+            _ => {}
+        }
         self.dirty(&SKind::Shelf);
     }
 
@@ -1426,7 +1439,10 @@ impl App {
         self.st.shelf.carry = None;
         let Some(path) = self.st.shelf.carried.take() else { return };
         if !taken {
-            self.st.shelf.slide = Some(Slide { path, from: 1.7, secs: 0.28, at: Instant::now() });
+            // композитор сперва шлёт «ушёл с веера» и тут же «отменено»: место при этом свежее
+            let last = self.st.shelf.last.take();
+            let fade = last.is_none_or(|l| l.1.elapsed() > Duration::from_millis(150));
+            self.st.shelf.slide = Some(Slide { path, from: 1.0, secs: 0.36, at: Instant::now(), start: last.map(|l| l.0), fade });
         }
         if !self.st.shelf.inside {
             self.shelf_leave(1500);
@@ -1690,6 +1706,7 @@ impl App {
                     s.pull = None;
                     s.carried = Some(path.clone());
                     s.carry = Some((grip, (x as f32, y as f32)));
+                    s.last = Some(((x as f32 - grip.0, y as f32 - grip.1), Instant::now()));
                     // всплывашка была о выбранной — веер остаётся на той, из которой достали
                     if s.mode != Mode::Fan {
                         (s.cur, s.off) = (i, i as f32);
@@ -1714,7 +1731,7 @@ impl App {
             Way::Pull => {
                 // не дотянули: лист пружинит обратно, это не щелчок
                 if let Some(p) = self.st.shelf.pull.take() {
-                    self.st.shelf.slide = Some(Slide { path: p.path, from: p.k, secs: 0.2, at: Instant::now() });
+                    self.st.shelf.slide = Some(Slide { path: p.path, from: p.k, secs: 0.2, at: Instant::now(), start: None, fade: false });
                 }
             }
             Way::Undecided => {

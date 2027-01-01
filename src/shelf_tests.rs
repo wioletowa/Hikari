@@ -263,6 +263,18 @@ fn a_card_leaves_the_fan_outwards_and_straightens() {
     }
 }
 
+/// отпущенный лист летит ровно оттуда, где был, и приходит ровно в свою карту
+#[test]
+fn a_dropped_sheet_flies_home_from_where_it_was() {
+    for id in ["br", "tl", "l", "r"] {
+        let card = crate::cardfan::tilt(Corner::of(id), 60.0, 156.0, 0.9);
+        let a = crate::cardfan::homing(&card, (20.0, 33.0), 1.0);
+        assert!((a.cx - 20.0).abs() < 0.01 && (a.cy - 33.0).abs() < 0.01 && a.ang == 0.0 && (a.w - crate::cardfan::CW).abs() < 0.01);
+        let b = crate::cardfan::homing(&card, (20.0, 33.0), 0.0);
+        assert!((b.cx - card.cx).abs() < 0.01 && (b.cy - card.cy).abs() < 0.01 && b.ang == card.ang && (b.w - card.w).abs() < 0.01);
+    }
+}
+
 #[test]
 fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
     for id in ["br", "bl", "tr", "tl", "l", "r"] {
@@ -443,6 +455,11 @@ fn fan_looks() {
         let mut st = state("br", light, 8);
         st.shelf.carried = Some(st.shelf.items[3].clone());
         shot(&mut st, "pocket", &none);
+        for (secs, name) in [(0.0, "home-0"), (0.12, "home-1"), (0.22, "home-2")] {
+            let mut st = state("l", light, 8);
+            let path = st.shelf.items[3].clone();
+            shot(&mut st, name, &|s| s.shelf.slide = Some(Slide { path: path.clone(), from: 1.0, secs: 0.36, at: ago(secs), start: Some((300.0, 120.0)), fade: false }));
+        }
         let mut st = state("br", light, 4);
         shot(&mut st, "bin-quiet", &none);
         st.shelf.arm = Some(Instant::now());

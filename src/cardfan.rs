@@ -369,6 +369,14 @@ pub fn leaving(card: &Tilt, c: Corner, k: f32, lat: f32) -> Tilt {
     Tilt::new(x, y, CW * scale, CH * scale, RAD * scale, card.ang * (1.0 - flat))
 }
 
+/// Лист летит на своё место оттуда, где его отпустили: k — сколько ещё осталось (1 — только отпустили).
+/// Место может двигаться само (соседи сходятся, карта приподнимается) — лист приходит точно в него
+pub fn homing(card: &Tilt, from: (f32, f32), k: f32) -> Tilt {
+    let mix = |a: f32, b: f32| a + (b - a) * k;
+    let scale = mix(card.w / CW, 1.0);
+    Tilt::new(mix(card.cx, from.0), mix(card.cy, from.1), CW * scale, CH * scale, RAD * scale, card.ang * (1.0 - k))
+}
+
 /// от угла вдоль карты
 pub fn axis(card: &Tilt, c: Corner) -> (f32, f32) {
     let (s, co) = card.ang.sin_cos();
@@ -538,7 +546,16 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
             sheet(ui, &leaving(&card, c, q.k, q.lat), &face, 1.0, 0.0);
         } else if let Some(k) = slide.map(|q| q.k(st)).filter(|k| *k > 0.001) {
             ui.anim = true;
-            sheet(ui, &leaving(&card, c, k, 0.0), &face, 1.0, p.dim);
+            let q = slide.and_then(|q| q.start.map(|at| (at, q.fade)));
+            match q {
+                Some((at, fade)) => {
+                    if fade {
+                        ui.cv.opacity *= ((1.0 - k) * 3.0).clamp(0.0, 1.0);
+                    }
+                    sheet(ui, &homing(&card, at, k), &face, 1.0, p.dim);
+                }
+                None => sheet(ui, &leaving(&card, c, k, 0.0), &face, 1.0, p.dim),
+            }
         } else if !carried {
             sheet(ui, &card, &face, 1.0, p.dim);
         }
@@ -588,9 +605,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
         let i = hover.unwrap_or((off.round().max(0.0) as usize).min(n - 1));
         let name = s.items[i].file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
         let th = 45.0 + (i as f32 - off) * STEP;
+        // имя летящей карты проявляется, когда она уже почти на месте
+        let way = s.slide.as_ref().filter(|q| q.path == s.items[i]).map_or(0.0, |q| q.k(st));
+        let shown = (1.0 - way * 4.0).clamp(0.0, 1.0);
         // выехавшей карте имя уступает место
         let far = st.shelf.motion.one(ui, st, crate::motion::key(0x5e1f, 5), 252.0, if hover.is_some() { 282.0 } else { 252.0 }, QUICK);
-        tag(ui, c, th, far, (156.0 + (far - 252.0) / 1.5, 46.0), &name, 1.0);
+        tag(ui, c, th, far, (156.0 + (far - 252.0) / 1.5, 46.0), &name, shown);
     }
 
 
@@ -836,7 +856,10 @@ impl Slide {
             return 0.0;
         }
         let t = self.at.elapsed().as_secs_f32() / (self.secs * st.set.anim_speed.max(0.1) * crate::debug::slow());
-        self.from * (1.0 - t.clamp(0.0, 1.0)).powi(3)
+        let t = t.clamp(0.0, 1.0);
+        let left = (1.0 - t).powi(3);
+        // отпущенный трогается с места мягко, остальные уже в движении
+        self.from * if self.start.is_some() { left * (1.0 + 3.0 * t) } else { left }
     }
 }
 
