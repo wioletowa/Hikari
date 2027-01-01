@@ -167,13 +167,20 @@ impl P<'_> {
     fn sum(&mut self) -> Result<f64, ()> {
         let mut v = self.product()?;
         loop {
-            if self.eat('+') {
-                v += self.product()?;
+            let sign = if self.eat('+') {
+                1.0
             } else if self.eat('−') || self.eat('-') {
-                v -= self.product()?;
+                -1.0
             } else {
                 return Ok(v);
+            };
+            let from = self.i;
+            let mut r = self.product()?;
+            // 129−5% — пять процентов от 129, как на телефоне и в лаунчере
+            if percent(&self.s[from..self.i]) {
+                r *= v;
             }
+            v += sign * r;
         }
     }
 
@@ -265,6 +272,11 @@ impl P<'_> {
             .collect();
         num.parse().map_err(|_| ())
     }
+}
+
+/// слагаемое целиком — число с процентом: «5%», но не «5%×2»
+fn percent(s: &[char]) -> bool {
+    matches!(s, [num @ .., '%'] if !num.is_empty() && num.iter().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',')))
 }
 
 pub fn eval(expr: &str) -> Result<f64, ()> {
@@ -589,6 +601,30 @@ mod tests {
         assert!(eval("1÷0").is_err());
         assert!(eval("2+").is_err());
         assert!(eval("").is_err());
+    }
+
+    /// процент после плюса и минуса — от того, что слева; всё остальное — просто сотая доля
+    #[test]
+    fn percent_is_taken_from_the_left_side() {
+        let e = |s: &str| eval(s).map(fmt).unwrap();
+        for (s, want) in [
+            ("129−5%", "122.55"), ("129+5%", "135.45"), ("200+10%−10%", "198"), ("100+50+10%", "165"), ("(100+50)−10%", "135"),
+            ("2×(100−25%)", "150"), ("5%", "0.05"), ("200×5%", "10"), ("200÷5%", "4000"), ("100+10%×2", "100.2"), ("100−2×5%", "99.9"),
+        ] {
+            assert_eq!(e(s), want, "{s}");
+        }
+    }
+
+    /// тот же пример в лаунчере и здесь — один ответ
+    #[test]
+    fn agrees_with_the_launcher() {
+        for s in [
+            "129-5%", "129+5%", "200+10%-10%", "100+50+10%", "2*(100-25%)", "200*5%", "200/5%", "100+10%*2", "2+3*4", "2^3^2",
+            "(2+3)*4", "-2^2", "2^-1", "7/8", "1.5+2.25", "10-3-2", "100/10/2",
+        ] {
+            let other = hikari_launch::calc::compute(s).unwrap_or_else(|| panic!("{s}: лаунчер не посчитал"));
+            assert!((eval(s).unwrap() - other).abs() < 1e-9, "{s}: {} и {other}", eval(s).unwrap());
+        }
     }
 
     #[test]
