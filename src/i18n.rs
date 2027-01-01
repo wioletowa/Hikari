@@ -201,7 +201,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("MP4 недоступен: нужны FFmpeg с libx264 и GStreamer Y4M", "MP4 is unavailable: FFmpeg with libx264 and GStreamer Y4M are required"),
     ("нужны GStreamer с PipeWire и ffprobe", "GStreamer with PipeWire and ffprobe are required"),
     ("переключить 30 / 60 FPS", "switch between 30 and 60 FPS"),
-    ("Отмена", "Cancel"),
     ("Стоп", "Stop"),
     ("открыть папку", "Open folder"),
     ("сначала останови запись", "Stop the recording first"),

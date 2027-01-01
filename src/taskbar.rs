@@ -162,21 +162,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32) {
     ui.cv.fill(all, t.glass_panel());
     ui.zone(all, Act::BarBg, Cur::Default);
 
-    // справа налево: модули, запись экрана
-    let mut right = cells(ui, st, out, w, th) - GAP / 2;
-    let (by, ptr) = (ui.cv.oy, ui.ptr);
-    let first = ui.zones.len();
-    to_bar(ui, th);
-    if let Some(label) = st.record_bar_label() {
-        let rw = crate::record::bar_button_width(ui, &label);
-        right -= rw;
-        crate::record::stop_button(ui, R::new(right, 0, rw, BAR_H - 1), &label);
-        right -= GAP;
-    }
-    (ui.cv.oy, ui.ptr) = (by, ptr);
-    for z in &mut ui.zones[first..] {
-        (z.r.y, z.r.h) = (by, th);
-    }
+    let right = cells(ui, st, out, w, th) - GAP / 2;
 
     let mut x = 0;
     if crate::features::LAUNCHER && st.set.taskbar_start {

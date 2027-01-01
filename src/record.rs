@@ -106,9 +106,9 @@ enum Phase {
 }
 
 impl Phase {
-    fn button(self) -> Option<Cow<'static, str>> {
+    fn label(self) -> Option<Cow<'static, str>> {
         match self {
-            Self::Starting => Some(Cow::Borrowed("Отмена")),
+            Self::Starting => Some(Cow::Borrowed("отмена")),
             Self::Running { seconds, .. } => Some(Cow::Owned(format_elapsed(seconds))),
             Self::Framing { .. } | Self::Arming | Self::Finishing => None,
         }
@@ -150,10 +150,6 @@ impl Session {
     fn new(cap: Capture, phase: Phase) -> Self {
         let sound = Sound::new(cap.prefs.sound_system, cap.prefs.sound_mic);
         Self { cap, flag: Arc::new(AtomicU8::new(0)), phase, sound, motion: Default::default(), dot_open: Default::default() }
-    }
-
-    pub(crate) fn running(&self) -> bool {
-        matches!(self.phase, Phase::Running { .. })
     }
 
     /// монитор записи, его размер и записываемая зона
@@ -266,12 +262,8 @@ impl State {
         })
     }
 
-    pub fn record_bar_has_stop(&self) -> bool {
-        self.record_controls().is_some()
-    }
-
-    pub fn record_bar_label(&self) -> Option<Cow<'static, str>> {
-        self.record_controls()?.phase.button()
+    pub fn record_label(&self) -> Option<Cow<'static, str>> {
+        self.record_controls()?.phase.label()
     }
 }
 
@@ -506,8 +498,7 @@ impl App {
     }
 
     fn dirty_record_controls(&mut self) {
-        let island = self.st.popup_is("island");
-        self.dirty_where(|kind| matches!(kind, SKind::Bar | SKind::RecordDot) || (island && *kind == SKind::Popup));
+        self.dirty(&SKind::RecordDot);
     }
 
     pub fn record_tick(&mut self, now: Instant) {
@@ -640,14 +631,6 @@ pub fn menu(ui: &mut Ui, sn: &crate::snap::Snap, rec: R, fps: R) {
 
 /// красный записи: один при любой палитре
 pub(crate) const RED: crate::gfx::C = crate::gfx::C(0xffe01d28);
-/// белый кружок в таблетке и поля
-const DOT: i32 = 12;
-const PAD: i32 = 9;
-
-pub fn bar_button_width(ui: &mut Ui, label: &str) -> i32 {
-    PAD + DOT + 7 + time_width(ui, label) + PAD + 4
-}
-
 /// цифры все по самой широкой: соседи не дрожат каждую секунду
 pub(crate) fn time_width(ui: &mut Ui, label: &str) -> i32 {
     let wide = (0..10).map(|d| ui.w(crate::font::PX, &d.to_string())).max().unwrap_or(0);
@@ -656,23 +639,6 @@ pub(crate) fn time_width(ui: &mut Ui, label: &str) -> i32 {
     } else {
         ui.w(crate::font::PX, label)
     }
-}
-
-/// таблетка записи: красная, в ней белый кружок и время; щелчок останавливает
-pub fn stop_button(ui: &mut Ui, r: R, label: &str) {
-    let b = stop_pill(ui, R::new(r.x, r.y + 4, r.w, r.h - 8));
-    let dot = R::new(b.x + PAD, b.y + (b.h - DOT) / 2, DOT, DOT);
-    crate::ctlpanel::blob(ui, dot, DOT / 2, crate::theme::WHITE);
-    let x = dot.right() + 7;
-    ui.text_in(crate::font::PX, R::new(x, b.y, b.right() - x, b.h), label, crate::theme::WHITE);
-    ui.zone(r, Act::RecordStop, Cur::Pointer);
-}
-
-/// подложка таблетки, под курсором чуть светлее
-pub(crate) fn stop_pill(ui: &mut Ui, b: R) -> R {
-    let fill = if ui.hover(b) { RED.lerp(crate::theme::WHITE, 0.15) } else { RED };
-    crate::ctlpanel::blob(ui, b, b.h.min(b.w) / 2, fill);
-    b
 }
 
 fn video_dir(prefs: &Prefs) -> Result<PathBuf, Error> {
@@ -811,161 +777,23 @@ mod tests {
         let since = Instant::now();
         let mut phase = Phase::Starting;
         assert!(!phase.advance(since + Duration::from_secs(30)));
-        assert_eq!(phase.button().as_deref(), Some("Отмена"));
+        assert_eq!(phase.label().as_deref(), Some("отмена"));
         phase = Phase::Running { since, seconds: 0 };
-        assert_eq!(phase.button().as_deref(), Some("00:00"));
+        assert_eq!(phase.label().as_deref(), Some("00:00"));
         assert!(!phase.advance(since + Duration::from_millis(999)));
         assert!(phase.advance(since + Duration::from_secs(1)));
-        assert_eq!(phase.button().as_deref(), Some("00:01"));
+        assert_eq!(phase.label().as_deref(), Some("00:01"));
         assert!(!phase.advance(since + Duration::from_millis(1999)));
         assert!(phase.advance(since + Duration::from_secs(3599)));
-        assert_eq!(phase.button().as_deref(), Some("59:59"));
+        assert_eq!(phase.label().as_deref(), Some("59:59"));
         assert!(phase.advance(since + Duration::from_secs(3600)));
-        assert_eq!(phase.button().as_deref(), Some("1:00:00"));
+        assert_eq!(phase.label().as_deref(), Some("1:00:00"));
         assert!(!phase.advance(since + Duration::from_secs(200)));
         assert_eq!(format_elapsed(99 * 3600 + 1), "99:00:01");
         assert_eq!(format_elapsed(100 * 3600 + 1), "100:00:01");
-        assert!(Phase::Finishing.button().is_none());
-        assert!(Phase::Arming.button().is_none());
-        assert!(Phase::Framing { since }.button().is_none());
-    }
-
-    fn assert_hit(ui: &Ui, r: R) -> R {
-        let hit = ui.zones.iter().find(|z| z.act == Act::RecordStop).unwrap();
-        let x = hit.r.x + hit.r.w / 2;
-        let y = hit.r.cy();
-        assert!(r.contains(x as f64, y as f64));
-        assert_eq!(
-            ui.zones.iter().rev().find(|z| z.r.contains(x as f64, y as f64)).unwrap().act,
-            Act::RecordStop,
-        );
-        assert_eq!(hit.cur, Cur::Pointer);
-        hit.r
-    }
-
-    fn preview(name: &str, ui: &Ui, w: i32, h: i32) {
-        let Some(dir) = std::env::var_os("HIKARI_RECORD_PREVIEW") else { return };
-        let path = PathBuf::from(dir).join(name);
-        let mut rgb = Vec::new();
-        for p in &ui.cv.buf[..(w * h) as usize] {
-            let p = if *p >> 24 == 0 { 0x18202d } else { *p };
-            rgb.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
-        }
-        let img = image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap();
-        let file = std::fs::File::create_new(path).unwrap();
-        image::DynamicImage::ImageRgb8(img)
-            .write_to(&mut std::io::BufWriter::new(file), image::ImageFormat::Png)
-            .unwrap();
-    }
-
-    #[test]
-    fn recording_button_in_bar_and_both_island_states() {
-        const W: i32 = 720;
-        const H: i32 = crate::app::BAR_H + crate::bar::SHADE;
-        let mut st = State::new(crate::config::Settings::default(), crate::wm::Wm::default());
-        let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
-        st.record = Some(Session::new(cap, Phase::Starting));
-        assert!(st.record_bar_has_stop());
-        let mut fonts = crate::font::Fonts::new();
-        let mut icons = crate::icons::Icons::new("");
-        let mut pixels = vec![0; (W * H) as usize];
-        let mut pane = Vec::new();
-        let mut ui = Ui {
-            cv: crate::gfx::Canvas::new(&mut pixels, W, H),
-            f: &mut fonts,
-            ic: &mut icons,
-            t: st.t,
-            zones: vec![],
-            ptr: None,
-            down: false,
-            anim: false,
-            blink: false,
-            tr: crate::i18n::tr,
-        };
-        let draw = |ui: &mut Ui, st: &State| {
-            ui.zones.clear();
-            crate::bar::draw(ui, st, "test", W, H);
-            assert_hit(ui, R::new(0, 0, W, H))
-        };
-        // Не сравниваем фон бара: подтверждаем выделенную зону и красный маркер.
-        let pending = draw(&mut ui, &st);
-        let since = Instant::now();
-        st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 65 };
-        let running = draw(&mut ui, &st);
-        // кнопка по своему тексту: время короче «отмены», а минуты и секунды ширину не меняют
-        assert!(running.w < pending.w && running.right() == pending.right());
-        preview("recording-bar.png", &ui, W, H);
-        let in_running = |x: i32, y: i32| (y * W + x) as usize;
-        assert_eq!(ui.cv.buf[in_running(running.x + 5, (H - 1) / 2)], RED.0, "таблетка красная");
-        assert_eq!(ui.cv.buf[in_running(running.x + PAD + DOT / 2, (H - 1) / 2)], crate::theme::WHITE.0, "в ней белый кружок");
-        st.set.bar_island = true;
-        st.record.as_mut().unwrap().phase = Phase::Running { since, seconds: 3600 };
-        ui.cv.buf.fill(0);
-        draw(&mut ui, &st);
-        preview("recording-island.png", &ui, W, H);
-        // Проверка раскрытого островка отдельным холстом в обеих позициях.
-        let (w, h) = crate::island::panel_size(&st);
-        pane.resize((w * h) as usize, 0);
-        ui.cv = crate::gfx::Canvas::new(&mut pane, w, h);
-        for edge in ["top", "bottom"] {
-            st.set.island_edge = edge.into();
-            ui.zones.clear();
-            crate::island::draw_panel(&mut ui, &st, "test", w, h);
-            assert_hit(&ui, R::new(0, 0, w, h));
-        }
-        // После Stop/Cancel закрепление снимается, зона не остаётся даже до финализации.
-        st.record.as_mut().unwrap().phase = Phase::Finishing;
-        assert!(!st.record_bar_has_stop());
-        ui.zones.clear();
-        crate::island::draw_panel(&mut ui, &st, "test", w, h);
-        assert!(!ui.zones.iter().any(|z| z.act == Act::RecordStop));
-    }
-
-    /// «Стоп» — в начале правой (у бокового бара — нижней) группы, её модули с места не сдвигаются.
-    #[test]
-    fn recording_button_leads_the_right_group() {
-        const LONG: i32 = 1280;
-        const THICK: i32 = crate::app::BAR_H + crate::bar::SHADE;
-        let cap = Capture::new(output(), R::new(0, 0, 1280, 720), 1.5, 30, Prefs::default()).unwrap();
-        let mut fonts = crate::font::Fonts::new();
-        let mut icons = crate::icons::Icons::new("");
-        for pos in ["top", "left"] {
-            let (w, h) = if pos == "top" { (LONG, THICK) } else { (THICK, LONG) };
-            let mut set = crate::config::Settings::default();
-            set.bar_pos = pos.into();
-            (set.bar_left, set.bar_center) = (vec![], vec![]);
-            set.bar_right = ["cpu", "ram", "clock"].map(String::from).into();
-            let mut st = State::new(set, crate::wm::Wm::default());
-            let mut pixels = vec![0; (w * h) as usize];
-            let mut ui = Ui {
-                cv: crate::gfx::Canvas::new(&mut pixels, w, h),
-                f: &mut fonts,
-                ic: &mut icons,
-                t: st.t,
-                zones: vec![],
-                ptr: None,
-                down: false,
-                anim: false,
-                blink: false,
-                tr: crate::i18n::tr,
-            };
-            let along = |r: R| if pos == "top" { (r.x, r.right()) } else { (r.y, r.bottom()) };
-            let mut modules = |st: &State| -> (Vec<(i32, i32)>, Option<(i32, i32)>) {
-                ui.zones.clear();
-                crate::bar::draw(&mut ui, st, "test", w, h);
-                let stop = ui.zones.iter().find(|z| z.act == Act::RecordStop).map(|z| along(z.r));
-                let rest = ui.zones.iter().filter(|z| !matches!(z.act, Act::BarBg | Act::RecordStop));
-                (rest.map(|z| along(z.r)).collect(), stop)
-            };
-            let (calm, none) = modules(&st);
-            assert!(!calm.is_empty() && none.is_none());
-            let phase = Phase::Running { since: Instant::now(), seconds: 65 };
-            st.record = Some(Session::new(cap.clone(), phase));
-            let (busy, stop) = modules(&st);
-            assert_eq!(calm, busy, "{pos}: модули сдвинулись");
-            let first = calm.iter().map(|z| z.0).min().unwrap();
-            assert!(stop.unwrap().1 <= first, "{pos}: {stop:?} не перед {first}");
-        }
+        assert!(Phase::Finishing.label().is_none());
+        assert!(Phase::Arming.label().is_none());
+        assert!(Phase::Framing { since }.label().is_none());
     }
 
     #[test]

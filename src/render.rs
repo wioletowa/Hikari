@@ -587,9 +587,7 @@ impl App {
                 SKind::RecordDot => s.input = Some(crate::record_dot::draw(&mut ui, st, &s.anchor_side, w, h)),
             }
             // готовый кадр панели — для анимации закрытия (без проявления: оно наложится заново)
-            let stable_record_bar = st.record.is_some() && s.kind == SKind::Bar;
             let keep = !s.closing
-                && !stable_record_bar
                 && st.animations()
                 && st.set.anim_close
                 && finished
@@ -621,7 +619,7 @@ impl App {
                     }
                 }
             }
-            if !s.closing && (stable_record_bar || !st.set.anim_close || !st.animations()) {
+            if !s.closing && (!st.set.anim_close || !st.animations()) {
                 s.last = None;
             }
             let replay = snap.is_some();

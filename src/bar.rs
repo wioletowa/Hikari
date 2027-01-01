@@ -545,11 +545,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     } else {
         3
     };
-    let recording = st.record_bar_label();
-    let rec = recording
-        .as_deref()
-        .map_or(0, |label| crate::record::bar_button_width(ui, label));
-    let rec_gap = |have| if rec > 0 && have { set.num("bar_gap") } else { 0 };
     let nat = tasks_width(st, out, i32::MAX);
     let tw = |g: usize, full: i32| if g == at { full } else { 0 };
     let mut grow = |full: i32| {
@@ -583,7 +578,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
             false,
             tw(2, full),
         );
-        let rw = rw + rec + rec_gap(rw > 0);
         let mids = mid * ((lw > 0 && (cw > 0 || rw > 0)) as i32 + (cw > 0 && rw > 0) as i32);
         lw + cw + rw + mids
     };
@@ -598,8 +592,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         nat
     };
     // не влезает — лишние модули прячутся целиком: ничего не обрезано и не наезжает
-    let own = rec + rec_gap(true);
-    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, w - pad_l - pad_r - own, mid, |l, g| {
+    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, w - pad_l - pad_r, mid, |l, g| {
         row(ui, st, out, &mut l.iter(), 0, 1, false, tw(g, tw_now))
     });
     let left_end = row(
@@ -612,7 +605,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         false,
         tw(0, tw_now),
     );
-    let right_modules = row(
+    let right_start = row(
         ui,
         st,
         out,
@@ -622,10 +615,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
         false,
         tw(2, tw_now),
     );
-
-    // запись экрана: «стоп» — в начале правой группы, модули от него не сдвигаются. Правые модули
-    // заняли больше ширины бара — остаётся у левого края поверх них, чтобы запись можно было остановить
-    let right_start = right_modules - rec - rec_gap(right_modules < w - pad_r);
     // середина: между левыми и правыми модулями
     let x0 = if left_end > pad_l {
         left_end + mid
@@ -656,7 +645,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let pc = (pad_l + pad_r) / 2;
     let plate_l = (cx - pc).max(if left_end > pad_l { left_end + pad_l + APART } else { 0 });
     let plate_r = (cx + gw + pc).min(if right_start < w - pad_r { right_start - pad_r - APART } else { w });
-    let rec_x = right_start.max(0);
     if split {
         // плашки частей; пустая часть — без плашки. Поля внутри — как у краёв бара
         let mut parts = vec![];
@@ -681,9 +669,6 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     }
     row(ui, st, out, &mut l_mods.iter(), pad_l, 1, true, tw(0, tw_now));
     row(ui, st, out, &mut r_mods.iter().rev(), w - pad_r, -1, true, tw(2, tw_now));
-    if let Some(label) = recording {
-        crate::record::stop_button(ui, R::new(rec_x, 0, rec.min(w - rec_x), H - 1), &label);
-    }
     ui.cv.push_clip(R::new(x0, 0, (x1 - x0).max(0), H));
     row(ui, st, out, &mut c_mods.iter(), cx, 1, true, ctw);
     ui.cv.pop_clip();
@@ -1960,17 +1945,12 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     } else {
         3
     };
-    // запись экрана: «стоп» — в начале нижней группы, как у верхнего бара в начале правой
-    let rec = st.record_bar_label().is_some();
-    let rec_h = if rec { VSTOP } else { 0 };
-    let rec_gap = |have: bool| if rec && have { set.num("bar_gap") } else { 0 };
     let th = |g: usize, full: i32| if g == at { full } else { 0 };
     let nat = vtasks_h(st, out, i32::MAX);
     let need = |ui: &mut Ui, full: i32| {
         let a = col(ui, st, out, &mut set.bar_left.iter(), 0, 1, false, th(0, full));
         let b = col(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, th(1, full));
         let c = col(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, th(2, full));
-        let c = c + rec_h + rec_gap(c > 0);
         a + b + c + mid * ((a > 0 && (b > 0 || c > 0)) as i32 + (b > 0 && c > 0) as i32)
     };
     let over = if at < 3 && nat > 0 {
@@ -1984,14 +1964,13 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         nat
     };
     // не влезает — лишние прячутся целиком, как у лежачего
-    let own = rec_h + rec_gap(true);
-    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, len - pad_t - pad_b - own, mid, |l, g| {
+    let (l_mods, r_mods) = share(&set.bar_left, &set.bar_right, len - pad_t - pad_b, mid, |l, g| {
         col(ui, st, out, &mut l.iter(), 0, 1, false, th(g, th_now))
     });
     let top_end = col(ui, st, out, &mut l_mods.iter(), pad_t, 1, false, th(0, th_now));
     let rh = col(ui, st, out, &mut r_mods.iter(), 0, 1, false, th(2, th_now));
     let bottom_edge = len - pad_b;
-    let bot_start = bottom_edge - rh - rec_h - rec_gap(rh > 0);
+    let bot_start = bottom_edge - rh;
     let y0 = if top_end > pad_t { top_end + mid } else { top_end };
     let y1 = if bot_start < len - pad_b {
         bot_start - mid
@@ -2035,9 +2014,6 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     }
     col(ui, st, out, &mut l_mods.iter(), pad_t, 1, true, th(0, th_now));
     col(ui, st, out, &mut r_mods.iter().rev(), bottom_edge, -1, true, th(2, th_now));
-    if rec {
-        vstop(ui, x0, bot_start.max(0));
-    }
     ui.cv.push_clip(R::new(0, y0, deep_all, (y1 - y0).max(0)));
     col(ui, st, out, &mut c_mods.iter(), cy, 1, true, cth);
     ui.cv.pop_clip();
@@ -2046,16 +2022,6 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
         z.r = R::new(bx, z.r.y, deep_all + SHADE, z.r.h);
     }
     reach(ui, true, len, top_end > pad_t, bot_start < len - pad_b);
-}
-
-/// высота кнопки «стоп» записи экрана в боковом баре
-const VSTOP: i32 = 24;
-
-/// «стоп» записи экрана: таблетка с кружком по ширине столбца (время — в верхнем баре)
-fn vstop(ui: &mut Ui, x0: i32, y: i32) {
-    let r = crate::record::stop_pill(ui, R::new(x0 + 3, y, W - 6, VSTOP));
-    crate::ctlpanel::blob(ui, R::new(r.x + (r.w - 12) / 2, r.y + (r.h - 12) / 2, 12, 12), 6, crate::theme::WHITE);
-    ui.zone(r, Act::RecordStop, Cur::Pointer);
 }
 
 /// столбец модулей от y0 вниз (dir 1) или вверх (-1); как `row`, только по вертикали
