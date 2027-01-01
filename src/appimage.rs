@@ -210,7 +210,7 @@ impl App {
             .wm
             .wins
             .iter()
-            .filter(|w| w.pid != 0 && !self.appimage_tried.contains(&w.pid) && st.set.dock_pins.contains(&w.app_id))
+            .filter(|w| w.pid != 0 && !self.appimage_tried.contains(&w.pid) && (st.set.dock_pins.contains(&w.app_id) || crate::taskbar::pins(&st.set).contains(&w.app_id)))
             .filter(|w| crate::dock::app_for_win(&st.apps, w).is_none())
             .map(|w| (w.app_id.clone(), w.pid))
             .collect();

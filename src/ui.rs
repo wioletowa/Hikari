@@ -419,6 +419,7 @@ impl Act {
                 | Act::DeskItem(_)
                 | Act::DeskBg
                 | Act::DockItem(_)
+                | Act::TaskApp(_)
                 | Act::LaunchDrag
         )
     }

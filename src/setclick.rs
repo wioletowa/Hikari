@@ -190,7 +190,17 @@ impl App {
                     "cut_on" => s.cut_on = !s.cut_on,
                     "cut_auto" => s.cut_auto = !s.cut_auto,
                     "bar_float" => s.bar_float = !s.bar_float,
-                    "bar_taskbar" => s.bar_taskbar = !s.bar_taskbar,
+                    "taskbar_start" => s.taskbar_start = !s.taskbar_start,
+                    "taskbar_labels" => s.taskbar_labels = !s.taskbar_labels,
+                    "taskbar_preview" => s.taskbar_preview = !s.taskbar_preview,
+                    "taskbar_tray" => s.taskbar_tray = !s.taskbar_tray,
+                    "taskbar_shade" => s.taskbar_shade = !s.taskbar_shade,
+                    "taskbar_clock" => s.taskbar_clock = !s.taskbar_clock,
+                    "taskbar_date" => s.taskbar_date = !s.taskbar_date,
+                    "bar_taskbar" => {
+                        s.bar_taskbar = !s.bar_taskbar;
+                        crate::taskbar::own_pins(s);
+                    }
                     "bar_peek" => s.bar_peek = !s.bar_peek,
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
                     "widgets_shown" => s.widgets_shown = !s.widgets_shown,
@@ -312,6 +322,11 @@ impl App {
                     {
                         self.show_osd(k);
                     }
+                }
+                "taskbar_page" => {
+                    (self.st.stab, self.st.bar_page) = ("bar", 1);
+                    self.st.sscroll = (0, self.st.stab);
+                    self.dirty_panels();
                 }
                 "bar_page_bar" | "bar_page_task" => {
                     self.st.bar_page = u8::from(*k == "bar_page_task");

@@ -122,6 +122,11 @@ impl Item {
 
 pub use icons::app_for;
 
+/// док включён; при панели задач его нет, а сама настройка ждёт её выключения
+pub fn enabled(s: &crate::config::Settings) -> bool {
+    s.dock && !crate::taskbar::on(s)
+}
+
 /// программа окна: по app_id, а если он ни с чем не сходится (Discord Phoenix: окно
 /// com.discord.libdiscord, .desktop discord-phoenix) — по исполняемому файлу процесса окна и Exec
 pub fn app_for_win<'a>(apps: &'a [DApp], w: &Win) -> Option<&'a DApp> {
@@ -167,14 +172,13 @@ fn key_of(apps: &[DApp], w: &Win) -> String {
 
 /// закреплённые (по порядку) + открытые, сгруппированные по программе
 pub fn items(st: &State) -> Vec<Item> {
-    items_with(st, st.set.dock_running, &|_| true)
+    items_with(st, &st.set.dock_pins, st.set.dock_running, &|_| true)
 }
 
-/// то же с выбором: показывать ли открытые незакреплённые и какие окна считать
-pub fn items_with(st: &State, running: bool, want: &dyn Fn(&Win) -> bool) -> Vec<Item> {
-    let s = &st.set;
+/// то же с выбором: что закреплено, показывать ли открытые незакреплённые и какие окна считать
+pub fn items_with(st: &State, pins: &[String], running: bool, want: &dyn Fn(&Win) -> bool) -> Vec<Item> {
     let mut out: Vec<Item> = vec![];
-    for id in &s.dock_pins {
+    for id in pins {
         let a = st.apps.iter().find(|a| &a.id == id);
         // закреплённое, но не установленное — не показываем
         if a.is_none() && !st.wm.wins.iter().any(|w| key_of(&st.apps, w) == *id) {
@@ -1363,7 +1367,7 @@ impl App {
         let out = self.focus_out();
         // под оверлеем скриншота док не убираем: оверлей его и так закрывает, а пересоздание после
         // снимка двигало окна (исключённая зона) и заново проявляло док
-        let on = self.st.set.dock && !crate::taskbar::on(&self.st.set) && !self.st.flow_platform.hide_dock
+        let on = enabled(&self.st.set) && !self.st.flow_platform.hide_dock
             && !self.st.locked && !out.is_empty();
         if !on {
             self.widget_dock_changed();
@@ -1371,7 +1375,7 @@ impl App {
             self.st.dock_items.clear();
             // дока нет, но по этому списку работают пункты меню панели задач
             if crate::taskbar::on(&self.st.set) {
-                self.st.dock_items = items_with(&self.st, true, &|_| true);
+                self.st.dock_items = crate::taskbar::all_items(&self.st);
             }
             self.st.dock_focus.get_mut().clear();
             self.st.dock_urgent.get_mut().clear();
@@ -1706,6 +1710,7 @@ impl App {
 
     /// всё меню программы: окна, новое окно, закрепить, закрыть
     pub(crate) fn app_rows(&self, it: &Item) -> Vec<MItem> {
+        let task = crate::taskbar::on(&self.st.set);
         let mut items = self.win_rows(it);
         if !items.is_empty() {
             items.push(MItem::sep());
@@ -1718,7 +1723,7 @@ impl App {
             ));
         }
         // запертый док: закрепить и открепить нельзя
-        if !self.st.set.dock_locked {
+        if task || !self.st.set.dock_locked {
             items.push(MItem::new(
                 if it.pinned {
                     "открепить"
@@ -1726,7 +1731,7 @@ impl App {
                     "закрепить"
                 },
                 "pin",
-                MAct::Dock(it.id.clone(), "pin"),
+                MAct::Dock(it.id.clone(), if task { "task-pin" } else { "pin" }),
             ));
         }
         if !it.wins.is_empty() {
@@ -1919,6 +1924,10 @@ impl App {
                 if let Some(it) = it {
                     self.dock_launch(&it);
                 }
+                return;
+            }
+            "task-pin" => {
+                self.task_pin(id);
                 return;
             }
             "pin" if self.st.set.dock_locked => return,

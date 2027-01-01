@@ -21,7 +21,7 @@ pub const TABS: &[Tab] = &[
     tab("wallfx", "эффекты обоев", "snow", crate::fxnew::tab, "эффекты обоев, осадки, снег, дождь, гроза, молнии, листья, сакура, туман, свет, оттенки, объекты на обоях, маска, глубина, сугробы, лужи, кадров в секунду"),
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
     tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
-    tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, панель задач, пуск, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
+    tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, панель задач, пуск, поиск на панели, предпросмотр окон, названия окон, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
     tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
@@ -1182,6 +1182,14 @@ pub(crate) fn flag<'a>(name: &'a str, on: bool, key: &'static str) -> Row<'a> {
 
 fn dock(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
+    // панель задач занимает его место; сама настройка дока вернётся вместе с баром
+    if crate::taskbar::on(s) {
+        card(ui, st, b.x, b.y, b.w, vec![
+            Row { name: "док выключен", sub: "вместо него панель задач", kind: Kind::Value(String::new()), icon: "" },
+            row("настройки панели задач", Kind::Press(Act::SCycle("taskbar_page"))),
+        ]);
+        return;
+    }
     let show = R::new(b.x, b.y, b.w, 130);
     crate::dock_preview::stage(ui, st, show);
     let y = card(ui, st, b.x, show.bottom() + 12, b.w, vec![flag("показывать док", s.dock, "dock")]);
@@ -1814,15 +1822,28 @@ pub(crate) mod tests {
         assert!(!zones(&st, 640, 420).contains(&Act::SPick("taskbar_wins", "current")));
         st.set.bar_taskbar = true;
         for w in [640, 899] {
-            let z = zones(&st, w, 420);
-            for a in [Act::SBool("bar_taskbar"), Act::SPick("taskbar_wins", "current"), Act::SPick("bar_hide", "smart"), Act::SCycle("bar_page_bar")] {
+            let z = zones(&st, w, 1300);
+            for a in [Act::SBool("bar_taskbar"), Act::SPick("taskbar_wins", "current"), Act::SPick("bar_hide", "smart"), Act::SCycle("bar_page_bar"),
+                Act::SPick("taskbar_search", "icon"), Act::SPick("taskbar_search_open", "launcher"), Act::SPick("taskbar_start_view", "list"),
+                Act::SPick("taskbar_start_h", "full"), Act::SPick("taskbar_align", "center"), Act::SPick("taskbar_preview_size", "large"),
+                Act::SBool("taskbar_labels"), Act::SBool("taskbar_tray"), Act::SBool("taskbar_date"),
+                Act::Ctl(crate::ctlpanel::CtlAct::Tab("launcher"))] {
                 assert!(z.contains(&a), "{a:?}");
             }
-            assert!(has(&z, "taskbar_h"));
+            assert!(has(&z, "taskbar_h") && has(&z, "taskbar_search_w") && has(&z, "taskbar_icon"));
             if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
                 std::fs::rename(format!("{dir}/set-bar-{w}-dark.png"), format!("{dir}/set-taskbar-{w}-dark.png")).ok();
             }
         }
+        // док при ней выключен, а его настройка цела
+        st.stab = "dock";
+        let z = zones(&st, 640, 420);
+        assert!(z.contains(&Act::SCycle("taskbar_page")) && !z.contains(&Act::SBool("dock")));
+        assert!(st.set.dock && !crate::dock::enabled(&st.set));
+        if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+            std::fs::rename(format!("{dir}/set-dock-640-dark.png"), format!("{dir}/set-dock-off.png")).ok();
+        }
+        st.stab = "bar";
         (st.bar_page, st.set.bar_taskbar) = (0, false);
         st.set.bar_island = true;
         island_page(&mut st);

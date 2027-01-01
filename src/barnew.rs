@@ -130,15 +130,65 @@ fn taskbar(ui: &mut Ui, st: &State, b: R) {
         kind: Kind::Toggle(s.bar_taskbar, Act::SBool("bar_taskbar")),
         icon: "",
     }];
-    if s.bar_taskbar {
-        let choice = |key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
-            Kind::Choice(list.iter().map(|(v, n)| (*n, now == *v, Act::SPick(key, v))).collect())
-        };
-        rows.push(row("окна", choice("taskbar_wins", &s.taskbar_wins, &[("all", "со всех столов"), ("current", "с текущего")])));
-        rows.push(row("высота", pixels(s.num("taskbar_h"), 40, 56, 2, "taskbar_h")));
-        rows.push(row("прятать", choice("bar_hide", &s.bar_hide, &[("never", "никогда"), ("smart", "умно"), ("always", "всегда")])));
+    if !s.bar_taskbar {
+        card(ui, st, b.x, b.y, b.w, rows);
+        return;
     }
-    card(ui, st, b.x, b.y, b.w, rows);
+    let choice = |key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
+        Kind::Choice(list.iter().map(|(v, n)| (*n, now == *v, Act::SPick(key, v))).collect())
+    };
+    rows.push(row("высота", pixels(s.num("taskbar_h"), 40, 56, 2, "taskbar_h")));
+    rows.push(row("прятать", choice("bar_hide", &s.bar_hide, &[("never", "никогда"), ("smart", "умно"), ("always", "всегда")])));
+    let mut y = card(ui, st, b.x, b.y, b.w, rows);
+
+    y = caption(ui, b.x, y, b.w, "поиск");
+    let mut rows = vec![row("вид", choice("taskbar_search", &s.taskbar_search, &[("field", "поле"), ("icon", "значок"), ("off", "нет")]))];
+    if s.taskbar_search == "field" {
+        rows.push(row("ширина", pixels(s.num("taskbar_search_w"), 160, 480, 20, "taskbar_search_w")));
+    }
+    if s.taskbar_search != "off" {
+        rows.push(row("открывает", choice("taskbar_search_open", &s.taskbar_search_open, &[("start", "пуск"), ("launcher", "лаунчер")])));
+    }
+    rows.push(Row {
+        name: "где искать",
+        sub: "программы, калькулятор, перевод и другое",
+        kind: Kind::Press(Act::Ctl(CtlAct::Tab("launcher"))),
+        icon: "",
+    });
+    y = card(ui, st, b.x, y, b.w, rows);
+
+    y = caption(ui, b.x, y, b.w, "пуск");
+    y = card(ui, st, b.x, y, b.w, vec![
+        flag("кнопка", s.taskbar_start, "taskbar_start"),
+        row("вид", choice("taskbar_start_view", &s.taskbar_start_view, &[("same", "как лаунчер"), ("list", "список"), ("grid", "сетка")])),
+        row("высота", choice("taskbar_start_h", &s.taskbar_start_h, &[("half", "половина"), ("most", "три четверти"), ("full", "весь экран")])),
+    ]);
+
+    y = caption(ui, b.x, y, b.w, "программы");
+    let mut rows = vec![
+        row("окна", choice("taskbar_wins", &s.taskbar_wins, &[("all", "со всех столов"), ("current", "с текущего")])),
+        row("место", choice("taskbar_align", &s.taskbar_align, &[("left", "слева"), ("center", "в середине")])),
+        row("размер значков", pixels(s.num("taskbar_icon"), 16, 36, 2, "taskbar_icon")),
+        flag("названия окон", s.taskbar_labels, "taskbar_labels"),
+        flag("предпросмотр под курсором", s.taskbar_preview, "taskbar_preview"),
+    ];
+    rows.push(row(
+        "размер предпросмотра",
+        choice("taskbar_preview_size", &s.taskbar_preview_size, &[("small", "мелкий"), ("medium", "средний"), ("large", "крупный")]),
+    ));
+    y = card(ui, st, b.x, y, b.w, rows);
+
+    y = caption(ui, b.x, y, b.w, "справа");
+    let mut rows = vec![
+        flag("трей", s.taskbar_tray, "taskbar_tray"),
+        flag("панель управления", s.taskbar_shade, "taskbar_shade"),
+        flag("часы", s.taskbar_clock, "taskbar_clock"),
+    ];
+    if s.taskbar_clock {
+        rows.push(flag("дата", s.taskbar_date, "taskbar_date"));
+        rows.push(flag("секунды", s.clock_seconds, "clock_seconds"));
+    }
+    card(ui, st, b.x, y, b.w, rows);
 }
 
 fn shelf_row() -> Row<'static> {

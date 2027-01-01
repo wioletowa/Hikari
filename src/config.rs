@@ -504,6 +504,28 @@ pub struct Settings {
     pub taskbar_h: i32,
     /// чьи окна на панели задач: all — со всех столов, current — с текущего
     pub taskbar_wins: String,
+    /// закреплённые на панели задач: при первом включении — с дока, дальше свои. null — ещё не включали
+    pub taskbar_pins: Option<Vec<String>>,
+    /// «Пуск»: кнопка, высота (half, most, full) и вид (same — как у лаунчера, list, grid)
+    pub taskbar_start: bool,
+    pub taskbar_start_h: String,
+    pub taskbar_start_view: String,
+    /// поиск: field, icon или off; ширина поля; что открывает — start или launcher
+    pub taskbar_search: String,
+    pub taskbar_search_w: i32,
+    pub taskbar_search_open: String,
+    /// программы: заголовки у кнопок, размер значка, left или center
+    pub taskbar_labels: bool,
+    pub taskbar_icon: i32,
+    pub taskbar_align: String,
+    /// карточки окон под курсором: small, medium, large
+    pub taskbar_preview: bool,
+    pub taskbar_preview_size: String,
+    /// правая часть
+    pub taskbar_tray: bool,
+    pub taskbar_shade: bool,
+    pub taskbar_clock: bool,
+    pub taskbar_date: bool,
     /// автоскрытие бара (peek.rs): never — всегда виден и занимает место; smart — виден на пустом
     /// столе; always — спрятан, выезжает у верхнего края. Спрятанный места у окон не занимает
     pub bar_hide: String,
@@ -796,6 +818,8 @@ pub const NUMS: &[(&str, i32, i32, i32)] = &[
     ("bar_radius", 0, 8, 1),
     ("bar_h", 28, 56, 2),
     ("taskbar_h", 40, 56, 2),
+    ("taskbar_search_w", 160, 480, 20),
+    ("taskbar_icon", 16, 36, 2),
     ("cursor_size", 8, 96, 4),
     ("night_temp", 2500, 6000, 250),
     ("night_on_h", 0, 23, 1),
@@ -960,6 +984,22 @@ impl Default for Settings {
             bar_taskbar: false,
             taskbar_h: 44,
             taskbar_wins: "all".into(),
+            taskbar_pins: None,
+            taskbar_start: true,
+            taskbar_labels: false,
+            taskbar_preview: true,
+            taskbar_tray: true,
+            taskbar_shade: true,
+            taskbar_clock: true,
+            taskbar_date: true,
+            taskbar_search: "field".into(),
+            taskbar_search_open: "start".into(),
+            taskbar_start_h: "most".into(),
+            taskbar_start_view: "same".into(),
+            taskbar_align: "left".into(),
+            taskbar_preview_size: "medium".into(),
+            taskbar_search_w: 280,
+            taskbar_icon: 26,
             bar_hide: "never".into(),
             cursor_theme: String::new(),
             cursor_size: 24,
@@ -1255,6 +1295,20 @@ impl Settings {
             self.bar_pos = "top".into();
         }
         crate::island::validate(self);
+        for (v, all) in [
+            (&mut self.taskbar_search, &["field", "icon", "off"][..]),
+            (&mut self.taskbar_search_open, &["start", "launcher"][..]),
+            (&mut self.taskbar_start_h, &["most", "half", "full"][..]),
+            (&mut self.taskbar_start_view, &["same", "list", "grid"][..]),
+            (&mut self.taskbar_align, &["left", "center"][..]),
+            (&mut self.taskbar_preview_size, &["medium", "small", "large"][..]),
+        ] {
+            // незнакомое — первое из списка
+            if !all.contains(&v.as_str()) {
+                *v = all[0].into();
+            }
+        }
+        crate::taskbar::own_pins(self);
         if self.taskbar_wins != "current" {
             self.taskbar_wins = "all".into();
         }
@@ -1473,6 +1527,8 @@ impl Settings {
             "bar_radius" => self.bar_radius,
             "bar_h" => self.bar_h,
             "taskbar_h" => self.taskbar_h,
+            "taskbar_search_w" => self.taskbar_search_w,
+            "taskbar_icon" => self.taskbar_icon,
             "cursor_size" => self.cursor_size,
             "notif_offset" => self.notif_offset,
             "notif_offset_x" => self.notif_offset_x,
@@ -1507,6 +1563,8 @@ impl Settings {
             "bar_radius" => self.bar_radius = v,
             "bar_h" => self.bar_h = v,
             "taskbar_h" => self.taskbar_h = v,
+            "taskbar_search_w" => self.taskbar_search_w = v,
+            "taskbar_icon" => self.taskbar_icon = v,
             "cursor_size" => self.cursor_size = v,
             "notif_offset" => self.notif_offset = v,
             "notif_offset_x" => self.notif_offset_x = v,

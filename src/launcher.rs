@@ -77,16 +77,21 @@ pub fn view(st: &State) -> View {
     // «Пуск»: все программы во всю высоту, частые сверху
     if let Some(d) = &st.launch.docked {
         // список узкий, сетка — своей ширины
+        match st.set.taskbar_start_view.as_str() {
+            "list" => view.grid = false,
+            "grid" => view.grid = true,
+            _ => {}
+        }
         view.width = if view.grid { view.width } else { DOCKED_W };
         (view.rows, view.place, view.always_expanded) = (d.rows, "docked".into(), true);
     }
     view
 }
 
-/// место «Пуска» на мониторе высотой oh над панелью толщиной bar: до трёх четвертей высоты
-fn docked(out: &str, oh: i32, bar: i32) -> Docked {
+/// место «Пуска» на мониторе высотой oh над панелью толщиной bar: до доли part (в четвертях) высоты
+fn docked(out: &str, oh: i32, bar: i32, part: i32) -> Docked {
     let header = oh - bar - HEAD - SHADOW;
-    Docked { out: out.into(), at: (SHADOW, header - FIELD_INSET), rows: ((oh * 3 / 4 - HEAD - 2 * PAD) / ROW).max(3) as usize }
+    Docked { out: out.into(), at: (SHADOW, header - FIELD_INSET), rows: (((oh * part / 4).min(header + HEAD) - HEAD - 2 * PAD) / ROW).max(3) as usize }
 }
 
 /// поверхность: под самый высокий список; лишнее прозрачно и пропускает щелчки
@@ -1061,7 +1066,12 @@ impl App {
             self.close_modal();
             return;
         }
-        self.st.launch.docked = Some(docked(out, self.output_size(out).1, crate::bar::thick(&self.st.set)));
+        let part = match self.st.set.taskbar_start_h.as_str() {
+            "half" => 2,
+            "full" => 4,
+            _ => 3,
+        };
+        self.st.launch.docked = Some(docked(out, self.output_size(out).1, crate::bar::thick(&self.st.set), part));
         self.launcher_prepare();
         self.toggle_modal(Modal::Launcher);
     }
@@ -1378,7 +1388,12 @@ impl App {
         else {
             return;
         };
-        if !self.st.set.dock_pins.contains(&id) {
+        // закрепляется там, что сейчас на экране: на панели задач или в доке
+        if crate::taskbar::on(&self.st.set) {
+            if !crate::taskbar::pins(&self.st.set).contains(&id) {
+                self.task_pin(&id);
+            }
+        } else if !self.st.set.dock_pins.contains(&id) {
             self.st.set.dock_pins.push(id);
             self.settings_changed();
             self.sync_dock();
@@ -1759,11 +1774,11 @@ mod tests {
     fn start_list_grows_up_from_the_taskbar() {
         use super::{docked, draw, view, Action, Icon, Item, Row};
         use crate::ui::{Act, Ui};
-        for (oh, light) in [(1080, false), (1080, true), (768, false), (480, false)] {
+        for (oh, light, part) in [(1080, false, 3), (1080, true, 4), (768, false, 2), (480, false, 4)] {
             let mut st = crate::app::State::new(crate::config::Settings::default(), crate::wm::Wm::default());
             st.set.animations = false;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
-            st.launch.docked = Some(docked("t", oh, 44));
+            st.launch.docked = Some(docked("t", oh, 44, part));
             let v = view(&st);
             assert!(v.always_expanded && !v.grid);
             let (x, y) = st.launch.docked.as_ref().unwrap().at;

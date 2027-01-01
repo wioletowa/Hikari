@@ -541,6 +541,7 @@ pub struct State {
     /// подсказка индикатора приватности: что и над какой зоной
     pub tip: Option<(&'static str, R)>,
     pub task_view: crate::taskview::View,
+    pub task_strip: crate::taskbar::Strip,
     pub audio: audio::AudioState,
     /// показанный плеер (media_pick_sync), все живые и выбранный в шапке всплывашки (#24)
     pub media: media::MediaState,
@@ -1046,6 +1047,7 @@ impl State {
             shot_path_field: Field::default(),
             tip: None,
             task_view: Default::default(),
+            task_strip: Default::default(),
             audio: audio::AudioState::default(),
             media: media::MediaState::default(),
             photo: Default::default(),

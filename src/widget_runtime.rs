@@ -140,7 +140,7 @@ impl App {
     /// Только постоянно закреплённый док влияет на сетку. При переносе дока на другой
     /// монитор пересчитываются оба; показ по наведению не меняет ни одной клетки.
     fn widget_pinned_dock(&self) -> Option<(String, String, i32)> {
-        if self.st.set.dock && !self.st.locked && self.st.set.dock_hide == "never" {
+        if crate::dock::enabled(&self.st.set) && !self.st.locked && self.st.set.dock_hide == "never" {
             let out = self.focus_out();
             if !out.is_empty() {
                 return Some((

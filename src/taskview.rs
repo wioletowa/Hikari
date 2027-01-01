@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 
 /// снимок в карточке
 const SHOT: (i32, i32) = (224, 140);
+/// самый крупный: под него снимают
+#[cfg(feature = "umbriel")]
+const MOST: (i32, i32) = (320, 200);
 const PAD: i32 = 8;
 const HEAD: i32 = 32;
-const CARD: (i32, i32) = (SHOT.0 + 2 * PAD, HEAD + SHOT.1 + PAD);
 const SHADOW: i32 = 6;
 /// сколько держать курсор на кнопке и сколько ждать, когда ушёл
 const OPEN: Duration = Duration::from_millis(350);
@@ -57,15 +59,27 @@ impl View {
     }
 }
 
+/// размер снимка по настройке и карточки с ним
+fn shot_of(st: &State) -> (i32, i32) {
+    match st.set.taskbar_preview_size.as_str() {
+        "small" => (160, 100),
+        "large" => (320, 200),
+        _ => SHOT,
+    }
+}
+fn card_of(shot: (i32, i32)) -> (i32, i32) {
+    (shot.0 + 2 * PAD, HEAD + shot.1 + PAD)
+}
+
 /// столбцов и рядов: n карточек в месте room
-fn grid(n: usize, room: (i32, i32)) -> (i32, i32) {
-    let cols = ((room.0 - 2 * PAD - SHADOW) / CARD.0).clamp(1, n.max(1) as i32);
-    let most = ((room.1 - 2 * PAD - SHADOW) / CARD.1).max(1);
+fn grid(n: usize, room: (i32, i32), card: (i32, i32)) -> (i32, i32) {
+    let cols = ((room.0 - 2 * PAD - SHADOW) / card.0).clamp(1, n.max(1) as i32);
+    let most = ((room.1 - 2 * PAD - SHADOW) / card.1).max(1);
     (cols, ((n as i32 + cols - 1) / cols).clamp(1, most))
 }
 
-fn size((cols, rows): (i32, i32)) -> (i32, i32) {
-    (cols * CARD.0 + 2 * PAD + SHADOW, rows * CARD.1 + 2 * PAD + SHADOW)
+fn size((cols, rows): (i32, i32), card: (i32, i32)) -> (i32, i32) {
+    (cols * card.0 + 2 * PAD + SHADOW, rows * card.1 + 2 * PAD + SHADOW)
 }
 
 /// куда ляжет картинка w×h в рамке r: целиком и не крупнее себя
@@ -86,9 +100,11 @@ fn cards(ui: &mut Ui, st: &State, it: &Item, w: i32, h: i32) {
     let fr = R::new(0, 0, w - SHADOW, h - SHADOW);
     ui.cv.pxbox(fr, &BoxStyle::new(t.glass_bg(), CLEAR).shadow(4).radius(26));
     ui.zone(fr, Act::Block, Cur::Default);
-    let cols = ((fr.w - 2 * PAD) / CARD.0).max(1);
+    let shot = shot_of(st);
+    let card = card_of(shot);
+    let cols = ((fr.w - 2 * PAD) / card.0).max(1);
     for (i, win) in it.wins.iter().enumerate() {
-        let c = R::new(PAD + i as i32 % cols * CARD.0, PAD + i as i32 / cols * CARD.1, CARD.0, CARD.1);
+        let c = R::new(PAD + i as i32 % cols * card.0, PAD + i as i32 / cols * card.1, card.0, card.1);
         if c.bottom() > fr.bottom() {
             break;
         }
@@ -113,7 +129,7 @@ fn cards(ui: &mut Ui, st: &State, it: &Item, w: i32, h: i32) {
             crate::ctlpanel::icon_mid(ui, x, "close", 16, ink);
             ui.zone(x, Act::TaskWinClose(win.id), Cur::Pointer);
         }
-        let r = R::new(c.x + PAD, c.y + HEAD, SHOT.0, SHOT.1);
+        let r = R::new(c.x + PAD, c.y + HEAD, shot.0, shot.1);
         match st.task_view.shots.get(&win.id) {
             Some(img) => {
                 let p = fit(img, r);
@@ -130,12 +146,12 @@ fn cards(ui: &mut Ui, st: &State, it: &Item, w: i32, h: i32) {
     }
 }
 
-/// снимок окна, сжатый под карточку; 2 — запас под HiDPI
+/// снимок окна, сжатый под карточку; полтора — запас под HiDPI
 #[cfg(feature = "umbriel")]
 fn shot(raw: &str) -> Option<Img> {
     let full = crate::wincap::window(raw, false)?;
     let (w, h) = full.dimensions();
-    let k = (SHOT.0 as f32 * 2.0 / w as f32).min(SHOT.1 as f32 * 2.0 / h as f32).min(1.0);
+    let k = (MOST.0 as f32 * 1.5 / w as f32).min(MOST.1 as f32 * 1.5 / h as f32).min(1.0);
     let small = image::imageops::thumbnail(&full, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let px = small
         .pixels()
@@ -176,18 +192,20 @@ impl App {
     /// false — следить больше не за чем
     fn task_view_tick(&mut self) -> bool {
         // меню, окошко бара или лаунчер открыты: предпросмотр не мешает
-        if self.st.menu.is_some() || self.st.popup.is_some() || self.st.modal.is_some() || self.st.locked {
+        if self.st.menu.is_some() || self.st.popup.is_some() || self.st.modal.is_some() || self.st.locked || self.st.task_strip.drag.is_some() {
             self.task_view_close();
             return false;
         }
         let spot = self.task_spot();
         let on_view = self.ptr.is_some_and(|p| self.surf_kind(p.0) == Some(SKind::TaskView));
+        // выключен в настройках — только щелчком по группе
+        let hover = self.st.set.taskbar_preview;
         let v = &mut self.st.task_view;
         if v.muted.as_ref().is_some_and(|m| spot.as_ref().is_none_or(|s| s.id != *m)) {
             v.muted = None;
         }
         match spot {
-            Some(s) if v.muted.is_none() => {
+            Some(s) if v.muted.is_none() && (hover || v.open.is_some()) => {
                 v.away = None;
                 if v.over.as_ref().is_none_or(|o| o.0 != s) {
                     v.over = Some((s.clone(), Instant::now()));
@@ -261,7 +279,8 @@ impl App {
     fn task_view_place(&self, s: &Spot, n: usize) -> ((i32, i32), i32, i32) {
         let (ow, oh) = self.output_size(&s.out);
         let bar = self.bar_reserve_bottom(&s.out);
-        let size = size(grid(n, (ow - 12, oh - bar - 12)));
+        let card = card_of(shot_of(&self.st));
+        let size = size(grid(n, (ow - 12, oh - bar - 12), card), card);
         let w = size.0 - SHADOW;
         (size, (s.ax - w / 2).clamp(6, (ow - w - 6).max(6)), bar)
     }
@@ -368,15 +387,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const CARD: (i32, i32) = (SHOT.0 + 2 * PAD, HEAD + SHOT.1 + PAD);
     use crate::wm::{Win, Wm};
     use crate::{font::Fonts, gfx::Canvas, icons::Icons};
 
     #[test]
     fn taskview_cards_fit_the_screen() {
-        assert_eq!(grid(2, (1900, 1000)), (2, 1));
-        assert_eq!(grid(9, (1900, 1000)), (7, 2));
+        assert_eq!(grid(2, (1900, 1000), CARD), (2, 1));
+        assert_eq!(grid(9, (1900, 1000), CARD), (7, 2));
         for (n, room) in [(1, (300, 240)), (30, (1270, 700)), (3, (640, 440))] {
-            let (w, h) = size(grid(n, room));
+            let (w, h) = size(grid(n, room, CARD), CARD);
             assert!(w <= room.0 && h <= room.1, "{n} {w}×{h}");
         }
     }
@@ -393,7 +413,7 @@ mod tests {
             };
             let pic = |w: i32, h: i32| Img { w, h, px: (0..w * h).map(|i| 0xff20_4060 + (i % w * 255 / w) as u32).collect() };
             st.task_view.shots = HashMap::from([(1, pic(448, 260)), (2, pic(120, 280))]);
-            let (w, h) = size(grid(3, (1900, 1000)));
+            let (w, h) = size(grid(3, (1900, 1000), CARD), CARD);
             let mut buf = vec![0u32; (w * h) as usize];
             let (mut f, mut ic) = (Fonts::new(), Icons::new(&std::env::var("HIKARI_TEST_ICONS").unwrap_or("hicolor".into())));
             let mut ui = Ui {

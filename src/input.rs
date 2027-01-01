@@ -307,7 +307,7 @@ impl App {
                         self.on_drag(x, y);
                     }
                     // рука — у ползунков и окон; значки стола тянутся обычным курсором
-                    if z.act.is_drag() && !matches!(z.act, Act::DeskItem(_) | Act::DeskBg | Act::DockItem(_) | Act::Roll(_)) {
+                    if z.act.is_drag() && !matches!(z.act, Act::DeskItem(_) | Act::DeskBg | Act::DockItem(_) | Act::TaskApp(_) | Act::Roll(_)) {
                         self.set_cursor(if matches!(z.act,Act::WResize(..)) {Cur::Resize} else {Cur::Grab});
                     }
                 } else {
@@ -390,11 +390,11 @@ impl App {
                     if p.act.is_drag() {
                         // значок дока: щелчком остаётся, если его так и не потащили (дрогнула рука,
                         // док заперт)
-                        let dock_dragged = self.st.dock_drag.borrow().is_some();
+                        let dock_dragged = self.st.dock_drag.borrow().is_some() || self.st.task_strip.drag.is_some();
                         self.on_drag_end(&p);
                         if p.moved
                             && (self.st.config_test.is_some()
-                                || !matches!(p.act, Act::DockItem(_))
+                                || !matches!(p.act, Act::DockItem(_) | Act::TaskApp(_))
                                 || dock_dragged)
                         {
                             return;
@@ -672,6 +672,13 @@ impl App {
                     self.mark(sid);
                 }
             }
+            Act::TaskApp(id) => {
+                if p.moved && button == 0x110 {
+                    let grab = p.x - zone.x as f64;
+                    self.task_drag(sid, &id, x - grab);
+                }
+                return;
+            }
             Act::DockItem(i) => {
                 // запертый док не тащится: зажатие — как обычное наведение (увеличение за курсором)
                 if p.moved && button == 0x110 && !self.st.set.dock_locked {
@@ -780,6 +787,9 @@ impl App {
         }
         if let Act::MDrag = p.act {
             self.mdrag = None;
+        }
+        if let Act::TaskApp(_) = p.act {
+            self.task_drop();
         }
         if let Act::DockItem(_) = p.act {
             self.dock_drop();
