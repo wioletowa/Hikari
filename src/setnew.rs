@@ -30,7 +30,7 @@ pub const TABS: &[Tab] = &[
     tab("launcher", "лаунчер", "search", crate::launchnew::tab, "лаунчер, приложения, калькулятор, курсы, единицы, перевод, питание, выполнить команду, ширина окна, терминал"),
     tab("clipboard", "буфер обмена", "copy", crate::clipnew::tab, "буфер обмена, история буфера, сколько хранить, приват режим, звёздочки, очистить историю"),
     tab("snap", "скриншоты", "camera", crate::snapnew::tab, "скриншоты, снимок, текст со снимка, распознавание, PaddleOCR, tesseract, куда сохранять, папка, шаблон имени, лупа у курсора, курсор на снимке, уведомление, тулбар, панель инструментов, порядок инструментов"),
-    tab("shelf", "карман", "folder", crate::shelfnew::tab, "карман, полка, веер, корзина, сжать видео, угол, файлы, форматы, качество, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
+    tab("shelf", "карман", "folder", crate::shelfnew::tab, "карман, полка, веер, корзина, сжать видео, место, угол, край, файлы, форматы, качество, конвертация, конвертер, картинки из браузера, снятое, закрывать автоматически"),
     tab("flow", "автоматизация", "faders", crate::flownew::tab, "автоматизация, правила, сценарии, Flow, условия, расписание, по времени, запуск программы, при подключении, заготовки"),
     tab("plugins", "плагины", "puzzle", crate::plugnew::tab, "плагины, расширения, песочница, разрешения, интернет плагинам, скрипты, модули бара, команды лаунчера, папка плагинов"),
     tab("wifi", "Wi-Fi", "wifi", crate::sysnew::wifi, "wi-fi, wifi, вайфай, сеть, пароль от сети, искать сети, все подключения"),
@@ -1511,16 +1511,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn shelf_tab_offers_the_four_corners() {
+    fn shelf_tab_offers_corners_and_edges() {
         let mut st = State::new(Settings::default(), Wm::default());
         st.stab = "shelf";
         for light in [false, true] {
+            st.set.shelf_corner = if light { "r" } else { "bl" }.into();
             st.set.light = light;
             st.t = crate::theme::Theme::new(0xa8d0ad, 1.0, 1.0, 0.0, 1.0, light);
             for (w, h) in [(1240, 848), (640, 420)] {
                 let z = zones(&st, w, h);
                 if w > 640 {
-                    for c in ["br", "bl", "tr", "tl"] {
+                    for (c, _) in crate::shelfnew::PLACES {
                         assert!(z.contains(&Act::SPick("shelf_corner", c)), "{c}");
                     }
                     assert!(z.contains(&Act::SBool("shelf_autoclose")) && z.contains(&Act::SField("shelf_dir")));

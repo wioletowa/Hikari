@@ -32,7 +32,8 @@ fn high(mode: &Mode) -> f32 {
 
 /// плашка высотой h: за выбранной картой, под тем же углом
 fn slab(c: Corner, h: f32) -> Tilt {
-    let (x, y) = c.pos(45.0, 238.0 + h / 2.0);
+    // у края плашка лежит ровно, шириной от карты
+    let (x, y) = c.pos(45.0, if c.mid { 228.0 + WIDE / 2.0 } else { 238.0 + h / 2.0 });
     Tilt::new(x, y, WIDE, h, 22.0, c.rot(45.0))
 }
 
@@ -41,12 +42,14 @@ pub fn over(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> bool {
     matches!(s.mode, Mode::Work { .. } | Mode::Done { .. } | Mode::Err { .. }) && slab(c, high(&s.mode)).holds(x as f32, y as f32)
 }
 
-/// место i-й маленькой карты из n: читаются слева направо у любого угла
+/// место i-й маленькой карты из n: читаются слева направо у любого угла, сверху вниз — у края
 pub fn slot(c: Corner, i: usize, n: usize) -> Tilt {
     let d = (i as f32 - (n as f32 - 1.0) / 2.0) * STEP;
-    let th = 45.0 + if c.right { d } else { -d };
+    let th = 45.0 + if c.right || c.mid { d } else { -d };
     let (x, y) = c.pos(th, FAR);
-    Tilt::new(x, y, MW as f32, MH as f32, 12.0, c.rot(th))
+    // у края лежат боком: надпись и так ровная
+    let (w, h) = if c.mid { (MH, MW) } else { (MW, MH) };
+    Tilt::new(x, y, w as f32, h as f32, 12.0, c.rot(th))
 }
 
 /// что написано на карте формата
@@ -59,7 +62,7 @@ fn label(f: &str, st: &State) -> String {
 }
 
 /// Лицо маленькой карты, вдвое крупнее. Надпись идёт вдоль карты — туда, где она не вверх ногами
-fn mini(ui: &mut Ui, f: &str, hot: bool, ang: f32) -> crate::gfx::Img {
+fn mini(ui: &mut Ui, f: &str, hot: bool, ang: f32, flat_on: bool) -> crate::gfx::Img {
     let (w, h) = (MH * 2, MW * 2);
     let flat = cardfan::offscreen(ui, w, h, |ui| {
         let t = ui.t;
@@ -74,6 +77,9 @@ fn mini(ui: &mut Ui, f: &str, hot: bool, ang: f32) -> crate::gfx::Img {
             ui.cv.text_center(ui.f, face, all, f, ink);
         }
     });
+    if flat_on {
+        return flat;
+    }
     let mut px = vec![0u32; (w * h) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -85,9 +91,10 @@ fn mini(ui: &mut Ui, f: &str, hot: bool, ang: f32) -> crate::gfx::Img {
 }
 
 /// маленькая карта с центром at
-fn put(ui: &mut Ui, f: &str, hot: bool, at: (f32, f32), scale: f32, ang: f32, alpha: f32) {
-    let face = mini(ui, f, hot, ang);
-    let t = Tilt::new(at.0, at.1, MW as f32 * scale, MH as f32 * scale, 12.0 * scale, ang);
+fn put(ui: &mut Ui, c: Corner, f: &str, hot: bool, at: (f32, f32), scale: f32, ang: f32, alpha: f32) {
+    let face = mini(ui, f, hot, ang, c.mid);
+    let (w, h) = if c.mid { (MH, MW) } else { (MW, MH) };
+    let t = Tilt::new(at.0, at.1, w as f32 * scale, h as f32 * scale, 12.0 * scale, ang);
     let shade = ui.t.shade.alpha(0.35 * alpha);
     ui.cv.tilt_shadow(&Tilt { cy: t.cy + 3.0, ..t }, 6.0, shade, None);
     ui.cv.tilt(&t, TiltFill::Img(&face, 1.0), alpha, None);
@@ -204,9 +211,10 @@ fn deal(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f32)
         let up = s.motion.one(ui, st, crate::motion::key(0x5e20, i as u32), 0.0, if over { 1.0 } else { 0.0 }, QUICK);
         let axis = cardfan::axis(&to, c);
         let at = between((card.cx, card.cy), (to.cx + axis.0 * 7.0 * up, to.cy + axis.1 * 7.0 * up), o);
-        put(ui, &label(f, st), over, at, 0.5 + 0.5 * o + 0.06 * up, card.ang + (to.ang - card.ang) * o, (o * 2.0).min(1.0));
+        put(ui, c, &label(f, st), over, at, 0.5 + 0.5 * o + 0.06 * up, card.ang + (to.ang - card.ang) * o, (o * 2.0).min(1.0));
         if o > 0.6 {
-            ui.zone(R::new(to.cx as i32 - 23, to.cy as i32 - 25, 46, 50), Act::Fan(FanAct::Format(i)), Cur::Pointer);
+            let (w, h) = if c.mid { (56, 46) } else { (46, 50) };
+            ui.zone(R::new(to.cx as i32 - w / 2, to.cy as i32 - h / 2, w, h), Act::Fan(FanAct::Format(i)), Cur::Pointer);
         }
     }
     ui.anim |= secs < n as f32 * DEAL + FLY;
@@ -223,7 +231,7 @@ fn gather(ui: &mut Ui, st: &State, c: Corner, formats: &[&'static str], secs: f3
         let at = between((from.cx, from.cy), (card.cx, card.cy), e);
         let (scale, alpha) = if chosen { (1.0 - 0.3 * e, 1.0 - e * e * e) } else { (1.0 - 0.5 * e, 1.0 - e) };
         if alpha > 0.01 {
-            put(ui, &label(f, st), chosen, at, scale, from.ang + (card.ang - from.ang) * e, alpha);
+            put(ui, c, &label(f, st), chosen, at, scale, from.ang + (card.ang - from.ang) * e, alpha);
         }
     }
     ui.anim = true;

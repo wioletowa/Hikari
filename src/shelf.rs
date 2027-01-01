@@ -229,7 +229,7 @@ pub struct Shelf {
     /// превью: пусто — снять не вышло, рисуем значок
     thumbs: HashMap<PathBuf, Option<Rc<Img>>>,
     /// собранные лица карт: путь, метка, угол — и цвет темы, под который собраны
-    faces: RefCell<HashMap<(PathBuf, bool, bool, bool), (u32, Face)>>,
+    faces: RefCell<HashMap<(PathBuf, bool, bool, bool, bool), (u32, Face)>>,
     pub(crate) motion: crate::motion::Motion,
     /// над полкой держат файл
     pub over: bool,
@@ -343,7 +343,7 @@ impl Shelf {
     }
     /// лицо карты: превью с меткой формата
     pub(crate) fn face(&self, ui: &mut crate::ui::Ui, p: &Path, chip: bool, c: Corner) -> Face {
-        let key = (p.to_path_buf(), chip, c.right, c.bottom);
+        let key = (p.to_path_buf(), chip, c.right, c.bottom, c.mid);
         let stamp = ui.t.surface_hi.0 ^ ui.t.bg.0.rotate_left(8);
         if let Some((s, f)) = self.faces.borrow().get(&key) {
             if *s == stamp {
@@ -727,9 +727,10 @@ fn last_line(b: &[u8]) -> String {
 
 // ── действия ────────────────────────────────────────────────────────────────
 
-/// якоря угла
+/// якоря угла; без верха и низа композитор ставит посередине края
 fn anchor(c: Corner) -> Anchor {
-    (if c.bottom { Anchor::BOTTOM } else { Anchor::TOP }) | (if c.right { Anchor::RIGHT } else { Anchor::LEFT })
+    let side = if c.right { Anchor::RIGHT } else { Anchor::LEFT };
+    if c.mid { side } else { side | if c.bottom { Anchor::BOTTOM } else { Anchor::TOP } }
 }
 
 /// Всё, кроме дыр: прямоугольники, что вместе с дырами составляют w×h
@@ -768,7 +769,9 @@ pub(crate) fn catch_input(st: &State, w: i32, h: i32) -> Vec<R> {
     }
     let c = Corner::of(&st.set.shelf_corner);
     let (ix, iy) = s.inset;
-    let (dx, dy) = (if c.right { w - cardfan::W - ix } else { ix }, if c.bottom { h - cardfan::H - iy } else { iy });
+    let (sw, sh) = c.size();
+    let dy = if c.mid { (h - sh) / 2 } else if c.bottom { h - sh - iy } else { iy };
+    let dx = if c.right { w - sw - ix } else { ix };
     let holes: Vec<R> = s.holes.borrow().iter().map(|r| R::new(r.x + dx, r.y + dy, r.w, r.h)).collect();
     around(w, h, &holes)
 }
@@ -802,7 +805,7 @@ impl App {
             }
             // место других панелей (док) веер не обходит: он в самом углу. Только бар — своим отступом
             let (x, y) = self.shelf_inset(&out);
-            let id = self.mk(SKind::Shelf, &out, Layer::Top, "hikari-shelf", anchor(c), (cardfan::W, cardfan::H), (y, x, y, x), -1, KeyboardInteractivity::None);
+            let id = self.mk(SKind::Shelf, &out, Layer::Top, "hikari-shelf", anchor(c), c.size(), (y, x, y, x), -1, KeyboardInteractivity::None);
             if let Some(s) = self.surfs.get_mut(&id) {
                 s.anchor_side = keys.get(&out).cloned().unwrap_or_default();
             }
@@ -813,15 +816,13 @@ impl App {
     /// поверхность ShelfEdge. Веер под баром там свой угол не слушает
     fn shelf_edges(&mut self, want: bool, outs: &[String]) {
         let c = Corner::of(&self.st.set.shelf_corner);
-        let side = cardfan::HOT;
         let mut edges = HashMap::new();
         for out in outs.iter().filter(|o| want && self.shelf_inset(o) != (0, 0)) {
-            let (ow, oh) = self.output_size(out);
-            let (x, y) = (if c.right { ow - side } else { 0 }, if c.bottom { oh - side } else { 0 });
+            let hot = c.hot_on(self.output_size(out));
             // островок занимает лишь середину своей полосы: угол весь свободен
             let bar = self.bar_rect(out).filter(|_| !crate::island::on(&self.st.set));
-            let holes: Vec<R> = bar.iter().map(|b| R::new(b.x - x, b.y - y, b.w, b.h)).collect();
-            edges.insert(out.clone(), around(side, side, &holes));
+            let holes: Vec<R> = bar.iter().map(|b| R::new(b.x - hot.x, b.y - hot.y, b.w, b.h)).collect();
+            edges.insert(out.clone(), around(hot.w, hot.h, &holes));
         }
         let key = |r: &[R]| format!("{} {r:?}", self.st.set.shelf_corner);
         let keys: HashMap<String, String> = edges.iter().filter(|e| !e.1.is_empty()).map(|(o, r)| (o.clone(), key(r))).collect();
@@ -838,7 +839,7 @@ impl App {
             if self.find_on(&SKind::ShelfEdge, &out).is_some() {
                 continue;
             }
-            let id = self.mk(SKind::ShelfEdge, &out, Layer::Top, "hikari-shelf-edge", anchor(c), (side, side), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
+            let id = self.mk(SKind::ShelfEdge, &out, Layer::Top, "hikari-shelf-edge", anchor(c), (c.hot().w, c.hot().h), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
             if let Some(s) = self.surfs.get_mut(&id) {
                 s.anchor_side = key;
             }
@@ -849,7 +850,8 @@ impl App {
     fn shelf_inset(&self, out: &str) -> (i32, i32) {
         let c = Corner::of(&self.st.set.shelf_corner);
         let (t, r, b, l) = self.bar_reserve(out);
-        (if c.right { r } else { l }, if c.bottom { b } else { t })
+        // середина края — посередине всего экрана: бар сверху или снизу ей не мешает
+        (if c.right { r } else { l }, if c.mid { 0 } else if c.bottom { b } else { t })
     }
 
     /// клавиатура — только раскрытой, ловец щелчков мимо — пока раскрыта не от перетаскивания
@@ -1437,7 +1439,7 @@ impl App {
     /// угол, где задерживают мышь
     fn shelf_calls(&self, x: f64, y: f64) -> bool {
         let c = Corner::of(&self.st.set.shelf_corner);
-        c.square(cardfan::HOT).contains(x, y)
+        c.hot().contains(x, y)
     }
 
     fn shelf_hold(&mut self, out: String) {
@@ -1664,8 +1666,7 @@ impl App {
                     return;
                 }
                 // угол, на который повернулась мышь вокруг угла экрана, — столько и веер
-                let turn = |x: f32, y: f32| (y - cy).abs().atan2((x - cx).abs()).to_degrees();
-                let d = turn(x as f32, y as f32) - turn(g.x as f32, g.y as f32);
+                let d = c.th(x as f32, y as f32) - c.th(g.x as f32, g.y as f32);
                 let (lo, hi) = cardfan::limits(s.items.len());
                 s.off = (g.off - d / cardfan::STEP).clamp(lo, hi);
                 s.cur = (s.off.round().max(0.0) as usize).min(s.items.len().saturating_sub(1));
@@ -1674,7 +1675,7 @@ impl App {
                 let i = g.card.unwrap_or(0);
                 let Some(path) = s.items.get(i).cloned() else { return };
                 // место карты в нынешнем кадре
-                let p = cardfan::place(s.phase(), i, s.off, s.cur, Some(i));
+                let p = cardfan::place(c, s.phase(), i, s.off, s.cur, Some(i));
                 let card = cardfan::tilt(c, p.th, p.r, p.scale);
                 let axis = cardfan::axis(&card, c);
                 let ahead = dx * axis.0 + dy * axis.1;

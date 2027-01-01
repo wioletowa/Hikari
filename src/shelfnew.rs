@@ -1,14 +1,72 @@
 //! Настройки полки: вкладка нового окна и прежняя вкладка старого (её убирать — по слову пользователя).
 
 use crate::app::State;
+use crate::cardfan::{self, Corner};
 use crate::font::PX;
-use crate::gfx::R;
-use crate::motion::{key, CALM};
-use crate::setnew::{caption, card, plate, row, toggles, Kind};
+use crate::gfx::{Tilt, TiltFill, R};
+use crate::motion::{key, CALM, LIVELY};
+use crate::setnew::{caption, card, plate, row, toggles, wallpaper, Kind};
 use crate::shelf::{FORMATS, SMALL};
-use crate::ui::{Act, Field, Ui};
+use crate::ui::{Act, Cur, Field, Ui};
 
-const CORNERS: [(&str, &str); 4] = [("br", "снизу справа"), ("bl", "снизу слева"), ("tr", "сверху справа"), ("tl", "сверху слева")];
+/// места веера, как они лежат на экране: ряды сверху вниз
+pub(crate) const PLACES: [(&str, &str); 6] = [
+    ("tl", "сверху слева"), ("tr", "сверху справа"),
+    ("l", "слева"), ("r", "справа"),
+    ("bl", "снизу слева"), ("br", "снизу справа"),
+];
+
+/// Мини-экран с обоями: щелчок ставит веер в угол или к середине края; возвращает низ
+fn place(ui: &mut Ui, st: &State, b: R) -> i32 {
+    let (t, s) = (ui.t, &st.set);
+    let w = (b.w - 32).min(420);
+    let h = w * 9 / 16;
+    let c = R::new(b.x, b.y, b.w, h + 60);
+    plate(ui, c, true, true, t.surface);
+    let p = R::new(c.x + (c.w - w) / 2, c.y + 16, w, h);
+    crate::barpop::picture(ui, p, 16, |ui| {
+        wallpaper(ui, st, p);
+        ui.cv.fill(p, t.bg.alpha(0.35));
+    });
+    let zoom = w as f32 / 420.0;
+    let (qw, qh) = (78 * w / 420, 20 * w / 420);
+    ui.cv.push_clip(p);
+    for (i, (id, _)) in PLACES.into_iter().enumerate() {
+        let (col, line) = (i as i32 % 2, i as i32 / 2);
+        let cell = R::new(p.x + col * p.w / 2, p.y + line * p.h / 3, p.w / 2, p.h / 3);
+        let on = s.shelf_corner == id;
+        // прежний веер складывается в свой край, новый раскрывается из своего
+        let goal = if on { 1.0 } else { 0.0 };
+        let k = st.shelf.motion.one(ui, st, key(0x5e24, i as u32), goal, goal, LIVELY);
+        if !on {
+            let a = (if ui.hover(cell) { 0.55 } else { 0.25 }) * (1.0 - k.clamp(0.0, 1.0));
+            let x = if col == 0 { p.x + 10 } else { p.right() - 10 - qw };
+            let q = R::new(x, [p.y + 10, p.y + (p.h - qh) / 2, p.bottom() - 10 - qh][line as usize], qw, qh);
+            ui.cv.smooth_rect(q, q.h as f32 / 2.0, t.surface.alpha(a), t.text.alpha(a), 1.0);
+        }
+        if k > 0.01 {
+            let side = Corner::of(id);
+            let (ox, oy) = side.at();
+            let at = (if side.right { p.right() } else { p.x } as f32, if side.mid { p.y + p.h / 2 } else if side.bottom { p.bottom() } else { p.y } as f32);
+            // средняя — впереди и чуть выехала, как под курсором
+            let order: &[i32] = if side.mid { &[-3, -2, -1, 3, 2, 1, 0] } else { &[-2, -1, 2, 1, 0] };
+            let a = k.clamp(0.0, 1.0);
+            for &d in order {
+                let th = 45.0 + d as f32 * cardfan::STEP;
+                let (x, y) = side.pos(th, if d == 0 { 58.0 } else { 52.0 } * zoom * k);
+                let card = Tilt::new(at.0 + x - ox, at.1 + y - oy, 25.0 * zoom, 32.0 * zoom, 6.0 * zoom, side.rot(th));
+                let (fill, ring) = if d == 0 { (t.text_hi, t.bg) } else { (t.surface_hi.alpha(1.0), t.text_faint) };
+                ui.cv.tilt(&card, TiltFill::Color(fill), a, None);
+                ui.cv.tilt_ring(&card, 1.2, ring.alpha(a), 0.0);
+            }
+        }
+        ui.zone(cell, Act::SPick("shelf_corner", id), Cur::Pointer);
+    }
+    ui.cv.pop_clip();
+    let name = crate::widgets::name_of(&PLACES, &s.shelf_corner);
+    ui.text_center(PX, R::new(c.x, p.bottom() + 10, c.w, 24), name, t.text_dim);
+    c.bottom() + 12
+}
 
 fn dir_field(ui: &mut Ui, st: &State, r: R) {
     // набранное действует сразу; не в фокусе — то, что в настройках
@@ -55,9 +113,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     if !s.shelf {
         return;
     }
-    let y = caption(ui, b.x, y, b.w, "угол: подержать в нём мышь полсекунды");
-    let pics = CORNERS.iter().map(|(v, n)| (*v, *n, s.shelf_corner == *v, Act::SPick("shelf_corner", v))).collect();
-    let y = card(ui, st, b.x, y, b.w, vec![row("место", Kind::Pics("shelf_corner", pics))]);
+    let y = caption(ui, b.x, y, b.w, "место: подержать там мышь полсекунды");
+    let y = place(ui, st, R::new(b.x, y, b.w, 0));
     let y = card(ui, st, b.x, y, b.w, vec![
         row("закрывать автоматически", Kind::Toggle(s.shelf_autoclose, Act::SBool("shelf_autoclose"))),
         row("открывать после записи видео", Kind::Toggle(s.shelf_clip_open, Act::SBool("shelf_clip_open"))),

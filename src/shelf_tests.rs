@@ -1,5 +1,5 @@
 use super::*;
-use crate::cardfan::{Corner, H, W};
+use crate::cardfan::Corner;
 use crate::ui::Ui;
 
 fn temp(name: &str) -> PathBuf {
@@ -172,14 +172,15 @@ fn only_wanted_formats_and_never_its_own() {
 
 #[test]
 fn format_cards_fit_and_read_from_left_to_right() {
-    for id in ["br", "bl", "tr", "tl"] {
+    for id in ["br", "bl", "tr", "tl", "l", "r"] {
         let c = Corner::of(id);
         for n in 1..=8 {
             let at: Vec<_> = (0..n).map(|i| crate::fan_pop::slot(c, i, n)).collect();
-            assert!(at.windows(2).all(|w| w[0].cx < w[1].cx), "{id} {n}");
+            assert!(at.windows(2).all(|w| if c.mid { w[0].cy < w[1].cy } else { w[0].cx < w[1].cx }), "{id} {n}");
+            let (w, h) = c.size();
             for t in &at {
                 let b = t.bounds(6.0);
-                assert_eq!(b.inter(&R::new(0, 0, W, H)), b, "{id} {n}");
+                assert_eq!(b.inter(&R::new(0, 0, w, h)), b, "{id} {n}");
             }
         }
     }
@@ -204,7 +205,7 @@ const PHASES: [Phase; 5] = [Phase::Rest, Phase::Incoming, Phase::Fan, Phase::Big
 
 #[test]
 fn cards_stay_inside_the_surface_at_every_corner() {
-    for id in ["br", "bl", "tr", "tl"] {
+    for id in ["br", "bl", "tr", "tl", "l", "r"] {
         let c = Corner::of(id);
         for n in [0usize, 1, 5, 30] {
             let (lo, hi) = crate::cardfan::limits(n);
@@ -212,7 +213,7 @@ fn cards_stay_inside_the_surface_at_every_corner() {
             for off in [lo, (lo + hi) / 2.0, hi] {
                 for phase in PHASES {
                     for i in 0..n {
-                        let p = crate::cardfan::place(phase, i, off, off.round() as usize, Some(i));
+                        let p = crate::cardfan::place(c, phase, i, off, off.round() as usize, Some(i));
                         if !p.show {
                             continue;
                         }
@@ -220,7 +221,7 @@ fn cards_stay_inside_the_surface_at_every_corner() {
                         // у самого угла карта заходит за край экрана — это и есть «торчит»; внутрь
                         // экрана поверхности должно хватать
                         let over = |low: bool, a: i32, len: i32, max: i32| if low { max - (a + len) >= -90 && a >= 0 } else { a >= -90 && a + len <= max };
-                        assert!(over(c.right, b.x, b.w, W) && over(c.bottom, b.y, b.h, H), "{id} {n} {off} {phase:?} {i}: {b:?}");
+                        assert!(over(c.right, b.x, b.w, c.size().0) && (if c.mid { b.y >= 0 && b.bottom() <= c.size().1 } else { over(c.bottom, b.y, b.h, c.size().1) }), "{id} {n} {off} {phase:?} {i}: {b:?}");
                     }
                 }
             }
@@ -245,7 +246,7 @@ fn pointer_finds_the_card_it_sees() {
 
 #[test]
 fn a_card_leaves_the_fan_outwards_and_straightens() {
-    for id in ["br", "tl"] {
+    for id in ["br", "tl", "l", "r"] {
         let c = Corner::of(id);
         for th in [7.0f32, 45.0, 83.0] {
             let card = crate::cardfan::tilt(c, th, 176.0, 1.08);
@@ -262,7 +263,7 @@ fn a_card_leaves_the_fan_outwards_and_straightens() {
 
 #[test]
 fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
-    for id in ["br", "bl", "tr", "tl"] {
+    for id in ["br", "bl", "tr", "tl", "l", "r"] {
         let c = Corner::of(id);
         let mut s = Shelf { open: true, ..Default::default() };
         let at = |s: &Shelf| {
@@ -292,7 +293,7 @@ fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
 fn lower_arc_is_files_and_upper_is_clips() {
     let mut s = Shelf::default();
     s.other = vec![PathBuf::from("/нет/а.mp4")];
-    for id in ["br", "bl", "tr", "tl"] {
+    for id in ["br", "bl", "tr", "tl", "l", "r"] {
         let c = Corner::of(id);
         let at = |th: f32| { let p = c.pos(th, 82.0); (p.0 as f64, p.1 as f64) };
         let (a, b) = (at(20.0), at(70.0));
@@ -347,28 +348,30 @@ impl Stand {
     }
     fn draw(&mut self, st: &State, px: &mut [u32]) -> Vec<R> {
         px.fill(0);
+        let (w, h) = Corner::of(&st.set.shelf_corner).size();
         let mut ui = Ui {
-            cv: crate::gfx::Canvas::new(px, W, H), f: &mut self.f, ic: &mut self.ic, t: st.t, zones: vec![],
+            cv: crate::gfx::Canvas::new(px, w, h), f: &mut self.f, ic: &mut self.ic, t: st.t, zones: vec![],
             ptr: st.shelf.ptr.as_ref().map(|p| (p.1, p.2)), down: false, anim: false, blink: false, tr: crate::i18n::tr,
         };
         crate::cardfan::draw(&mut ui, st, "test")
     }
     /// снимок на «обоях»: сперва всё на местах, потом кадр в заданный миг
     fn shot(&mut self, st: &mut State, name: &str, moment: impl FnOnce(&mut State)) {
-        let mut px = vec![0u32; (W * H) as usize];
+        let (w, h) = Corner::of(&st.set.shelf_corner).size();
+        let mut px = vec![0u32; (w * h) as usize];
         st.flow_platform.disable_animations = true;
         self.draw(st, &mut px);
         st.flow_platform.disable_animations = false;
         moment(st);
         let input = self.draw(st, &mut px);
         for r in &input {
-            assert!(r.x >= 0 && r.y >= 0 && r.right() <= W && r.bottom() <= H && !r.empty(), "{name}: {r:?}");
+            assert!(r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h && !r.empty(), "{name}: {r:?}");
         }
         let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { return };
-        image::RgbaImage::from_fn(W as u32, H as u32, |x, y| {
-            let p = px[(y * W as u32 + x) as usize];
+        image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+            let p = px[(y * w as u32 + x) as usize];
             let k = 255 - (p >> 24);
-            let t = (x + y) as f32 / (W + H) as f32;
+            let t = (x + y) as f32 / (w + h) as f32;
             let back = [(0x6d as f32, 0x1a as f32), (0x58 as f32, 0x1d as f32), (0x70 as f32, 0x25 as f32)];
             let mix = |s: u32, i: usize| ((p >> s & 255) + (back[i].0 + (back[i].1 - back[i].0) * t) as u32 * k / 255).min(255) as u8;
             image::Rgba([mix(16, 0), mix(8, 1), mix(0, 2), 255])
@@ -445,7 +448,32 @@ fn fan_looks() {
         let mut st = state("br", light, 8);
         st.shelf.other = vec![PathBuf::from("/нет/запись.mp4")];
         shot(&mut st, "pages", &none);
-        for corner in ["bl", "tr", "tl"] {
+        for corner in ["l", "r"] {
+            let mut st = state(corner, light, 8);
+            let at = Corner::of(corner).pos(45.0 + STEP_TEST, 156.0);
+            st.shelf.ptr = Some(("test".into(), at.0 as f64, at.1 as f64));
+            shot(&mut st, &format!("edge-{corner}-hover"), &none);
+            st.shelf.ptr = None;
+            st.shelf.over = true;
+            shot(&mut st, &format!("edge-{corner}-incoming"), &none);
+            st.shelf.over = false;
+            st.shelf.other = vec![PathBuf::from("/нет/запись.mp4")];
+            st.shelf.items.truncate(4);
+            st.shelf.arm = Some(Instant::now());
+            shot(&mut st, &format!("edge-{corner}-bin"), &none);
+            let mut st = state(corner, light, 8);
+            st.shelf.items[3] = samples()[2].clone();
+            st.shelf.mode = Mode::Work { id: 1, src: samples()[3].clone(), to: "mp4", k: 0.62 };
+            st.shelf.since = Some(ago(9.0));
+            shot(&mut st, &format!("edge-{corner}-work"), &none);
+            let mut st = state(corner, light, 8);
+            (st.shelf.cur, st.shelf.mode) = (2, Mode::Pick);
+            shot(&mut st, &format!("edge-{corner}-pick7"), &none);
+            shot(&mut st, &format!("edge-{corner}-deal"), &|s| s.shelf.since = Some(ago(0.11)));
+            let mut st = state(corner, light, 0);
+            shot(&mut st, &format!("edge-{corner}-empty"), &none);
+        }
+        for corner in ["bl", "tr", "tl", "l", "r"] {
             let mut st = state(corner, light, 8);
             shot(&mut st, &format!("corner-{corner}"), &none);
             st.shelf.mode = Mode::Pick;
@@ -478,9 +506,10 @@ const STEP_TEST: f32 = crate::cardfan::STEP;
 #[ignore]
 fn fan_frame_cost() {
     let mut stand = Stand::new();
-    let mut px = vec![0u32; (W * H) as usize];
-    for name in ["веер", "всплывашка", "вытаскивание"] {
-        let mut st = state("br", false, 8);
+    for (corner, name) in ["br", "l"].into_iter().flat_map(|c| ["веер", "всплывашка", "вытаскивание"].map(|n| (c, n))) {
+        let mut st = state(corner, false, 8);
+        let (w, h) = Corner::of(corner).size();
+        let mut px = vec![0u32; (w * h) as usize];
         match name {
             "всплывашка" => (st.shelf.cur, st.shelf.mode) = (2, Mode::Pick),
             "вытаскивание" => st.shelf.pull = Some(Pull { path: st.shelf.items[3].clone(), k: 0.7, lat: 4.0 }),
@@ -494,7 +523,7 @@ fn fan_frame_cost() {
         for _ in 0..100 {
             stand.draw(&st, &mut px);
         }
-        println!("{name}: {:.2} мс на кадр", at.elapsed().as_secs_f32() * 10.0);
+        println!("{corner} {name}: {:.2} мс на кадр", at.elapsed().as_secs_f32() * 10.0);
     }
 }
 
@@ -505,5 +534,7 @@ fn the_real_corner_calls_even_behind_the_bar() {
     assert!(at("tl", 0.0, 0.0) && at("tl", 13.0, 13.0));
     assert!(!at("tl", 2.0, 40.0) && !at("tl", 40.0, 2.0), "под баром и посреди бара не зовёт");
     assert!(at("br", 1919.0, 1079.0) && !at("br", 0.0, 1079.0) && !at("br", 1919.0, 1000.0));
+    assert!(at("l", 0.0, 540.0) && at("l", 5.0, 470.0) && at("r", 1919.0, 600.0), "середина края");
+    assert!(!at("l", 0.0, 0.0) && !at("l", 9.0, 540.0) && !at("r", 0.0, 540.0) && !at("r", 1919.0, 1079.0));
     assert!(at("tr", 1919.0, 0.0) && at("bl", 0.0, 1079.0));
 }

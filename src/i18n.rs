@@ -1803,7 +1803,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("там нет картинки, или сайт её не отдал", "there is no picture there, or the site refused"),
     ("в эту папку не записать", "can't write to that folder"),
     ("карты с файлами в углу экрана", "a fan of cards from a screen corner"),
-    ("угол: подержать в нём мышь полсекунды", "corner: rest the pointer there for half a second"),
+    ("место: подержать там мышь полсекунды", "place: rest the pointer there for half a second"),
     ("снизу справа", "bottom right"),
     ("снизу слева", "bottom left"),
     ("сверху справа", "top right"),

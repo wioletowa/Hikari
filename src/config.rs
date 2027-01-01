@@ -1412,7 +1412,7 @@ impl Settings {
             self.shelf_fit = 20;
         }
         self.shelf_formats.retain(|k| crate::shelf::FORMATS.iter().any(|c| c.2.iter().any(|f| f.0 == k)));
-        pick(&mut self.shelf_corner, &["br", "bl", "tr", "tl"]);
+        pick(&mut self.shelf_corner, &["br", "bl", "tr", "tl", "l", "r"]);
         pick(&mut self.dock_dot_style, &["squares", "dot", "line"]);
         pick(&mut self.dock_bg, &["glass", "solid", "none"]);
         match std::mem::take(&mut self.dock_shape).as_str() {

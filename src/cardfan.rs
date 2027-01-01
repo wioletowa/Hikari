@@ -2,7 +2,8 @@
 //! делают — shelf.rs, всплывашка с форматами — fan_pop.rs.
 //!
 //! Всё считается в полярных координатах вокруг угла: th — градусы от горизонтального края внутрь
-//! экрана, r — расстояние центра карты от угла. Четыре угла — одно и то же, отражённое.
+//! экрана, r — расстояние центра карты от угла. Четыре угла — одно и то же, отражённое. Середина
+//! левого и правого края — те же градусы, но 45 там смотрит прямо внутрь экрана, а веер — полукруг.
 
 use crate::app::State;
 use crate::font::px;
@@ -18,11 +19,16 @@ use std::rc::Rc;
 pub const CW: f32 = 76.0;
 pub const CH: f32 = 98.0;
 pub const RAD: f32 = 15.0;
-/// поверхность: хватает на веер, имя и самую высокую всплывашку
-pub const W: i32 = 460;
-pub const H: i32 = 430;
+/// поверхность угла: хватает на веер, имя и самую высокую всплывашку
+const CORNER: (i32, i32) = (460, 430);
+/// поверхность середины края
+const SIDE: (i32, i32) = (480, 600);
 /// угол, что ловит мышь, пока веер спрятан
-pub const HOT: i32 = 14;
+const HOT: i32 = 14;
+/// у середины края — узкая полоска вдоль него: под ней полосы прокрутки окон
+const STRIP: (i32, i32) = (6, 160);
+/// карты у края стоят боком к дуге, высотой вдоль неё: градусы там шире
+const WIDER: f32 = 1.26;
 /// а у раскрытой — вся середина веера у самого угла
 const NEAR: i32 = 96;
 /// шаг веера в градусах и радиус
@@ -46,43 +52,88 @@ pub const FACE_H: i32 = 196;
 pub struct Corner {
     pub right: bool,
     pub bottom: bool,
+    /// не угол, а середина левого или правого края
+    pub mid: bool,
 }
 
 impl Corner {
     pub fn of(id: &str) -> Corner {
-        Corner { right: id.ends_with('r'), bottom: id.starts_with('b') }
+        Corner { right: id.ends_with('r'), bottom: id.starts_with('b'), mid: id.len() == 1 }
     }
 
-    /// сам угол на поверхности
+    /// размер поверхности
+    pub fn size(&self) -> (i32, i32) {
+        if self.mid { SIDE } else { CORNER }
+    }
+
+    /// сам угол (или середина края) на поверхности
     pub fn at(&self) -> (f32, f32) {
-        (if self.right { W as f32 } else { 0.0 }, if self.bottom { H as f32 } else { 0.0 })
+        let (w, h) = self.size();
+        let y = if self.mid { h / 2 } else if self.bottom { h } else { 0 };
+        (if self.right { w as f32 } else { 0.0 }, y as f32)
+    }
+
+    /// градусы веера — в настоящие радианы от горизонтали; у края вверх — минус
+    fn real(&self, th: f32) -> f32 {
+        if self.mid { ((th - 45.0) * WIDER).to_radians() } else { th.to_radians() }
+    }
+
+    /// и обратно: на каких градусах веера точка
+    pub fn th(&self, x: f32, y: f32) -> f32 {
+        let (cx, cy) = self.at();
+        let dx = (x - cx).abs();
+        if self.mid { (y - cy).atan2(dx).to_degrees() / WIDER + 45.0 } else { (y - cy).abs().atan2(dx).to_degrees() }
+    }
+
+    /// карта на этих градусах видна: у угла — четверть круга, у края — половина
+    fn in_view(&self, th: f32) -> bool {
+        (th - 45.0).abs() < if self.mid { 62.0 } else { 53.0 }
     }
 
     /// точка веера на поверхности
     pub fn pos(&self, th: f32, r: f32) -> (f32, f32) {
-        let (s, c) = th.to_radians().sin_cos();
+        let (s, c) = self.real(th).sin_cos();
         let (x, y) = self.at();
         (x + if self.right { -c } else { c } * r, y + if self.bottom { -s } else { s } * r)
     }
 
     /// наклон карты (радианы, по часовой): у нижних углов верх смотрит от угла, у верхних — низ,
-    /// так что картинка никогда не стоит вверх ногами
+    /// так что картинка никогда не стоит вверх ногами. У края средняя карта стоит прямо
     pub fn rot(&self, th: f32) -> f32 {
+        if self.mid {
+            return if self.right { -self.real(th) } else { self.real(th) };
+        }
         let (s, c) = th.to_radians().sin_cos();
         let x = if self.right { -c } else { c };
         let y = if self.bottom { -s } else { s };
         if self.bottom { x.atan2(-y) } else { (-x).atan2(y) }
     }
 
-    /// точка монитора ow×oh — в самом его углу, что зовёт веер
+    /// что на мониторе ow×oh зовёт веер: сам угол или полоска посередине края
     pub fn calls(&self, (ow, oh): (i32, i32), x: f64, y: f64) -> bool {
-        let near = |v: f64, far: bool, len: i32| if far { v >= f64::from(len - HOT) } else { v < f64::from(HOT) };
-        near(x, self.right, ow) && near(y, self.bottom, oh)
+        self.hot_on((ow, oh)).contains(x, y)
     }
 
-    /// прямоугольник со стороной side×side в самом углу
+    /// прямоугольник, что зовёт веер, на площади w×h, прижатой к тому же месту экрана
+    pub fn hot_on(&self, (w, h): (i32, i32)) -> R {
+        let (rw, rh) = if self.mid { STRIP } else { (HOT, HOT) };
+        let y = if self.mid { (h - rh) / 2 } else if self.bottom { h - rh } else { 0 };
+        R::new(if self.right { w - rw } else { 0 }, y, rw, rh)
+    }
+
+    /// он же на своей поверхности
+    pub fn hot(&self) -> R {
+        self.hot_on(self.size())
+    }
+
+    /// прямоугольник со стороной side×side в самом углу; у края — side в обе стороны от середины
     pub fn square(&self, side: i32) -> R {
-        R::new(if self.right { W - side } else { 0 }, if self.bottom { H - side } else { 0 }, side, side)
+        let (w, h) = self.size();
+        let x = if self.right { w - side } else { 0 };
+        if self.mid {
+            return R::new(x, h / 2 - side, side, side * 2);
+        }
+        R::new(x, if self.bottom { h - side } else { 0 }, side, side)
     }
 }
 
@@ -112,19 +163,15 @@ pub struct Place {
     pub z: i32,
 }
 
-fn in_view(th: f32) -> bool {
-    th > -8.0 && th < 98.0
-}
-
 /// докуда крутится веер: любая карта встаёт в середину
 pub fn limits(n: usize) -> (f32, f32) {
     (0.0, n.saturating_sub(1) as f32)
 }
 
-pub fn place(phase: Phase, i: usize, off: f32, sel: usize, hover: Option<usize>) -> Place {
+pub fn place(c: Corner, phase: Phase, i: usize, off: f32, sel: usize, hover: Option<usize>) -> Place {
     let d = i as f32 - off;
     let z = 10 + i as i32;
-    let p = |th: f32, r: f32| Place { th, r, scale: 1.0, show: in_view(th), dim: 0.0, z };
+    let p = |th: f32, r: f32| Place { th, r, scale: 1.0, show: c.in_view(th), dim: 0.0, z };
     match phase {
         Phase::Rest => {
             Place { show: false, ..p(45.0 + d.clamp(-3.0, 3.0) * 11.0, -70.0) }
@@ -176,14 +223,14 @@ pub fn tilt(c: Corner, th: f32, r: f32, scale: f32) -> Tilt {
 pub fn hit(c: Corner, phase: Phase, n: usize, off: f32, sel: usize, was: Option<usize>, (x, y): (f64, f64)) -> Option<usize> {
     let (x, y) = (x as f32, y as f32);
     if let Some(i) = was.filter(|i| *i < n && phase == Phase::Fan) {
-        let p = place(phase, i, off, sel, Some(i));
+        let p = place(c, phase, i, off, sel, Some(i));
         if p.show && tilt(c, p.th, p.r, p.scale).holds(x, y) {
             return Some(i);
         }
     }
     (0..n)
         .filter_map(|i| {
-            let p = place(phase, i, off, sel, None);
+            let p = place(c, phase, i, off, sel, None);
             (p.show && tilt(c, p.th, p.r, p.scale).holds(x, y)).then_some((p.z, i))
         })
         .max()
@@ -243,7 +290,8 @@ pub fn face(ui: &mut Ui, ext: &str, kind: Kind, thumb: Option<&Img>, chip: bool,
             let face = px(20);
             let w = ui.w(face, &name) + 28;
             let x = if c.right { 16 } else { FACE_W - 16 - w };
-            let y = if c.bottom { 16 } else { FACE_H - 16 - 32 };
+            // у края нижний сосед лежит поверх: видна верхняя часть карты
+            let y = if c.bottom || c.mid { 16 } else { FACE_H - 16 - 32 };
             let r = R::new(x, y, w, 32);
             ui.cv.smooth_rect(r, 16.0, t.bg.alpha(0.85), CLEAR, 0.0);
             ui.cv.text_center(ui.f, face, r, &name, t.text);
@@ -285,6 +333,9 @@ pub fn leaving(card: &Tilt, c: Corner, k: f32, lat: f32) -> Tilt {
 /// от угла вдоль карты
 pub fn axis(card: &Tilt, c: Corner) -> (f32, f32) {
     let (s, co) = card.ang.sin_cos();
+    if c.mid {
+        return if c.right { (-co, -s) } else { (co, s) };
+    }
     if c.bottom { (s, -co) } else { (-s, co) }
 }
 
@@ -332,9 +383,15 @@ fn chip(ui: &mut Ui, at: (f32, f32), ang: f32, text: &str, fill: C, k: f32) {
     ui.cv.tilt(&t, TiltFill::Img(&face, 1.0), 0.96 * k, None);
 }
 
-/// подпись веера: наклонена, как карта на этом месте, и не вылезает за край экрана
+/// подпись веера: наклонена, как карта на этом месте, и не вылезает за край экрана. У середины края
+/// она всегда лежит ровно и начинается у своей карты
 fn tag(ui: &mut Ui, c: Corner, th: f32, r: f32, text: &str, k: f32) {
     let half = (ui.w(px(28), text) + 44).min(440) as f32 / 4.0 + 6.0;
+    if c.mid {
+        let (x, y) = c.pos(th, r - 34.0);
+        let fill = ui.t.surface;
+        return chip(ui, (if c.right { x - half } else { x + half }, y), 0.0, text, fill, k);
+    }
     let low = half.atan2(r).to_degrees().min(45.0);
     let th = th.clamp(low, 90.0 - low);
     let fill = ui.t.surface;
@@ -358,7 +415,7 @@ fn glow(ui: &mut Ui, c: Corner, k: f32) {
     let base = ui.t.shade;
     // ступени альфы считаются один раз: пиксель берёт готовый цвет по квадрату расстояния
     const N: usize = 128;
-    const FAR: f32 = 380.0;
+    let reach = if c.mid { 300.0 } else { 380.0f32 };
     let lut: [u32; N] = std::array::from_fn(|i| {
         let d = (i as f32 / (N - 1) as f32).sqrt();
         base.alpha(0.38 * k * (1.0 - d) * (1.0 - d)).premul()
@@ -369,7 +426,7 @@ fn glow(ui: &mut Ui, c: Corner, k: f32) {
         let row = &mut ui.cv.buf[(y * ui.cv.w) as usize..((y + 1) * ui.cv.w) as usize];
         for (x, p) in row.iter_mut().enumerate() {
             let dx = x as f32 + 0.5 - cx - ox as f32;
-            let q = (dx * dx + dy * dy) / (FAR * FAR);
+            let q = (dx * dx + dy * dy) / (reach * reach);
             if q < 1.0 {
                 *p = crate::gfx::over(*p, lut[(q * (N - 1) as f32) as usize]);
             }
@@ -408,13 +465,13 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     };
     // порядок: дальние сначала; та, что в пути, — поверх соседей
     let moving = |i: usize| s.slide.as_ref().is_some_and(|q| q.path == s.items[i] && q.k(st) > 0.001);
-    let mut order: Vec<(i32, usize)> = (0..n).map(|i| (if moving(i) { 45 } else { place(phase, i, off, s.cur, hover).z }, i)).collect();
+    let mut order: Vec<(i32, usize)> = (0..n).map(|i| (if moving(i) { 45 } else { place(c, phase, i, off, s.cur, hover).z }, i)).collect();
     order.sort_unstable();
     let feel = if phase == Phase::Rest { CALM } else { LIVELY };
     // пока колода меняется, старая складывается в угол
     let folding = open && s.folding();
     for (_, i) in order {
-        let p = spread(i, place(phase, i, off, s.cur, hover));
+        let p = spread(i, place(c, phase, i, off, s.cur, hover));
         let path = &s.items[i];
         let key = spring_key(out, path);
         // ту, что сейчас тянут, несут или возвращают
@@ -506,7 +563,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
     // у раскрытой угол шире: курсор, что ждал на кончиках, не должен считаться ушедшим — иначе
     // закрылась бы и раскрылась снова
     if open || !s.edges.contains_key(out) {
-        input.push(c.square(if open { NEAR } else { HOT }));
+        input.push(if open { c.square(NEAR) } else { c.hot() });
     }
     // лист над веером: здесь его видно поверх карт, дальше — несёт композитор. Область шире карт:
     // пока лист их касается, вести его надо самим
@@ -515,7 +572,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str) -> Vec<R> {
         let face = s.face(ui, path, true, c);
         sheet(ui, &Tilt::new(at.0 - grip.0, at.1 - grip.1, CW, CH, RAD, 0.0), &face, 1.0, 0.0);
     }
-    let screen = R::new(0, 0, W, H);
+    let screen = R::new(0, 0, c.size().0, c.size().1);
     input.iter().map(|r| r.inset(-near).inter(&screen)).filter(|r| !r.empty()).collect()
 }
 
@@ -583,7 +640,7 @@ fn bin(c: Corner, n: usize, off: f32) -> Option<Tilt> {
 pub fn bin_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> bool {
     let n = s.items.len();
     let front = s.raised().is_some_and(|i| {
-        let p = place(Phase::Fan, i, s.off, s.cur, Some(i));
+        let p = place(c, Phase::Fan, i, s.off, s.cur, Some(i));
         i < n && p.show && tilt(c, p.th, p.r, p.scale).holds(x as f32, y as f32)
     });
     s.phase() == Phase::Fan && !front && bin(c, n, s.off).map(|t| Tilt { w: BIN + 10.0, h: BIN + 10.0, rad: BIN / 2.0 + 5.0, ..t }).is_some_and(|t| t.holds(x as f32, y as f32))
@@ -647,7 +704,7 @@ pub fn page_at(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> Option
     if !two_pages(s) || !(ARC - 22.0..ARC + 18.0).contains(&r) {
         return None;
     }
-    let th = dy.atan2(dx).to_degrees();
+    let th = c.th(x as f32, y as f32);
     [false, true].into_iter().find(|p| {
         let (a, b) = span(c, *p);
         (a - 4.0..b + 4.0).contains(&th)
@@ -684,16 +741,17 @@ fn pages(ui: &mut Ui, st: &State, c: Corner, show: bool) {
 /// дуга вокруг угла с круглыми концами
 fn arc(ui: &mut Ui, c: Corner, (a, b): (f32, f32), rad: f32, thick: f32, ink: C) {
     let (cx, cy) = c.at();
-    let end = |th: f32| (rad * th.to_radians().cos(), rad * th.to_radians().sin());
-    let (p, q) = (end(a), end(b));
-    let (lo, hi) = (a.to_radians(), b.to_radians());
+    let (lo, hi) = (c.real(a), c.real(b));
+    let end = |th: f32| (rad * th.cos(), rad * th.sin());
+    let (p, q) = (end(lo), end(hi));
     let (ox, oy) = (ui.cv.ox as f32, ui.cv.oy as f32);
     let reach = (rad + thick) as i32 + 2;
     let area = c.square(reach);
     let k = ui.cv.opacity;
     for y in area.y.max(0)..area.bottom().min(ui.cv.h) {
         for x in area.x.max(0)..area.right().min(ui.cv.w) {
-            let (dx, dy) = ((x as f32 + 0.5 - ox - cx).abs(), (y as f32 + 0.5 - oy - cy).abs());
+            let (dx, dy) = ((x as f32 + 0.5 - ox - cx).abs(), y as f32 + 0.5 - oy - cy);
+            let dy = if c.mid { dy } else { dy.abs() };
             let th = dy.atan2(dx);
             let d = if th < lo {
                 (dx - p.0).hypot(dy - p.1)
