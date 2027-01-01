@@ -60,6 +60,28 @@ hikari config get barRight          # одно значение
 widgets = builtins.fromJSON ''[{"id":1,"kind":"clock","x":40,"y":40}]'';
 ```
 
+## Цвета от Matugen
+
+Шелл может брать всю палитру у Matugen (или у своей замены ему) вместо собственных тонов. Включается
+внизу вкладки «Тема и цвет» или так:
+
+```nix
+programs.hikari.settings.matugen = true;
+```
+
+Палитру шелл ждёт в `~/.local/state/hikari/matugen.json` и перечитывает сам, когда файл меняется. Писать
+его должен Matugen при каждой генерации: `/nix/store` только для чтения. Шаблон —
+`examples/matugen/hikari.json`, в окне настроек его копирует кнопка:
+
+```toml
+[templates.hikari]
+input_path = "~/.config/matugen/templates/hikari.json"
+output_path = "~/.local/state/hikari/matugen.json"
+```
+
+Шаблон не обязателен: подходит вывод `matugen image ОБОИ --json hex` и простой список вида
+`{"primary": "#a1c9fd", "surface": "#111418"}`. Обязательна только роль `primary`.
+
 ## Что важно знать
 
 - Объявленное в окне настроек не меняется: значение сразу вернётся.

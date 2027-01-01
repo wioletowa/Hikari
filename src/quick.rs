@@ -281,6 +281,8 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         }
         What::Light => lights(st).len() as i32 * (HEAD + BAR + GAP) - GAP,
         What::Coffee | What::Dnd | What::Night => SWITCH + GAP + HEAD + TIME,
+        // цвета от Matugen — своих тонов нет
+        What::Theme if st.set.matugen => TIME,
         What::Theme => TIME + GAP + HEAD + TIME,
         What::Battery => battery_h(st),
         What::Rec => TIME,
@@ -650,6 +652,9 @@ fn theme_body(ui: &mut Ui, st: &State, r: R) {
         ("светлая".to_string(), Act::SCycle("theme_light")),
     ];
     choice(ui, st, r, r.y, "theme", &list, Some(usize::from(s.light)));
+    if s.matugen {
+        return;
+    }
     let y = caption(ui, r, r.y + TIME + GAP, "тон");
     let t = ui.t;
     let all = R::new(r.x, y, r.w, TIME);

@@ -16,7 +16,7 @@ pub(crate) const RAD: i32 = 26;
 const TOP: i32 = 112;
 
 pub const TABS: &[Tab] = &[
-    tab("color", "тема и цвет", "drop", color, "тема, светлая, тёмная, палитра, тон, цвет, акцент, свой цвет, hex, палитра из обоев, цвета обоев, прозрачность, плотность, яркость, затемнение, программы, перекраска, терминал, kitty, Ghostty, foot, GTK, Qt, niri, Hyprland, рамки окон, значки папок, VS Code, Zed, Neovim, Discord, Telegram, Firefox, Zen, Spotify, шаблоны"),
+    tab("color", "тема и цвет", "drop", color, "тема, светлая, тёмная, палитра, тон, цвет, акцент, свой цвет, hex, палитра из обоев, цвета обоев, matugen, прозрачность, плотность, яркость, затемнение, программы, перекраска, терминал, kitty, Ghostty, foot, GTK, Qt, niri, Hyprland, рамки окон, значки папок, VS Code, Zed, Neovim, Discord, Telegram, Firefox, Zen, Spotify, шаблоны"),
     tab("wall", "обои", "image", crate::wallnew::tab, "обои, картинка, монитор, подгонка, окраска, затемнение, атмосфера, смена, длительность, папка, Wallhaven, ключ API"),
     tab("wallfx", "эффекты обоев", "snow", crate::fxnew::tab, "эффекты обоев, осадки, снег, дождь, гроза, молнии, листья, сакура, туман, свет, оттенки, объекты на обоях, маска, глубина, сугробы, лужи, кадров в секунду"),
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
@@ -310,6 +310,8 @@ pub(crate) enum Kind<'a> {
     Wall,
     /// свой цвет: поле, образец, «применить»
     Hex,
+    /// образцы цветов, только посмотреть
+    Dots([C; 5]),
     /// свой шаблон с этим номером: включить, убрать, в корзину
     Tmpl(usize),
     /// варианты картинками: настройка дока, а у каждого — значение, подпись, выбран ли, действие
@@ -343,6 +345,7 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
             Kind::Tones => PRESETS.len() as i32 * 34,
             Kind::Wall => (st.wall_cands.len() as i32 + 1) * 34 + 16,
             Kind::Hex => 250,
+            Kind::Dots(v) => v.len() as i32 * 34,
             Kind::Step(..) | Kind::Nudge(..) => 118,
             Kind::Pills(v) => v.iter().map(|p| ui.w(PX, &p.0) + 36).sum::<i32>() - 8,
             _ => 0,
@@ -517,6 +520,12 @@ pub(crate) fn card(ui: &mut Ui, st: &State, x: i32, mut y: i32, w: i32, rows: Ve
                 let x = b.right() - 30;
                 ui.cv.fill(R::new(x - 11, b.y + 5, 1, 20), t.dim);
                 swatch(ui, R::new(x, b.y, 30, 30), t.accent2, false);
+            }
+            Kind::Dots(v) => {
+                let b = at(need, 30);
+                for (i, c) in v.into_iter().enumerate() {
+                    swatch(ui, R::new(b.x + i as i32 * 34 + 4, b.y, 30, 30), c, false);
+                }
             }
             Kind::Hex => {
                 let b = at(need, 30);
@@ -794,6 +803,7 @@ pub(crate) fn top_tabs(ui: &mut Ui, st: &State, key: &str, b: R, items: &[(&str,
 
 fn color(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
+    let t = ui.t;
     let b = top_tabs(ui, st, "color", b, &[
         ("палитра", st.color_page == 0, Act::SCycle("color_page_pal")),
         ("программы", st.color_page == 1, Act::SCycle("color_page_apps")),
@@ -809,6 +819,60 @@ fn color(ui: &mut Ui, st: &State, b: R) {
         ]),
     )]);
 
+    // тон, обои и свой цвет прячутся, пока палитру даёт Matugen
+    let y = if s.matugen { y } else { tones(ui, st, b, y) };
+
+    let y = caption(ui, b.x, y, b.w, "панели и плитки");
+    let mut rows = vec![flag("без прозрачности", s.opaque, "opaque")];
+    if !s.opaque {
+        rows.push(row(
+            "плотность панелей",
+            Kind::Slider(
+                (s.glass - 0.15) / 0.85,
+                pct(s.glass),
+                Act::SSlider("glass", 0.15, 1.0, 17),
+            ),
+        ));
+        rows.push(row(
+            "плотность плиток",
+            Kind::Slider((s.inner - 0.2) / 0.8, pct(s.inner), Act::SSlider("inner", 0.2, 1.0, 16)),
+        ));
+    }
+    if !s.matugen {
+        rows.push(row(
+            "яркость плиток",
+            Kind::Slider(s.lift, pct(s.lift), Act::SSlider("lift", 0.0, 1.0, 20)),
+        ));
+    }
+    rows.push(row(
+        "затемнение под меню",
+        Kind::Slider(s.dim / 0.8, pct(s.dim), Act::SSlider("dim", 0.0, 0.8, 16)),
+    ));
+    let y = card(ui, st, b.x, y, b.w, rows);
+
+    let y = caption(ui, b.x, y, b.w, "Matugen");
+    let mut rows = vec![Row {
+        name: "цвета от Matugen",
+        sub: "вместо своих тонов и палитры из обоев",
+        kind: Kind::Toggle(s.matugen, Act::SBool("matugen")),
+        icon: "",
+    }];
+    if s.matugen {
+        rows.push(match st.mat.pal {
+            Some(_) => row("палитра", Kind::Dots(crate::matugen::samples(&t))),
+            None => Row { name: "палитры ещё нет", sub: MATUGEN_FILE, kind: Kind::Value(String::new()), icon: "" },
+        });
+        rows.push(row("шаблон для Matugen", Kind::Pills(vec![("скопировать".into(), false, true, Act::SCycle("matugen_copy"))])));
+    }
+    card(ui, st, b.x, y, b.w, rows);
+}
+
+/// куда Matugen пишет палитру (matugen::path)
+const MATUGEN_FILE: &str = "~/.local/state/hikari/matugen.json";
+
+/// свои тона: готовые, из обоев, свой цвет
+fn tones(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
+    let s = &st.set;
     let y = caption(ui, b.x, y, b.w, "тон");
     let mut rows = vec![
         row("готовый тон", Kind::Tones),
@@ -828,33 +892,7 @@ fn color(ui: &mut Ui, st: &State, b: R) {
         "сила тона",
         Kind::Slider(s.tint.min(1.0), pct(s.tint.min(1.0)), Act::SSlider("tint", 0.0, 1.0, 10)),
     ));
-    let y = card(ui, st, b.x, y, b.w, rows);
-
-    let y = caption(ui, b.x, y, b.w, "панели и плитки");
-    let mut rows = vec![flag("без прозрачности", s.opaque, "opaque")];
-    if !s.opaque {
-        rows.push(row(
-            "плотность панелей",
-            Kind::Slider(
-                (s.glass - 0.15) / 0.85,
-                pct(s.glass),
-                Act::SSlider("glass", 0.15, 1.0, 17),
-            ),
-        ));
-        rows.push(row(
-            "плотность плиток",
-            Kind::Slider((s.inner - 0.2) / 0.8, pct(s.inner), Act::SSlider("inner", 0.2, 1.0, 16)),
-        ));
-    }
-    rows.push(row(
-        "яркость плиток",
-        Kind::Slider(s.lift, pct(s.lift), Act::SSlider("lift", 0.0, 1.0, 20)),
-    ));
-    rows.push(row(
-        "затемнение под меню",
-        Kind::Slider(s.dim / 0.8, pct(s.dim), Act::SSlider("dim", 0.0, 0.8, 16)),
-    ));
-    card(ui, st, b.x, y, b.w, rows);
+    card(ui, st, b.x, y, b.w, rows)
 }
 
 /// Перекраска программ: разделы и значок каждой. Чего здесь нет, встаёт в «Остальные»
@@ -937,6 +975,10 @@ fn templates(ui: &mut Ui, st: &State, b: R, y: i32, on: bool, matugen: bool) {
         kind: Kind::Toggle(on, Act::SThemeApp("templates")),
         icon: "",
     }];
+    // цвета сами пришли от Matugen: отдавать их ему обратно незачем
+    if st.set.matugen {
+        rows.remove(0);
+    }
     if on {
         rows.push(row("открыть папку", Kind::Press(Act::SCycle("tmpl_open"))));
         rows.push(row("добавить файл", Kind::Press(Act::SCycle("tmpl_add"))));
@@ -1655,6 +1697,7 @@ pub(crate) mod tests {
         assert!(!zones(&st, 899, 901).contains(&Act::SCycle("hex_apply")));
 
         assert!(z.contains(&Act::SCycle("color_page_apps")) && !z.contains(&Act::SThemeApp("gtk")));
+        assert!(z.contains(&Act::SBool("matugen")) && !z.contains(&Act::SCycle("matugen_copy")));
         st.color_page = 1;
         let z = zones(&st, 899, 2600);
         for a in crate::recolor::apps() {
@@ -1674,6 +1717,46 @@ pub(crate) mod tests {
         assert!(z.contains(&Act::STmplEnable(1)) && z.contains(&Act::STmplDrop(1)));
         st.tmpl_ask = Some("cava.conf".into());
         assert!(zones(&st, 640, 2600).contains(&Act::STmplTrash(0)));
+    }
+
+    #[test]
+    fn matugen_hides_own_tones() {
+        let mut st = State::new(Settings::default(), Wm::default());
+        st.set.lang = "ru".into();
+        st.stab = "color";
+        st.set.opaque = false;
+        st.set.matugen = true;
+        st.wall_cands = vec![0x3b6ea5, 0xc0563a];
+        let text = r##"{"dark":{"primary":"#a1c9fd","on_primary":"#003259","surface":"#111418","surface_container_low":"#191c20","surface_container":"#1d2024",
+            "surface_container_high":"#272a2f","surface_container_highest":"#32353a","outline":"#8d9199","outline_variant":"#43474e","on_surface":"#e1e2e8",
+            "on_surface_variant":"#c3c6cf","secondary_container":"#3c4858","tertiary":"#d7bde4"},
+            "light":{"primary":"#37618e","on_primary":"#ffffff","surface":"#f8f9ff","surface_container_low":"#f2f3fa","surface_container":"#eceef4",
+            "surface_container_high":"#e7e8ee","surface_container_highest":"#e1e2e8","outline":"#73777f","outline_variant":"#c3c6cf","on_surface":"#191c20",
+            "on_surface_variant":"#43474e","secondary_container":"#d7e3f8","tertiary":"#6b5778"}}"##;
+        for pal in [None, crate::matugen::Palette::parse(text)] {
+            st.mat.pal = pal;
+            for light in [false, true] {
+                st.set.light = light;
+                st.t = st.mat.theme(&st.set);
+                for (w, h) in [(901, 700), (641, 420), (641, 760)] {
+                    let z = zones(&st, w, h);
+                    if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                        let mode = if light { "light" } else { "dark" };
+                        let kind = if pal.is_some() { "on" } else { "none" };
+                        std::fs::rename(format!("{dir}/set-color-{w}-{mode}.png"), format!("{dir}/set-matugen-{kind}-{w}x{h}-{mode}.png")).unwrap();
+                    }
+                    assert!(!z.iter().any(|a| matches!(a, Act::SPreset(_) | Act::SWallPick(..) | Act::SField("hex") | Act::SWall("accent"))));
+                    assert!(!z.iter().any(|a| matches!(a, Act::SSlider("tint" | "lift", ..))));
+                    if h > 420 {
+                        assert!(z.contains(&Act::SBool("matugen")) && z.contains(&Act::SCycle("matugen_copy")));
+                        assert!(z.contains(&Act::SCycle("theme_light")));
+                    }
+                }
+            }
+        }
+        // свои цвета обратно в matugen не отдаём
+        st.color_page = 1;
+        assert!(!zones(&st, 899, 2602).contains(&Act::SThemeApp("matugen")));
     }
 
     #[test]

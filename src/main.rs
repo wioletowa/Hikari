@@ -102,6 +102,7 @@ mod launchnew;
 mod launchset;
 mod leds;
 mod lock;
+mod matugen;
 mod media;
 mod menu;
 mod motion;

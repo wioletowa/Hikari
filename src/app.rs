@@ -409,6 +409,8 @@ pub struct State {
     pub config_path_mode: Option<bool>,
     pub set: Settings,
     pub t: Theme,
+    /// палитра от Matugen, если она выбрана
+    pub mat: crate::matugen::Live,
     pub wm: Wm,
     pub(crate) screen_time: crate::screen_time::ScreenTime,
     pub sys: Sys,
@@ -925,6 +927,7 @@ impl State {
     }
 
     pub(crate) fn with_sys(set: Settings, wm: Wm, sys: Sys) -> State {
+        let mat = crate::matugen::Live::open(&set);
         State {
             dbg_surfaces: 0,
             flow: crate::flow::Flow::load_default(),
@@ -939,16 +942,8 @@ impl State {
             config_picker_busy: false,
             config_path: Default::default(),
             config_path_mode: None,
-            t: Theme::new(
-                set.accent_rgb(),
-                set.tint,
-                set.glass_v(),
-                set.lift,
-                set.inner,
-                set.light,
-            )
-            .with_accent2(set.accent2_rgb())
-            .apply(),
+            t: mat.theme(&set).apply(),
+            mat,
             wm,
             screen_time: Default::default(),
             sys,
@@ -1250,18 +1245,9 @@ pub fn run() {
     // исходники — из прежней темы, если системная уже наша (иначе стиль лёг бы дважды)
     let iset = crate::icontheme::source_theme(&set.icon_theme_prev);
     let mut icons = Icons::new(&iset);
-    icons.set_ramp(
-        Theme::new(
-            set.accent_rgb(),
-            set.tint,
-            set.glass_v(),
-            set.lift,
-            set.inner,
-            set.light,
-        )
-        .icon_ramp(),
-    );
-    icons.set_look(&set.icon_style, set.accent_rgb(), set.light);
+    let mat = crate::matugen::Live::open(&set);
+    icons.set_ramp(mat.theme(&set).icon_ramp());
+    icons.set_look(&set.icon_style, mat.seed(&set), set.light);
     let set_font = set.font_shell.clone();
     let set_wfont = if set.font_widgets.is_empty() {
         set.font_shell.clone()

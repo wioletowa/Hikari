@@ -194,6 +194,7 @@ impl App {
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
                     "widgets_shown" => s.widgets_shown = !s.widgets_shown,
                     "opaque" => s.opaque = !s.opaque,
+                    "matugen" => s.matugen = !s.matugen,
                     "blur_shell" => s.blur_shell = !s.blur_shell,
                     "clock_seconds" => s.clock_seconds = !s.clock_seconds,
                     "clock_12h" => s.clock_12h = !s.clock_12h,
@@ -324,6 +325,10 @@ impl App {
                 "tmpl_keep" => self.template_ask(None),
                 "hex_apply" => self.apply_hex(),
                 "about_light" => self.st.about.ripple(),
+                "matugen_copy" => {
+                    std::thread::spawn(|| crate::snap::copy_text(crate::matugen::TEMPLATE));
+                    self.toast_note("шаблон скопирован", "output_path — ~/.local/state/hikari/matugen.json");
+                }
                 "theme_dark" | "theme_light" => {
                     s.light = *k == "theme_light";
                     self.settings_changed();

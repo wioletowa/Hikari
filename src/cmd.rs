@@ -427,6 +427,7 @@ fn palette(y: &Sty, args: &[&str]) -> i32 {
         Some(&"wallpaper") => {
             // акцент из обоев (#26): его достаёт шелл, когда перечитает настройки, и пересчитывает с каждой новой картинкой
             s.wall_accent = true;
+            s.matugen = false;
             if crate::config::write_atomic(&crate::config::settings_path(), &s.to_json()).is_err() {
                 return 1;
             }
@@ -460,6 +461,7 @@ fn palette(y: &Sty, args: &[&str]) -> i32 {
             }
             // выбрана руками: обои больше не перекрашивают
             s.wall_accent = false;
+            s.matugen = false;
             s.accent2.clear();
             if crate::config::write_atomic(&crate::config::settings_path(), &s.to_json()).is_err() {
                 return 1;

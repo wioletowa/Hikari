@@ -60,6 +60,28 @@ hikari config get barRight          # одно значение
 widgets = builtins.fromJSON ''[{"id":1,"kind":"clock","x":40,"y":40}]'';
 ```
 
+## Цвета от Matugen
+
+Шелл может брать всю палитру у Matugen (или у своей замены ему) вместо собственных тонов. Включается
+внизу вкладки «Тема и цвет» или так:
+
+```nix
+programs.hikari.settings.matugen = true;
+```
+
+Палитру шелл ждёт в `~/.local/state/hikari/matugen.json` и перечитывает сам, когда файл меняется. Писать
+его должен Matugen при каждой генерации: `/nix/store` только для чтения. Шаблон —
+`examples/matugen/hikari.json`, в окне настроек его копирует кнопка:
+
+```toml
+[templates.hikari]
+input_path = "~/.config/matugen/templates/hikari.json"
+output_path = "~/.local/state/hikari/matugen.json"
+```
+
+Шаблон не обязателен: подходит вывод `matugen image ОБОИ --json hex` и простой список вида
+`{"primary": "#a1c9fd", "surface": "#111418"}`. Обязательна только роль `primary`.
+
 ## Что важно знать
 
 - Объявленное в окне настроек не меняется: значение сразу вернётся.
@@ -374,6 +396,7 @@ widgets = builtins.fromJSON ''[{"id":1,"kind":"clock","x":40,"y":40}]'';
 | `inner` | плотность карточек, графиков и полей внутри панелей | `1.0` |
 | `lift` | яркость панелей: 0 — графит почти чёрный, 1 — заметно светлее | `0.0` |
 | `light` | светлая тема | `false` |
+| `matugen` | все цвета — из палитры Matugen (~/.local/state/hikari/matugen.json) вместо своих тонов | `false` |
 | `opaque` | без прозрачности: панели, док и буфер сплошные — для компоновщиков без размытия | `false` |
 | `palette` | готовый тон оформления<br>`"mono"` `"rose"` `"peach"` `"sand"` `"sage"` `"sky"` `"lilac"` | `"mono"` |
 | `themeApps` | какие программы красить в цвета шелла: qt, kitty, ghostty, foot, alacritty, fuzzel, hyprland, niri | `[]` |

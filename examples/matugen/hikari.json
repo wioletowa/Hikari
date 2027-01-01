@@ -1,0 +1,32 @@
+{
+  "dark": {
+    "primary": "{{colors.primary.dark.hex}}",
+    "on_primary": "{{colors.on_primary.dark.hex}}",
+    "surface": "{{colors.surface.dark.hex}}",
+    "surface_container_low": "{{colors.surface_container_low.dark.hex}}",
+    "surface_container": "{{colors.surface_container.dark.hex}}",
+    "surface_container_high": "{{colors.surface_container_high.dark.hex}}",
+    "surface_container_highest": "{{colors.surface_container_highest.dark.hex}}",
+    "outline": "{{colors.outline.dark.hex}}",
+    "outline_variant": "{{colors.outline_variant.dark.hex}}",
+    "on_surface": "{{colors.on_surface.dark.hex}}",
+    "on_surface_variant": "{{colors.on_surface_variant.dark.hex}}",
+    "secondary_container": "{{colors.secondary_container.dark.hex}}",
+    "tertiary": "{{colors.tertiary.dark.hex}}"
+  },
+  "light": {
+    "primary": "{{colors.primary.light.hex}}",
+    "on_primary": "{{colors.on_primary.light.hex}}",
+    "surface": "{{colors.surface.light.hex}}",
+    "surface_container_low": "{{colors.surface_container_low.light.hex}}",
+    "surface_container": "{{colors.surface_container.light.hex}}",
+    "surface_container_high": "{{colors.surface_container_high.light.hex}}",
+    "surface_container_highest": "{{colors.surface_container_highest.light.hex}}",
+    "outline": "{{colors.outline.light.hex}}",
+    "outline_variant": "{{colors.outline_variant.light.hex}}",
+    "on_surface": "{{colors.on_surface.light.hex}}",
+    "on_surface_variant": "{{colors.on_surface_variant.light.hex}}",
+    "secondary_container": "{{colors.secondary_container.light.hex}}",
+    "tertiary": "{{colors.tertiary.light.hex}}"
+  }
+}

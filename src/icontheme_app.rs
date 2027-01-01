@@ -25,7 +25,7 @@ impl App {
         }
         let want = Want {
             style: s.icon_style.clone(),
-            accent: s.accent_rgb(),
+            accent: self.st.mat.seed(s),
             light: s.light,
         };
         if self.st.icons_built.as_ref() == Some(&want) && cur == THEME {

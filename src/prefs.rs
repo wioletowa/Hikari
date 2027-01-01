@@ -4,7 +4,6 @@
 use crate::app::*;
 use crate::config::{self, Settings};
 use crate::font::Fonts;
-use crate::theme::Theme;
 
 impl App {
     // ── настройки ───────────────────────────────────────────────────────────
@@ -58,16 +57,10 @@ impl App {
         }
         self.res.fonts.set_ui_size(s.font_size);
         self.res.wfonts.set_ui_size(s.font_size);
-        self.st.t = Theme::new(
-            s.accent_rgb(),
-            s.tint,
-            s.glass_v(),
-            s.lift,
-            s.inner,
-            s.light,
-        )
-        .with_accent2(s.accent2_rgb())
-        .apply();
+        if s.matugen {
+            self.st.mat.refresh(&crate::matugen::path());
+        }
+        self.st.t = self.st.mat.theme(s).apply();
         // набор значков системы сменился — собрать заново
         let iset = crate::icontheme::source_theme(&s.icon_theme_prev);
         if iset != self.res.iset {
@@ -79,7 +72,7 @@ impl App {
             .set_ramp(self.st.t.icon_ramp());
         self.res
             .icons
-            .set_look(&s.icon_style, s.accent_rgb(), s.light);
+            .set_look(&s.icon_style, self.st.mat.seed(s), s.light);
     }
 
     /// тема курсора сменилась — разослать по системе (в нити: gsettings, flatpak). Размер тронули,
@@ -296,6 +289,9 @@ impl App {
             self.config_reload_external();
             return;
         }
+        if self.st.set.matugen && self.st.mat.refresh(&crate::matugen::path()) {
+            self.settings_changed();
+        }
         if self.st.editing || self.st.bak_busy || self.st.set != self.set_saved || self.press.is_some() {
             return;
         }
@@ -321,9 +317,12 @@ impl App {
         if self.st.config_test.is_some() {
             return;
         }
+        // цвета и так от Matugen: звать его отсюда — пойти по кругу
+        let mut apps = self.st.set.theme_apps.clone();
+        apps.retain(|a| a != "matugen" || !self.st.set.matugen);
         let key = format!(
             "{}|{:?}|{}",
-            self.st.t.palette_json(), self.st.set.theme_apps, self.res.iset
+            self.st.t.palette_json(), apps, self.res.iset
         );
         if key == self.palette_written {
             return;
@@ -331,7 +330,7 @@ impl App {
         self.palette_written = key;
         let (p, apps, source) = (
             crate::recolor::Pal::of(&self.st.t),
-            self.st.set.theme_apps.clone(),
+            apps,
             self.res.iset.clone(),
         );
         // по одной перекраске за раз, и только последняя: две быстрые смены (тема, потом акцент из
