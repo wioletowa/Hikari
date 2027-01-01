@@ -33,7 +33,7 @@ fn high(mode: &Mode) -> f32 {
 /// плашка высотой h: за выбранной картой, под тем же углом
 fn slab(c: Corner, h: f32) -> Tilt {
     // у края плашка лежит ровно, шириной от карты
-    let (x, y) = c.pos(45.0, if c.mid { 228.0 + WIDE / 2.0 } else { 238.0 + h / 2.0 });
+    let (x, y) = c.pos(45.0, if c.mid { 230.0 + WIDE / 2.0 } else { 238.0 + h / 2.0 });
     Tilt::new(x, y, WIDE, h, 22.0, c.rot(45.0))
 }
 
@@ -44,7 +44,7 @@ pub fn over(c: Corner, s: &crate::shelf::Shelf, (x, y): (f64, f64)) -> bool {
 
 /// место i-й маленькой карты из n: читаются слева направо у любого угла, сверху вниз — у края
 pub fn slot(c: Corner, i: usize, n: usize) -> Tilt {
-    let d = (i as f32 - (n as f32 - 1.0) / 2.0) * STEP;
+    let d = (i as f32 - (n as f32 - 1.0) / 2.0) * if c.mid { 12.5 } else { STEP };
     let th = 45.0 + if c.right || c.mid { d } else { -d };
     let (x, y) = c.pos(th, FAR);
     // у края лежат боком: надпись и так ровная

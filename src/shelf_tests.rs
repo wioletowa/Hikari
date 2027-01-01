@@ -253,7 +253,9 @@ fn a_card_leaves_the_fan_outwards_and_straightens() {
             let (cx, cy) = c.at();
             let far = |t: &crate::gfx::Tilt| (t.cx - cx).hypot(t.cy - cy);
             let out = crate::cardfan::leaving(&card, c, 1.0, 0.0);
-            assert!((far(&out) - far(&card) - crate::cardfan::AWAY).abs() < 0.5, "{id} {th}");
+            // у края карта наклонена слабее дуги и уходит чуть в сторону
+            let slack = if c.mid { 12.0 } else { 0.5 };
+            assert!((far(&out) - far(&card) - crate::cardfan::AWAY).abs() < slack, "{id} {th}");
             assert!(out.ang == 0.0 && (out.w - crate::cardfan::CW).abs() < 0.01);
             let still = crate::cardfan::leaving(&card, c, 0.0, 0.0);
             assert!((still.cx - card.cx).abs() < 0.01 && still.ang == card.ang);
@@ -267,7 +269,7 @@ fn the_bin_comes_with_the_second_card_and_waits_for_a_second_press() {
         let c = Corner::of(id);
         let mut s = Shelf { open: true, ..Default::default() };
         let at = |s: &Shelf| {
-            let p = c.pos(45.0 + (s.items.len() as f32 - 1.0 - s.off) * STEP_TEST + 21.5, 156.0);
+            let p = c.pos(45.0 + (s.items.len() as f32 - 1.0 - s.off) * STEP_TEST + crate::cardfan::bin_gap(c), 156.0);
             (p.0 as f64, p.1 as f64)
         };
         s.items = samples()[..1].to_vec();
@@ -296,7 +298,7 @@ fn lower_arc_is_files_and_upper_is_clips() {
     for id in ["br", "bl", "tr", "tl", "l", "r"] {
         let c = Corner::of(id);
         let at = |th: f32| { let p = c.pos(th, 82.0); (p.0 as f64, p.1 as f64) };
-        let (a, b) = (at(20.0), at(70.0));
+        let (a, b) = if c.mid { (at(36.0), at(54.0)) } else { (at(20.0), at(70.0)) };
         let (low, high) = if a.1 > b.1 { (a, b) } else { (b, a) };
         assert_eq!(crate::cardfan::page_at(c, &s, low), Some(false), "{id}");
         assert_eq!(crate::cardfan::page_at(c, &s, high), Some(true), "{id}");

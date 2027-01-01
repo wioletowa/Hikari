@@ -1,7 +1,7 @@
 //! Настройки полки: вкладка нового окна и прежняя вкладка старого (её убирать — по слову пользователя).
 
 use crate::app::State;
-use crate::cardfan::{self, Corner};
+use crate::cardfan::{self, Corner, Phase};
 use crate::font::PX;
 use crate::gfx::{Tilt, TiltFill, R};
 use crate::motion::{key, CALM, LIVELY};
@@ -46,15 +46,18 @@ fn place(ui: &mut Ui, st: &State, b: R) -> i32 {
         }
         if k > 0.01 {
             let side = Corner::of(id);
-            let (ox, oy) = side.at();
+            let (ox, oy) = side.edge();
             let at = (if side.right { p.right() } else { p.x } as f32, if side.mid { p.y + p.h / 2 } else if side.bottom { p.bottom() } else { p.y } as f32);
             // средняя — впереди и чуть выехала, как под курсором
-            let order: &[i32] = if side.mid { &[-3, -2, -1, 3, 2, 1, 0] } else { &[-2, -1, 2, 1, 0] };
             let a = k.clamp(0.0, 1.0);
-            for &d in order {
+            for d in [-2, -1, 2, 1, 0] {
                 let th = 45.0 + d as f32 * cardfan::STEP;
-                let (x, y) = side.pos(th, if d == 0 { 58.0 } else { 52.0 } * zoom * k);
-                let card = Tilt::new(at.0 + x - ox, at.1 + y - oy, 25.0 * zoom, 32.0 * zoom, 6.0 * zoom, side.rot(th));
+                // настоящий веер, втрое меньше
+                let p = cardfan::place(side, Phase::Fan, (d + 2) as usize, 2.0, 2, Some(2));
+                let (x, y) = side.pos(th, p.r * k);
+                let m = zoom / 3.0;
+                let size = m * p.scale;
+                let card = Tilt::new(at.0 + (x - ox) * m, at.1 + (y - oy) * m, cardfan::CW * size, cardfan::CH * size, cardfan::RAD * size, side.rot(th));
                 let (fill, ring) = if d == 0 { (t.text_hi, t.bg) } else { (t.surface_hi.alpha(1.0), t.text_faint) };
                 ui.cv.tilt(&card, TiltFill::Color(fill), a, None);
                 ui.cv.tilt_ring(&card, 1.2, ring.alpha(a), 0.0);
