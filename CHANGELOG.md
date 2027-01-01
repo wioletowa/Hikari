@@ -15,6 +15,7 @@
 ## 1.0.2 — 2027-01-01
 
 ### Исправлено · Fixes
+- ! ru: Сон и закрытая крышка: шелл больше не падает под замком, и после пробуждения виден экран с паролем, а не чернота с курсором | en: Sleep and a closed lid: the shell no longer crashes while locked, so you wake up to the password screen instead of black with a cursor
 - ! ru: Калькулятор: процент после плюса и минуса берётся от числа слева — `129−5%` теперь 122.55 | en: Calculator: a percent after plus or minus is taken from the number on the left — `129−5%` is now 122.55
 - ! ru: Режим питания: переключается из панели управления, а не только из окошка батареи | en: Power mode: switches from the control panel, not only from the battery popup
 - ! ru: Панель управления: у нижнего бара плитки снова нажимаются после того, как открыл и закрыл окошко | en: Control panel: with a bottom bar the tiles respond again after you open and close a sheet
