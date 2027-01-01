@@ -1085,6 +1085,11 @@ impl App {
             self.close_modal();
             return;
         }
+        // панель под полноэкранным окном или спрятана — поднять вместе с «Пуском»; закроют его —
+        // peek_tick уберёт и её
+        if !self.st.peek.on && (self.st.game.fullscreen || self.bar_tucked(out)) {
+            self.peek_set(true);
+        }
         let part = start_part(&self.st.set.taskbar_start_h);
         self.st.launch.docked = Some(docked(out, self.output_size(out).1, crate::bar::thick(&self.st.set), part));
         self.launcher_prepare();

@@ -459,7 +459,11 @@ impl App {
             if let Some(b) = self
                 .find_on(&SKind::Bar, out)
                 .and_then(|id| self.surfs.get(&id))
-                .map(|s| R::new(s.margin.0, s.margin.1, s.w, s.h))
+                .map(|s| {
+                    // только что поднятый бар ещё не знает своей длины: она — от края до края
+                    let len = |own: i32, all: i32, side: i32| if own > 0 { own } else { all - 2 * side };
+                    R::new(s.margin.0, s.margin.1, len(s.w, w, s.margin.0), len(s.h, h, s.margin.1))
+                })
             {
                 rs = vec![
                     R::new(0, 0, w, b.y),
