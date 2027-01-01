@@ -21,7 +21,7 @@ pub const TABS: &[Tab] = &[
     tab("wallfx", "эффекты обоев", "snow", crate::fxnew::tab, "эффекты обоев, осадки, снег, дождь, гроза, молнии, листья, сакура, туман, свет, оттенки, объекты на обоях, маска, глубина, сугробы, лужи, кадров в секунду"),
     tab("look", "шрифты и значки", "text", look, "шрифт, размер шрифта, значки программ, стиль значков"),
     tab("anim", "анимации", "repeat", anim, "анимации, скорость, закрытие, появление"),
-    tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
+    tab("bar", "бар", "menu", crate::barnew::tab, "бар, вид, высота, ширина, скругление, плашка, модули, край экрана, прятать, островок, панель задач, пуск, поиск на панели, предпросмотр окон, названия окон, кнопка панели, шторка, значки состояния, батарея, проценты, часы, трей, столы, отступы, полка"),
     tab("dock", "док", "tile", dock, "док, край экрана, прятать, размер значков, увеличение, подписи, названия, метки, фон, непрозрачность, размытие, углы, рамка, тень, открытые программы, корзина, лаунчер, разделитель, прыжок"),
     tab("desk", "рабочий стол", "screen", crate::desknew::tab, "рабочий стол, виджеты, редактор виджетов, шрифт виджетов, часы, график, сеть, музыка, фото, календарь, заметки, экранное время, значки файлов, миниатюры, скрытые файлы, папка"),
     tab("notif", "уведомления", "bell", crate::notifnew::tab, "уведомления, не беспокоить, тихо при демонстрации, время на экране, пауза под курсором, срочные, история, карточки, вид, место, картинки, отступ"),
@@ -329,6 +329,35 @@ pub(crate) struct Row<'a> {
 
 pub(crate) fn row<'a>(name: &'a str, kind: Kind<'a>) -> Row<'a> {
     Row { name, sub: "", kind, icon: "" }
+}
+
+/// красная метка: предупреждение рядом с названием. Возвращает ширину; рисует, только если есть где
+pub(crate) fn mark(ui: &mut Ui, at: Option<(i32, i32)>, text: &str) -> i32 {
+    let face = px(14);
+    let w = ui.w(face, text) + 20;
+    if let Some((x, y)) = at {
+        let r = R::new(x, y, w, 22);
+        let red = ui.t.alert;
+        ui.cv.pxbox(r, &BoxStyle::new(red, CLEAR).radius(11));
+        ui.text_center(face, r, text, C(0xffffffff));
+    }
+    w
+}
+
+/// Переключатель с красной меткой у названия, своей карточкой. В узком окне метка встаёт строкой ниже
+pub(crate) fn risky(ui: &mut Ui, b: R, name: &str, sub: &str, warn: &str, on: bool, act: Act) -> i32 {
+    let t = ui.t;
+    let (x, room) = (b.x + 16, b.w - 32 - 56);
+    let side = ui.w(PX, name) + 10;
+    let low = side + mark(ui, None, warn) > room;
+    let r = R::new(b.x, b.y, b.w, if low { TALL + 28 } else { TALL });
+    plate(ui, r, true, true, if ui.hover(r) { t.surface_hi } else { t.surface });
+    ui.text_in(PX, R::new(x, r.y + 7, room, 20), name, t.text);
+    ui.text_in(PX, R::new(x, r.y + 27, room, 20), sub, t.text_dim);
+    mark(ui, Some(if low { (x, r.y + 51) } else { (x + side, r.y + 6) }), warn);
+    switch(ui, R::new(r.right() - 56, r.cy() - 12, 40, 24), on);
+    ui.zone(r, act, Cur::Pointer);
+    r.bottom() + 12
 }
 
 /// карточка из строк; возвращает y следующей
@@ -1828,12 +1857,16 @@ pub(crate) mod tests {
         st.bar_ed.add = Some(2);
         zones(&st, 900, 3000);
         // «панель»: выключена — один переключатель, включена — и её настройки; снимок под своим именем
-        // в обычном режиме её вкладки нет
         st.bar_page = 1;
-        let z = zones(&st, 640, 420);
-        assert!(!z.contains(&Act::SCycle("bar_page_task")) && !z.contains(&Act::SBool("bar_taskbar")));
-        st.about.debug = true;
-        assert!(zones(&st, 640, 420).contains(&Act::SBool("bar_taskbar")));
+        for (w, light) in [(640, true), (899, true), (640, false), (899, false)] {
+            st.set.light = light;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            assert!(zones(&st, w, 420).contains(&Act::SBool("bar_taskbar")));
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                let t = if light { "light" } else { "dark" };
+                std::fs::rename(format!("{dir}/set-bar-{w}-{t}.png"), format!("{dir}/set-risky-{w}-{t}.png")).ok();
+            }
+        }
         assert!(!zones(&st, 640, 420).contains(&Act::SPick("taskbar_wins", "current")));
         st.set.bar_taskbar = true;
         for w in [640, 899] {
@@ -1859,7 +1892,7 @@ pub(crate) mod tests {
             std::fs::rename(format!("{dir}/set-dock-640-dark.png"), format!("{dir}/set-dock-off.png")).ok();
         }
         st.stab = "bar";
-        (st.bar_page, st.set.bar_taskbar, st.about.debug) = (0, false, false);
+        (st.bar_page, st.set.bar_taskbar) = (0, false);
         st.set.bar_island = true;
         island_page(&mut st);
     }

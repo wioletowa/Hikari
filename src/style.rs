@@ -174,7 +174,8 @@ fn rows(ui: &mut Ui, st: &State, b: R) -> i32 {
     let y = caption(ui, b.x, y, b.w, "много переключателей подряд: сеткой");
     let names = ["лаунчер", "приватность окон", "скриншоты", "вентилятор", "цвет папок"];
     let list = names.iter().enumerate().map(|(i, n)| (*n, (i % 2 == 0) == d.on, Act::SBool(KEY))).collect();
-    crate::setnew::toggles(ui, b.x, y, b.w, list)
+    let y = crate::setnew::toggles(ui, b.x, y, b.w, list);
+    crate::setnew::risky(ui, R::new(b.x, y, b.w, 0), "опасная функция", "красная метка — только для непроверенного", crate::barnew::RISK, false, NOTHING)
 }
 
 fn choices(ui: &mut Ui, st: &State, b: R) -> i32 {

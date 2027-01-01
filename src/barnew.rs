@@ -25,16 +25,11 @@ pub(crate) fn shape(s: &crate::config::Settings) -> &'static str {
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
-    // панель задач ещё проверяется: её вкладка — в режиме отладки и у тех, кто её уже включил
-    let task = st.about.debug || crate::taskbar::on(s);
-    let mut b = b;
-    if task {
-        b = top_tabs(ui, st, "bar-page", b, &[
-            ("бар", st.bar_page == 0, Act::SCycle("bar_page_bar")),
-            ("панель", st.bar_page == 1, Act::SCycle("bar_page_task")),
-        ]);
-    }
-    if task && st.bar_page == 1 {
+    let mut b = top_tabs(ui, st, "bar-page", b, &[
+        ("бар", st.bar_page == 0, Act::SCycle("bar_page_bar")),
+        ("панель", st.bar_page == 1, Act::SCycle("bar_page_task")),
+    ]);
+    if st.bar_page == 1 {
         return taskbar(ui, st, b);
     }
     if crate::taskbar::on(s) {
@@ -126,19 +121,19 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ]);
 }
 
+pub(crate) const RISK: &str = "тестовая экспериментальная опасная функция";
+
 /// панель задач вместо бара
 fn taskbar(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
-    let mut rows = vec![Row {
-        name: "панель задач",
-        sub: "внизу экрана, вместо бара и дока",
-        kind: Kind::Toggle(s.bar_taskbar, Act::SBool("bar_taskbar")),
-        icon: "",
-    }];
+    let y = crate::setnew::risky(
+        ui, b, "панель задач", "внизу экрана, вместо бара и дока", RISK, s.bar_taskbar, Act::SBool("bar_taskbar"),
+    );
     if !s.bar_taskbar {
-        card(ui, st, b.x, b.y, b.w, rows);
         return;
     }
+    let b = R::new(b.x, y, b.w, b.h - (y - b.y));
+    let mut rows = vec![];
     let choice = |key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
         Kind::Choice(list.iter().map(|(v, n)| (*n, now == *v, Act::SPick(key, v))).collect())
     };
