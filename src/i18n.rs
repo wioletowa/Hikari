@@ -319,6 +319,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("свернуть все окна", "minimize all windows"),
     ("всегда у края", "always at the edge"),
     ("треть", "a third"),
+    ("предпросмотр окон под курсором", "window previews on hover"),
     ("пусто: добавь модуль", "empty: add a module"),
     ("поле", "field"),
     ("значок", "icon"),

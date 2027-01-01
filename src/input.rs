@@ -171,7 +171,7 @@ impl App {
                 self.cursor_now = None;
                 self.emoji_pointer(sid, x, y);
                 // влетел прямо на программу панели задач и замер: движения уже не будет
-                if self.zone_at(sid, x, y).is_some_and(|z| matches!(z.act, Act::TaskApp(_))) {
+                if self.zone_at(sid, x, y).is_some_and(|z| matches!(z.act, Act::TaskApp(_) | Act::DockItem(_))) {
                     self.task_view_watch();
                 }
                 let c = self
@@ -852,7 +852,7 @@ impl App {
     pub(crate) fn on_hover(&mut self, a: &Act) {
         match a {
             Act::PowerDo(i) => self.st.power_cur = *i,
-            Act::TaskApp(_) => self.task_view_watch(),
+            Act::TaskApp(_) | Act::DockItem(_) => self.task_view_watch(),
             Act::LaunchRow(id) => { if let Some(i) = self.st.launch.rows.iter().position(|r| r.item.id == *id) { self.launcher_hover(i); } }
             Act::EmojiCell(i) => self.emoji_hover(*i),
             Act::EmojiRecent(k) => self.emoji_recent_hover(*k),

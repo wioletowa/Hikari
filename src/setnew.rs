@@ -1235,6 +1235,15 @@ fn dock(ui: &mut Ui, st: &State, b: R) {
         let look = [("round", "круглое"), ("box", "плашка"), ("plain", "с тенью")];
         rows.push(row("вид названия", pics("dock_label_style", &s.dock_label_style, &look)));
     }
+    rows.push(flag("предпросмотр окон под курсором", s.dock_preview, "dock_preview"));
+    if s.dock_preview {
+        let sizes = [("small", "мелкий"), ("medium", "средний"), ("large", "крупный")];
+        let now = s.taskbar_preview_size.as_str();
+        rows.push(row(
+            "размер предпросмотра",
+            Kind::Pics("task_thumb", sizes.map(|(v, n)| (v, n, now == v, Act::SPick("taskbar_preview_size", v))).into()),
+        ));
+    }
     let y = card(ui, st, b.x, y, b.w, rows);
 
     let y = caption(ui, b.x, y, b.w, "панель");
@@ -2267,7 +2276,7 @@ pub(crate) mod tests {
             let _ = std::fs::copy(format!("{dir}/set-dock-899-dark.png"), format!("{dir}/dock-all.png"));
         }
         for key in [
-            "dock", "dock_labels", "dock_blur", "dock_border", "dock_shadow", "dock_running", "dock_sep",
+            "dock", "dock_labels", "dock_preview", "dock_blur", "dock_border", "dock_shadow", "dock_running", "dock_sep",
             "dock_launcher", "dock_trash", "dock_locked", "dock_bounce", "dock_urgent_bounce",
         ] {
             assert!(z.contains(&Act::SBool(key)), "{key}");

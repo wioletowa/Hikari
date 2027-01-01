@@ -232,6 +232,7 @@ impl App {
                     "dock_locked" => s.dock_locked = !s.dock_locked,
                     "dock_urgent_bounce" => s.dock_urgent_bounce = !s.dock_urgent_bounce,
                     "dock_running" => s.dock_running = !s.dock_running,
+                    "dock_preview" => s.dock_preview = !s.dock_preview,
                     "dock_labels" => s.dock_labels = !s.dock_labels,
                     "dock_launcher" => s.dock_launcher = !s.dock_launcher,
                     "dock_trash" => s.dock_trash = !s.dock_trash,

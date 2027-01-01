@@ -984,7 +984,8 @@ pub fn draw(
                         vert,
                     );
                 }
-                if hov && st.set.dock_labels {
+                // карточки окон подписаны сами
+                if hov && st.set.dock_labels && !st.task_view.at_dock() {
                     let label = if it.wins.len() == 1 && !it.wins[0].title.is_empty() {
                         it.wins[0].title.clone()
                     } else {
@@ -1561,7 +1562,7 @@ impl App {
     /// тик: курсор ушёл давно — спрятать
     pub fn dock_tick(&mut self) {
         if let Some(t) = self.st.dock_leave {
-            if t.elapsed().as_millis() > 650 && self.st.menu.is_none() {
+            if t.elapsed().as_millis() > 650 && self.st.menu.is_none() && !self.st.task_view.at_dock() {
                 self.st.dock_leave = None;
                 self.st.dock_hover = false;
                 self.sync_dock();
@@ -1622,6 +1623,11 @@ impl App {
         if self.st.animations() {
             self.st.dock_pop = Some((it.id.clone(), Instant::now()));
         }
+        if button == crate::click::RMB {
+            self.task_view_close();
+        } else {
+            self.task_view_mute(&it.id);
+        }
         match button {
             0x112 => self.dock_launch(&it),
             0x111 => self.dock_menu(&it, sid, zone),
@@ -1666,7 +1672,7 @@ impl App {
     }
 
     /// где поверхность дока на мониторе: она прибита к середине края, а не к углу
-    fn dock_origin(&self, sid: u32) -> (String, i32, i32, R) {
+    pub(crate) fn dock_origin(&self, sid: u32) -> (String, i32, i32, R) {
         let Some(s) = self.surfs.get(&sid) else {
             return (self.focus_out(), 0, 0, R::default());
         };

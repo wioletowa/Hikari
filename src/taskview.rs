@@ -1,4 +1,4 @@
-// Предпросмотр окон панели задач, как в Windows: курсор на программе — над её кнопкой карточки всех
+// Предпросмотр окон панели задач и дока, как в Windows: курсор на программе — у её кнопки карточки всех
 // её окон с живыми снимками. Щелчок по карточке открывает окно, крестик и СКМ закрывают, ПКМ — меню
 // окна. Снимает окна компоновщик (wincap.rs, umbriel): и закрытые другими, и ушедшие за край. Где
 // снять нельзя (niri, свёрнутое без прежнего снимка) — значок программы. Снимки живут, пока окошко
@@ -30,11 +30,45 @@ const TICK: Duration = Duration::from_millis(100);
 const FRESH: Duration = Duration::from_millis(1000);
 
 /// кнопка программы: монитор, id и середина на мониторе
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Spot {
     out: String,
     id: String,
     ax: i32,
+    /// значок дока: его середина по высоте и панель дока на мониторе; None — панель задач
+    dock: Option<(i32, R)>,
+}
+
+impl Spot {
+    /// та же кнопка; значок дока под курсором растёт и ездит — на месте он или нет, не важно
+    fn same(&self, o: &Spot) -> bool {
+        self.out == o.out && self.id == o.id && self.dock.is_some() == o.dock.is_some() && (self.dock.is_some() || self.ax == o.ax)
+    }
+}
+
+/// где стоит окошко и к чему прибито
+struct Place {
+    size: (i32, i32),
+    anchor: Anchor,
+    /// сверху, справа, снизу, слева
+    margin: (i32, i32, i32, i32),
+}
+
+/// от дока до карточек
+const GAP: i32 = 8;
+
+/// левый верх окошка size у дока p (на мониторе screen) со стороны side; (ax, ay) — середина значка,
+/// rise — на сколько он вырастает за док под курсором
+fn beside(side: &str, p: R, (ax, ay): (i32, i32), rise: i32, size: (i32, i32), screen: (i32, i32)) -> (i32, i32) {
+    let (w, h) = (size.0 - SHADOW, size.1 - SHADOW);
+    let along = |mid: i32, len: i32, all: i32| (mid - len / 2).clamp(6, (all - len - 6).max(6));
+    let off = GAP + rise;
+    match side {
+        "top" => (along(ax, w, screen.0), p.bottom() + off),
+        "left" => (p.right() + off, along(ay, h, screen.1)),
+        "right" => (p.x - off - w, along(ay, h, screen.1)),
+        _ => (along(ax, w, screen.0), p.y - off - h),
+    }
 }
 
 #[derive(Default)]
@@ -56,6 +90,11 @@ impl View {
     /// окошко открыто у этой кнопки
     pub fn on(&self, out: &str, id: &str) -> bool {
         self.open.as_ref().is_some_and(|s| s.out == out && s.id == id)
+    }
+
+    /// карточки открыты у дока: он не прячется и подписей не пишет
+    pub fn at_dock(&self) -> bool {
+        self.open.as_ref().is_some_and(|s| s.dock.is_some())
     }
 }
 
@@ -89,9 +128,17 @@ fn fit(img: &Img, r: R) -> R {
     R::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
 }
 
+/// программа этой кнопки
+fn item(st: &State, s: &Spot) -> Option<Item> {
+    if s.dock.is_some() {
+        return st.dock_items.iter().find(|i| i.id == s.id).cloned();
+    }
+    crate::taskbar::items(st, &s.out).into_iter().find(|i| i.id == s.id)
+}
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let Some(at) = &st.task_view.open else { return };
-    let Some(it) = crate::taskbar::items(st, &at.out).into_iter().find(|i| i.id == at.id) else { return };
+    let Some(it) = item(st, at) else { return };
     cards(ui, st, &it, w, h);
 }
 
@@ -164,13 +211,19 @@ fn shot(raw: &str) -> Option<Img> {
 }
 
 impl App {
-    /// программа под курсором на панели задач
+    /// программа под курсором на панели задач или в доке
     fn task_spot(&self) -> Option<Spot> {
         let (sid, x, y) = self.ptr?;
-        let s = self.surfs.get(&sid).filter(|s| s.kind == SKind::Bar && !s.closing)?;
+        let s = self.surfs.get(&sid).filter(|s| matches!(s.kind, SKind::Bar | SKind::Dock) && !s.closing)?;
         let z = self.zone_at(sid, x, y)?;
+        if let Act::DockItem(i) = z.act {
+            let id = self.st.dock_items.get(i)?.id.clone();
+            let (out, ox, oy, p) = self.dock_origin(sid);
+            let mid = oy + z.r.y + z.r.h / 2;
+            return Some(Spot { out, id, ax: ox + z.r.x + z.r.w / 2, dock: Some((mid, R::new(ox + p.x, oy + p.y, p.w, p.h))) });
+        }
         let Act::TaskApp(id) = z.act else { return None };
-        Some(Spot { out: s.output.clone(), id, ax: s.margin.0 + z.r.x + z.r.w / 2 })
+        Some(Spot { out: s.output.clone(), id, ax: s.margin.0 + z.r.x + z.r.w / 2, dock: None })
     }
 
     /// курсор пришёл на кнопку программы: дальше за ним следит таймер
@@ -192,14 +245,15 @@ impl App {
     /// false — следить больше не за чем
     fn task_view_tick(&mut self) -> bool {
         // меню, окошко бара или лаунчер открыты: предпросмотр не мешает
-        if self.st.menu.is_some() || self.st.popup.is_some() || self.st.modal.is_some() || self.st.locked || self.st.task_strip.drag.is_some() {
+        if self.st.menu.is_some() || self.st.popup.is_some() || self.st.modal.is_some() || self.st.locked || self.st.task_strip.drag.is_some() || self.st.dock_drag.borrow().is_some() {
             self.task_view_close();
             return false;
         }
         let spot = self.task_spot();
         let on_view = self.ptr.is_some_and(|p| self.surf_kind(p.0) == Some(SKind::TaskView));
         // выключен в настройках — только щелчком по группе
-        let hover = self.st.set.taskbar_preview;
+        let dock = spot.as_ref().is_some_and(|s| s.dock.is_some());
+        let hover = if dock { self.st.set.dock_preview } else { self.st.set.taskbar_preview };
         let v = &mut self.st.task_view;
         if v.muted.as_ref().is_some_and(|m| spot.as_ref().is_none_or(|s| s.id != *m)) {
             v.muted = None;
@@ -207,11 +261,11 @@ impl App {
         match spot {
             Some(s) if v.muted.is_none() && (hover || v.open.is_some()) => {
                 v.away = None;
-                if v.over.as_ref().is_none_or(|o| o.0 != s) {
+                if v.over.as_ref().is_none_or(|o| !o.0.same(&s)) {
                     v.over = Some((s.clone(), Instant::now()));
                 }
                 let ripe = v.open.is_some() || v.over.as_ref().is_some_and(|o| o.1.elapsed() >= OPEN);
-                if ripe && v.open.as_ref() != Some(&s) {
+                if ripe && !v.open.as_ref().is_some_and(|o| o.same(&s)) {
                     self.task_view_open(s);
                 }
             }
@@ -232,7 +286,7 @@ impl App {
     pub fn task_view_show(&mut self, out: &str, id: &str, ax: i32) {
         self.close_all();
         self.st.task_view.muted = None;
-        self.task_view_open(Spot { out: out.into(), id: id.into(), ax });
+        self.task_view_open(Spot { out: out.into(), id: id.into(), ax, dock: None });
         self.task_view_watch();
     }
 
@@ -250,7 +304,7 @@ impl App {
             self.task_view_close();
             return;
         }
-        let (size, x, bottom) = self.task_view_place(&s, n);
+        let p = self.task_view_place(&s, n);
         self.st.task_view.open = Some(s.clone());
         self.st.task_view.shot_at = None;
         // к соседней программе окошко переезжает, а на другом мониторе открывается заново
@@ -260,44 +314,62 @@ impl App {
             None => {
                 self.close_kind(&SKind::TaskView);
                 let id = self.mk(
-                    SKind::TaskView, &s.out, Layer::Overlay, "hikari-popup", Anchor::BOTTOM | Anchor::LEFT,
-                    size, (0, 0, bottom, x), -1, KeyboardInteractivity::None,
+                    SKind::TaskView, &s.out, Layer::Overlay, "hikari-popup", p.anchor,
+                    p.size, p.margin, -1, KeyboardInteractivity::None,
                 );
                 if let Some(s) = self.surfs.get_mut(&id) {
-                    s.anchor_side = format!("{x} {size:?}");
+                    s.anchor_side = format!("{:?} {:?}", p.margin, p.size);
                 }
             }
         }
         self.dirty(&SKind::Bar);
+        self.dirty(&SKind::Dock);
     }
 
     fn task_view_wins(&self, s: &Spot) -> Vec<crate::wm::Win> {
-        crate::taskbar::items(&self.st, &s.out).into_iter().find(|i| i.id == s.id).map(|i| i.wins).unwrap_or_default()
+        item(&self.st, s).map(|i| i.wins).unwrap_or_default()
     }
 
-    /// размер, левый край и отступ снизу: над панелью, середина — у кнопки
-    fn task_view_place(&self, s: &Spot, n: usize) -> ((i32, i32), i32, i32) {
+    /// над панелью задач или рядом с доком, середина — у кнопки
+    fn task_view_place(&self, s: &Spot, n: usize) -> Place {
         let (ow, oh) = self.output_size(&s.out);
+        if let Some((ay, p)) = s.dock {
+            let set = &self.st.set;
+            let rise = if set.dock_anim == "magnify" { (set.dock_magnify_size - set.dock_size).max(0) } else { 0 };
+            let off = GAP + rise + 6;
+            let room = match set.dock_side.as_str() {
+                "top" => (ow - 12, oh - p.bottom() - off),
+                "left" => (ow - p.right() - off, oh - 12),
+                "right" => (p.x - off, oh - 12),
+                _ => (ow - 12, p.y - off),
+            };
+            let card = card_of(shot_of(&self.st));
+            let size = size(grid(n, room, card), card);
+            let (x, y) = beside(&set.dock_side, p, (s.ax, ay), rise, size, (ow, oh));
+            return Place { size, anchor: Anchor::TOP | Anchor::LEFT, margin: (y, 0, 0, x) };
+        }
         let bar = self.bar_reserve_bottom(&s.out);
         let card = card_of(shot_of(&self.st));
         let size = size(grid(n, (ow - 12, oh - bar - 12), card), card);
         let w = size.0 - SHADOW;
-        (size, (s.ax - w / 2).clamp(6, (ow - w - 6).max(6)), bar)
+        let x = (s.ax - w / 2).clamp(6, (ow - w - 6).max(6));
+        Place { size, anchor: Anchor::BOTTOM | Anchor::LEFT, margin: (0, 0, bar, x) }
     }
 
     /// окон стало больше или меньше, другая программа: поверхность — под них
     fn task_view_fit(&mut self) {
         let Some(s) = self.st.task_view.open.clone() else { return };
-        let (size, x, bottom) = self.task_view_place(&s, self.task_view_wins(&s).len());
-        let key = format!("{x} {size:?}");
+        let p = self.task_view_place(&s, self.task_view_wins(&s).len());
+        let key = format!("{:?} {:?}", p.margin, p.size);
         for id in self.find(&SKind::TaskView) {
             let Some(s) = self.surfs.get_mut(&id).filter(|s| !s.closing) else { continue };
             s.dirty = true;
             if s.anchor_side != key {
                 s.anchor_side = key.clone();
                 s.zones.clear();
-                s.layer.set_size(size.0 as u32, size.1 as u32);
-                s.layer.set_margin(0, 0, bottom, x);
+                s.layer.set_anchor(p.anchor);
+                s.layer.set_size(p.size.0 as u32, p.size.1 as u32);
+                s.layer.set_margin(p.margin.0, p.margin.1, p.margin.2, p.margin.3);
                 s.layer.commit();
             }
         }
@@ -307,7 +379,8 @@ impl App {
     fn task_view_sync(&mut self) {
         let Some(s) = self.st.task_view.open.clone() else { return };
         let wins = self.task_view_wins(&s);
-        if wins.is_empty() || !crate::taskbar::on(&self.st.set) {
+        let host = if s.dock.is_some() { crate::dock::enabled(&self.st.set) } else { crate::taskbar::on(&self.st.set) };
+        if wins.is_empty() || !host {
             self.task_view_close();
             return;
         }
@@ -362,6 +435,7 @@ impl App {
         self.st.task_view.open = None;
         self.task_view_trim();
         self.dirty(&SKind::Bar);
+        self.dirty(&SKind::Dock);
     }
 
     /// щелчок по карточке окна
@@ -398,6 +472,28 @@ mod tests {
         for (n, room) in [(1, (300, 240)), (30, (1270, 700)), (3, (640, 440))] {
             let (w, h) = size(grid(n, room, CARD), CARD);
             assert!(w <= room.0 && h <= room.1, "{n} {w}×{h}");
+        }
+    }
+
+    #[test]
+    fn taskview_stands_beside_the_dock_on_every_side() {
+        let screen = (1280, 720);
+        for (side, p) in [
+            ("bottom", R::new(400, 660, 480, 54)), ("top", R::new(400, 6, 480, 54)),
+            ("left", R::new(6, 120, 54, 480)), ("right", R::new(1220, 120, 54, 480)),
+        ] {
+            for n in [1, 3, 9] {
+                let room = if matches!(side, "left" | "right") { (1190, 708) } else { (1268, 630) };
+                let s = size(grid(n, room, CARD), CARD);
+                // первый, средний и последний значок
+                for k in [0, p.w.max(p.h) / 2, p.w.max(p.h)] {
+                    let at = if p.w > p.h { (p.x + k, p.cy()) } else { (p.x + p.w / 2, p.y + k) };
+                    let (x, y) = beside(side, p, at, 16, s, screen);
+                    let r = R::new(x, y, s.0 - SHADOW, s.1 - SHADOW);
+                    assert!(r.x >= 0 && r.y >= 0 && r.right() <= screen.0 && r.bottom() <= screen.1, "{side} {n} {r:?}");
+                    assert!(r.bottom() <= p.y || r.y >= p.bottom() || r.right() <= p.x || r.x >= p.right(), "{side} {r:?}");
+                }
+            }
         }
     }
 

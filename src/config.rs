@@ -578,6 +578,8 @@ pub struct Settings {
     /// прыжок значка при запуске
     pub dock_bounce: bool,
     pub dock_labels: bool,
+    /// карточки окон у значка под курсором; размер — общий с панелью задач
+    pub dock_preview: bool,
     pub dock_running: bool,
     /// огоньки окон под значками (индикаторы открытых программ)
     pub dock_dots: bool,
@@ -1031,6 +1033,7 @@ impl Default for Settings {
             dock_magnify_size: 96,
             dock_bounce: true,
             dock_labels: true,
+            dock_preview: true,
             dock_running: true,
             dock_dots: true,
             dock_dot_style: "squares".into(),
