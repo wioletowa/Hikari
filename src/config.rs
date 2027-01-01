@@ -522,10 +522,12 @@ pub struct Settings {
     pub taskbar_preview: bool,
     pub taskbar_preview_size: String,
     /// правая часть
-    pub taskbar_tray: bool,
-    pub taskbar_shade: bool,
-    pub taskbar_clock: bool,
+    /// в часах — и дата
     pub taskbar_date: bool,
+    /// модули справа, слева направо; какие бывают — taskbar::fits
+    pub taskbar_mods: Vec<String>,
+    /// из них скрытые глазом
+    pub taskbar_hidden: Vec<String>,
     /// автоскрытие бара (peek.rs): never — всегда виден и занимает место; smart — виден на пустом
     /// столе; always — спрятан, выезжает у верхнего края. Спрятанный места у окон не занимает
     pub bar_hide: String,
@@ -802,7 +804,7 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
 ];
 
 /// ключи прошлых версий: `config check` не зовёт их незнакомыми
-const RETIRED: &[&str] = &[];
+const RETIRED: &[&str] = &["taskbarTray", "taskbarShade", "taskbarClock"];
 
 /// числа в пикселях, что меняются стрелками в настройках: ключ, от, до, шаг
 pub const NUMS: &[(&str, i32, i32, i32)] = &[
@@ -988,10 +990,9 @@ impl Default for Settings {
             taskbar_start: true,
             taskbar_labels: false,
             taskbar_preview: true,
-            taskbar_tray: true,
-            taskbar_shade: true,
-            taskbar_clock: true,
             taskbar_date: true,
+            taskbar_mods: v(&["tray", "kb", "shade", "clock", "desk"]),
+            taskbar_hidden: vec![],
             taskbar_search: "field".into(),
             taskbar_search_open: "start".into(),
             taskbar_start_h: "most".into(),
@@ -1183,6 +1184,14 @@ impl Settings {
         s.migrate(&t);
         s.migrate_seps();
         s.migrate_shade(&t);
+        if !t.contains("\"taskbarMods\"") {
+            // прежние переключатели правой части панели задач
+            for (key, m) in [("taskbarTray", "tray"), ("taskbarShade", "shade"), ("taskbarClock", "clock")] {
+                if t.contains(&format!("\"{key}\":false")) {
+                    s.taskbar_hidden.push(m.into());
+                }
+            }
+        }
         if !t.contains("\"loadShow\"") {
             s.merge_load();
         }
@@ -1309,6 +1318,10 @@ impl Settings {
             }
         }
         crate::taskbar::own_pins(self);
+        let mut seen = std::collections::HashSet::new();
+        self.taskbar_mods.retain(|m| crate::taskbar::fits(m) && seen.insert(m.clone()));
+        // «свернуть все окна» — всегда у самого края
+        self.taskbar_mods.sort_by_key(|m| m == crate::taskbar::DESK_ID);
         if self.taskbar_wins != "current" {
             self.taskbar_wins = "all".into();
         }
@@ -1573,8 +1586,16 @@ impl Settings {
         }
     }
 
-    /// модуль m есть в баре (с любой стороны)
+    /// модуль m виден в том, что сейчас на экране: в баре (с любой стороны) или на панели задач
     pub fn on_bar(&self, m: &str) -> bool {
+        if crate::taskbar::on(self) {
+            return self.taskbar_mods.iter().any(|x| x == m) && !self.taskbar_hidden.iter().any(|x| x == m);
+        }
+        self.in_bar(m)
+    }
+
+    /// модуль m стоит в баре, даже если вместо него панель задач
+    pub fn in_bar(&self, m: &str) -> bool {
         self.bar_left
             .iter()
             .chain(&self.bar_center)
@@ -1652,12 +1673,12 @@ impl Settings {
         to: (usize, usize),
         open: usize,
     ) -> bool {
-        if to.0 > 2 {
+        if to.0 > 3 {
             return false;
         }
         // Индекс назначения посчитан редактором без перетаскиваемой строки.
         let moved = if let Some((side, slot)) = from {
-            if side > 2 { return false; }
+            if side > 3 { return false; }
             let source = self.side_mut(side);
             if source.get(slot) != Some(&name) {
                 return false; // раскладка успела смениться; не удаляем чужой модуль
@@ -1668,16 +1689,17 @@ impl Settings {
             bar_module_kind(&name).to_owned()
         };
         let target = self.side_mut(to.0);
-        let at = if to.0 == open { to.1.min(target.len()) } else { target.len() };
+        let at = if to.0 == open || to.0 == 3 { to.1.min(target.len()) } else { target.len() };
         target.insert(at, moved);
         true
     }
 
-    /// модули стороны бара: 0 — слева, 1 — по центру, 2 — справа
+    /// модули стороны бара: 0 — слева, 1 — по центру, 2 — справа; 3 — свои модули панели задач
     pub fn side_mut(&mut self, i: usize) -> &mut Vec<String> {
         match i {
             0 => &mut self.bar_left,
             1 => &mut self.bar_center,
+            3 => &mut self.taskbar_mods,
             _ => &mut self.bar_right,
         }
     }

@@ -168,7 +168,7 @@ impl crate::app::App {
                 self.show_osd("touchpad");
             }
             "power" => self.toggle_modal(Modal::Power),
-            "launcher" => self.launcher_toggle(),
+            "launcher" => self.launcher_call(),
             "shelf" => self.shelf_ipc(""),
             c if c.starts_with("shelf ") => self.shelf_ipc(&c["shelf ".len()..]),
             // скриншот: snap [area|window|screen] [--delay N]; открыт — закрыть

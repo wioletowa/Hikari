@@ -1,6 +1,6 @@
 // Панель задач (настройки → бар → «панель»): полоса во всю ширину снизу, как в Windows 10. Слева
-// «Пуск» и поле поиска (оба — лаунчер, растянутый вверх от угла) и программы, справа трей, панель
-// управления и часы в две строки. Программы — как в доке: закреплённые, за ними открытые, окна одной
+// «Пуск» и поле поиска (оба — лаунчер, растянутый вверх от угла) и программы, справа трей, свои
+// модули, панель управления, часы в две строки и у самого края «свернуть все окна». Программы — как в доке: закреплённые, за ними открытые, окна одной
 // программы под одной кнопкой. Полоска снизу — программа открыта, второй кусочек рядом другого
 // цвета — окон несколько. Щелчок: нет окон — запустить, одно — показать или свернуть, несколько —
 // карточки окон (taskview.rs; они же всплывают под курсором); ПКМ — меню, СКМ — новое окно. Пока она включена, дока нет.
@@ -9,7 +9,7 @@ use crate::app::{App, Modal, SKind, State, BAR_H};
 use crate::config::Settings;
 use crate::dock::Item;
 use crate::font::{px, PX};
-use crate::gfx::R;
+use crate::gfx::{BoxStyle, R};
 use crate::menu::MenuState;
 use crate::ui::{Act, Cur, Ui};
 use std::cell::RefCell;
@@ -22,8 +22,42 @@ const WIDE: i32 = 170;
 const SHORT: i32 = 84;
 /// тесно — кнопки уже, но не меньше
 const MIN_BTN: i32 = 34;
-/// просвет между частями справа
+/// просвет между программами и модулями
 const GAP: i32 = 16;
+/// «свернуть все окна» у самого края
+const DESK: i32 = 14;
+/// ячейка своего модуля: поля по бокам и наименьшая ширина
+const PAD: i32 = 10;
+const CELL: i32 = 36;
+
+/// «свернуть все окна»: стоит всегда у самого края
+pub const DESK_ID: &str = "desk";
+/// без них панель не панель: место им есть всегда, остальным — не больше трети экрана
+const CORE: &[&str] = &["tray", "kb", crate::status::ID, "clock", DESK_ID];
+
+/// что можно поставить на панель справа. Остального тут нет нарочно: пуск и программы у панели свои,
+/// датчики живут в «системе», разделители не нужны — у ячеек свои поля
+const MODS: &[&str] = &[
+    "tray", "kb", "shade", "clock", DESK_ID, "load", "media", "workspaces", "net", "netspeed", "bt", "vol", "bat", "night", "caffeine", "calc", "flow",
+    "walls", "wallhaven", "jobs", "notif", "privacy_mic", "privacy_screen", "privacy_cam", "cast", "settings", "power",
+];
+
+pub fn fits(m: &str) -> bool {
+    m.starts_with("plugin:") || MODS.contains(&m) && crate::features::module_on(m)
+}
+
+/// что ещё можно добавить, (имя, ключ): модули по порядку, за ними модули плагинов
+pub fn free(st: &State) -> Vec<(String, String)> {
+    let plug = st.plug.list.iter().flat_map(|p| {
+        p.man.bar.iter().map(|b| format!("plugin:{}:{}", p.id, b.id))
+    });
+    MODS.iter()
+        .map(|m| m.to_string())
+        .chain(plug)
+        .filter(|m| fits(m) && !st.set.taskbar_mods.contains(m))
+        .map(|m| (crate::plugins::bar_name(st, &m), m))
+        .collect()
+}
 
 pub fn on(s: &Settings) -> bool {
     s.bar_taskbar
@@ -47,6 +81,8 @@ pub struct Strip {
     /// порядок после перестановок рукой; закреплённое помнят настройки, открытое — до перезапуска
     order: Vec<String>,
     pub drag: Option<Drag>,
+    /// что свернула кнопка у края: окно, его стол, было ли в фокусе
+    desk: Vec<(u64, u64, bool)>,
     /// кнопки плавно едут на свои места
     motion: crate::motion::Motion,
     /// какие кнопки сейчас на мониторе
@@ -126,29 +162,11 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32) {
     ui.cv.fill(all, t.glass_panel());
     ui.zone(all, Act::BarBg, Cur::Default);
 
-    // справа налево: часы, панель управления, трей, запись экрана
-    let mut right = if st.set.taskbar_clock { clock(ui, st, w, th) } else { w - GAP };
-    let by = ui.cv.oy;
-    let ptr = ui.ptr;
+    // справа налево: модули, запись экрана
+    let mut right = cells(ui, st, out, w, th) - GAP / 2;
+    let (by, ptr) = (ui.cv.oy, ui.ptr);
     let first = ui.zones.len();
-    // модули бара живут в своей полосе посередине, а мышь ловят на всю высоту
-    ui.cv.oy = by + (th - BAR_H) / 2;
-    if let Some((x, y)) = ui.ptr {
-        if y >= by as f64 && y < (by + th) as f64 {
-            ui.ptr = Some((x, (by + th / 2) as f64));
-        }
-    }
-    for (m, on) in [(crate::status::ID, st.set.taskbar_shade), ("tray", st.set.taskbar_tray)] {
-        if !on {
-            continue;
-        }
-        let mw = crate::bar::module(ui, st, out, m, 0, true);
-        if mw > 0 {
-            right -= mw;
-            crate::bar::module(ui, st, out, m, right, false);
-            right -= GAP;
-        }
-    }
+    to_bar(ui, th);
     if let Some(label) = st.record_bar_label() {
         let rw = crate::record::bar_button_width(ui, &label);
         right -= rw;
@@ -168,11 +186,11 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32) {
         if hot {
             ui.cv.fill(r, t.surface_hi.alpha(1.0));
         }
-        // четыре квадрата
+        // кольцо с точкой
         let c = if hot { t.text_hi } else { t.text };
-        for (dx, dy) in [(0, 0), (10, 0), (0, 10), (10, 10)] {
-            ui.cv.fill(R::new(r.x + BTN / 2 - 9 + dx, r.cy() - 9 + dy, 8, 8), c);
-        }
+        let ring = R::new(r.x + BTN / 2 - 10, r.cy() - 10, 20, 20);
+        ui.cv.pxbox(ring, &BoxStyle { stroke: 2, ..BoxStyle::new(crate::theme::CLEAR, c).radius(10) });
+        crate::ctlpanel::blob(ui, R::new(ring.x + 6, ring.y + 6, 8, 8), 4, c);
         ui.zone(r, Act::TaskStart, Cur::Pointer);
         x = r.right();
     }
@@ -198,7 +216,83 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32) {
     apps(ui, st, out, R::new(x, 0, (right - x).max(0), th), w);
 }
 
-/// время и под ним дата; возвращает, где кончается место левее
+/// модули бара живут в своей полосе посередине панели, а мышь ловят на всю её высоту
+fn to_bar(ui: &mut Ui, th: i32) {
+    let by = ui.cv.oy;
+    if let Some((x, y)) = ui.ptr {
+        if y >= by as f64 && y < (by + th) as f64 {
+            ui.ptr = Some((x, (by + th / 2) as f64));
+        }
+    }
+    ui.cv.oy = by + (th - BAR_H) / 2;
+}
+
+/// модули справа налево от края: у каждого ячейка во всю высоту, одна вплотную к другой. Возвращает,
+/// где кончается место левее
+fn cells(ui: &mut Ui, st: &State, out: &str, w: i32, th: i32) -> i32 {
+    let t = ui.t;
+    let mut x = w;
+    // сколько заняли необязательные
+    let mut extra = 0;
+    for m in st.set.taskbar_mods.iter().rev() {
+        if st.set.taskbar_hidden.contains(m) {
+            continue;
+        }
+        if m == DESK_ID {
+            x -= DESK;
+            let r = R::new(x, 0, DESK, th);
+            if ui.hover(r) {
+                ui.cv.fill(r, t.surface_hi.alpha(1.0));
+            }
+            ui.cv.fill(R::new(x, 0, 1, th), t.border);
+            ui.zone(r, Act::TaskDesk, Cur::Pointer);
+            continue;
+        }
+        if m == "clock" {
+            x = clock(ui, st, x, th);
+            continue;
+        }
+        let mw = crate::bar::module(ui, st, out, m, 0, true);
+        if mw <= 0 {
+            continue;
+        }
+        let cw = (mw + 2 * PAD).max(CELL);
+        if !CORE.contains(&m.as_str()) {
+            // больше трети экрана не занимают: место нужно программам
+            if extra + cw > w / 3 {
+                continue;
+            }
+            extra += cw;
+        }
+        x -= cw;
+        let cell = R::new(x, 0, cw, th);
+        // из нескольких кнопок или со своей подложкой — подсвечиваются сами
+        let many = matches!(m.as_str(), "workspaces" | "tray") || m == crate::status::ID;
+        let hot = ui.hover(cell);
+        // цель трансляции ничего не открывает
+        let lit = !many && m != "cast";
+        if lit && (hot || crate::bar::popup_of(m).is_some_and(|p| st.popup_is(p))) {
+            ui.cv.fill(cell, t.surface_hi.alpha(1.0));
+        }
+        let (by, ptr, first) = (ui.cv.oy, ui.ptr, ui.zones.len());
+        to_bar(ui, th);
+        if let Some((_, y)) = ui.ptr.filter(|_| lit && hot) {
+            // мышь у края ячейки — всё равно на модуле
+            ui.ptr = Some(((x + cw / 2) as f64, y));
+        }
+        crate::bar::module(ui, st, out, m, x + (cw - mw) / 2, false);
+        (ui.cv.oy, ui.ptr) = (by, ptr);
+        for z in &mut ui.zones[first..] {
+            (z.r.y, z.r.h) = (by, th);
+            if !many {
+                (z.r.x, z.r.w) = (x, cw);
+            }
+        }
+    }
+    x
+}
+
+/// время и под ним дата; возвращает её левый край
 fn clock(ui: &mut Ui, st: &State, w: i32, th: i32) -> i32 {
     let t = ui.t;
     let tm = crate::clock::local_now();
@@ -225,7 +319,7 @@ fn clock(ui: &mut Ui, st: &State, w: i32, th: i32) -> i32 {
         crate::ctlpanel::blob(ui, R::new(r.right() - 11, 8, 6, 6), 3, c);
     }
     ui.zone(r, Act::Popup("cal"), Cur::Pointer);
-    r.x - GAP / 2
+    r.x
 }
 
 fn apps(ui: &mut Ui, st: &State, out: &str, area: R, screen: i32) {
@@ -312,7 +406,46 @@ fn button(ui: &mut Ui, st: &State, out: &str, it: &Item, r: R, z: R, size: i32, 
     }
 }
 
+/// кнопка у края: свернуть окна открытых столов; сворачивать нечего — вернуть, что свернула
+fn press_desk(st: &mut State) {
+    let ws: Vec<u64> = st.wm.ws.iter().filter(|w| w.active).map(|w| w.id).collect();
+    let list: Vec<(u64, u64, bool)> = ws
+        .iter()
+        .flat_map(|ws| st.wm.windows_on(*ws).into_iter().map(|w| (w.id, *ws, w.focused)))
+        .collect();
+    if !list.is_empty() {
+        // с последней колонки: возвращаются они с первой, и порядок остаётся прежним
+        for (id, ..) in list.iter().rev() {
+            st.wm.minimize(*id);
+        }
+        st.task_strip.desk = list;
+    } else {
+        let (back, rest) = std::mem::take(&mut st.task_strip.desk).into_iter().partition(|x| ws.contains(&x.1));
+        // на других столах — вернутся, когда кнопку нажмут там
+        st.task_strip.desk = rest;
+        let mut front = None;
+        for (id, ws, focused) in back {
+            if st.wm.win(id).is_some_and(|w| st.wm.is_min(w)) {
+                st.wm.restore_to(id, ws);
+                if focused {
+                    front = Some(id);
+                }
+            }
+        }
+        if let Some(id) = front {
+            st.wm.focus(id);
+        }
+    }
+}
+
 impl App {
+    /// кнопка у края
+    pub fn task_desk(&mut self) {
+        self.task_view_close();
+        press_desk(&mut self.st);
+        self.dirty(&SKind::Bar);
+    }
+
     /// закрепить на панели задач или открепить; дока это не касается
     pub fn task_pin(&mut self, id: &str) {
         // открытая остаётся, где стояла
@@ -462,6 +595,58 @@ mod tests {
     }
 
     #[test]
+    fn desk_button_folds_open_desks_and_brings_them_back() {
+        let mut st = state();
+        press_desk(&mut st);
+        let min = |st: &State| st.wm.minimized().iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(min(&st), [2, 1], "только с открытого стола, с последнего");
+        // одно вернули руками — кнопка снова сворачивает
+        st.wm.restore(1);
+        press_desk(&mut st);
+        assert_eq!(min(&st), [2, 1]);
+        press_desk(&mut st);
+        assert_eq!(min(&st), [2], "возвращает то, что свернула сама");
+    }
+
+    #[test]
+    fn right_side_is_a_list_of_modules() {
+        let read = |s: &str| Settings::parse_disk(serde_json::from_str(s).unwrap());
+        // прежние переключатели стали скрытыми модулями
+        let s = read(r#"{"barTaskbar":true,"taskbarTray":false,"taskbarClock":true}"#);
+        assert_eq!(s.taskbar_mods, ["tray", "kb", "shade", "clock", "desk"]);
+        assert_eq!(s.taskbar_hidden, ["tray"]);
+        let s = read(r#"{"barTaskbar":true,"taskbarMods":["desk","sep","cpu","bt","bt","plugin:a:b"]}"#);
+        assert_eq!(s.taskbar_mods, ["bt", "plugin:a:b", "desk"]);
+        assert!(s.on_bar("bt") && !s.on_bar("tray"));
+        // ячейки стоят вплотную, по порядку и не занимают больше трети экрана
+        for w in [1920, 700] {
+            let mut st = state();
+            st.set.taskbar_mods = ["load", "netspeed", "workspaces", "vol", "calc", "power", "tray", "kb", "shade", "clock", "desk"].map(String::from).into();
+            st.wm.kb_names = vec!["Russian".into()];
+            let mut buf = vec![0u32; (w * 44) as usize];
+            let (mut f, mut ic) = (Fonts::new(), Icons::new("hicolor"));
+            let mut ui = Ui {
+                cv: Canvas::new(&mut buf, w, 44), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            crate::bar::draw(&mut ui, &st, "t", w, 44);
+            let at = |a: Act| ui.zones.iter().find(|z| z.act == a).map(|z| z.r);
+            let (kb, shade, desk) = (at(Act::Kb).unwrap(), at(Act::Popup("control")).unwrap(), at(Act::TaskDesk).unwrap());
+            assert!(kb.right() <= shade.x && shade.right() < desk.x && desk.right() == w && kb.h == 44);
+            assert!(at(Act::Power).is_some(), "ближние к краю остаются");
+            assert_eq!(at(Act::Popup("sys")).is_some(), w == 1920);
+            if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
+                drop(ui);
+                let img = image::RgbaImage::from_fn(w as u32, 44, |x, y| {
+                    let p = buf[(y as i32 * w + x as i32) as usize];
+                    image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+                });
+                img.save(format!("{dir}/taskbar-modules-{w}.png")).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn taskbar_groups_windows_and_picks_workspaces() {
         let mut st = state();
         let list = items(&st, "t");
@@ -480,7 +665,7 @@ mod tests {
             match i {
                 0 => (s.taskbar_labels, s.taskbar_search_w, s.taskbar_date) = (true, 160, false),
                 1 => (s.taskbar_align, s.taskbar_search, s.taskbar_icon, s.taskbar_h) = ("center".into(), "icon".into(), 36, 56),
-                2 => (s.taskbar_search, s.taskbar_start, s.taskbar_clock, s.taskbar_shade) = ("off".into(), false, false, false),
+                2 => (s.taskbar_search, s.taskbar_start, s.taskbar_hidden) = ("off".into(), false, vec!["clock".into(), "shade".into(), "desk".into()]),
                 _ => (s.taskbar_labels, s.taskbar_align, s.taskbar_search_open) = (true, "center".into(), "launcher".into()),
             }
             let tall = st.set.taskbar_h;

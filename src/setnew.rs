@@ -1822,11 +1822,11 @@ pub(crate) mod tests {
         assert!(!zones(&st, 640, 420).contains(&Act::SPick("taskbar_wins", "current")));
         st.set.bar_taskbar = true;
         for w in [640, 899] {
-            let z = zones(&st, w, 1300);
+            let z = zones(&st, w, 2600);
             for a in [Act::SBool("bar_taskbar"), Act::SPick("taskbar_wins", "current"), Act::SPick("bar_hide", "smart"), Act::SCycle("bar_page_bar"),
                 Act::SPick("taskbar_search", "icon"), Act::SPick("taskbar_search_open", "launcher"), Act::SPick("taskbar_start_view", "list"),
                 Act::SPick("taskbar_start_h", "full"), Act::SPick("taskbar_align", "center"), Act::SPick("taskbar_preview_size", "large"),
-                Act::SBool("taskbar_labels"), Act::SBool("taskbar_tray"), Act::SBool("taskbar_date"),
+                Act::SBool("taskbar_labels"), Act::STaskHide("tray".into()), Act::STaskHide("desk".into()), Act::SModDrag(3, 0), Act::SModGear("clock".into(), 3), Act::SBarAdd(3),
                 Act::Ctl(crate::ctlpanel::CtlAct::Tab("launcher"))] {
                 assert!(z.contains(&a), "{a:?}");
             }

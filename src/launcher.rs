@@ -88,10 +88,19 @@ pub fn view(st: &State) -> View {
     view
 }
 
-/// место «Пуска» на мониторе высотой oh над панелью толщиной bar: до доли part (в четвертях) высоты
+/// высота «Пуска» в процентах экрана
+pub fn start_part(v: &str) -> i32 {
+    match v {
+        "half" => 35,
+        "full" => 75,
+        _ => 50,
+    }
+}
+
+/// место «Пуска» на мониторе высотой oh над панелью толщиной bar: до part процентов высоты
 fn docked(out: &str, oh: i32, bar: i32, part: i32) -> Docked {
     let header = oh - bar - HEAD - SHADOW;
-    Docked { out: out.into(), at: (SHADOW, header - FIELD_INSET), rows: (((oh * part / 4).min(header + HEAD) - HEAD - 2 * PAD) / ROW).max(3) as usize }
+    Docked { out: out.into(), at: (SHADOW, header - FIELD_INSET), rows: (((oh * part / 100).min(header + HEAD) - HEAD - 2 * PAD) / ROW).max(3) as usize }
 }
 
 /// поверхность: под самый высокий список; лишнее прозрачно и пропускает щелчки
@@ -1043,7 +1052,17 @@ fn with_defaults(cfg: &serde_json::Value) -> serde_json::Value {
 }
 
 impl App {
-    /// `hikari launcher`: открыть; открыт — закрыть
+    /// `hikari msg launcher`: с панелью задач — «Пуск» на мониторе с фокусом, иначе обычный лаунчер
+    pub fn launcher_call(&mut self) {
+        if crate::taskbar::on(&self.st.set) {
+            let out = self.focus_out();
+            self.launcher_start(&out);
+        } else {
+            self.launcher_toggle();
+        }
+    }
+
+    /// обычный лаунчер: открыть; открыт — закрыть
     pub fn launcher_toggle(&mut self) {
         if !crate::features::LAUNCHER {
             return;
@@ -1066,11 +1085,7 @@ impl App {
             self.close_modal();
             return;
         }
-        let part = match self.st.set.taskbar_start_h.as_str() {
-            "half" => 2,
-            "full" => 4,
-            _ => 3,
-        };
+        let part = start_part(&self.st.set.taskbar_start_h);
         self.st.launch.docked = Some(docked(out, self.output_size(out).1, crate::bar::thick(&self.st.set), part));
         self.launcher_prepare();
         self.toggle_modal(Modal::Launcher);
@@ -1774,7 +1789,7 @@ mod tests {
     fn start_list_grows_up_from_the_taskbar() {
         use super::{docked, draw, view, Action, Icon, Item, Row};
         use crate::ui::{Act, Ui};
-        for (oh, light, part) in [(1080, false, 3), (1080, true, 4), (768, false, 2), (480, false, 4)] {
+        for (oh, light, part) in [(1080, false, 50), (1080, true, 75), (768, false, 35), (480, false, 75)] {
             let mut st = crate::app::State::new(crate::config::Settings::default(), crate::wm::Wm::default());
             st.set.animations = false;
             st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);

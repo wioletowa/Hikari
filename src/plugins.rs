@@ -1430,6 +1430,19 @@ use crate::font::PX;
 use crate::gfx::R;
 use crate::ui::{Act, Cur, Ui};
 
+/// имя модуля бара: своего или из плагина
+pub fn bar_name(st: &State, m: &str) -> String {
+    let part = split(m).and_then(|(pid, mid)| st.plug.list.iter().find(|p| p.id == pid)?.man.bar.iter().find(|b| b.id == mid));
+    match part {
+        Some(b) => {
+            let n = lang(&b.name, &b.name_en);
+            if n.is_empty() { b.id.clone() } else { n.to_string() }
+        }
+        None if m == crate::taskbar::DESK_ID => "свернуть все окна".into(),
+        None => crate::bartab::mod_name(m).to_string(),
+    }
+}
+
 /// модуль бара плагина: значок и текст; нет плагина или он молчит — модуля нет
 pub fn bar_module(ui: &mut Ui, st: &State, m: &str, x: i32, h: i32, measure: bool) -> i32 {
     let Some((pid, mid)) = split(m) else { return 0 };

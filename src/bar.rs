@@ -392,6 +392,15 @@ pub(crate) fn hot_plate(ui: &mut Ui, r: R) {
     crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, c);
 }
 
+/// чьё окошко открывает модуль: пока оно открыто, модуль подсвечен
+pub(crate) fn popup_of(m: &str) -> Option<&'static str> {
+    match m {
+        crate::loadmod::ID => Some("sys"),
+        "jobs" => Some("jobs"),
+        _ => hot_of(m).map(|h| h.1).filter(|p| !p.is_empty()),
+    }
+}
+
 /// Светлеет ли модуль целиком и насколько подложка шире него; второе — его окошко. Столы, трей, окна
 /// и новые модули подсвечивают свои части сами
 fn hot_of(m: &str) -> Option<(i32, &'static str)> {

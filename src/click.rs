@@ -107,6 +107,7 @@ impl App {
                     | Act::Ws(_)
                     | Act::Task(_)
                     | Act::TaskApp(_)
+                    | Act::TaskDesk
                     | Act::TaskWin(_)
                     | Act::DockItem(_)
                     | Act::Popup("sys" | "sound" | "net" | "bt" | "media" | "cal")
@@ -313,6 +314,7 @@ impl App {
             }
             Act::BatLimit(v) => self.bat_limit_set(v),
             Act::TaskStart => self.launcher_start(&out),
+            Act::TaskDesk if button == LMB => self.task_desk(),
             Act::TaskApp(id) => self.taskbar_click(&id, button, &out, ax),
             Act::TaskWin(id) => self.task_win_click(id, button, &out, self.at_mid(sid, zone)),
             Act::TaskWinClose(id) => self.st.wm.close_window(id),

@@ -200,6 +200,57 @@ pub(crate) fn picture(ui: &mut Ui, st: &State, r: R, key: &str, v: &str) {
                 }
             }
         }
+        // экран с панелью задач: где программы, какой поиск, пуск и карточка окна
+        "task_align" | "task_search" | "task_start" | "task_view" | "task_thumb" => {
+            let w = (r.w - 24).min(r.h * 8 / 5).max(24);
+            let scr = R::new(r.x + (r.w - w) / 2, r.y + 10, w, r.h - 20);
+            blob(ui, scr, 8, t.bg.alpha(1.0));
+            let bar = R::new(scr.x, scr.bottom() - 11, scr.w, 11);
+            ui.cv.push_clip(bar);
+            blob(ui, scr, 8, t.dim);
+            ui.cv.pop_clip();
+            let apps = |ui: &mut Ui, x: i32, c: C| {
+                for i in 0..3 {
+                    blob(ui, R::new(x + i * 9, bar.y + 3, 6, 6), 2, c);
+                }
+            };
+            let left = scr.x + 6;
+            match key {
+                "task_align" => apps(ui, if v == "center" { scr.x + (scr.w - 24) / 2 } else { left }, ink),
+                "task_search" => {
+                    let w = match v {
+                        "field" => scr.w / 3,
+                        "icon" => 6,
+                        _ => 0,
+                    };
+                    if w > 0 {
+                        blob(ui, R::new(left, bar.y + 3, w, 6), 3, ink);
+                    }
+                    apps(ui, left + if w > 0 { w + 6 } else { 0 }, t.text_faint);
+                }
+                "task_thumb" => {
+                    let w = scr.w * match v { "small" => 24, "medium" => 36, _ => 50 } / 100;
+                    let h = w * 5 / 8;
+                    apps(ui, scr.x + (scr.w - 24) / 2, t.text_faint);
+                    blob(ui, R::new(scr.x + (scr.w - w) / 2, bar.y - 3 - h, w, h), 3, ink);
+                }
+                _ => {
+                    let part = if key == "task_view" { 60 } else { crate::launcher::start_part(v) };
+                    let grid = v == "grid" || v == "same" && crate::launcher::view(st).grid;
+                    let h = (scr.h * part / 100).min(bar.y - scr.y - 4);
+                    let p = R::new(scr.x + 3, bar.y - 2 - h, scr.w * if key == "task_view" { 45 } else { 30 } / 100, h);
+                    blob(ui, p, 4, if key == "task_view" { t.dim } else { ink });
+                    if key == "task_view" {
+                        let (n, cw) = if grid { (3, (p.w - 8) / 3) } else { (1, p.w - 8) };
+                        for y in 0..(p.h - 4) / 7 {
+                            for i in 0..n {
+                                blob(ui, R::new(p.x + 4 + i * cw + i, p.y + 4 + y * 7, if grid { 5 } else { cw }, if grid { 5 } else { 4 }), 2, ink);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // экран, а в углу его — веер
         "shelf_corner" => {
             let w = (r.w - 24).min(r.h * 8 / 5).max(24);

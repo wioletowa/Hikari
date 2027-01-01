@@ -137,12 +137,25 @@ fn taskbar(ui: &mut Ui, st: &State, b: R) {
     let choice = |key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
         Kind::Choice(list.iter().map(|(v, n)| (*n, now == *v, Act::SPick(key, v))).collect())
     };
+    let pics = |pic: &'static str, key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
+        Kind::Pics(pic, list.iter().map(|(v, n)| (*v, *n, now == *v, Act::SPick(key, v))).collect())
+    };
     rows.push(row("высота", pixels(s.num("taskbar_h"), 40, 56, 2, "taskbar_h")));
-    rows.push(row("прятать", choice("bar_hide", &s.bar_hide, &[("never", "никогда"), ("smart", "умно"), ("always", "всегда")])));
+    rows.push(row("прятать", pics("dock_hide", "bar_hide", &s.bar_hide, &[("never", "никогда"), ("smart", "умно"), ("always", "всегда")])));
     let mut y = card(ui, st, b.x, b.y, b.w, rows);
 
+    y = caption(ui, b.x, y, b.w, "модули: строку можно тащить");
+    y = task_modules(ui, st, R::new(b.x, y, b.w, b.h));
+
+    y = caption(ui, b.x, y, b.w, "пуск");
+    y = card(ui, st, b.x, y, b.w, vec![
+        flag("кнопка", s.taskbar_start, "taskbar_start"),
+        row("вид", pics("task_view", "taskbar_start_view", &s.taskbar_start_view, &[("same", "как лаунчер"), ("list", "список"), ("grid", "сетка")])),
+        row("высота", pics("task_start", "taskbar_start_h", &s.taskbar_start_h, &[("half", "треть"), ("most", "половина"), ("full", "три четверти")])),
+    ]);
+
     y = caption(ui, b.x, y, b.w, "поиск");
-    let mut rows = vec![row("вид", choice("taskbar_search", &s.taskbar_search, &[("field", "поле"), ("icon", "значок"), ("off", "нет")]))];
+    let mut rows = vec![row("вид", pics("task_search", "taskbar_search", &s.taskbar_search, &[("field", "поле"), ("icon", "значок"), ("off", "нет")]))];
     if s.taskbar_search == "field" {
         rows.push(row("ширина", pixels(s.num("taskbar_search_w"), 160, 480, 20, "taskbar_search_w")));
     }
@@ -157,38 +170,15 @@ fn taskbar(ui: &mut Ui, st: &State, b: R) {
     });
     y = card(ui, st, b.x, y, b.w, rows);
 
-    y = caption(ui, b.x, y, b.w, "пуск");
-    y = card(ui, st, b.x, y, b.w, vec![
-        flag("кнопка", s.taskbar_start, "taskbar_start"),
-        row("вид", choice("taskbar_start_view", &s.taskbar_start_view, &[("same", "как лаунчер"), ("list", "список"), ("grid", "сетка")])),
-        row("высота", choice("taskbar_start_h", &s.taskbar_start_h, &[("half", "половина"), ("most", "три четверти"), ("full", "весь экран")])),
-    ]);
-
     y = caption(ui, b.x, y, b.w, "программы");
-    let mut rows = vec![
+    card(ui, st, b.x, y, b.w, vec![
+        row("место", pics("task_align", "taskbar_align", &s.taskbar_align, &[("left", "слева"), ("center", "в середине")])),
         row("окна", choice("taskbar_wins", &s.taskbar_wins, &[("all", "со всех столов"), ("current", "с текущего")])),
-        row("место", choice("taskbar_align", &s.taskbar_align, &[("left", "слева"), ("center", "в середине")])),
         row("размер значков", pixels(s.num("taskbar_icon"), 16, 36, 2, "taskbar_icon")),
         flag("названия окон", s.taskbar_labels, "taskbar_labels"),
         flag("предпросмотр под курсором", s.taskbar_preview, "taskbar_preview"),
-    ];
-    rows.push(row(
-        "размер предпросмотра",
-        choice("taskbar_preview_size", &s.taskbar_preview_size, &[("small", "мелкий"), ("medium", "средний"), ("large", "крупный")]),
-    ));
-    y = card(ui, st, b.x, y, b.w, rows);
-
-    y = caption(ui, b.x, y, b.w, "справа");
-    let mut rows = vec![
-        flag("трей", s.taskbar_tray, "taskbar_tray"),
-        flag("панель управления", s.taskbar_shade, "taskbar_shade"),
-        flag("часы", s.taskbar_clock, "taskbar_clock"),
-    ];
-    if s.taskbar_clock {
-        rows.push(flag("дата", s.taskbar_date, "taskbar_date"));
-        rows.push(flag("секунды", s.clock_seconds, "clock_seconds"));
-    }
-    card(ui, st, b.x, y, b.w, rows);
+        row("размер предпросмотра", pics("task_thumb", "taskbar_preview_size", &s.taskbar_preview_size, &[("small", "мелкий"), ("medium", "средний"), ("large", "крупный")])),
+    ]);
 }
 
 fn shelf_row() -> Row<'static> {
@@ -338,9 +328,92 @@ pub(crate) fn options(ui: &mut Ui, st: &State, b: R, m: &str) -> i32 {
     ])
 }
 
+/// строки модулей одной стороны (3 — панель задач), их можно тащить; возвращает низ
+fn lines(ui: &mut Ui, st: &State, b: R, zone: usize, list: &[String]) -> i32 {
+    let (t, s, ed) = (ui.t, &st.set, &st.bar_ed);
+    let drag = ed.drag.as_ref();
+    let items: Vec<(usize, &String)> = list
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| drag.and_then(|d| d.from) != Some((zone, *i)))
+        .collect();
+    let gap = drag.and_then(|d| d.target).filter(|t| t.0 == zone).map(|t| t.1.min(items.len()));
+    let n = items.len() + usize::from(gap.is_some());
+    let mut y = b.y;
+    let mut hit = vec![];
+    let mut left = items.into_iter();
+    for j in 0..n {
+        let r = R::new(b.x, y, b.w, LINE);
+        if Some(j) == gap {
+            // сюда встанет
+            blob(ui, R::new(r.x + 3, r.y + 3, r.w - 6, r.h - 6), 14, t.dim.fade(0.6));
+        } else if let Some((i, m)) = left.next() {
+            let id = bar_module_kind(m);
+            let mut btns = vec![("close", Act::SModDel(zone, i))];
+            // на панели задач скрытость своя
+            btns.push(if zone == 3 {
+                (if s.taskbar_hidden.contains(m) { "eye_off" } else { "eye" }, Act::STaskHide(m.clone()))
+            } else {
+                (
+                    if s.bar_module_hidden(m) { "eye_off" } else { "eye" },
+                    if id == "sep" { Act::SBarSepToggle(zone, i) } else { Act::SModHide(id.to_string()) },
+                )
+            });
+            if tunable(id) {
+                btns.push(("gear", Act::SModGear(id.to_string(), i)));
+            }
+            let open = ed.open == Some(row_id(m, zone, i));
+            module_line(ui, st, r, (j == 0, j + 1 == n), m, Act::SModDrag(zone, i), btns, open);
+            hit.push((zone, hit.len(), r));
+            if drag.is_none() && tunable(id) && open {
+                let o = R::new(r.x + 20, r.bottom() + 8, r.w - 20, 0);
+                y = if zone == 3 && id == "clock" {
+                    // дата у часов панели своя: второй строкой
+                    card(ui, st, o.x, o.y, o.w, vec![
+                        flag("дата", s.taskbar_date, "taskbar_date"),
+                        flag("секунды", s.clock_seconds, "clock_seconds"),
+                        flag("12 часов (AM/PM)", s.clock_12h, "clock_12h"),
+                    ])
+                } else {
+                    options(ui, st, o, id)
+                };
+                continue;
+            }
+        }
+        y += LINE + 2;
+    }
+    if n == 0 {
+        plate(ui, R::new(b.x, y, b.w, LINE), true, true, t.surface);
+        ui.text_center(PX, R::new(b.x, y, b.w, LINE), if zone < 3 { "пусто: добавь модуль или перетащи с другой стороны" } else { "пусто: добавь модуль" }, t.text_dim);
+        y += LINE + 2;
+    }
+    *ed.rects.borrow_mut() = hit;
+    y
+}
+
+/// модули панели задач: строки и что добавить; возвращает низ
+fn task_modules(ui: &mut Ui, st: &State, b: R) -> i32 {
+    let ed = &st.bar_ed;
+    let mut y = lines(ui, st, b, 3, &st.set.taskbar_mods);
+    ed.areas.set([R::default(), R::default(), R::default(), R::new(b.x, b.y - 6, b.w, y - b.y + 6)]);
+    y += 8;
+    let add = ed.add == Some(3);
+    y = crate::aboutpages::pills(ui, R::new(b.x, y, b.w, 0), y, vec![
+        crate::aboutpages::btn(if add { "готово" } else { "добавить модуль" }, !add, true, Act::SBarAdd(3)),
+    ]) + 12;
+    if add {
+        let free = crate::taskbar::free(st);
+        let list = free.iter().map(|(n, m)| crate::aboutpages::btn(n, false, true, Act::SModNew(m.clone()))).collect();
+        y = crate::aboutpages::pills(ui, R::new(b.x, y, b.w, 0), y, list) + 14;
+    }
+    if let Some(d) = ed.drag.as_ref() {
+        held(ui, d.x - d.off.0, d.y - d.off.1, b.w, &crate::plugins::bar_name(st, &d.name));
+    }
+    y
+}
+
 /// стороны бара вкладками, под ними модули открытой стороны; возвращает низ
 fn modules(ui: &mut Ui, st: &State, b: R) -> i32 {
-    let t = ui.t;
     let s = &st.set;
     let ed = &st.bar_ed;
     let zone = ed.zone.min(2);
@@ -351,53 +424,10 @@ fn modules(ui: &mut Ui, st: &State, b: R) -> i32 {
     let rest = top_tabs(ui, st, "bar-side", b, &tabs);
     // на чужую вкладку модуль можно бросить: уедет в конец той стороны
     let w = b.w / 3;
-    let mut areas = [0, 1, 2].map(|i| R::new(b.x + i * w, b.y, w, 44));
-    let drag = ed.drag.as_ref();
-    let list = sides[zone];
-    let items: Vec<(usize, &String)> = list
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| drag.and_then(|d| d.from) != Some((zone, *i)))
-        .collect();
-    let gap = drag.and_then(|d| d.target).filter(|t| t.0 == zone).map(|t| t.1.min(items.len()));
-    let n = items.len() + usize::from(gap.is_some());
-    let mut y = rest.y;
-    let mut hit = vec![];
-    let mut left = items.into_iter();
-    for j in 0..n {
-        let r = R::new(b.x, y, b.w, LINE);
-        if Some(j) == gap {
-            // сюда встанет
-            blob(ui, R::new(r.x + 3, r.y + 3, r.w - 6, r.h - 6), 14, t.dim.fade(0.6));
-        } else if let Some((i, m)) = left.next() {
-            let id = bar_module_kind(m);
-            let mut btns = vec![
-                ("close", Act::SModDel(zone, i)),
-                (
-                    if s.bar_module_hidden(m) { "eye_off" } else { "eye" },
-                    if id == "sep" { Act::SBarSepToggle(zone, i) } else { Act::SModHide(id.to_string()) },
-                ),
-            ];
-            if tunable(id) {
-                btns.push(("gear", Act::SModGear(id.to_string(), i)));
-            }
-            let open = ed.open == Some(row_id(m, zone, i));
-            module_line(ui, st, r, (j == 0, j + 1 == n), m, Act::SModDrag(zone, i), btns, open);
-            hit.push((zone, hit.len(), r));
-            if drag.is_none() && tunable(id) && open {
-                y = options(ui, st, R::new(r.x + 20, r.bottom() + 8, r.w - 20, 0), id);
-                continue;
-            }
-        }
-        y += LINE + 2;
-    }
-    if n == 0 {
-        plate(ui, R::new(b.x, y, b.w, LINE), true, true, t.surface);
-        ui.text_center(PX, R::new(b.x, y, b.w, LINE), "пусто: добавь модуль или перетащи с другой стороны", t.text_dim);
-        y += LINE + 2;
-    }
+    let tab = |i| R::new(b.x + i * w, b.y, w, 44);
+    let mut areas = [tab(0), tab(1), tab(2), R::default()];
+    let mut y = lines(ui, st, R::new(b.x, rest.y, b.w, 0), zone, sides[zone]);
     areas[zone] = R::new(b.x, rest.y - 6, b.w, y - rest.y + 6);
-    *ed.rects.borrow_mut() = hit;
     ed.areas.set(areas);
     y += 8;
     let add = ed.add == Some(zone);
@@ -417,8 +447,8 @@ fn modules(ui: &mut Ui, st: &State, b: R) -> i32 {
         y = crate::aboutpages::pills(ui, R::new(b.x, y, b.w, 0), y, free) + 14;
     }
     // строка в руке — поверх всего
-    if let Some(d) = drag {
-        held(ui, d.x - d.off.0, d.y - d.off.1, b.w, &d.name);
+    if let Some(d) = ed.drag.as_ref() {
+        held(ui, d.x - d.off.0, d.y - d.off.1, b.w, &crate::plugins::bar_name(st, &d.name));
     }
     y
 }
@@ -453,8 +483,9 @@ pub(crate) fn module_line(
     open: bool,
 ) {
     let t = ui.t;
-    let hidden = st.set.bar_module_hidden(m);
+    let hidden = if matches!(drag, Act::SModDrag(3, _)) { st.set.taskbar_hidden.iter().any(|x| x == m) } else { st.set.bar_module_hidden(m) };
     let id = bar_module_kind(m);
+    let name = crate::plugins::bar_name(st, m);
     let hov = ui.hover(r);
     plate(ui, r, ends.0, ends.1, if hov { t.surface_hi } else { t.surface });
     grip(ui, r);
@@ -462,10 +493,13 @@ pub(crate) fn module_line(
     ui.text_in(
         PX,
         R::new(r.x + 42, r.y, r.w - 48 - room, r.h),
-        mod_name(m),
+        &name,
         if hidden { t.text_faint } else { t.text },
     );
-    if id == crate::status::ID {
+    if id == crate::taskbar::DESK_ID {
+        let w = ui.w(PX, &name);
+        ui.text_in(px(14), R::new(r.x + 42 + w + 10, r.y, r.w - 52 - w - room, r.h), "всегда у края", t.text_dim);
+    } else if id == crate::status::ID {
         let w = ui.w(PX, mod_name(m));
         let c = t.text_dim;
         ui.text_in(px(14), R::new(r.x + 42 + w + 10, r.y, r.w - 52 - w - room, r.h), "открывает шторку", c);

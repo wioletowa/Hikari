@@ -175,6 +175,8 @@ pub enum Act {
     SBarZone(usize),
     /// кнопка «Пуск» панели задач
     TaskStart,
+    /// панель задач: свернуть все окна или вернуть их
+    TaskDesk,
     /// программа на панели задач: id, как у дока
     TaskApp(String),
     /// карточка окна над панелью задач и её крестик
@@ -183,6 +185,8 @@ pub enum Act {
     /// вкладка «бар»: скрыть модуль в баре, его настройки, сбросить колонку, «добавить» в колонку,
     /// закрыть окошко
     SModHide(String),
+    /// то же на панели задач
+    STaskHide(String),
     SBarSepToggle(usize, usize),
     SModGear(String, usize),
     SBarReset(usize),

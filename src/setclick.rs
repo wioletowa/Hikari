@@ -193,9 +193,6 @@ impl App {
                     "taskbar_start" => s.taskbar_start = !s.taskbar_start,
                     "taskbar_labels" => s.taskbar_labels = !s.taskbar_labels,
                     "taskbar_preview" => s.taskbar_preview = !s.taskbar_preview,
-                    "taskbar_tray" => s.taskbar_tray = !s.taskbar_tray,
-                    "taskbar_shade" => s.taskbar_shade = !s.taskbar_shade,
-                    "taskbar_clock" => s.taskbar_clock = !s.taskbar_clock,
                     "taskbar_date" => s.taskbar_date = !s.taskbar_date,
                     "bar_taskbar" => {
                         s.bar_taskbar = !s.bar_taskbar;
@@ -325,11 +322,13 @@ impl App {
                 }
                 "taskbar_page" => {
                     (self.st.stab, self.st.bar_page) = ("bar", 1);
+                    (self.st.bar_ed.add, self.st.bar_ed.open) = (None, None);
                     self.st.sscroll = (0, self.st.stab);
                     self.dirty_panels();
                 }
                 "bar_page_bar" | "bar_page_task" => {
                     self.st.bar_page = u8::from(*k == "bar_page_task");
+                    (self.st.bar_ed.add, self.st.bar_ed.open) = (None, None);
                     self.st.sscroll = (0, self.st.stab);
                     self.dirty_panels();
                 }
@@ -497,6 +496,14 @@ impl App {
                 if crate::bartab::apply_bar_visibility(s, a) {
                     self.settings_changed();
                 }
+            }
+            Act::STaskHide(m) => {
+                if let Some(i) = s.taskbar_hidden.iter().position(|x| x == m) {
+                    s.taskbar_hidden.remove(i);
+                } else {
+                    s.taskbar_hidden.push(m.clone());
+                }
+                self.settings_changed();
             }
             Act::SModGear(m, i) => {
                 let id = crate::barnew::row_id(m, self.st.bar_ed.zone.min(2), *i);

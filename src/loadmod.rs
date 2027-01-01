@@ -170,7 +170,7 @@ pub fn vmodule(ui: &mut Ui, st: &State, x: i32, w: i32, y: i32, measure: bool) -
 impl Settings {
     /// показывает ли модуль «система» этот показатель
     pub fn load_has(&self, key: &str) -> bool {
-        self.on_bar(ID) && !self.bar_module_hidden(ID) && self.load_show.iter().any(|k| k == key)
+        self.on_bar(ID) && (crate::taskbar::on(self) || !self.bar_module_hidden(ID)) && self.load_show.iter().any(|k| k == key)
     }
 
     /// Прежние отдельные модули (процессор, память…) — в один, на место первого из них; скрытые не
@@ -178,7 +178,7 @@ impl Settings {
     pub(crate) fn merge_load(&mut self) {
         let old = |m: &str| ITEMS.iter().any(|x| x.0 == m);
         let mut show = vec![];
-        let mut placed = self.on_bar(ID);
+        let mut placed = self.in_bar(ID);
         for l in [&mut self.bar_left, &mut self.bar_center, &mut self.bar_right] {
             if !l.iter().any(|m| old(m)) {
                 continue;

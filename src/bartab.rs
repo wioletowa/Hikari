@@ -11,8 +11,8 @@ pub struct BarEd {
     pub drag: Option<BDrag>,
     /// места фишек без перетаскиваемой: (сторона, индекс, прямоугольник) — для попадания
     pub rects: std::cell::RefCell<Vec<(usize, usize, R)>>,
-    /// ряды сторон (куда можно бросить)
-    pub areas: std::cell::Cell<[R; 3]>,
+    /// ряды сторон (куда можно бросить): три у бара, четвёртый — панель задач; пустого на экране нет
+    pub areas: std::cell::Cell<[R; 4]>,
     /// под строкой этого модуля раскрыты его настройки
     pub open: Option<String>,
     /// открытый список «добавить» — для этой колонки
@@ -122,11 +122,7 @@ impl App {
         if self.st.bar_ed.drag.is_none() {
             let (from, name) = match a {
                 Act::SModDrag(si, i) => {
-                    let l = [
-                        &self.st.set.bar_left,
-                        &self.st.set.bar_center,
-                        &self.st.set.bar_right,
-                    ][*si];
+                    let l = self.st.set.side_mut(*si);
                     let Some(m) = l.get(*i) else { return };
                     (Some((*si, *i)), m.clone())
                 }
@@ -146,7 +142,7 @@ impl App {
         }
         let areas = self.st.bar_ed.areas.get();
         let side = areas.iter().position(|r| {
-            R::new(r.x - 8, r.y - 8, r.w + 16, r.h + 16).contains(x as f64, y as f64)
+            r.w > 0 && R::new(r.x - 8, r.y - 8, r.w + 16, r.h + 16).contains(x as f64, y as f64)
         });
         let target = side.map(|si| {
             let n = self

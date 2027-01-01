@@ -444,6 +444,14 @@ impl Wm {
     }
     pub fn restore(&mut self, id: u64) {
         let ws = self.active_ws(&self.focused_output()).cloned();
+        self.bring_back(id, ws);
+    }
+    /// вернуть на его прежний стол, а не на открытый
+    pub fn restore_to(&mut self, id: u64, ws: u64) {
+        let ws = self.ws.iter().find(|w| w.id == ws).cloned();
+        self.bring_back(id, ws);
+    }
+    fn bring_back(&mut self, id: u64, ws: Option<Ws>) {
         let floating = self.min_float.contains(&id);
         self.min_order.retain(|x| *x != id);
         self.hidden.retain(|x| *x != id);
