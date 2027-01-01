@@ -228,6 +228,11 @@ impl WindowHandler for App {
             s.dirty = true;
             s.frame_pending = false;
             s.drawn = 0;
+            // размер во весь экран или в плитке выбрал не пользователь
+            let given = c.new_size.0.is_some() && c.new_size.1.is_some();
+            if s.kind == SKind::Settings && given && !c.is_maximized() && !c.is_fullscreen() && !c.is_tiled() {
+                self.settings_kept = Some((s.w, s.h));
+            }
         }
     }
 }

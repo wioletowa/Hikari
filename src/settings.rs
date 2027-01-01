@@ -22,6 +22,16 @@ fn umbriel_window_size((w, h): (i32, i32), (side, bars): (i32, i32)) -> (i32, i3
     )
 }
 
+/// размер окна настроек, каким его оставили: компоновщик со стопкой окон его не помнит
+fn size_path() -> std::path::PathBuf {
+    hikari_px::paths::state_dir().join("settings-window.json")
+}
+
+fn kept_size() -> Option<(i32, i32)> {
+    let (w, h) = serde_json::from_str(&std::fs::read_to_string(size_path()).ok()?).ok()?;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 pub struct Tab {
     pub id: &'static str,
     pub name: &'static str,
@@ -142,6 +152,11 @@ impl App {
             let (ow, oh) = self.output_size(&out);
             crate::setnew::window_size((ow - bl - br, oh - bt - bb))
         };
+        // каким его оставили, но не больше экрана
+        let size = self.settings_kept.or_else(kept_size).map_or(size, |(w, h)| {
+            let (ow, oh) = self.output_size(&self.focus_out());
+            (w.min(ow).max(size.0.min(crate::setnew::MIN.0)), h.min(oh).max(size.1.min(crate::setnew::MIN.1)))
+        });
         let min = (size.0.min(crate::setnew::MIN.0), size.1.min(crate::setnew::MIN.1));
         self.st.settings_shown = self
             .mk_window(SKind::Settings, "hikari-settings", "настройки", size, min)
@@ -156,6 +171,11 @@ impl App {
         self.connect_discovery_reset();
         self.st.flow_ui.leave_page();
         self.dismiss_notif_test();
+        if let Some(s) = self.settings_kept {
+            if kept_size() != Some(s) {
+                let _ = std::fs::write(size_path(), serde_json::to_string(&s).unwrap_or_default());
+            }
+        }
         for id in self.find(&SKind::Settings) {
             self.destroy(id);
         }

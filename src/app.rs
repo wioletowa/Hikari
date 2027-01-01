@@ -823,6 +823,8 @@ pub struct App {
     pub(crate) scratch: Vec<u32>,
     /// когда отдать ядру код, который больше не исполняется (hikari_px::shed_code): через 30 с после
     /// старта и после закрытия настроек или выбора обоев (их код велик, а нужен изредка)
+    /// размер окна настроек, какой ему дал пользователь
+    pub(crate) settings_kept: Option<(i32, i32)>,
     pub(crate) shed_at: Option<Instant>,
     /// когда спокойному шеллу снова отдать накопленную память (rest_tick)
     pub(crate) rest_at: Instant,
@@ -1322,6 +1324,7 @@ pub fn run() {
         fx_mgr,
         frac_mgr,
         scratch: vec![],
+        settings_kept: None,
         shed_at: Some(Instant::now() + Duration::from_secs(30)),
         rest_at: Instant::now() + Duration::from_secs(40),
         lock_state: SessionLockState::new(&globals, &qh),
