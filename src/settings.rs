@@ -296,6 +296,8 @@ impl App {
                         self.st.field_focus = None;
                     } else if f == "wh_dir" {
                         self.settings_click(&Act::SCycle("wh_dir_apply"));
+                    } else if f == "matugen_cmd" {
+                        self.settings_click(&Act::SCycle("matugen_apply"));
                     } else if f == "shot_path" {
                         self.settings_click(&Act::SCycle("shot_path_apply"));
                     } else if f == "font_search" {
@@ -326,6 +328,7 @@ impl App {
                         "set_search" => &mut self.st.set_search,
                         "wh_key" => &mut self.st.wh_key_field,
                         "wh_dir" => &mut self.st.wh_dir_field,
+                        "matugen_cmd" => &mut self.st.matugen_field,
                         "shot_path" => &mut self.st.shot_path_field,
                         "shelf_dir" => &mut self.st.shelf_dir_field,
                         "config_path" => &mut self.st.config_path,

@@ -967,6 +967,7 @@ impl App {
             return;
         }
         self.st.wall_main_out = self.wallpaper_output();
+        self.matugen_sync();
         self.sync_cut();
         self.air_sync();
         let (w, h) = self.output_size(&self.st.wall_main_out);

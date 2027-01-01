@@ -353,6 +353,13 @@ impl App {
                     self.st.set.record_settings.directory.clear();
                     self.settings_changed();
                 }
+                "matugen_apply" => {
+                    self.st.set.matugen_cmd = self.st.matugen_field.text.trim().into();
+                    // «применить» запускает и ту же команду: так проверяют её после правки конфига
+                    self.matugen_ran = Some(String::new());
+                    self.st.field_focus = None;
+                    self.settings_changed();
+                }
                 "shot_path_apply" => {
                     let p = self.st.shot_path_field.text.trim().to_string();
                     self.st.set.shot_path = if p.is_empty() {
@@ -512,6 +519,10 @@ impl App {
                 if *k == "shot_path" && self.st.shot_path_field.text.is_empty() {
                     let p = self.st.set.shot_path.clone();
                     self.st.shot_path_field.set(&p);
+                }
+                if *k == "matugen_cmd" && self.st.matugen_field.text.is_empty() {
+                    let p = self.st.set.matugen_cmd.clone();
+                    self.st.matugen_field.set(&p);
                 }
                 if *k == "shelf_dir" {
                     let p = self.st.set.shelf_dir.clone();

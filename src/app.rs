@@ -306,6 +306,8 @@ pub enum Msg {
     /// ярлык для закреплённого AppImage готов или не вышел
     AppImage(crate::appimage::Made),
     TextCopied(crate::launcher::CopyDone, bool),
+    /// команда при смене обоев не сработала: чем кончилась
+    MatugenFailed(String),
     /// строка от плагина: папка, поколение процесса, строка (None — вышел)
     Plug(String, u64, Option<String>),
     PlugImg(std::path::PathBuf, Option<crate::gfx::Img>),
@@ -532,6 +534,7 @@ pub struct State {
     /// папка для картинок полки
     pub shelf_dir_field: Field,
     /// шаблон пути скриншотов во вкладке «скриншоты»
+    pub matugen_field: Field,
     pub shot_path_field: Field,
     /// подсказка индикатора приватности: что и над какой зоной
     pub tip: Option<(&'static str, R)>,
@@ -864,6 +867,8 @@ pub struct App {
     /// картинка последней запущенной подготовки обоев и та, что сейчас на экране: та же —
     /// значит, её только перекрасили (wall_ready не начинает смену заново)
     pub wall_job_path: std::path::PathBuf,
+    /// что в последний раз запускали для палитры; None — шелл только что поднялся
+    pub matugen_ran: Option<String>,
     pub wall_shown_path: std::path::PathBuf,
     pub(crate) wall_palette: crate::wall::PaletteMemory,
     /// когда пришла последняя картинка обоев; идёт пересчёт отложенной (wall_need)
@@ -1027,6 +1032,7 @@ impl State {
             wh_key_field: Field::default(),
             wh_dir_field: Field::default(),
             shelf_dir_field: Field::default(),
+            matugen_field: Field::default(),
             shot_path_field: Field::default(),
             tip: None,
             audio: audio::AudioState::default(),
@@ -1345,6 +1351,7 @@ pub fn run() {
         wall_extra_job: 0,
         wall_extra_workers: HashMap::new(),
         wall_job_path: Default::default(),
+        matugen_ran: None,
         wall_shown_path: Default::default(),
         wall_palette: crate::wall::PaletteMemory::read(),
         wall_at: Instant::now(),

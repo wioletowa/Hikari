@@ -169,8 +169,105 @@ pub fn samples(t: &Theme) -> [C; 5] {
     [t.bg, t.surface_hi.alpha(1.0), t.text, t.accent2, t.red]
 }
 
+/// команда с путём и темой; путь — в кавычках оболочки, чтобы пробел или кавычка в имени ничего не сломали
+fn command(cmd: &str, path: &Path, light: bool) -> String {
+    let quoted = format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
+    let cmd = cmd.replace("{mode}", if light { "light" } else { "dark" });
+    // свои кавычки вокруг {path} лишние: наши внутри них стали бы частью имени
+    cmd.replace("\"{path}\"", "{path}").replace("'{path}'", "{path}").replace("{path}", &quoted)
+}
+
+/// пора ли запускать: ran — прошлая команда (None — шелл только поднялся), want — нынешняя, пусто — нечего
+fn due(ran: &mut Option<String>, want: String, have: bool) -> bool {
+    if ran.as_ref() == Some(&want) {
+        return false;
+    }
+    // палитра с прошлого раза уже лежит: при запуске шелла заново её не собирать
+    let run = !want.is_empty() && !(ran.is_none() && have);
+    *ran = Some(want);
+    run
+}
+
+impl crate::app::App {
+    /// обои (или тема, если она есть в команде) сменились — запустить команду пользователя; палитру,
+    /// которую она запишет, подхватит check_settings_file
+    pub(crate) fn matugen_sync(&mut self) {
+        let s = &self.st.set;
+        let want = match crate::wall::source(&self.st) {
+            Some(p) if s.matugen && !s.matugen_cmd.trim().is_empty() => command(s.matugen_cmd.trim(), &p, s.light),
+            _ => String::new(),
+        };
+        if !due(&mut self.matugen_ran, want.clone(), self.st.mat.pal.is_some()) {
+            return;
+        }
+        // по одной, и только последняя: обои могли пролистать
+        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let gen = GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _one = RUN.lock();
+            if GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Err(e) = run(&want) {
+                hikari_px::logln!("matugen: {want}: {e}");
+                let _ = tx.send(crate::app::Msg::MatugenFailed(e));
+            }
+        });
+    }
+}
+
+/// ждём не дольше минуты: зависшая команда не должна держать следующие
+fn run(cmd: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut ch = Command::new("sh")
+        .args(["-c", cmd])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        match ch.try_wait().map_err(|e| e.to_string())? {
+            Some(s) if s.success() => return Ok(()),
+            Some(s) => return Err(s.to_string()),
+            None if std::time::Instant::now() > until => {
+                let _ = ch.kill();
+                let _ = ch.wait();
+                return Err("timeout".into());
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn command_gets_the_picture_whatever_its_name() {
+        let d = tempfile::tempdir().unwrap();
+        let (pic, out) = (d.path().join("it's $(a) \"b\".png"), d.path().join("out"));
+        for quoted in ["{path}", "'{path}'", "\"{path}\""] {
+            let cmd = command(&format!("printf '%s %s' {{mode}} {quoted} > {}", out.display()), &pic, true);
+            run(&cmd).unwrap();
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("light {}", pic.display()));
+        }
+        assert!(run("exit 3").is_err());
+    }
+
+    #[test]
+    fn command_runs_once_per_wallpaper() {
+        let s = |v: &str| v.to_string();
+        // шелл поднялся: палитра есть — молчим, нет — собираем
+        let (mut a, mut b) = (None, None);
+        assert!(!due(&mut a, s("x 1"), true) && due(&mut b, s("x 1"), false));
+        assert!(!due(&mut a, s("x 1"), true) && due(&mut a, s("x 2"), true) && !due(&mut a, s("x 2"), true));
+        // выключили и включили снова: обои за это время могли смениться
+        assert!(!due(&mut a, s(""), true) && due(&mut a, s("x 2"), true));
+    }
+
     use super::*;
 
     fn set(light: bool) -> Settings {

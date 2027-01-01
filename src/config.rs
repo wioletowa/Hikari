@@ -414,6 +414,8 @@ pub struct Settings {
     pub wall_accent: bool,
     /// все цвета — из палитры Matugen (~/.local/state/hikari/matugen.json) вместо своих тонов
     pub matugen: bool,
+    /// команда при смене обоев, пока включён matugen: {path} — картинка, {mode} — dark или light; пусто — не запускать
+    pub matugen_cmd: String,
     /// какой по весу цвет обоев брать акцентом (0 — главный); на новых обоях — тот же номер
     pub wall_pick: u32,
     /// второй акцент из обоев (#rrggbb); пусто — напротив основного
@@ -926,6 +928,7 @@ impl Default for Settings {
             wall_air: false,
             wall_accent: false,
             matugen: false,
+            matugen_cmd: String::new(),
             wall_pick: 0,
             accent2: String::new(),
             bar_left: v(&["launcher", "sep", "workspaces"]),

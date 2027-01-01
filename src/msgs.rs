@@ -319,6 +319,7 @@ impl App {
             Msg::LaunchWake => self.launcher_woke(),
             Msg::AppImage(m) => self.appimage_made(m),
             Msg::TextCopied(action, ok) => self.text_copied(action, ok),
+            Msg::MatugenFailed(e) => self.toast_note("команда Matugen не сработала", &e),
             Msg::Plug(id, gen, line) => self.plug_msg(id, gen, line),
             Msg::PlugImg(path, img) => self.plug_img(path, img),
             Msg::Clip(e) => self.clip_event(e),

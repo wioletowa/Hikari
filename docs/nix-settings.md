@@ -79,7 +79,15 @@ input_path = "~/.config/matugen/templates/hikari.json"
 output_path = "~/.local/state/hikari/matugen.json"
 ```
 
-Шаблон не обязателен: подходит вывод `matugen image ОБОИ --json hex` и простой список вида
+Чтобы палитра менялась вместе с обоями, задай команду: шелл запустит её сам, когда обои сменятся.
+`{path}` — картинка, `{mode}` — `dark` или `light`. Если шелл запущен службой, пиши полный путь к программе.
+Без `--source-color-index` matugen 4 спрашивает цвет в терминале, а из шелла завершается ошибкой.
+
+```nix
+programs.hikari.settings.matugenCmd = "${pkgs.matugen}/bin/matugen image {path} --source-color-index 0";
+```
+
+Шаблон не обязателен: подходит вывод `matugen image ОБОИ --source-color-index 0 --json hex` и простой список вида
 `{"primary": "#a1c9fd", "surface": "#111418"}`. Обязательна только роль `primary`.
 
 ## Что важно знать
@@ -397,6 +405,7 @@ output_path = "~/.local/state/hikari/matugen.json"
 | `lift` | яркость панелей: 0 — графит почти чёрный, 1 — заметно светлее | `0.0` |
 | `light` | светлая тема | `false` |
 | `matugen` | все цвета — из палитры Matugen (~/.local/state/hikari/matugen.json) вместо своих тонов | `false` |
+| `matugenCmd` | команда при смене обоев, пока включён matugen: {path} — картинка, {mode} — dark или light; пусто — не запускать | `""` |
 | `opaque` | без прозрачности: панели, док и буфер сплошные — для компоновщиков без размытия | `false` |
 | `palette` | готовый тон оформления<br>`"mono"` `"rose"` `"peach"` `"sand"` `"sage"` `"sky"` `"lilac"` | `"mono"` |
 | `themeApps` | какие программы красить в цвета шелла: qt, kitty, ghostty, foot, alacritty, fuzzel, hyprland, niri | `[]` |

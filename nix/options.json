@@ -1076,6 +1076,11 @@
     "description": "все цвета — из палитры Matugen (~/.local/state/hikari/matugen.json) вместо своих тонов",
     "type": "bool"
   },
+  "matugenCmd": {
+    "default": "",
+    "description": "команда при смене обоев, пока включён matugen: {path} — картинка, {mode} — dark или light; пусто — не запускать",
+    "type": "str"
+  },
   "mediaArtNet": {
     "default": true,
     "description": "обложки музыки по ссылкам из сети (иначе — только локальные файлы)",

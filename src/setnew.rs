@@ -864,7 +864,18 @@ fn color(ui: &mut Ui, st: &State, b: R) {
         });
         rows.push(row("шаблон для Matugen", Kind::Pills(vec![("скопировать".into(), false, true, Act::SCycle("matugen_copy"))])));
     }
-    card(ui, st, b.x, y, b.w, rows);
+    let y = card(ui, st, b.x, y, b.w, rows);
+    if !s.matugen {
+        return;
+    }
+
+    let y = caption(ui, b.x, y, b.w, "команда при смене обоев");
+    let r = R::new(b.x, y, b.w, crate::wallnew::FIELD);
+    plate(ui, r, true, true, t.surface);
+    let ph = if s.matugen_cmd.is_empty() { "matugen image {path} --source-color-index 0" } else { &s.matugen_cmd };
+    let on = st.field_focus == Some("matugen_cmd");
+    crate::wallnew::line(ui, r, (&st.matugen_field, ph, on, false), Act::SField("matugen_cmd"), "применить", true, "matugen_apply");
+    ui.text_in(PX, R::new(b.x + 16, r.bottom() + 10, b.w - 32, 20), "{path} — картинка, {mode} — dark или light", t.text_dim);
 }
 
 /// куда Matugen пишет палитру (matugen::path)
@@ -1738,7 +1749,7 @@ pub(crate) mod tests {
             for light in [false, true] {
                 st.set.light = light;
                 st.t = st.mat.theme(&st.set);
-                for (w, h) in [(901, 700), (641, 420), (641, 760)] {
+                for (w, h) in [(901, 760), (641, 420), (641, 760)] {
                     let z = zones(&st, w, h);
                     if let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") {
                         let mode = if light { "light" } else { "dark" };
@@ -1749,6 +1760,7 @@ pub(crate) mod tests {
                     assert!(!z.iter().any(|a| matches!(a, Act::SSlider("tint" | "lift", ..))));
                     if h > 420 {
                         assert!(z.contains(&Act::SBool("matugen")) && z.contains(&Act::SCycle("matugen_copy")));
+                        assert!(z.contains(&Act::SField("matugen_cmd")) && z.contains(&Act::SCycle("matugen_apply")));
                         assert!(z.contains(&Act::SCycle("theme_light")));
                     }
                 }
