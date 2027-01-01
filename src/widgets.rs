@@ -25,6 +25,7 @@ pub const KINDS: &[(&str, &str)] = &[
     (crate::screen_time_ui::KIND, "экранное время"),
     ("plugin", "плагин"),
     ("cal", "календарь"),
+    (crate::weather_ui::KIND, "погода"),
     ("notes", "заметки"),
     ("wallclock", "часы"),
 ];
@@ -1018,9 +1019,9 @@ fn or<'a>(v: &'a str, d: &'a str) -> &'a str {
     }
 }
 
-/// у плитки дня и заряда Bluetooth свой корпус по умолчанию: гладкий, без рамки и тени
+/// у плитки дня, погоды и заряда Bluetooth свой корпус по умолчанию: гладкий, без рамки и тени
 fn tile_plate(w: &Widget) -> bool {
-    matches!(w.kind.as_str(), "btbattery" | "cal")
+    matches!(w.kind.as_str(), "btbattery" | "cal" | crate::weather_ui::KIND)
 }
 
 pub(crate) fn plate_shape(w: &Widget) -> &str {
@@ -1291,6 +1292,7 @@ pub(crate) fn compact_widget(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
             _ => format!("{:.0}%", st.sys.cpu * 100.0),
         },
         "net" => crate::sys::rate(st.sys.rx),
+        crate::weather_ui::KIND => crate::weather::ready(st).map_or(String::new(), |w| crate::weather::deg(w.temp)),
         _ => String::new(),
     };
     for face in [PX, font::px(12), font::px(10)] {
@@ -1461,6 +1463,7 @@ fn draw_widget_content(
             );
         }
         "media" => crate::vinyl::card(ui, st, w, r, c),
+        crate::weather_ui::KIND => crate::weather_ui::widget(ui, st, r, c, id == 0),
         "plugin" => {
             crate::plugins::widget(ui, st, &w.source, r, c, w.frame);
         }
@@ -1793,6 +1796,7 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "vinyl" => "vinyl",
         "plugin" => "grid",
         "cal" => "cal",
+        crate::weather_ui::KIND => "cloudsun",
         "notes" => "pen",
         _ => "grid",
     }

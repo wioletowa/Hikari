@@ -753,7 +753,7 @@ fn group(m: &str) -> i32 {
         "tray" => 3,
         "net" | "netspeed" | "bt" | "kb" | "cpu" | "ram" | "temp" | "bat" | "night"
         | "caffeine" | "walls" | "wallhaven" | "fan" | "privacy_mic" | "privacy_screen"
-        | "privacy_cam" | "cast" | "calc" => 4,
+        | "privacy_cam" | "cast" | "calc" | "weather" => 4,
         "vol" | "media" => 5,
         "clock" | "notif" | "settings" | "power" | "jobs" => 6,
         _ => 7,
@@ -793,6 +793,7 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("walls", "обои"),
     ("wallhaven", "Wallhaven"),
     ("calc", "калькулятор"),
+    ("weather", "погода"),
     ("privacy_mic", "микрофон занят"),
     ("privacy_screen", "показ экрана"),
     ("privacy_cam", "камера занята"),
@@ -1257,7 +1258,7 @@ impl Settings {
         // Старый общий «глаз» превращаем в локальное состояние уже существующих разделителей.
         self.migrate_hidden_separators();
         self.bar_hidden.retain(|m| m != "phone");
-        // модули, которых больше нет (лаунчер, «стол», профиль, погода, скрипты)
+        // модули, которых больше нет (лаунчер, «стол», профиль, скрипты)
         for l in [
             &mut self.bar_left,
             &mut self.bar_center,

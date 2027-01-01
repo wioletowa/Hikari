@@ -302,10 +302,12 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let tm = crate::clock::local_now();
     let time = hikari_px::time::digits(&tm);
     let day = date(&tm);
+    // значок и градусы
+    let sky = crate::weather::ready(st).map(|w| (crate::weather::icon(w.code, w.day), crate::weather::deg(w.temp)));
     let seen = wall.map_or(0, |i| i.px.as_ptr() as usize);
     // пока надписи проступают, в готовом фоне их нет
     let spot = st.lock_clock.get(out).map_or(Spot::usual(w, h), |s| s.after(w, h));
-    let key = (seen, w, h, if come < 1.0 { String::new() } else { format!("{day} {time}") }, spot);
+    let key = (seen, w, h, if come < 1.0 { String::new() } else { format!("{day} {time} {sky:?}") }, spot);
     let mut all = st.lock_base.borrow_mut();
     if all.get(out).is_none_or(|b| b.key != key) {
         match wall {
@@ -314,7 +316,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
         }
         shades(ui, wall, w, h);
         if come >= 1.0 {
-            stamp(ui, spot, &day, &time);
+            stamp(ui, spot, &day, &time, &sky);
         }
         all.insert(out.to_string(), Base { key, img: Img { w, h, px: ui.cv.buf.to_vec() } });
     } else if let Some(b) = all.get(out) {
@@ -324,7 +326,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
     let was = ui.cv.opacity;
     ui.cv.opacity = was * come * come * (3.0 - 2.0 * come);
     if come < 1.0 {
-        stamp(ui, spot, &day, &time);
+        stamp(ui, spot, &day, &time, &sky);
     }
     if main {
         enter(ui, st, w, h, k);
@@ -337,14 +339,25 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32, main: bool) {
 /// дата стоит над цифрами: её кегль и на сколько выше их строки, в долях кегля цифр
 pub(crate) const DAY: (f32, f32) = (0.138, 0.581);
 
-/// дата и время
-fn stamp(ui: &mut Ui, at: Spot, day: &str, time: &str) {
+/// дата, время и погода
+fn stamp(ui: &mut Ui, at: Spot, day: &str, time: &str, sky: &Option<(&str, String)>) {
     let part = |v: f32| (at.size as f32 * v).round() as i32;
     let (face, y) = day_at(at);
     let half = part(1.24);
     vibrant(ui, R::new(at.cx - half, y - part(0.105), half * 2, part(0.21)), |ui| middle(ui, face, at.cx, y, day, white(1.0)));
     let half = part(1.72);
     vibrant(ui, R::new(at.cx - half, at.cy - part(0.49), half * 2, part(0.94)), |ui| clock(ui, at.cx, at.cy, at.size, time, white(1.0)));
+    let Some((icon, text)) = sky else { return };
+    // над датой: там тень под буквами самая плотная; у самого края экрана — под цифрами
+    let (up, down) = (y - part(0.17), at.cy + part(0.5));
+    let y = if up >= part(0.13) { up } else { down };
+    let (side, gap) = (part(0.13), part(0.03));
+    let w = side + gap + ui.w(face, text);
+    let x = at.cx - w / 2;
+    vibrant(ui, R::new(x - gap, y - side, w + 2 * gap, 2 * side), |ui| {
+        ui.cv.icon_px(icon, x, y - side / 2, side, white(1.0));
+        ui.text(face, x + side + gap, y - ui.f.line(face) / 2, text, white(1.0));
+    });
 }
 
 /// шрифт даты и середина её строки
@@ -949,6 +962,8 @@ mod tests {
             st.lock_name = "Имя Фамилия".into();
             st.wm.kb_names = vec!["English (US)".into(), "Russian".into()];
             st.sys.bat = Some(crate::sys::Bat { pct: 82, ..Default::default() });
+            st.set.weather_city = "Берлин".into();
+            st.weather = crate::weather::Weather { key: crate::weather::key(&st.set), ..crate::weather_ui::example() };
             st.lock_at = Some(Instant::now());
             for shot in ["rest", "typing", "wrong", "busy"] {
                 st.lock_field.set(match shot { "typing" => "12345678", "busy" => "очень длинный пароль целиком", _ => "" });
@@ -1098,7 +1113,7 @@ mod tests {
         for (day, hour, min) in [(1, 3, 13), (1, 13, 5), (31, 19, 13), (8, 0, 0)] {
             let tm = crate::clock::Tm { day, hour, min, ..crate::clock::local_now() };
             let time = hikari_px::time::digits(&tm);
-            let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time));
+            let a = shot(&mut |ui| stamp(ui, spot, &date(&tm), &time, &None));
             let b = shot(&mut |ui| crate::widget_clock_serif::draw(ui, r, &tm, true, white(1.0)));
             let ends = |e: (Option<i32>, Option<i32>, Option<i32>, Option<i32>)| [e.0, e.1, e.2, e.3].map(Option::unwrap);
             // замок подсвечивает буквы фоном: бледная кромка даты может не дотянуть до порога

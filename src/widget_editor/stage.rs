@@ -157,6 +157,7 @@ pub const GROUPS: &[(&str, &str, &[&str])] = &[
     ("музыка", "music", &["media"]),
     ("визуализатор", "speaker", &[crate::widget_viz::KIND]),
     ("календарь", "cal", &["cal"]),
+    ("погода", "cloudsun", &[crate::weather_ui::KIND]),
     ("заметки", "pen", &["notes"]),
     ("фото", "image", &["photo"]),
     ("экранное время", "screen", &[crate::screen_time_ui::KIND]),

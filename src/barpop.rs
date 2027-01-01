@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 /// виды всплывашек, у которых есть новое окошко
-pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray", "flow", "calc"];
+pub const KINDS: &[&str] = &["cal", "media", "sys", "sound", "net", "bt", "bat", "plug", "jobs", "tray", "flow", "calc", "weather"];
 
 const W: i32 = 396;
 const PAD: i32 = 20;
@@ -113,6 +113,7 @@ fn foot(kind: &str) -> Option<(&'static str, Act)> {
         "sound" => Some(("настройки звука", Act::Ctl(CtlAct::Tab("sound")))),
         "net" => Some(("все подключения", Act::NetEditor)),
         "sys" => Some(("все процессы", Act::SysMon)),
+        "weather" => Some(("место и погода", Act::Ctl(CtlAct::Tab("place")))),
         "flow" => Some(("настроить правила", Act::FlowBarSettings)),
         // поиск новых устройств — в настройках
         "bt" => Some(("настройки Bluetooth", Act::Ctl(CtlAct::Tab("bt")))),
@@ -134,6 +135,7 @@ fn full(st: &State, kind: &str) -> i32 {
         "net" => crate::quick::body_h(st, crate::quick::What::Wifi),
         "bat" => crate::quick::body_h(st, crate::quick::What::Battery),
         "calc" => crate::calc::TALL,
+        "weather" => crate::weather_ui::body_h(st),
         _ => crate::quick::SWITCH + GAP + crate::btsheet::list_h(st),
     }
 }
@@ -196,6 +198,11 @@ pub fn draw(ui: &mut Ui, st: &State, kind: &str, w: i32, h: i32) {
         }
         "tray" => tray_list(ui, st, head, area),
         "calc" => crate::calc::draw(ui, st, area),
+        "weather" => {
+            let w = crate::weather::ready(st);
+            title(ui, head, w.map_or("погода", |w| &w.place), w.map_or("", |w| crate::weather::word(w.code)), 0);
+            crate::weather_ui::body(ui, st, area);
+        }
         "flow" => {
             title(ui, head, "автоматизация", "", 0);
             crate::flownew::popup(ui, st, area);

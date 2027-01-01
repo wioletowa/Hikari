@@ -41,6 +41,7 @@ pub enum What {
     Battery,
     Rec,
     Calc,
+    Weather,
 }
 
 /// чем ведёт лежачий ползунок; у подсветки — номер в State.lights
@@ -294,6 +295,7 @@ pub(crate) fn body_h(st: &State, w: What) -> i32 {
         What::Battery => battery_h(st),
         What::Rec => 2 * (TIME + GAP) + SWITCH,
         What::Calc => crate::calc::TALL,
+        What::Weather => crate::weather_ui::body_h(st),
         What::Wifi => {
             let pass = if st.wifi_target.is_empty() { 0 } else { PASS + GAP };
             let n = if st.net.wifi_on { nets(st).len().max(1) as i32 } else { 0 };
@@ -313,6 +315,7 @@ fn foot(w: What) -> Option<(&'static str, Act)> {
         What::Dnd => tab("настройки уведомлений", "notif"),
         What::Night => tab("время и место", "place"),
         What::Theme => tab("тема и цвет", "color"),
+        What::Weather => tab("место и погода", "place"),
         What::Wifi => Some(("все подключения", Act::NetEditor)),
         What::Rec => Some(("начать запись", Act::Ctl(CtlAct::RecStart))),
         What::Light | What::Coffee | What::Battery | What::Calc => None,
@@ -343,6 +346,7 @@ pub fn draw(ui: &mut Ui, st: &State, panel: R) {
             What::Wifi if !st.net.msg.is_empty() => &st.net.msg,
             What::Wifi => "сеть",
             What::Calc => "",
+            What::Weather => crate::weather::ready(st).map_or("погода", |w| &w.place),
         },
         ink: if what == What::Wifi && !st.net.msg.is_empty() && !st.net.busy { ui.t.alert } else { ui.t.text_hi },
         height: height(st),
@@ -388,6 +392,7 @@ pub(crate) fn body(ui: &mut Ui, st: &State, what: What, r: R) {
             }
             What::Wifi => wifi_body(ui, st, r),
             What::Calc => crate::calc::draw(ui, st, r),
+            What::Weather => crate::weather_ui::body(ui, st, r),
     }
 }
 

@@ -22,6 +22,7 @@ pub const KINDS: &[&str] = &[
     "fan",
     "jobs",
     "calc",
+    "weather",
 ];
 
 impl State {

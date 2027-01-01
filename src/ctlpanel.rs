@@ -95,6 +95,7 @@ pub const KINDS: &[Kind] = &[
     kind("lock", "блокировка", "lock", SMALL),
     kind("wall", "обои", "image", SMALL),
     kind("calc", "калькулятор", "calc", SMALL),
+    kind("weather", "погода", "cloudsun", SMALL),
 ];
 
 /// раскладка первого запуска
@@ -1041,7 +1042,7 @@ fn press(key: &'static str) -> Act {
         "snap" => Act::Ctl(CtlAct::Snap),
         "rec" => Act::Ctl(CtlAct::Rec),
         "profile" => Act::Ctl(CtlAct::NextProfile),
-        "calc" => page(key),
+        "calc" | "weather" => page(key),
         "wall" => Act::CtlWall,
         "bt" => Act::Ctl(CtlAct::BtKnob),
         k if k.starts_with("plugin/") => Act::PlugTile(k.into()),
@@ -1061,6 +1062,7 @@ pub(crate) fn sheet_of(key: &str) -> Option<crate::quick::What> {
         "theme" => What::Theme,
         "rec" => What::Rec,
         "calc" => What::Calc,
+        "weather" => What::Weather,
         _ => return None,
     })
 }
@@ -1121,6 +1123,7 @@ fn note(st: &State, key: &str) -> String {
         "bt" if !st.bt.powered => tr("выключено"),
         "bt" => crate::btsheet::current(st).map_or_else(|| tr("не подключено"), |d| crate::btsheet::note(st, d)),
         "snap" | "lock" | "wall" | "calc" => String::new(),
+        "weather" => crate::weather::ready(st).map_or_else(|| tr(crate::weather_ui::why(st)), |w| crate::weather::deg(w.temp)),
         "coffee" if st.caffeine.left_note().is_some() => st.caffeine.left_note().unwrap_or_default(),
         "dnd" if crate::caffeine::dnd_left(st.set.dnd, st.set.dnd_until).is_some() => {
             crate::caffeine::dnd_left(true, st.set.dnd_until).map_or(String::new(), crate::caffeine::left_text)
@@ -1226,6 +1229,7 @@ fn icon_of(st: &State, kd: &Kind) -> &'static str {
             Some(_) => "lan",
             None => kd.icon,
         },
+        "weather" => crate::weather_ui::short(st).0,
         "dnd" if !lit(st, "dnd") => "bell",
         "mic" if !lit(st, "mic") => "micx",
         "mute" if !lit(st, "mute") => "mute",

@@ -38,7 +38,7 @@ const CORE: &[&str] = &["tray", "kb", crate::status::ID, "clock", DESK_ID];
 /// что можно поставить на панель справа. Остального тут нет нарочно: пуск и программы у панели свои,
 /// датчики живут в «системе», разделители не нужны — у ячеек свои поля
 const MODS: &[&str] = &[
-    "tray", "kb", "shade", "clock", DESK_ID, "load", "media", "workspaces", "net", "netspeed", "bt", "vol", "bat", "night", "caffeine", "calc", "flow",
+    "tray", "kb", "shade", "clock", DESK_ID, "load", "media", "workspaces", "net", "netspeed", "bt", "vol", "bat", "night", "caffeine", "calc", "weather", "flow",
     "walls", "wallhaven", "jobs", "notif", "privacy_mic", "privacy_screen", "privacy_cam", "cast", "settings", "power",
 ];
 

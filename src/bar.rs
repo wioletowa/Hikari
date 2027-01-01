@@ -458,6 +458,7 @@ fn hot_of(m: &str) -> Option<(i32, &'static str)> {
         "net" | "netspeed" => (8, "net"),
         "bt" => (8, "bt"),
         "calc" => (8, "calc"),
+        "weather" => (8, "weather"),
         "bat" => (8, "bat"),
         "cpu" | "ram" | "temp" | "gpu" | "disk" | "fan" => (8, "sys"),
         "vol" => (8, "sound"),
@@ -1631,6 +1632,22 @@ pub(crate) fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measur
             }
             14
         }
+        // значок и градусы; города ещё нет — один значок, он ведёт к настройке
+        "weather" => {
+            let (icon, text) = crate::weather_ui::short(st);
+            let w = if text.is_empty() { 14 } else { 19 + ui.w(PX, &text) };
+            if !measure {
+                let r = R::new(x - 2, 0, w + 4, H - 1);
+                let hov = ui.hover(r) || st.popup_is("weather");
+                let c = if hov { t.text_hi } else { t.text };
+                ui.cv.icon_px(icon, x - 1, cy - 8, 16, c);
+                if !text.is_empty() {
+                    ui.text_in(PX, R::new(x + 19, 0, w - 19, H - 1), &text, c);
+                }
+                ui.zone(r, Act::Popup("weather"), Cur::Pointer);
+            }
+            w
+        }
         "night" | "caffeine" => {
             if !measure {
                 let (active, icon, act) = if m == "caffeine" {
@@ -2276,6 +2293,12 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
         "calc" => {
             let c = if vhov(ui, st, y, 14, measure) { t.text_hi } else { t.text };
             vstack(ui, st, y, "calc", c, "", c, Act::Popup("calc"), measure)
+        }
+        "weather" => {
+            let (icon, text) = crate::weather_ui::short(st);
+            let h = if text.is_empty() { 14 } else { 30 };
+            let c = if vhov(ui, st, y, h, measure) { t.text_hi } else { t.text };
+            vstack(ui, st, y, icon, c, &text, c, Act::Popup("weather"), measure)
         }
         // принято и отдано — двумя строками, по три знака
         "netspeed" => {

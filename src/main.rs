@@ -191,6 +191,7 @@ mod wallobj;
 mod walls;
 mod wayland;
 mod weather;
+mod weather_ui;
 mod widget_layout;
 mod widget_clock_tiles;
 mod widget_clock_dial;
