@@ -237,11 +237,16 @@ pub(crate) fn spawn_watch(tx: calloop::channel::Sender<Msg>) {
     }
 }
 
+/// открыто то, где режимы переключают: окошко батареи в баре или панель управления
+fn switch_shown(st: &crate::app::State) -> bool {
+    st.popup_is("bat") || st.popup_is("control")
+}
+
 impl App {
     pub fn power_profiles(&mut self, request: Option<&'static str>) {
         if let Some(id) = request {
             // Нажатие из уже закрытой панели/исчезнувшего режима ничего не отправляет.
-            if !self.st.popup_is("bat")
+            if !switch_shown(&self.st)
                 || !self
                     .st
                     .profiles
@@ -265,7 +270,11 @@ impl App {
                 let _ = tx.send(Msg::Profiles(profiles, request.is_some(), failed));
             })
             .is_ok();
-        if request.is_some() && self.st.profiles_busy {
+        if let Some(id) = request.filter(|_| self.st.profiles_busy) {
+            // кружок сразу едет к выбранному: до ответа он успевал отпрыгнуть назад. Не вышло — вернётся
+            if let Some(p) = &mut self.st.profiles {
+                p.active = id.into();
+            }
             self.dirty(&SKind::Popup);
         }
     }
@@ -296,8 +305,8 @@ impl App {
                 self.dirty(&SKind::Settings);
             }
         }
-        if self.st.popup_is("bat") {
-            if self.st.profiles.is_none() && self.st.sys.bat.is_none() {
+        if switch_shown(&self.st) {
+            if self.st.popup_is("bat") && self.st.profiles.is_none() && self.st.sys.bat.is_none() {
                 self.close_popup();
             } else {
                 if presence_changed {
@@ -342,6 +351,17 @@ mod mains_tests {
         assert_eq!(bar_mode(Some(full), false, false), BarPower::Battery(full));
         assert_eq!(bar_mode(None, true, true), BarPower::Mains);
         assert_eq!(bar_mode(None, false, false), BarPower::Hidden);
+    }
+
+    /// режим меняют из обоих мест, а не только из окошка батареи
+    #[test]
+    fn modes_switch_from_the_control_panel_too() {
+        let mut st = crate::app::State::new(Default::default(), Default::default());
+        assert!(!switch_shown(&st));
+        for (kind, want) in [("bat", true), ("control", true), ("cal", false)] {
+            st.popup = Some(crate::app::Popup { kind, out: String::new() });
+            assert_eq!(switch_shown(&st), want, "{kind}");
+        }
     }
 
     struct Bus(Child);
