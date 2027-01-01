@@ -172,6 +172,7 @@ mod soundtab;
 mod sysnew;
 mod timenew;
 mod sys;
+mod taskbar;
 mod tick;
 mod tmpltab;
 mod timer;

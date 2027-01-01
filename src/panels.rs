@@ -18,7 +18,11 @@ impl App {
         if same {
             return;
         }
-        let out = self.focus_out();
+        // «Пуск» открывается у той панели, на которой нажали
+        let out = match &self.st.launch.docked {
+            Some(d) if m == Modal::Launcher => d.out.clone(),
+            _ => self.focus_out(),
+        };
         let (w, h) = match m {
             Modal::Power => crate::power::SIZE,
             Modal::Walls => crate::walls::SIZE,
@@ -197,7 +201,7 @@ impl App {
         let (kind_main, at) = if kind == "control" && !crate::bar::vert(&self.st.set) {
             // как шторка: у правого края; кнопку поставили слева или в середину — под ней
             let near = |l: &[String]| l.iter().any(|m| m == crate::status::ID);
-            let own = near(&self.st.set.bar_left) || near(&self.st.set.bar_center);
+            let own = !crate::taskbar::on(&self.st.set) && (near(&self.st.set.bar_left) || near(&self.st.set.bar_center));
             (true, (if own { at.0 } else { self.output_size(out).0 }, at.1))
         } else {
             (kind == "control", at)

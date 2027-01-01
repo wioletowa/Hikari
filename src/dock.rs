@@ -167,6 +167,11 @@ fn key_of(apps: &[DApp], w: &Win) -> String {
 
 /// закреплённые (по порядку) + открытые, сгруппированные по программе
 pub fn items(st: &State) -> Vec<Item> {
+    items_with(st, st.set.dock_running, &|_| true)
+}
+
+/// то же с выбором: показывать ли открытые незакреплённые и какие окна считать
+pub fn items_with(st: &State, running: bool, want: &dyn Fn(&Win) -> bool) -> Vec<Item> {
     let s = &st.set;
     let mut out: Vec<Item> = vec![];
     for id in &s.dock_pins {
@@ -189,7 +194,7 @@ pub fn items(st: &State) -> Vec<Item> {
         .wm
         .wins
         .iter()
-        .filter(|w| !w.app_id.is_empty())
+        .filter(|w| !w.app_id.is_empty() && want(w))
         .cloned()
         .collect();
     wins.sort_by_key(|w| w.id);
@@ -199,7 +204,7 @@ pub fn items(st: &State) -> Vec<Item> {
             it.wins.push(w);
             continue;
         }
-        if !s.dock_running {
+        if !running {
             continue;
         }
         let a = app_for_win(&st.apps, &w);
@@ -1358,12 +1363,16 @@ impl App {
         let out = self.focus_out();
         // под оверлеем скриншота док не убираем: оверлей его и так закрывает, а пересоздание после
         // снимка двигало окна (исключённая зона) и заново проявляло док
-        let on = self.st.set.dock && !self.st.flow_platform.hide_dock
+        let on = self.st.set.dock && !crate::taskbar::on(&self.st.set) && !self.st.flow_platform.hide_dock
             && !self.st.locked && !out.is_empty();
         if !on {
             self.widget_dock_changed();
             self.dock_drag_reset();
             self.st.dock_items.clear();
+            // дока нет, но по этому списку работают пункты меню панели задач
+            if crate::taskbar::on(&self.st.set) {
+                self.st.dock_items = items_with(&self.st, true, &|_| true);
+            }
             self.st.dock_focus.get_mut().clear();
             self.st.dock_urgent.get_mut().clear();
             for k in [SKind::Dock, SKind::DockEdge] {
@@ -1584,7 +1593,7 @@ impl App {
         }
     }
 
-    fn dock_launch(&mut self, it: &Item) {
+    pub(crate) fn dock_launch(&mut self, it: &Item) {
         if it.exec.is_empty() {
             return;
         }
@@ -1676,8 +1685,8 @@ impl App {
         (s.output.clone(), x, y, panel(&self.st, s.w, s.h))
     }
 
-    fn dock_menu(&mut self, it: &Item, sid: u32, zone: R) {
-        let (out, ox, oy, p) = self.dock_origin(sid);
+    /// окна программы строками меню
+    pub(crate) fn win_rows(&self, it: &Item) -> Vec<MItem> {
         let mut items = vec![];
         for w in &it.wins {
             let t = if w.title.is_empty() {
@@ -1692,6 +1701,12 @@ impl App {
                 MAct::Win(w.id, "focus"),
             ));
         }
+        items
+    }
+
+    /// всё меню программы: окна, новое окно, закрепить, закрыть
+    pub(crate) fn app_rows(&self, it: &Item) -> Vec<MItem> {
+        let mut items = self.win_rows(it);
         if !items.is_empty() {
             items.push(MItem::sep());
         }
@@ -1729,7 +1744,12 @@ impl App {
                 .danger(),
             );
         }
-        let mut m = MenuState::new(&out, 0, 0, &it.name, items);
+        items
+    }
+
+    fn dock_menu(&mut self, it: &Item, sid: u32, zone: R) {
+        let (out, ox, oy, p) = self.dock_origin(sid);
+        let mut m = MenuState::new(&out, 0, 0, &it.name, self.app_rows(it));
         // меню — у значка: над нижним доком, под верхним, сбоку у боковых
         let (mw, mh) = crate::menu::size(&m, &mut self.res.fonts);
         let cx = ox + zone.x + zone.w / 2;

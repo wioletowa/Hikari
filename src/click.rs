@@ -9,7 +9,7 @@ use crate::{audio, net};
 
 pub const LMB: u32 = 0x110;
 pub const RMB: u32 = 0x111;
-const MMB: u32 = 0x112;
+pub const MMB: u32 = 0x112;
 
 impl App {
     /// откуда открывать всплывашку: центр зоны в координатах монитора
@@ -106,6 +106,7 @@ impl App {
                     | Act::Power
                     | Act::Ws(_)
                     | Act::Task(_)
+                    | Act::TaskApp(_)
                     | Act::DockItem(_)
                     | Act::Popup("sys" | "sound" | "net" | "bt" | "media" | "cal")
                     | Act::CalMonth(_)
@@ -310,6 +311,8 @@ impl App {
                 }
             }
             Act::BatLimit(v) => self.bat_limit_set(v),
+            Act::TaskStart => self.launcher_start(&out),
+            Act::TaskApp(id) => self.taskbar_click(&id, button, &out, ax),
             Act::Task(id) => match button {
                 RMB => {
                     let (x, y) = self.bar_menu_at(&out, (ax - 20, ay + 2), self.at_mid(sid, zone));

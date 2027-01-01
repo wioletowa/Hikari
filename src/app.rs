@@ -551,6 +551,8 @@ pub struct State {
     pub art_big: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
     /// раздел вкладки «цвет»: 0 — палитра, 1 — программы (#17)
     pub color_page: u8,
+    /// вкладка настроек бара: 0 — бар, 1 — панель задач
+    pub bar_page: u8,
     /// свои шаблоны программ (tmpltab.rs): список, отпечаток папки, заметка, о каком спросили «в корзину?»
     pub templates: Vec<crate::appthemes::Tmpl>,
     pub tmpl_stamp: u64,
@@ -1048,6 +1050,7 @@ impl State {
             art_hd: HashMap::new(),
             art_big: HashMap::new(),
             color_page: 0,
+            bar_page: 0,
             templates: vec![],
             tmpl_stamp: 0,
             tmpl_note: String::new(),

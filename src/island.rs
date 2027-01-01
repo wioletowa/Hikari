@@ -130,7 +130,7 @@ fn new_tile(kind: &str, (x, y, w, h): (i32, i32, i32, i32)) -> ITile {
 
 /// островок включён (только у верхнего края)
 pub fn on(s: &Settings) -> bool {
-    s.bar_island
+    s.bar_island && !crate::taskbar::on(s)
 }
 
 /// настройки из файла: известные модули и плитки, размеры в своих пределах, без наложений

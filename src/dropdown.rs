@@ -442,6 +442,7 @@ impl App {
             "desk_lines" => s.desk_lines = num as i32,
             "dock_hide" => s.dock_hide = v,
             "bar_hide" => s.bar_hide = v,
+            "taskbar_wins" => s.taskbar_wins = v,
             "island_edge" => s.island_edge = v,
             "dock_anim" => s.dock_anim = v,
             "shelf_quality" => s.shelf_quality = v,

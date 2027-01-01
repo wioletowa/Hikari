@@ -25,6 +25,17 @@ pub(crate) fn shape(s: &crate::config::Settings) -> &'static str {
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
+    let mut b = top_tabs(ui, st, "bar-page", b, &[
+        ("бар", st.bar_page == 0, Act::SCycle("bar_page_bar")),
+        ("панель", st.bar_page == 1, Act::SCycle("bar_page_task")),
+    ]);
+    if st.bar_page == 1 {
+        return taskbar(ui, st, b);
+    }
+    if crate::taskbar::on(s) {
+        let y = crate::setnew::hint(ui, b, "сейчас вместо бара панель задач");
+        b = R::new(b.x, y, b.w, b.h - (y - b.y));
+    }
     let now = shape(s);
     // островок бывает только у верхнего и нижнего края
     let side = matches!(s.bar_pos.as_str(), "left" | "right");
@@ -108,6 +119,26 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         row("край в конце", pixels(s.num("bar_pad_r"), 12, 64, 2, "bar_pad_r")),
         shelf_row(),
     ]);
+}
+
+/// панель задач вместо бара
+fn taskbar(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let mut rows = vec![Row {
+        name: "панель задач",
+        sub: "внизу экрана, вместо бара и дока",
+        kind: Kind::Toggle(s.bar_taskbar, Act::SBool("bar_taskbar")),
+        icon: "",
+    }];
+    if s.bar_taskbar {
+        let choice = |key: &'static str, now: &str, list: &[(&'static str, &'static str)]| {
+            Kind::Choice(list.iter().map(|(v, n)| (*n, now == *v, Act::SPick(key, v))).collect())
+        };
+        rows.push(row("окна", choice("taskbar_wins", &s.taskbar_wins, &[("all", "со всех столов"), ("current", "с текущего")])));
+        rows.push(row("высота", pixels(s.num("taskbar_h"), 40, 56, 2, "taskbar_h")));
+        rows.push(row("прятать", choice("bar_hide", &s.bar_hide, &[("never", "никогда"), ("smart", "умно"), ("always", "всегда")])));
+    }
+    card(ui, st, b.x, b.y, b.w, rows);
 }
 
 fn shelf_row() -> Row<'static> {

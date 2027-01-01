@@ -52,7 +52,7 @@ pub fn view(st: &State) -> View {
             .and_then(serde_json::Value::as_i64)
             .unwrap_or(d)
     };
-    View {
+    let mut view = View {
         width: num("width", 640).clamp(480, 1000) as i32,
         rows: num("rows", 7).clamp(3, 12) as usize,
         place: v
@@ -73,7 +73,20 @@ pub fn view(st: &State) -> View {
             .and_then(|v| v.get("animations"))
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
+    };
+    // «Пуск»: все программы во всю высоту, частые сверху
+    if let Some(d) = &st.launch.docked {
+        // список узкий, сетка — своей ширины
+        view.width = if view.grid { view.width } else { DOCKED_W };
+        (view.rows, view.place, view.always_expanded) = (d.rows, "docked".into(), true);
     }
+    view
+}
+
+/// место «Пуска» на мониторе высотой oh над панелью толщиной bar: до трёх четвертей высоты
+fn docked(out: &str, oh: i32, bar: i32) -> Docked {
+    let header = oh - bar - HEAD - SHADOW;
+    Docked { out: out.into(), at: (SHADOW, header - FIELD_INSET), rows: ((oh * 3 / 4 - HEAD - 2 * PAD) / ROW).max(3) as usize }
 }
 
 /// поверхность: под самый высокий список; лишнее прозрачно и пропускает щелчки
@@ -201,8 +214,20 @@ pub(crate) enum CopyDone {
     Cut(std::sync::Arc<()>,String,std::ops::Range<usize>),
 }
 
+/// лаунчер у кнопки «Пуск»: монитор, место и сколько строк влезает
+pub struct Docked {
+    pub out: String,
+    at: (i32, i32),
+    rows: usize,
+}
+
+/// ширина списка у кнопки «Пуск»
+const DOCKED_W: i32 = 440;
+
 #[derive(Default)]
 pub struct Launcher {
+    /// открыт кнопкой «Пуск» панели задач
+    pub docked: Option<Docked>,
     life: std::sync::Arc<()>,
     engine: Option<Engine>,
     position: (i32, i32),
@@ -451,7 +476,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32) -> (R, (i32, i32)) {
     let what = (l.field.text(), l.field.cursor(), l.field.selection());
     soft::search(ui, field, what, &crate::tf!("Поиск", "Search"), ui.blink && !l.leaving, 19);
     // шапка — ручка окна: тащить, двойной щелчок — обратно в центр
-    ui.zone(R::new(0, g.head, fw, HEAD), Act::LaunchDrag, Cur::Default);
+    if l.docked.is_none() {
+        ui.zone(R::new(0, g.head, fw, HEAD), Act::LaunchDrag, Cur::Default);
+    }
     if shown == 0 || extent <= 2 * PAD {
         return (fr, margin);
     }
@@ -748,6 +775,9 @@ impl App {
 
     /// место по умолчанию: посередине; на пятой части высоты сверху или по центру экрана
     fn launcher_home(&self, out: &str) -> (i32, i32) {
+        if let Some(d) = &self.st.launch.docked {
+            return d.at;
+        }
         let (ow, oh) = self.output_size(out);
         let (w, h) = size(&self.st);
         let y = if view(&self.st).place == "center" {
@@ -1017,6 +1047,21 @@ impl App {
             self.close_modal();
             return;
         }
+        self.st.launch.docked = None;
+        self.launcher_prepare();
+        self.toggle_modal(Modal::Launcher);
+    }
+
+    /// кнопка «Пуск»: лаунчер растёт вверх от панели задач, поле поиска внизу
+    pub fn launcher_start(&mut self, out: &str) {
+        if !crate::features::LAUNCHER {
+            return;
+        }
+        if self.st.modal == Some(Modal::Launcher) {
+            self.close_modal();
+            return;
+        }
+        self.st.launch.docked = Some(docked(out, self.output_size(out).1, crate::bar::thick(&self.st.set)));
         self.launcher_prepare();
         self.toggle_modal(Modal::Launcher);
     }
@@ -1707,6 +1752,45 @@ mod tests {
         }
         assert!(!Placement::new(0, 1080, 7).above);
         assert!(Placement::new(930, 1080, 7).above);
+    }
+
+    /// «Пуск»: поле прямо над панелью задач, список растёт вверх и не вылезает за экран
+    #[test]
+    fn start_list_grows_up_from_the_taskbar() {
+        use super::{docked, draw, view, Action, Icon, Item, Row};
+        use crate::ui::{Act, Ui};
+        for (oh, light) in [(1080, false), (1080, true), (768, false), (480, false)] {
+            let mut st = crate::app::State::new(crate::config::Settings::default(), crate::wm::Wm::default());
+            st.set.animations = false;
+            st.t = crate::theme::Theme::new(0xffffff, 1.0, 1.0, 0.0, 1.0, light);
+            st.launch.docked = Some(docked("t", oh, 44));
+            let v = view(&st);
+            assert!(v.always_expanded && !v.grid);
+            let (x, y) = st.launch.docked.as_ref().unwrap().at;
+            st.launch.position = (x, y);
+            st.launch.placement = Placement::new(y, oh, v.rows);
+            let g = st.launch.placement;
+            assert!(g.above && g.top >= 0 && g.top + g.head + super::HEAD <= oh - 44, "{g:?}");
+            st.launch.rows = (0..40).map(|i| Row {
+                item: Item::new(format!("app:{i}"), format!("Программа {i}"), "описание".to_string(), Icon::Glyph("A".into()), Action::None),
+                highlight: vec![],
+            }).collect();
+            let (w, h) = (super::size(&st).0, g.height);
+            let mut px = vec![0u32; (w * h) as usize];
+            let (mut f, mut ic) = (crate::font::Fonts::new(), crate::icons::Icons::new(""));
+            let mut ui = Ui {
+                cv: crate::gfx::Canvas::new(&mut px, w, h), f: &mut f, ic: &mut ic, t: st.t, zones: vec![],
+                ptr: None, down: false, anim: false, blink: false, tr: crate::i18n::tr,
+            };
+            let (frame, _) = draw(&mut ui, &st, w);
+            assert!(frame.y >= 0 && frame.bottom() <= h);
+            assert!(!ui.zones.iter().any(|z| z.act == Act::LaunchDrag));
+            assert_eq!(ui.zones.iter().filter(|z| matches!(z.act, Act::LaunchRow(_))).count(), v.rows.min((g.budget / super::ROW) as usize));
+            drop(ui);
+            let Ok(dir) = std::env::var("HIKARI_TEST_SHOTS") else { continue };
+            let rgb = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+            image::RgbImage::from_raw(w as u32, h as u32, rgb).unwrap().save(format!("{dir}/start-{oh}-{light}.png")).unwrap();
+        }
     }
 
     /// список в обеих темах: выбранная строка, ждущая второго Enter, и обычные

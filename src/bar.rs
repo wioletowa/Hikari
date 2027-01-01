@@ -22,7 +22,9 @@ const EDGE: i32 = 12;
 
 /// толщина бара: высота лежачего, ширина бокового. У островка своя
 pub fn thick(s: &Settings) -> i32 {
-    if crate::island::on(s) {
+    if crate::taskbar::on(s) {
+        s.num("taskbar_h")
+    } else if crate::island::on(s) {
         H
     } else if vert(s) {
         // уже полосы модулей боковой не бывает: числа упёрлись бы в края
@@ -55,6 +57,9 @@ pub const SHADE: i32 = 3;
 /// сужается чужими исключёнными зонами. Полоса во всю ширину — вплотную к краю, как раньше;
 /// плашка (плавает или уже экрана) — с тенью, поверхность выше на её размер
 pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
+    if crate::taskbar::on(s) {
+        return (0, 0, thick(s));
+    }
     // островок: поверхность посередине, шире самого широкого события; плашка внутри по содержимому
     if crate::island::on(s) {
         let m = if s.island_hang {
@@ -306,7 +311,9 @@ mod tests {
 
 /// бар у нижнего края экрана
 pub fn low(s: &Settings) -> bool {
-    if crate::island::on(s) {
+    if crate::taskbar::on(s) {
+        true
+    } else if crate::island::on(s) {
         crate::island::edge(s) == crate::island::Edge::Bottom
     } else {
         s.bar_pos == "bottom"
@@ -315,11 +322,14 @@ pub fn low(s: &Settings) -> bool {
 
 /// бар у левого или правого края: столбец модулей. Островок — только сверху или снизу
 pub fn vert(s: &Settings) -> bool {
-    !crate::island::on(s) && matches!(s.bar_pos.as_str(), "left" | "right")
+    !crate::taskbar::on(s) && !crate::island::on(s) && matches!(s.bar_pos.as_str(), "left" | "right")
 }
 
 /// край экрана бара: top, bottom, left или right (у островка — его край)
 pub fn edge(s: &Settings) -> &'static str {
+    if crate::taskbar::on(s) {
+        return "bottom";
+    }
     if crate::island::on(s) {
         return if low(s) { "bottom" } else { "top" };
     }
@@ -358,12 +368,12 @@ fn corners(s: &Settings) -> [bool; 4] {
 
 /// бар — полоса во всю ширину вплотную к краю (не плашка)
 pub fn strip(s: &Settings) -> bool {
-    !crate::island::on(s) && !s.bar_float && (s.num("bar_width_pc") >= 100 || (split(s) && vert(s)))
+    crate::taskbar::on(s) || !crate::island::on(s) && !s.bar_float && (s.num("bar_width_pc") >= 100 || (split(s) && vert(s)))
 }
 
 /// «раздельный»: левая, средняя и правая части — отдельные плашки (островку не нужен)
 pub fn split(s: &Settings) -> bool {
-    s.bar_split && !crate::island::on(s)
+    s.bar_split && !crate::island::on(s) && !crate::taskbar::on(s)
 }
 
 /// плашка одной части раздельного бара: у края экрана — вплотную и без тени, иначе как плашка
@@ -377,7 +387,7 @@ fn plate(ui: &mut Ui, set: &Settings, r: R) {
 }
 
 /// подложка модуля под мышью или с открытым окошком
-fn hot_plate(ui: &mut Ui, r: R) {
+pub(crate) fn hot_plate(ui: &mut Ui, r: R) {
     let c = ui.t.surface_hi.alpha(1.0);
     crate::ctlpanel::blob(ui, r, r.w.min(r.h) / 2, c);
 }
@@ -408,6 +418,10 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) -> Option<R> {
     let set = &st.set;
     // бар лежит там, куда его сдвинули (появление у нижнего края)
     let by = ui.cv.oy;
+    if crate::taskbar::on(set) {
+        crate::taskbar::draw(ui, st, out, w);
+        return None;
+    }
     if crate::island::on(set) {
         return Some(crate::island::draw_bar(ui, st, out, w, h));
     }
@@ -2703,7 +2717,7 @@ impl App {
         let s = &self.st.set;
         let (m, side, th) = geo_on(s, ow, oh);
         let edge = edge(s);
-        let key = format!("{} {edge} {m} {side} {th} {ow} {oh}", if crate::island::on(s) { "island" } else { "bar" });
+        let key = format!("{} {edge} {m} {side} {th} {ow} {oh}", if crate::taskbar::on(s) { "taskbar" } else if crate::island::on(s) { "island" } else { "bar" });
         let (anchor, margin, size, origin) = match edge {
             "bottom" => (
                 Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,

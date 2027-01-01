@@ -499,6 +499,11 @@ pub struct Settings {
     pub island_events: Vec<String>,
     /// бар поверх полноэкранного: подержать курсор 2 с у верхнего края (peek.rs)
     pub bar_peek: bool,
+    /// панель задач внизу вместо бара (taskbar.rs): пуск, поиск, программы, трей, часы
+    pub bar_taskbar: bool,
+    pub taskbar_h: i32,
+    /// чьи окна на панели задач: all — со всех столов, current — с текущего
+    pub taskbar_wins: String,
     /// автоскрытие бара (peek.rs): never — всегда виден и занимает место; smart — виден на пустом
     /// столе; always — спрятан, выезжает у верхнего края. Спрятанный места у окон не занимает
     pub bar_hide: String,
@@ -790,6 +795,7 @@ pub const NUMS: &[(&str, i32, i32, i32)] = &[
     ("bar_margin", 0, 32, 2),
     ("bar_radius", 0, 8, 1),
     ("bar_h", 28, 56, 2),
+    ("taskbar_h", 40, 56, 2),
     ("cursor_size", 8, 96, 4),
     ("night_temp", 2500, 6000, 250),
     ("night_on_h", 0, 23, 1),
@@ -951,6 +957,9 @@ impl Default for Settings {
                 .map(|e| e.0.to_string())
                 .collect(),
             bar_peek: false,
+            bar_taskbar: false,
+            taskbar_h: 44,
+            taskbar_wins: "all".into(),
             bar_hide: "never".into(),
             cursor_theme: String::new(),
             cursor_size: 24,
@@ -1246,6 +1255,9 @@ impl Settings {
             self.bar_pos = "top".into();
         }
         crate::island::validate(self);
+        if self.taskbar_wins != "current" {
+            self.taskbar_wins = "all".into();
+        }
         if !matches!(self.bar_hide.as_str(), "smart" | "always") {
             self.bar_hide = "never".into();
         }
@@ -1460,6 +1472,7 @@ impl Settings {
             "bar_margin" => self.bar_margin,
             "bar_radius" => self.bar_radius,
             "bar_h" => self.bar_h,
+            "taskbar_h" => self.taskbar_h,
             "cursor_size" => self.cursor_size,
             "notif_offset" => self.notif_offset,
             "notif_offset_x" => self.notif_offset_x,
@@ -1493,6 +1506,7 @@ impl Settings {
             "bar_margin" => self.bar_margin = v,
             "bar_radius" => self.bar_radius = v,
             "bar_h" => self.bar_h = v,
+            "taskbar_h" => self.taskbar_h = v,
             "cursor_size" => self.cursor_size = v,
             "notif_offset" => self.notif_offset = v,
             "notif_offset_x" => self.notif_offset_x = v,

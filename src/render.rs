@@ -632,7 +632,7 @@ impl App {
                     ui.cv.fade_from(k, CLEAR);
                 } else {
                     // растёт от своего края: у дока и нижнего бара — снизу
-                    let low = s.kind == SKind::Dock || st.set.bar_pos == "bottom";
+                    let low = s.kind == SKind::Dock || crate::bar::low(&st.set);
                     ui.cv.appear(k, 0.5, if low { 1.0 } else { 0.0 });
                 }
             }

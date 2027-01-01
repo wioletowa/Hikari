@@ -190,6 +190,7 @@ impl App {
                     "cut_on" => s.cut_on = !s.cut_on,
                     "cut_auto" => s.cut_auto = !s.cut_auto,
                     "bar_float" => s.bar_float = !s.bar_float,
+                    "bar_taskbar" => s.bar_taskbar = !s.bar_taskbar,
                     "bar_peek" => s.bar_peek = !s.bar_peek,
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
                     "widgets_shown" => s.widgets_shown = !s.widgets_shown,
@@ -311,6 +312,11 @@ impl App {
                     {
                         self.show_osd(k);
                     }
+                }
+                "bar_page_bar" | "bar_page_task" => {
+                    self.st.bar_page = u8::from(*k == "bar_page_task");
+                    self.st.sscroll = (0, self.st.stab);
+                    self.dirty_panels();
                 }
                 "color_page_pal" | "color_page_apps" => {
                     self.st.color_page = u8::from(*k == "color_page_apps");
