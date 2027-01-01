@@ -37,6 +37,7 @@ mod ctlpanel;
 mod blur;
 mod bundle;
 mod caffeine;
+mod keyrepeat;
 mod calc;
 mod camera;
 mod cli;

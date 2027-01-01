@@ -13,7 +13,7 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers, RepeatInfo},
         pointer::{PointerEvent, PointerHandler},
         Capability, SeatHandler, SeatState,
     },
@@ -279,17 +279,8 @@ impl SeatHandler for App {
         cap: Capability,
     ) {
         if cap == Capability::Keyboard && self.keyboard.is_none() {
-            let h = self.handle.clone();
-            self.keyboard = self
-                .seat
-                .get_keyboard_with_repeat(
-                    qh,
-                    &seat,
-                    None,
-                    h,
-                    Box::new(|app: &mut App, _, e| app.on_key(&e)),
-                )
-                .ok();
+            // без повтора клавиш из библиотеки: он ронял шелл при уходе в сон (keyrepeat.rs)
+            self.keyboard = self.seat.get_keyboard(qh, &seat, None).ok();
         }
         if cap == Capability::Pointer && self.pointer.is_none() {
             if let Ok(p) = self.seat.get_pointer(qh, &seat) {
@@ -314,6 +305,7 @@ impl SeatHandler for App {
             self.widget_editor_cancel();
         }
         if cap == Capability::Keyboard {
+            self.key_repeat_stop();
             if let Some(k) = self.keyboard.take() {
                 k.release();
             }
@@ -352,6 +344,7 @@ impl KeyboardHandler for App {
         surface: &wl_surface::WlSurface,
         _: u32,
     ) {
+        self.key_repeat_stop();
         let sid = self.surf_of(surface);
         if self.kb_surf == sid {
             self.kb_surf = None;
@@ -381,6 +374,10 @@ impl KeyboardHandler for App {
         // буфер обмена (Ctrl+C на столе) ставится по серийному номеру последнего ввода
         self.press_serial = serial;
         self.on_key(&e);
+        self.key_repeat_start(&e);
+    }
+    fn update_repeat_info(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, info: RepeatInfo) {
+        self.key_repeat_info(info);
     }
     fn repeat_key(
         &mut self,
@@ -390,13 +387,7 @@ impl KeyboardHandler for App {
         _: u32,
         e: KeyEvent,
     ) {
-        // пробел на оверлее скриншота — переключатель лупы: зажатый не должен щёлкать им туда-сюда
-        if e.keysym == Keysym::space
-            && self.kb_surf.and_then(|s| self.surf_kind(s)) == Some(SKind::Snap)
-        {
-            return;
-        }
-        self.on_key(&e);
+        self.key_again(&e);
     }
     fn release_key(
         &mut self,
@@ -404,8 +395,9 @@ impl KeyboardHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: KeyEvent,
+        e: KeyEvent,
     ) {
+        self.key_repeat_release(e.raw_code);
     }
     fn update_modifiers(
         &mut self,
@@ -417,6 +409,11 @@ impl KeyboardHandler for App {
         _: RawModifiers,
         _: u32,
     ) {
+        // с другим Shift или Ctrl это уже другая клавиша
+        let keys = |m: &Modifiers| (m.ctrl, m.alt, m.shift, m.logo);
+        if keys(&self.mods) != keys(&m) {
+            self.key_repeat_stop();
+        }
         let changed = self.mods.shift != m.shift;
         self.mods = m;
         if changed && self.st.editing {
